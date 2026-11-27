@@ -137,6 +137,11 @@ RUN = 5  # blocks in a later piece (10 s)
 # 2026-11-27: a 1-block piece every 2 s made the memory jump, and each Merlin piece leaves a few MB in the graphics
 # driver; 5x fewer pieces, Merlin's cost is mostly per piece)
 HOLD_SHARE = 0.25
+# ... only while clearly keeping up (hunt 2026-11-28: one 10 s piece on one core ran BASSMIDI dry on slow stretches,
+# Merlin lost its margin): made in a row at least HOLD_FULL of Render ahead and the last pieces made at HOLD_SPEED x
+# real time or quicker; else small pieces side by side as before. Never while stopped (the window fills to its edge).
+HOLD_FULL = 0.5
+HOLD_SPEED = 2.0
 REFILL_MOST = 256 << 20  # ... such a piece copies about this much of a loaded MIDI at most (no hurry then: a dense
 # part's 10 s took ~5 GB to make, its 2 s pieces ~3 GB; light parts ~15 MB a block stay whole RUNs)
 PRE = 1.0  # seconds a piece starts early (dropped)
@@ -848,6 +853,7 @@ class _Job:
         self.end = None  # the song frame the sound died away at, when it did in this piece
         self.took = 0.0
         self.lowered = False  # (made with a lowered voice limit)
+        self.refill = False  # (a whole-RUN refill made while far enough ahead, Maker.step)
         self.finished = False
         self.built = threading.Event()  # (its MIDI made: the piece right after it may make its own, PLAN E3)
         self.prev = None  # (the job right before it, still being made when it started)
@@ -874,6 +880,7 @@ class Maker:
         self.lowered = False  # (Lower it by itself: new pieces made with a lowered voice limit, ahead_play)
         self.low = set()  # blocks made lowered (R5: made again at the full limit once calm)
         self._to_card = None  # (the soundfonts' trip to the graphics card: a Thread, False = already there)
+        self._spread = False  # (a refill was made again side by side: no whole RUNs until made far enough again)
 
     def held_bytes(self):
         return sum(b.nbytes for b in list(self.blocks.values()))
@@ -976,9 +983,10 @@ class Maker:
     def _busy(self, i):
         return any(j.first <= i < j.first + j.count for j in self.jobs)
 
-    def step(self, anchor, ahead_s):
+    def step(self, anchor, ahead_s, moving=True):
         """(window's thread, every tick) Takes in finished pieces, throws away far blocks / pieces, starts new
-        pieces for the missing blocks nearest the anchor. Returns True when something changed (the grey)."""
+        pieces for the missing blocks nearest the anchor. Returns True when something changed (the grey).
+        moving = False: made while stopped (never waits for a whole RUN)."""
         changed = self._collect()
         limit = min(ahead_s, self.room())
         want = self.wanted(anchor, limit)
@@ -1007,14 +1015,32 @@ class Maker:
         line_made = 0  # (blocks made in a row from the play line's)
         while line_made < len(want) and want[line_made] in self.blocks:
             line_made += 1
-        if held > 1 and line_made and len(want) - line_made < held:
-            return changed  # (made from the line up to a few blocks short: the next piece once `held` are missing)
-        if want and self.engine in ("merlin", "kestrel") and self._to_card is None:
-            self._warm_card()
         most = GPU_WORKERS if self.engine in ("merlin", "kestrel") else CPU_WORKERS
         chained = self.engine == "merlin" and getattr(self.song, "counted_here", lambda: False)()
         if chained:
             most = OVERLAP_WORKERS  # (the next piece's MIDI made while Merlin plays this one: the card still one at a time)
+        # (the slower of the last two pieces: the last 8's average stayed "quick" for a while into a slow stretch)
+        speed = min((c * BLOCK_S / max(1e-6, s) for s, c in self.took[-2:]), default=None)
+        low = line_made * BLOCK_S < HOLD_FULL * limit
+        if moving and low and most > 1:
+            # (BASSMIDI: a whole-RUN refill still being made while the made stretch ran low = a slow stretch began
+            # inside it: made again side by side, one core each, hunt 2026-11-28)
+            with self._lock:
+                for job in self.jobs:
+                    if job.refill and not job.finished:
+                        job.cancel.set()
+                        self._spread = True
+                        changed = True
+                self.jobs = [j for j in self.jobs if not j.cancel.is_set()]
+        if not low:
+            self._spread = False
+        slow = self._spread or (speed is not None and speed < HOLD_SPEED)
+        if not moving or low or speed is None or slow:
+            held = 0  # (stopped, running low or made slowly: small pieces side by side, as before)
+        if held > 1 and line_made and len(want) - line_made < held:
+            return changed  # (made from the line up to a few blocks short: the next piece once `held` are missing)
+        if want and self.engine in ("merlin", "kestrel") and self._to_card is None:
+            self._warm_card()
         k = 0
         while k < len(want) and len(self.threads) < most:
             i = want[k]
@@ -1024,6 +1050,8 @@ class Maker:
             # a run of missing blocks: the first piece of it short (a quick start), later ones RUN blocks
             n = FIRST_RUN if (k == 0 or want[k - 1] in self.blocks or self._busy(want[k - 1])) and \
                 i == want[0] else RUN
+            if moving and slow and most > 1:  # (made slowly: one block a core, the next needed first, as before)
+                n = 1
             run = [i]
             while len(run) < n and k + len(run) < len(want):
                 j = want[k + len(run)]
@@ -1051,6 +1079,7 @@ class Maker:
             job.heavy = heavy
             job.most = cap  # (a block still over it: made in parts, card_piece)
             job.lowered = self.lowered
+            job.refill = held > 1 and line_made > 0 and len(run) > 1
             with self._lock:
                 # (only counted Merlin pieces wait for the one before: BASSMIDI makes several side by side, hunt 11-04)
                 job.prev = next((j for j in self.jobs if j.first + j.count == i and not j.finished),

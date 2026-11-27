@@ -328,17 +328,22 @@ class LoadedPlayer:
             if not len(slots):
                 break
             more = []
-            for lo in range(0, len(slots), 4096):  # (batches: the buffer stays small)
-                ss, zz = slots[lo:lo + 4096], size[lo:lo + 4096]
+            # (batches: the buffer stays small. A batch cut short by its cap: the rest of it read NEXT, before the
+            # next batch, so the slots stay in track order (same-tick events in a wall of 4096+ tracks came out of
+            # order once the caps got smaller, hunt 2026-11-28))
+            pend = [(slots[lo:lo + 4096], size[lo:lo + 4096], end[lo:lo + 4096])
+                    for lo in range(0, len(slots), 4096)][::-1]  # (popped from the end: the first batch last)
+            while pend:
+                ss, zz, ends = pend.pop()
                 cap = BATCH // 8 if counting else BATCH  # (about BATCH bytes a call; counting: the room kept for
                 # what it may hold stays small)
                 if most is not None:  # (near a window's most: smaller calls, so a window too full is found before
                     # room for the worst case of a whole BATCH was made; a wall's offs grew 4 threads to ~5 GB, 11-27)
                     cap = min(cap, max(1 << 20, 2 * (most - n)))
                 cut = np.searchsorted(np.cumsum(zz), cap, "right") + 1
-                ss, zz = ss[:cut], zz[:cut]
-                if cut < len(slots[lo:lo + 4096]):
-                    more.append(slots[lo:lo + 4096][cut:])
+                if cut < len(ss):
+                    pend.append((ss[cut:], zz[cut:], ends[cut:]))
+                ss, zz, ends = ss[:cut], zz[:cut], ends[:cut]
                 at = np.concatenate([[0], np.cumsum(zz)[:-1]]).astype(np.int64)
                 total = int(zz.sum())
                 if sc.buf is None or len(sc.buf) < total:
@@ -359,7 +364,6 @@ class LoadedPlayer:
                 done |= ends_here
                 self.done[ss[done]] = True
                 self.want[ss] = np.where(stuck & ~ends_here, 2 * zz, 0)
-                ends = end[lo:lo + len(ss)]
                 again = (nxt < 0) & ~done & ((self.pos[ss] < ends) | (stuck & ~ends_here))
                 if again.any():
                     more.append(ss[again])
@@ -935,8 +939,9 @@ class LoadedPlayer:
         if time.perf_counter() - self._big_at < SHRINK_S:
             return
         scratch = [self._sc] + self._helpers
-        with self._lock:
-            pooled = sum(a.nbytes for b in self._pool for a in b)
+        with self._lock:  # (only what it would let go counts: light pooled windows stay, hunt 2026-11-28: they kept
+            # it over SHRINK_MB, so the scratch was let go and grown again every SHRINK_S)
+            pooled = sum(a.nbytes for b in self._pool if len(b[0]) > POOL_LIGHT for a in b)
         if sum(sc.held() for sc in scratch) + pooled <= SHRINK_MB << 20:
             return
         for sc in scratch:

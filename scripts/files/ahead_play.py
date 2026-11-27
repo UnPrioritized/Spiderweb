@@ -574,7 +574,7 @@ class AheadPlay:
                 return True
         song = m.song
         self.idle_anchor = max(0, song.frame(int(round(app.playhead * song.ppq))))
-        m.step(self.idle_anchor, app.ahead_seconds)
+        m.step(self.idle_anchor, app.ahead_seconds, moving=False)
         if m.error:
             self._failed_at = self._seen
             app.status.config(text=m.error)
