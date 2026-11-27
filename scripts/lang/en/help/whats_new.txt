@@ -1,5 +1,13 @@
 What changed in each version, newest first. This page opens by itself the first time a new version starts.
 
+## Version 1.8.2
+
+What's new:
+
+• Playing a loaded MIDI now gives back the memory its dense parts took once playback moves past them. Before, it stayed in use until Stop (several GB after a dense wall).
+
+• Rendered ahead makes fewer, longer pieces while it's far enough ahead, so memory jumps less often while playing and Merlin spends about a third less time on the graphics card. It still switches back to small pieces by itself on stretches that are slow to make.
+
 ## Version 1.8.1
 ^^ 2026/11/27 17:35:28 UTC+07:00 · b83c2683
 
