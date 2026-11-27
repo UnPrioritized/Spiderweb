@@ -339,9 +339,14 @@ class HelpWindow(tk.Toplevel):
         # Alt+arrows and the mouse's back / forward buttons (Tk 8.7+ gives them the numbers 8 / 9 everywhere). The
         # buttons BOTH ways: a real press on Windows reached only a plain <ButtonPress> (the user's mouse,
         # 2026-11-14: e.num 8 / 9, "<Button-8>" never fired), a generated one only "<Button-8>". Tk runs one
-        # binding per tag for an event, so a press never steps twice.
+        # binding per tag for an event, so a press never steps twice. Tk 8.6 on Linux refuses the names
+        # "<Button-8>" / "<Button-9>" (bad button number: the window never opened there); its X presses still
+        # reach <ButtonPress> with e.num 8 / 9.
         for seq, step in (("<Alt-Left>", -1), ("<Alt-Right>", 1), ("<Button-8>", -1), ("<Button-9>", 1)):
-            self.bind(seq, lambda e, step=step: self.go(step) or "break")
+            try:
+                self.bind(seq, lambda e, step=step: self.go(step) or "break")
+            except tk.TclError:
+                pass
         self.bind("<ButtonPress>", self.side_button, add="+")
         self.query = tk.StringVar()
         search = ttk.Entry(left, textvariable=self.query, width=30)
