@@ -384,7 +384,9 @@ pub fn rewrite(b: &[u8], p: i64, end: i64, _final: bool, bp_n: &[i64], bp_f: &[i
             let gd = bp_n[j] - bp_n[i];
             let fd = bp_f[j] - bp_f[i];
             if j > i && t > bp_n[i] && gd > 0 && fd != gd {
-                let mut share = bp_f[i] + f2i(rint(((t - bp_n[i]).wrapping_mul(fd)) as f64 / gd as f64));
+                // (the product in floats from two exact numbers (ticks < 2^53) = the whole-number product rounded
+                // once, as before wherever that fit; past 64 bits it wrapped: far anchors bunched notes, 2026-11-28)
+                let mut share = bp_f[i] + f2i(rint((t - bp_n[i]) as f64 * fd as f64 / gd as f64));
                 if share == bp_f[i] {
                     share = bp_f[i] + imin(fd, 1);
                 }
@@ -625,7 +627,7 @@ pub fn busy_hits(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], t_stop: i6
             let gd = bp_n[mj] - bp_n[mi];
             let fd = bp_f[mj] - bp_f[mi];
             if mj > mi && t > bp_n[mi] && gd > 0 && fd != gd {
-                let mut share = bp_f[mi] + f2i(rint(((t - bp_n[mi]).wrapping_mul(fd)) as f64 / gd as f64));
+                let mut share = bp_f[mi] + f2i(rint((t - bp_n[mi]) as f64 * fd as f64 / gd as f64));
                 if share == bp_f[mi] {
                     share = bp_f[mi] + imin(fd, 1);
                 }

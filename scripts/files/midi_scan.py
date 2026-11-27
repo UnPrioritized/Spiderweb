@@ -322,7 +322,8 @@ def rewrite(b, p, end, final, bp_n, bp_f, use_map, drop, ins_t, ins_at, ins_b, o
             gd = bp_n[j] - bp_n[i]
             fd = bp_f[j] - bp_f[i]
             if j > i and t > bp_n[i] and gd > 0 and fd != gd:
-                share = bp_f[i] + np.int64(np.rint((t - bp_n[i]) * fd / gd))
+                # (product in floats: = the whole-number one rounded once where it fit, never wraps past 64 bits)
+                share = bp_f[i] + np.int64(np.rint(np.float64(t - bp_n[i]) * np.float64(fd) / gd))
                 if share == bp_f[i]:
                     share = bp_f[i] + min(fd, 1)
                 nt = share
@@ -555,7 +556,7 @@ def busy_hits(b, p, end, base, skip, t_stop, st, cnt, since, lane_at, own_s, own
             gd = bp_n[mj] - bp_n[mi]
             fd = bp_f[mj] - bp_f[mi]
             if mj > mi and t > bp_n[mi] and gd > 0 and fd != gd:
-                share = bp_f[mi] + np.int64(np.rint((t - bp_n[mi]) * fd / gd))
+                share = bp_f[mi] + np.int64(np.rint(np.float64(t - bp_n[mi]) * np.float64(fd) / gd))
                 if share == bp_f[mi]:
                     share = bp_f[mi] + min(fd, 1)
                 nt = share

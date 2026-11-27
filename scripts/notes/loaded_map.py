@@ -82,7 +82,8 @@ def links(saved):
 def apply_link(n, f, ticks):
     """ticks through one link: EXACTLY midi_scan.rewrite's map (Python + compiled): the anchor at or before the
     tick (the first one for ticks before it), its own move; between two anchors that don't move alike, the same
-    share of the way, rint((t - n_i) * fd / gd) (the product in whole numbers, then a float divide), never onto the
+    share of the way, rint((t - n_i) * fd / gd) (the product in floats from the two exact numbers = the whole-number
+    product rounded once, never wrapping past 64 bits; then a float divide), never onto the
     anchor before (then one tick on, when the next anchor leaves room). Past the last anchor: its move."""
     t = np.asarray(ticks, np.int64)
     i = np.maximum(np.searchsorted(n, t, "right") - 1, 0)
@@ -92,7 +93,7 @@ def apply_link(n, f, ticks):
     gd, fd = n[j] - ni, f[j] - fi
     mid = (j > i) & (t > ni) & (gd > 0) & (fd != gd)
     if np.any(mid):
-        share = fi + np.rint((t - ni) * fd / np.maximum(gd, 1)).astype(np.int64)
+        share = fi + np.rint((t - ni).astype(np.float64) * fd / np.maximum(gd, 1)).astype(np.int64)
         share = np.where(share == fi, fi + np.minimum(fd, 1), share)
         out = np.where(mid, share, out)
     return out

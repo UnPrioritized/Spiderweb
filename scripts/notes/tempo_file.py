@@ -1175,7 +1175,8 @@ def file_plan(tempo, base, ppq, beats=4, ticks=(), starts=(), hz=None, loose=(),
         d, fd = bp_n[j] - bp_n[i], bp_f[j] - bp_f[i]
         mid = (j > i) & (t > bp_n[i]) & (d > 0) & (fd != d)
         if np.any(mid):
-            share = bp_f[i] + np.rint((t - bp_n[i]) * fd / np.maximum(d, 1)).astype(np.int64)
+            # (product in floats: = the whole-number one rounded once where it fit, never wraps past 64 bits)
+            share = bp_f[i] + np.rint((t - bp_n[i]).astype(np.float64) * fd / np.maximum(d, 1)).astype(np.int64)
             for c in clocks:
                 a, e, fa, heard_t, starts, vals = c[:6]
                 on = mid & (t > a) & (t < e)

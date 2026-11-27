@@ -454,10 +454,11 @@ def stamp_pre(ts, ms, trs, cps, t0, i0, i1, mt, ms_, mspt, base, rate, least, fr
     whose group (it + its copies, Line) ends there."""
     n = 0
     j = 0
-    while 0 <= i0 < len(ts) and j + 1 < len(mt) and mt[j + 1] <= ts[i0] + t0:  # (nothing to read: as the Rust loop)
+    # (int(): ts may be int32; int32 + a t0 past 2^31 wrapped or raised in plain Python, 2026-11-28)
+    while 0 <= i0 < len(ts) and j + 1 < len(mt) and mt[j + 1] <= int(ts[i0]) + t0:  # (nothing to read: as Rust)
         j += 1
     for i in range(i0, i1):
-        t = ts[i] + t0
+        t = int(ts[i]) + t0
         while j + 1 < len(mt) and mt[j + 1] <= t:
             j += 1
         f = base + rate * (ms_[j] + (t - mt[j]) * mspt[j])
