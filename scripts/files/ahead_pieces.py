@@ -980,6 +980,13 @@ class Maker:
             return []
         return list(range(at // BLOCK, (min(at + int(ahead_s * RATE), hi - 1)) // BLOCK + 1))
 
+    def _line_made(self, want):
+        """Blocks of want made in a row from its first (the play line's)."""
+        n = 0
+        while n < len(want) and want[n] in self.blocks:
+            n += 1
+        return n
+
     def _busy(self, i):
         return any(j.first <= i < j.first + j.count for j in self.jobs)
 
@@ -988,8 +995,33 @@ class Maker:
         pieces for the missing blocks nearest the anchor. Returns True when something changed (the grey).
         moving = False: made while stopped (never waits for a whole RUN)."""
         changed = self._collect()
-        limit = min(ahead_s, self.room())
+        room = self.room()
+        limit = min(ahead_s, room)
         want = self.wanted(anchor, limit)
+        line_made = self._line_made(want)
+        most = GPU_WORKERS if self.engine in ("merlin", "kestrel") else CPU_WORKERS
+        chained = self.engine == "merlin" and getattr(self.song, "counted_here", lambda: False)()
+        if chained:
+            most = OVERLAP_WORKERS  # (the next piece's MIDI made while Merlin plays this one: the card still one at a time)
+        # (the slower of the last two pieces: the last 8's average stayed "quick" for a while into a slow stretch)
+        speed = min((c * BLOCK_S / max(1e-6, s) for s, c in self.took[-2:]), default=None)
+        low = line_made * BLOCK_S < HOLD_FULL * limit
+        if not low:
+            self._spread = False
+        slow = self._spread or (speed is not None and speed < HOLD_SPEED)
+        held = min(RUN, int(HOLD_SHARE * limit / BLOCK_S))  # (blocks short of Render ahead it may get)
+        if not moving or low or speed is None or slow:
+            held = 0  # (stopped, running low or made slowly: small pieces side by side, as before)
+        if held > 1:
+            # (waiting for whole RUNs: made up to `held` blocks PAST Render ahead, so the made stretch never drops
+            # under Render ahead while it waits; a stretch turning slow starts with all of it made, user 2026-11-28.
+            # The buffer text still says Render ahead at most)
+            wide = self.wanted(anchor, min(ahead_s + held * BLOCK_S, room))
+            if wide and wide[-1] >= (self.span[1] - 1) // BLOCK:
+                held = 0  # (it reaches the song's end: the rest made as before, never waiting there)
+            else:
+                want = wide
+                line_made = self._line_made(want)
         keep = set(want)
         with self._lock:
             # (behind the play line past BEHIND, or past the window: kept up to KEPT_MOST_S (and what free memory
@@ -1009,19 +1041,6 @@ class Maker:
         self.threads = [t for t in self.threads if t.is_alive()]
         if self.song is None or self.error:
             return changed
-        held = min(RUN, int(HOLD_SHARE * limit / BLOCK_S))  # (blocks short of Render ahead it may get)
-        if want and want[-1] >= (self.span[1] - 1) // BLOCK:
-            held = 0  # (Render ahead reaches the song's end: the rest made as before, never waiting there)
-        line_made = 0  # (blocks made in a row from the play line's)
-        while line_made < len(want) and want[line_made] in self.blocks:
-            line_made += 1
-        most = GPU_WORKERS if self.engine in ("merlin", "kestrel") else CPU_WORKERS
-        chained = self.engine == "merlin" and getattr(self.song, "counted_here", lambda: False)()
-        if chained:
-            most = OVERLAP_WORKERS  # (the next piece's MIDI made while Merlin plays this one: the card still one at a time)
-        # (the slower of the last two pieces: the last 8's average stayed "quick" for a while into a slow stretch)
-        speed = min((c * BLOCK_S / max(1e-6, s) for s, c in self.took[-2:]), default=None)
-        low = line_made * BLOCK_S < HOLD_FULL * limit
         if moving and low and most > 1:
             # (BASSMIDI: a whole-RUN refill still being made while the made stretch ran low = a slow stretch began
             # inside it: made again side by side, one core each, hunt 2026-11-28)
@@ -1032,11 +1051,7 @@ class Maker:
                         self._spread = True
                         changed = True
                 self.jobs = [j for j in self.jobs if not j.cancel.is_set()]
-        if not low:
-            self._spread = False
-        slow = self._spread or (speed is not None and speed < HOLD_SPEED)
-        if not moving or low or speed is None or slow:
-            held = 0  # (stopped, running low or made slowly: small pieces side by side, as before)
+            slow = slow or self._spread
         if held > 1 and line_made and len(want) - line_made < held:
             return changed  # (made from the line up to a few blocks short: the next piece once `held` are missing)
         if want and self.engine in ("merlin", "kestrel") and self._to_card is None:
