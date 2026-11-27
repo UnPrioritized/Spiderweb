@@ -375,6 +375,9 @@ class SettingsWindow(tk.Toplevel):
 
     def close(self):
         """Esc / X: a voice limit / an Opacity typed without Enter is taken first (a wrong one: the last good stays)."""
+        # (size locked first: taking boxes / tearing down the scrolled pages briefly shrank the window on screen;
+        # not withdraw(): that skipped Windows' own closing fade, user 2026-11-28)
+        self.geometry("%dx%d" % (self.winfo_width(), self.winfo_height()))
         panel = self.app.builtin_window
         if panel is not None and panel.winfo_exists():
             panel.take_voices()
