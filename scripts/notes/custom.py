@@ -3606,13 +3606,32 @@ def edge_parts(notes):
     return np.column_stack([ss, es, ks]).astype(np.int64).reshape(-1, 3)
 
 
+def _spans_overlap(spans):
+    """True when two (start, end, key) stretches on one key overlap. Sorted by key then start, any overlap shows
+    between neighbours (a later start inside an earlier stretch is inside the one right before it too)."""
+    if len(spans) < 2:
+        return False
+    s, e, k = spans[:, 0], spans[:, 1], spans[:, 2]
+    same = k[1:] == k[:-1]
+    if not np.all((k[1:] > k[:-1]) | (same & (s[1:] >= s[:-1]))):  # (already in order: the usual case, no sort)
+        from files.speed import key_sort
+        o = key_sort(np.ascontiguousarray(k), np.ascontiguousarray(s))
+        s, e, k = s[o], e[o], k[o]
+        same = k[1:] == k[:-1]
+    return bool(np.any(same & (s[1:] < e[:-1])))
+
+
 def cut_out(spans, others):
     """(start, end, key) stretches with the time the others cover on the same key taken out."""
     import bisect
     ks, ss, es = merged_by_key(others)
     fast = compiled("cut_rows") if isinstance(spans, np.ndarray) and spans.dtype == np.int64 else None
-    if fast is not None and spans.ndim == 2 and spans.shape[1] == 3:  # (the same, as a compiled loop: 480 steps
-        out = np.empty((3, len(spans) + len(ks)), np.int64)  # of Ripples / Nested spent seconds here, 11-16)
+    if fast is not None and spans.ndim == 2 and spans.shape[1] == 3 and not _spans_overlap(spans):
+        # (the same, as a compiled loop: 480 steps
+        # of Ripples / Nested spent seconds here, 11-16). Room for spans + others pieces: each other's start lies
+        # inside at most one span when a key's spans don't overlap (overlapping ones = the plain way below:
+        # one other could split several, past the room = the loop refused and its twin failed, 2026-11-28)
+        out = np.empty((3, len(spans) + len(ks)), np.int64)
         c = np.ascontiguousarray
         m = fast.cut_rows(c(spans[:, 0]), c(spans[:, 1]), c(spans[:, 2]), c(ks, np.int64), c(ss, np.int64),
                           c(es, np.int64), out)
