@@ -3558,8 +3558,14 @@ def _notes_groups(sh, ppq):
                 fl = cut_out(flat, outline)
                 inside = np.concatenate([p for p, _ in parts] + [fl])
                 ids = np.concatenate([np.full(len(p), k, np.int64) for p, k in parts] + [1 + flat_area(fl)])
+            painted = []  # (strokes' own outline colours: the outline where their notes are, group 1 + colour)
+            for c, own in stroke_paints(sh, ppq, notes):
+                painted.append((_within(outline, own), 1 + c))
+                outline = cut_out(outline, own)
+            oid = np.concatenate([zeros(len(outline), np.int64)] + [np.full(len(p), k, np.int64) for p, k in painted])
+            outline = np.concatenate([outline] + [p for p, _ in painted])
             return (np.concatenate([outline, lines, inside]),
-                    np.concatenate([zeros(len(outline), np.int64), np.where(lc > 0, 1 + lc, 0), ids]))
+                    np.concatenate([oid, np.where(lc > 0, 1 + lc, 0), ids]))
         if not coloured:
             return np.concatenate([notes, lines]), None
         own = zeros(len(spans), np.int64) if area is None else area
@@ -3576,7 +3582,11 @@ def _notes_groups(sh, ppq):
     lc = np.repeat(lc, chop(sh, lines, gate, count=True)) if len(lines) else lc
     lines = chop_outline(sh, lines, ppq)
     if apart:  # the same spam; the notes the outline (as Fill's: line_edge) passes through are the outline's
-        edge = colour_edges(notes, line_edge(sh, np.concatenate([rows, flat]), ppq, inside=True)) | row_ends(notes)
+        body = merged_rows(np.concatenate([rows, flat]))
+        edge = colour_edges(notes, line_edge(sh, body, ppq, inside=True)) | row_ends(notes)
+        # (and every note sticking out past the keys above / below: no inside corner at the edge, both sides alike)
+        # (against the spam notes themselves: dropped / rounded ends leave rows shorter than what's filled)
+        edge |= ~(covered(notes, shifted(notes, -1)) & covered(notes, shifted(notes, 1)))
         if g and sh.get("edge_mode") == "sideways":
             edge |= near_edge(notes, rows, g)
         elif g:  # (the even band: every note not wholly in the shrunk inside)
@@ -3586,8 +3596,11 @@ def _notes_groups(sh, ppq):
             both = np.concatenate([spans, notes[len(main):]]), np.concatenate([area, ids[len(main):]])
             edge |= colour_edges(notes, np.concatenate([border, touching_parts(*both, border)]))
         inner = 1 if ids is None else 1 + ids
+        group = np.where(edge, 0, inner)
+        for c, own in stroke_paints(sh, ppq, body, inside=True):  # (outline notes the coloured strokes pass through)
+            group = np.where(edge & (group == 0) & colour_edges(notes, own), 1 + c, group)
         return (np.concatenate([notes, lines]),
-                np.concatenate([np.where(edge, 0, inner), np.where(lc > 0, 1 + lc, 0)]).astype(np.int64))
+                np.concatenate([group, np.where(lc > 0, 1 + lc, 0)]).astype(np.int64))
     if not coloured:
         return np.concatenate([notes, lines]), None
     return np.concatenate([notes, lines]), np.concatenate([zeros(len(notes), np.int64) if ids is None else ids, lc])
@@ -3688,38 +3701,97 @@ def edge_parts(notes):
 def line_edge(sh, notes, ppq, inside=False):
     """Fill / Spam "Outline": the outline over the filled (start, end, key) notes as the drawn line's own notes (what
     Inside: Empty makes; user 2026-11-28: corners thinner than a key and lines across the middle came out as slivers /
-    broken dots from the filled notes' edge). A line's notes sharing time with the fill on their key are kept whole
-    (a sloped line's notes reach past the fill, as Empty's do); ones lying wholly outside it are dropped (lines
+    broken dots from the filled notes' edge). A line's notes sharing time with the fill on their key are kept (a
+    sloped line's notes reach past the fill, as Empty's do: see HUNT below); ones lying wholly outside it are dropped (lines
     between two emptied areas, a flat line on the empty side of a key line, an upright side's 1-tick notes just
     past the fill's end). Where no line runs on the key or the keys beside it (closers, those dropped bits), the
     filled notes' own edge (edge_parts) as before. Colour borders are left to "Outline between colours".
-    inside: only the line's parts over the fill count (Spam: notes past it can't be coloured)."""
-    if sh.get("text"):
-        line = outline_notes(sh, ppq)
-    else:
-        own = [k for k, st in enumerate(sh["strokes"]) if role_of(st) is None]  # (outline-only strokes: edge_lines)
-        line = outline_notes(sh, ppq, own) if own else np.zeros((0, 3), np.int64)
-    line = merged_rows(np.asarray(line, np.int64)[:, :3])
-    if len(line) and has_areas(sh):
-        b = border_lines(sh, ppq)
-        if len(b):  # (line pieces lying mostly on a colour border dropped: "Outline between colours" outlines
-            # those its own way, as before, or they stay off; the border comes from the areas' map, the line from
-            # the strokes: a few ticks apart, a flat one on the key beside)
-            b = np.column_stack([b[:, 0] - 2, b[:, 1] + 2, b[:, 2]])
-            line = line[~_mostly_on(line, np.concatenate([b, shifted(b, -1), shifted(b, 1)]))]
+    inside: only the line's parts over the fill count (Spam: notes past it can't be coloured).
+    HUNT 2026-11-28 (user took all): a line's notes past the fill stay only where the key beside is filled (a
+    sloped line's natural overhang; flat runs over emptied areas / gaps cut back); strokes with a Thickness: their
+    band only over the fill (grows inward, like Spam); no inside colour touching the outside: any inside part with
+    nothing (filled or outline) above or below becomes outline (letters' tops / bottoms, open shapes' closers)."""
+    thin, band = own_lines(sh, ppq)
     filled = merged_rows(notes)
     edge = edge_parts(notes)
-    if len(line):
-        line = line[~covered(line, cut_out(line, filled))]
-    if len(line) and sh.get("union"):  # (Overlaps cancel out off: the outer edge only, no outline on the strokes
-        # closed inside, as before: only line pieces lying mostly on the filled notes' edge or a key beside it)
-        line = line[_mostly_on(line, np.concatenate([edge, shifted(edge, -1), shifted(edge, 1)]))]
-    if inside and len(line):  # (Spam: only notes inside are coloured, so line bits past the fill outline nothing)
-        line = cut_out(line, cut_out(line, filled))
+    rim = np.concatenate([edge, shifted(edge, -1), shifted(edge, 1)])
+    beside = merged_rows(np.concatenate([filled, shifted(filled, -1), shifted(filled, 1)]))
+    parts = []
+    for line, wide in ((thin, False), (band, True)):
+        line = _off_borders(sh, line, ppq)
+        if len(line):
+            line = line[~covered(line, cut_out(line, filled))]
+        if len(line) and sh.get("union"):  # (Overlaps cancel out off: the outer edge only, no outline on the strokes
+            # closed inside, as before: only line pieces lying mostly on the filled notes' edge or a key beside it)
+            line = line[_mostly_on(line, rim)]
+        if len(line):  # (Spam / a band: over the fill only; else past it only beside a filled key)
+            line = _within(line, filled if inside or wide else beside)
+        parts.append(line)
+    line = merged_rows(np.concatenate(parts))
     near = np.concatenate([line, shifted(line, -1), shifted(line, 1)])
     ks, ss, es = merged_by_key(filled)  # (and every stretch's first / last tick: a row never ends inside)
     ends = np.column_stack([np.concatenate([ss, es - 1]), np.concatenate([ss + 1, es]), np.concatenate([ks, ks])])
-    return merged_rows(np.concatenate([line, cut_out(edge, near), cut_out(ends.astype(np.int64), line)]))
+    out = merged_rows(np.concatenate([line, cut_out(edge, near), cut_out(ends.astype(np.int64), line)]))
+    if inside:
+        return out
+    body = cut_out(filled, out)
+    cover = merged_rows(np.concatenate([filled, out]))
+    bare = np.concatenate([cut_out(body, shifted(cover, -1)), cut_out(body, shifted(cover, 1))])
+    return merged_rows(np.concatenate([out, bare])) if len(bare) else out
+
+
+def own_lines(sh, ppq, colour=None):
+    """Fill / Spam "Outline": the notes of the shape's own strokes (not outline-only / fill lines; only those of
+    one outline colour if given), merged per key: (thin lines', bands of strokes with a Thickness)."""
+    none = np.zeros((0, 3), np.int64)
+    if sh.get("text"):
+        return (merged_rows(np.asarray(outline_notes(sh, ppq), np.int64)[:, :3]), none) if colour in (None, 0) \
+            else (none, none)
+    own = [k for k, st in enumerate(sh["strokes"]) if role_of(st) is None
+           and (colour is None or colour_of(st) == colour)]
+    wide = [k for k in own if (sh["strokes"][k].get("thick") or 0) > THICK_MIN]
+    thin = [k for k in own if k not in wide]
+    got = [merged_rows(np.asarray(outline_notes(sh, ppq, ks), np.int64)[:, :3]) if ks else none
+           for ks in (thin, wide)]
+    return got[0], got[1]
+
+
+def stroke_paints(sh, ppq, notes, inside=False):
+    """Fill / Spam "Outline": the own strokes with an outline colour (colour_of, user 2026-11-28: like Empty's) as
+    [(colour, their notes over the filled notes or beside them; inside: over them only)] by colour number (where
+    two colours' lines lie on each other, the lower number takes it); [] if none."""
+    if sh.get("text") or "notes" in sh:
+        return []
+    cols = sorted({colour_of(st) for st in sh["strokes"] if role_of(st) is None} - {0})
+    if not cols:
+        return []
+    filled = merged_rows(notes)
+    room = filled if inside else merged_rows(np.concatenate([filled, shifted(filled, -1), shifted(filled, 1)]))
+    out = []
+    for c in cols:
+        thin, band = own_lines(sh, ppq, c)
+        got = merged_rows(np.concatenate([thin, band]))
+        if len(got):
+            out.append((c, _within(got, room)))
+    return out
+
+
+def _within(line, room):
+    """The parts of the (start, end, key) line pieces lying on what room covers."""
+    return cut_out(line, cut_out(line, room))
+
+
+def _off_borders(sh, line, ppq):
+    """Line pieces lying mostly on a colour border dropped: "Outline between colours" outlines those its own way,
+    as before, or they stay off; the border comes from the areas' map, the line from the strokes: a few ticks
+    apart, a flat one on the key beside."""
+    if not len(line) or not has_areas(sh):
+        return line
+    b = border_lines(sh, ppq)
+    if not len(b):
+        return line
+    b = np.column_stack([b[:, 0] - 2, b[:, 1] + 2, b[:, 2]])
+    return line[~_mostly_on(line, np.concatenate([b, shifted(b, -1), shifted(b, 1)]))]
 
 
 def _mostly_on(line, others):
