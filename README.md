@@ -192,7 +192,7 @@ that newer versions may change).
 When Spiderweb installs a package for you, it skips versions released in the last 14 days (a safety wait against
 tampered uploads); you can always update one yourself with pip.
 On a Mac, or a Linux too old for the included fast code, `pip install numba` gets you that speed back (the first
-start then can take up to a minute while it gets ready).
+start then can take about half a minute while it gets ready).
 
 Which fast code runs, best first (Spiderweb picks by itself; results are the same either way, only the speed differs):
 1. **The included fast code** (`scripts/loops`): 64-bit Windows and Linux. The Windows download always uses this.

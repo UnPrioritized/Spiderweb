@@ -243,8 +243,8 @@ the last 14 days (a safety wait against tampered uploads); you can always
 update one yourself with pip.
 On a Mac, or a Linux too old for the included fast code,
   pip install numba
-gets you that speed back (the first start then can take up to a minute
-while it gets ready).
+gets you that speed back (the first start then can take about half a
+minute while it gets ready).
 
 Which fast code runs, best first (Spiderweb picks by itself; results are
 the same either way, only the speed differs):

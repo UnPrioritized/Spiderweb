@@ -20,6 +20,16 @@ What's new:
 
 • Faster: Recolour, Stir, Warp and Liquify on huge pastes with many tracks and long held notes (1 million notes in 256 tracks) now take about 0.1 s instead of up to 20 s. The colours come out exactly the same.
 
+• Faster when running from the scripts with Numba but without the fast loops library (some Linux and Mac PCs): duplicate note removal, Chop, Sustain, Gate flip, tempo saving and Fit bar lines now run compiled too, and Numba's first start compiles in several processes at once (about 3x faster).
+
+• Fixed: Load MIDI on a small file with one note very far away used several GB of memory.
+• Fixed: Keep timing exports of MIDIs with huge ticks could bunch far notes onto one tick.
+• Fixed: fills where overlapping notes get cut by other shapes could show an error.
+• Fixed: Rendered ahead on Built-in BASSMIDI could run dry on slow stretches, and made while stopped it didn't fill all of Render ahead.
+• Fixed: very dense parts of huge loaded MIDIs could play same-tick notes in the wrong track order.
+• Fixed: the Help window didn't open on Linux.
+• Fixed: closing Settings shrank the window first.
+
 • Before you update: Fill and Spam now follow lines that cross each other exactly (a star drawn as one crossing line, strokes drawn over each other). Before, the notes near a crossing could come out a little too long or too short, and could change with the shapes next to it. So shapes with crossing lines can get a few different notes near the crossings, usually a few ticks longer or shorter; where two notes touched, they can become one.
 
 • Before you update: shapes using Fill or Spam with Outline get their outline from the drawn lines now, so their outline (and inside) notes change in projects saved before.
