@@ -81,7 +81,9 @@ Each gives exactly what that NumPy code gives (dev/tests/fast_loops.py compares 
   dc_block       synth.dc_block (Rendered ahead's DC blocker, ahead of its limiter)
 Numba-only (twin = the caller's own NumPy / Python; see NUMBA-ONLY LOOPS near the end):
   unique_keep    engine.unique_index (rows repeating an earlier row left out)
-  chop_cut, row_gaps, run_mirror   Chop's pieces, Sustain's gaps, Gate aware flip's mirrored runs (pages.rs)"""
+  chop_cut, row_gaps, run_mirror   Chop's pieces, Sustain's gaps, Gate aware flip's mirrored runs (pages.rs)
+  carry_blocks, nearest_safe, pair_runs   tempo_safe's carry loop, nearest Domino-safe tempos, flat pairs (tempo.rs)
+  fit_bars, written_lines, bar_sigs, flat_gaps   Fit bar lines on long songs + _long_gaps' flat gaps (bars.rs)"""
 
 import math
 import threading
@@ -6248,6 +6250,693 @@ def run_mirror(notes, order, gap, dup, usual, carry):
     return out if got >= 0 else None
 
 
+# (tempo.rs carry_blocks / nearest_safe_arr / pair_runs + bars.rs: they reuse gap_plan's helpers above, _safe1n,
+# _nearest1n, _next1n, _safe_side_n, _full_pair_n, _least1: the very ones the Rust copies)
+
+_I64_LEAST = np.int64(-9223372036854775807) - np.int64(1)
+_PAIR_REACH_MOST = 1 << 22  # (pair search lists bigger than this: not run, the Python way)
+
+
+@njit(nogil=True)
+def _f2i(x):
+    """maths.rs f2i: cut toward 0; NaN / out of range = the lowest whole number (on every CPU, not only x86)."""
+    if x >= -9223372036854775808.0 and x < 9223372036854775808.0:
+        return np.int64(x)
+    return _I64_LEAST
+
+
+@njit(nogil=True)
+def _py_max(a, b):
+    """Python's max(a, b) (NaN a stays)."""
+    return b if b > a else a
+
+
+@njit(nogil=True)
+def _py_min(a, b):
+    return b if b < a else a
+
+
+@njit(nogil=True)
+def _carry_blocks_nb(wl, ll, safe_reach, vals, res):
+    """tempo.rs carry_blocks (tempo_safe.fit_block_runs' carry loop) -> 0, -1 = not run. The sum of u x ticks (up
+    to ~2^87) kept as hi * 2^62 + lo; each product made a float like Rust's i128 -> f64 (nearest, ties to even)."""
+    m = vals.shape[0]
+    if wl.shape[0] < m or ll.shape[0] < m or res.shape[0] < 2:
+        return -1
+    top = float(0xFFFFFF)
+    d_hi = np.int64(0)
+    d_lo = np.int64(0)
+    owed = 0.0
+    m31 = np.int64((1 << 31) - 1)
+    b62 = np.int64(1 << 62)
+    for k in range(m):
+        w = wl[k]
+        l = ll[k]
+        if l <= 0:
+            return -1
+        v = _py_min(_py_max((w + owed) / float(l), 1.0), top)
+        if v != v:  # (NaN: the library's sum goes below 0 = refused; the caller's Python loop then)
+            return -1
+        u = _nearest1n(v, safe_reach)
+        vals[k] = u
+        t = u * (l >> 31)
+        p_hi = t >> 31
+        p_lo = ((t & m31) << 31) + u * (l & m31)
+        if p_lo >= b62:
+            p_lo -= b62
+            p_hi += 1
+        if p_hi == 0:
+            pf = float(p_lo)
+        else:  # (the 62 top bits + a sticky bit for the rest, then scaled: one rounding, as i128 -> f64)
+            nb = 0
+            x = p_hi
+            while x > 0:
+                nb += 1
+                x >>= 1
+            c = (p_hi << (62 - nb)) | (p_lo >> nb)
+            if (p_lo & ((np.int64(1) << nb) - 1)) != 0:
+                c |= 1
+            pf = float(c) * float(np.int64(1) << nb)
+        owed += w - pf
+        d_lo += p_lo
+        d_hi += p_hi
+        if d_lo >= b62:
+            d_lo -= b62
+            d_hi += 1
+    res[0] = d_lo
+    res[1] = d_hi
+    return 0
+
+
+@njit(nogil=True)
+def _nearest_safe_arr_nb(x, safe_reach, out):
+    """tempo.rs nearest_safe_arr (tempo_safe.nearest_safe; NaN kept = the lowest whole number, as the library)."""
+    if out.shape[0] < x.shape[0]:
+        return -1
+    top = float(0xFFFFFF)
+    for i in range(x.shape[0]):
+        v = _py_min(_py_max(x[i], 1.0), top)
+        out[i] = _I64_LEAST if v != v else _nearest1n(v, safe_reach)
+    return 0
+
+
+@njit(nogil=True)
+def _pair_runs_nb(n, target, reach, safe_reach, out):
+    """tempo.rs pair_runs (tempo_safe.flat_pair_runs): out = [A, B, ticks of A] -> 0, 1 = None, -1 = not run."""
+    if out.shape[0] < 3 or n >= (1 << 39) or target >= (1 << 53) or reach > _PAIR_REACH_MOST:
+        return -1
+    if n <= 0 or not (n <= target and target <= n * 0xFFFFFF):
+        return 1
+    a0 = target // n
+    r = target - a0 * n
+    if r == 0 and _safe1n(a0):
+        code, pa, pk, pb = 0, a0, n, a0
+    elif r != 0 and _safe1n(a0) and _safe1n(a0 + 1):
+        code, pa, pk, pb = 0, a0, n * (a0 + 1) - target, a0 + 1
+    elif reach <= 0:  # (no room to search: none, as the library's empty search)
+        code, pa, pk, pb = 1, 0, 0, 0
+    else:
+        code, pa, pk, pb = _full_pair_n(n, target, reach, safe_reach)
+    if code != 0:
+        return 1
+    out[0] = pa
+    out[1] = pb
+    out[2] = pk
+    return 0
+
+
+def carry_blocks(wl, ll, m, safe_reach):
+    """native_wraps.carry_blocks: (values list, their ticks x us) or None = not run."""
+    vals, res = np.empty(m, np.int64), np.zeros(2, np.int64)
+    got = _carry_blocks_nb(np.ascontiguousarray(wl, np.float64), np.ascontiguousarray(ll, np.int64),
+                           int(safe_reach), vals, res)
+    return (vals.tolist(), int(res[1]) << 62 | int(res[0])) if got >= 0 else None
+
+
+def nearest_safe(x, safe_reach):
+    """native_wraps.nearest_safe: tempo_safe.nearest_safe of a float64 array (any shape), or None = not run."""
+    flat = np.ascontiguousarray(x, np.float64).ravel()
+    out = np.empty(len(flat), np.int64)
+    return out.reshape(np.shape(x)) if _nearest_safe_arr_nb(flat, int(safe_reach), out) >= 0 else None
+
+
+def pair_runs(n, target, reach, safe_reach, out):
+    """native_wraps.pair_runs: into out[:3] -> 0 / 1 (None), or negative = not run."""
+    if n >= 549755813888 or target >= 9007199254740992:  # (2^39, 2^53: never a huge Python int into Numba)
+        return -1
+    return _pair_runs_nb(n, target, reach, safe_reach, out)
+
+
+_SIG_ORDER = np.array([0, 2, 3, 4, 5, 6, 7, 1, 0], np.int64)  # (signature_n's note values after the preferred one)
+_REACH_MOST_BUF = 1 << 26  # (flat_gaps' pair search lists: bigger = not run)
+
+
+@njit(nogil=True)
+def _abs_wrap(x):
+    """Rust's release abs: the lowest whole number stays itself."""
+    return x if x >= 0 else -x
+
+
+@njit(nogil=True)
+def _ss(a, x, right):
+    """tempo.rs ss = np.searchsorted on sorted whole numbers."""
+    lo = 0
+    hi = a.shape[0]
+    while lo < hi:
+        m = (lo + hi) // 2
+        if (a[m] <= x) if right else (a[m] < x):
+            lo = m + 1
+        else:
+            hi = m
+    return lo
+
+
+@njit(nogil=True)
+def _sorted_up(a):
+    for i in range(a.shape[0] - 1):
+        if not (a[i] < a[i + 1]):
+            return False
+    return True
+
+
+@njit(nogil=True)
+def _fit_length(d, lengths, err):
+    """bars.rs fit_length (tempo_file._fit_length); a longest length of 0 = err[0] = 1 (the library refuses)."""
+    n = lengths.shape[0]
+    longest = lengths[n - 1]
+    base = 0
+    if d > longest:
+        if longest == 0:
+            err[0] = 1
+            return 0
+        base = ((d - 1) // longest) * longest
+        d -= base
+    i = _ss(lengths, d, False)
+    if i < n and lengths[i] == d:
+        return base + d
+    best = 0
+    have = False
+    for jj in range(2):
+        j = i - 1 + jj
+        if j >= 0 and j < n:
+            x = lengths[j]
+            ax = _abs_wrap(x - d)
+            ab = _abs_wrap(best - d)
+            if (not have) or ax < ab or (ax == ab and x < best):
+                best = x
+                have = True
+    return base + best
+
+
+@njit(nogil=True)
+def _bar_nudge(have, lengths, up, down, order, g, share, so, cand):
+    """bars.rs bar_nudge: share[so + o] = each gap's ticks -> the ticks moved, or the lowest whole number = None."""
+    i = _ss(lengths, have, False)
+    lo = i - 3 if i >= 3 else 0
+    hi = i + 3
+    if hi > lengths.shape[0]:
+        hi = lengths.shape[0]
+    nc = 0
+    for q in range(lo, hi):
+        x = lengths[q]
+        p = nc
+        while p > 0 and _abs_wrap(cand[p - 1] - have) > _abs_wrap(x - have):
+            cand[p] = cand[p - 1]
+            p -= 1
+        cand[p] = x
+        nc += 1
+    for ci in range(nc):
+        want = cand[ci]
+        delta = want - have
+        if delta == 0:
+            return np.int64(0)
+        cap = up if delta > 0 else down
+        s = 0
+        top = _I64_LEAST
+        for t in range(g):
+            c = cap[order[t]]
+            s += c
+            if c > top:
+                top = c
+        left = _abs_wrap(delta)
+        if s < left:
+            continue
+        lo_l = 0
+        hi_l = top
+        while lo_l < hi_l:
+            mid = (lo_l + hi_l + 1) // 2
+            s = 0
+            for t in range(g):
+                c = cap[order[t]]
+                s += c if c < mid else mid
+            if s <= left:
+                lo_l = mid
+            else:
+                hi_l = mid - 1
+        got_sum = 0
+        for t in range(g):
+            c = cap[order[t]]
+            got_sum += c if c < lo_l else lo_l
+        rest = left - got_sum
+        for t in range(g):
+            o = order[t]
+            c = cap[o]
+            got = c if c < lo_l else lo_l
+            if rest > 0 and c > lo_l:
+                got += 1
+                rest -= 1
+            share[so + o] = got if delta > 0 else -got
+        return delta
+    return _I64_LEAST
+
+
+@njit(nogil=True)
+def _fit_bars_from_nb(ms, dk, kk, tt, bars, lengths, nudge, most, share, up, down, order, state):
+    """bars.rs fit_bars_from (tempo_file._fit_bar_lines' walk over one piece of gaps) -> 0, -1 = not run."""
+    n = ms.shape[0]
+    if (dk.shape[0] != n or kk.shape[0] != n or tt.shape[0] != n or share.shape[0] < n or up.shape[0] < n
+            or down.shape[0] < n or order.shape[0] < n or lengths.shape[0] == 0 or not _sorted_up(lengths)
+            or most < 1 or not math.isfinite(nudge) or state.shape[0] < 2 or state[1] < -1):
+        return -1
+    nb = bars.shape[0]
+    for i in range(n):
+        m = ms[i]
+        if m < 0 or m >= nb - 1 or (i > 0 and ms[i - 1] > m) or m < state[1]:
+            return -1
+    err = np.zeros(1, np.int64)
+    cand = np.zeros(6, np.int64)
+    carry = state[0]
+    last = state[1]
+    lo = 0
+    while lo < n:
+        m = ms[lo]
+        hi = lo + 1
+        while hi < n and ms[hi] == m:
+            hi += 1
+        if carry != 0 and last >= 0:  # (bars with no gaps to nudge: the carry goes on through them)
+            for b in range(last + 1, m):
+                need = bars[b + 1] - bars[b] - carry
+                carry = _fit_length(need, lengths, err) - need
+                if err[0] != 0:
+                    return -1
+        last = m
+        true_len = bars[m + 1] - bars[m]
+        for t in range(lo, hi):
+            true_len += dk[t]
+        g = hi - lo
+        for i in range(g):
+            ks = kk[lo + i]
+            tots = tt[lo + i]
+            room = _f2i(np.float64(ks) * nudge)
+            if room < 1:
+                room = 1
+            a = tots - ks
+            up[i] = room if a >= room else a
+            b2 = ks - _least1(tots, most)
+            down[i] = room if b2 >= room else b2
+            order[i] = i
+        # (longest first, ties in their own order: the key (-ks, place) is unique, so any right sort gives this one)
+        if g <= 24:
+            for i in range(1, g):
+                o = order[i]
+                key = -kk[lo + o]
+                p = i
+                while p > 0 and (-kk[lo + order[p - 1]]) > key:
+                    order[p] = order[p - 1]
+                    p -= 1
+                order[p] = o
+        else:
+            srt = np.argsort(-kk[lo:hi], kind="mergesort")
+            for i in range(g):
+                order[i] = srt[i]
+        if _bar_nudge(true_len - carry, lengths, up, down, order, g, share, lo, cand) != _I64_LEAST:
+            carry = 0
+            lo = hi
+            continue
+        moved_by = _I64_LEAST
+        if carry != 0:
+            moved_by = _bar_nudge(true_len, lengths, up, down, order, g, share, lo, cand)
+        need = true_len + (0 if moved_by == _I64_LEAST else moved_by) - carry
+        carry = _fit_length(need, lengths, err) - need
+        if err[0] != 0:
+            return -1
+        lo = hi
+    state[0] = carry
+    state[1] = last
+    return 0
+
+
+@njit(nogil=True)
+def _written_lines_nb(fl, lengths, carry_most, w, moved, unfit, counts):
+    """bars.rs written_lines (tempo_file._written_lines, bar carry-over) -> 0, -1 = not run."""
+    nf = fl.shape[0]
+    if (nf == 0 or w.shape[0] < nf or moved.shape[0] < nf or unfit.shape[0] < nf or counts.shape[0] < 2
+            or lengths.shape[0] == 0 or not _sorted_up(lengths) or carry_most < 1 or carry_most > 64):
+        return -1
+    err = np.zeros(1, np.int64)
+    chain = np.zeros(64, np.int64)
+    vals = np.zeros(64, np.int64)
+    nm = 0
+    nu = 0
+    last = nf - 1
+    m = 0
+    while m < last:
+        x = fl[m + 1] - w[m]
+        fx = _fit_length(x, lengths, err)
+        if err[0] != 0:
+            return -1
+        if fx == x:
+            m += 1
+            continue
+        k = m
+        prev = w[m]
+        nchain = 0
+        landed = False
+        while k + 1 < last and nchain < carry_most:
+            prev += _fit_length(fl[k + 1] - prev, lengths, err)
+            if err[0] != 0:
+                return -1
+            vals[nchain] = prev
+            chain[nchain] = k
+            nchain += 1
+            k += 1
+            x = fl[k + 1] - prev
+            fx = _fit_length(x, lengths, err)
+            if err[0] != 0:
+                return -1
+            if fx == x:
+                landed = True
+                break
+        if not landed:
+            unfit[nu] = m
+            nu += 1
+            m += 1
+            continue
+        for t in range(nchain):
+            w[m + 1 + t] = vals[t]
+            moved[nm + t] = chain[t]
+        nm += nchain
+        m = k
+    counts[0] = nm
+    counts[1] = nu
+    return 0
+
+
+@njit(nogil=True)
+def _signature_n(length, ppq, prefer):
+    """bars.rs signature_n (tempo_file.signature): (top, bottom power), (-1, -1) = None."""
+    start = 0 if prefer >= 0 else 1
+    for idx in range(start, 9):
+        k = prefer if idx == 0 else _SIG_ORDER[idx]
+        d = np.int64(1) << k
+        if (4 * ppq) % d != 0:
+            continue
+        unit = (4 * ppq) // d
+        q = length // unit
+        if length % unit == 0 and q >= 1 and q <= 255:
+            return q, k
+    return np.int64(-1), np.int64(-1)
+
+
+@njit(nogil=True)
+def _bar_sigs_from_nb(lines, bars, stop, own_s, own_top, own_pow, ppq, longest, out, unfit, counts, state):
+    """bars.rs bar_sigs_from (tempo_file._signatures' walk up to bar stop) -> 0, -1 = not run."""
+    if state.shape[0] < 2:
+        return -1
+    no = own_s.shape[0]
+    if stop < 0 or stop > lines.shape[0] - 2 or stop > bars.shape[0] - 2 or no == 0:
+        return -1
+    if (own_top.shape[0] != no or own_pow.shape[0] != no or ppq < 1 or ppq > (1 << 40) or longest < 1
+            or counts.shape[0] < 4 or out.shape[0] < 6 * (stop + 1) or unfit.shape[0] < stop + 1):
+        return -1
+    for i in range(no):
+        if own_pow[i] < 0 or own_pow[i] > 7 or (i > 0 and own_s[i - 1] > own_s[i]):
+            return -1
+    nr = 0
+    nu = 0
+    p0 = state[0]
+    p1 = state[1]
+    l0, l1 = _signature_n(longest, ppq, np.int64(-1))
+    for m in range(stop + 1):
+        f0 = lines[m]
+        f1 = lines[m + 1]
+        i = _ss(own_s, bars[m], True)
+        o = 0 if i == 0 else i - 1
+        m0 = own_top[o]
+        m1 = own_pow[o]
+        if f1 - f0 == bars[m + 1] - bars[m]:
+            s0 = m0
+            s1 = m1
+        else:
+            s0, s1 = _signature_n(f1 - f0, ppq, m1)
+        if s0 < 0:  # (too long for one signature: as many of the longest as fit, then the rest)
+            at = f0
+            rest = f1 - f0
+            if rest > longest:
+                if l0 != p0 or l1 != p1:
+                    out[3 * nr] = at
+                    out[3 * nr + 1] = l0
+                    out[3 * nr + 2] = l1
+                    nr += 1
+                    p0 = l0
+                    p1 = l1
+                skip = ((rest - 1) // longest) * longest
+                at += skip
+                rest -= skip
+            s0, s1 = _signature_n(rest, ppq, np.int64(-1))
+            if s0 < 0:
+                p0 = np.int64(-1)
+                p1 = np.int64(-1)
+                unfit[nu] = bars[m]
+                nu += 1
+                continue
+            f0 = at
+        if s0 != p0 or s1 != p1:
+            out[3 * nr] = f0
+            out[3 * nr + 1] = s0
+            out[3 * nr + 2] = s1
+            nr += 1
+            p0 = s0
+            p1 = s1
+    counts[0] = nr
+    counts[1] = nu
+    counts[2] = p0
+    counts[3] = p1
+    return 0
+
+
+@njit(nogil=True)
+def _full_pair_buf(n, target, reach, safe_reach, downs, ups):
+    """_full_pair_n with its lists handed in (flat_gaps makes them once, only when a gap needs them)."""
+    q = np.float64(target) / np.float64(n)
+    nd = _safe_side_n(_f2i(np.floor(q)), np.int64(-1), reach, safe_reach, downs)
+    nu = _safe_side_n(_f2i(np.ceil(q)), np.int64(1), reach, safe_reach, ups)
+    if nd == 0 or nu == 0:
+        return np.int64(1), np.int64(0), np.int64(0), np.int64(0)
+    for ia in range(nd):
+        for ib in range(nu):
+            if ups[ib] == downs[ia] and downs[ia] * n == target:
+                return np.int64(0), downs[ia], n, downs[ia]
+    found = False
+    b_far = 0.0
+    b_a = np.int64(0)
+    b_b = np.int64(0)
+    b_k = np.int64(0)
+    for ia in range(nd):
+        for ib in range(nu):
+            av = downs[ia]
+            bv = ups[ib]
+            if bv == av:
+                continue
+            num = n * bv - target
+            gap = bv - av
+            k = num // gap
+            if num % gap != 0 or not (0 <= k and k <= n):
+                continue
+            far = (q - np.float64(av)) + (np.float64(bv) - q)
+            if (not found) or far < b_far:  # (the first of the nearest)
+                found = True
+                b_far = far
+                b_a = av
+                b_b = bv
+                b_k = k
+    if not found:
+        return np.int64(1), np.int64(0), np.int64(0), np.int64(0)
+    return np.int64(0), b_a, b_k, b_b
+
+
+@njit(nogil=True)
+def _pair_runs_buf(n, target, reach, safe_reach, pr, downs, ups):
+    """tempo.rs pair_runs for flat_gaps: pr = [A, B, ticks of A] -> 0, 1 = None, -1 = not run, -2 = lists needed."""
+    if n >= (1 << 39) or target >= (1 << 53):
+        return np.int64(-1)
+    if n <= 0 or not (n <= target and target <= n * 0xFFFFFF):
+        return np.int64(1)
+    a0 = target // n
+    r = target - a0 * n
+    if r == 0 and _safe1n(a0):
+        c0, pa, pk, pb = np.int64(0), a0, n, a0
+    elif r != 0 and _safe1n(a0) and _safe1n(a0 + 1):
+        c0, pa, pk, pb = np.int64(0), a0, n * (a0 + 1) - target, a0 + 1
+    else:
+        if downs.shape[0] < (reach if reach > 0 else 0):
+            return np.int64(-2)
+        c0, pa, pk, pb = _full_pair_buf(n, target, reach, safe_reach, downs, ups)
+    if c0 != 0:
+        return np.int64(1)
+    pr[0] = pa
+    pr[1] = pb
+    pr[2] = pk
+    return np.int64(0)
+
+
+@njit(nogil=True)
+def _put_run(lens, vals, pos, ln, v):
+    if ln > 0:
+        lens[pos] = ln
+        vals[pos] = v
+        return pos + 1
+    return pos
+
+
+@njit(nogil=True)
+def _flat_gaps_nb(j0, last0, total, k, least, curved, reach, safe_reach, lens, vals, pos0, res):
+    """bars.rs flat_gaps (tempo_file._long_gaps' flat gaps from j0; k may change) -> 0, -1 = not run."""
+    g = k.shape[0]
+    if (total.shape[0] != g or least.shape[0] != g or curved.shape[0] != g or res.shape[0] < 3 or j0 < 0 or pos0 < 0
+            or lens.shape[0] != vals.shape[0] or pos0 > lens.shape[0]):
+        return -1
+    j = j0
+    last = last0
+    pos = pos0
+    downs = np.zeros(0, np.int64)
+    ups = np.zeros(0, np.int64)
+    pr = np.zeros(3, np.int64)
+    m_c = np.zeros(64, np.int64)  # (pair answers remembered by (ticks, time): only a cache, never other answers)
+    m_t = np.zeros(64, np.int64)
+    m_code = np.zeros(64, np.int64)
+    m_pr = np.zeros((64, 3), np.int64)
+    nl = lens.shape[0]
+    stopped = False
+    while j < g and curved[j] == 0 and pos + 2 <= nl and not stopped:
+        kj = k[j]
+        tj = total[j]
+        pa = np.int64(0)
+        pb = np.int64(0)
+        pka = np.int64(0)
+        found = False
+        for step in range(17):  # (kj, then a tick more / fewer, up to 8 either way: the Python's order)
+            c = kj if step == 0 else kj + ((step + 1) // 2) * (1 if step % 2 != 0 else -1)
+            if least[j] <= c and c <= tj:
+                slot = (((c * 2654435769) ^ (tj * 2246822507)) >> 7) & 63
+                if c > 0 and m_c[slot] == c and m_t[slot] == tj:
+                    code = m_code[slot]
+                    pr[0] = m_pr[slot, 0]
+                    pr[1] = m_pr[slot, 1]
+                    pr[2] = m_pr[slot, 2]
+                else:
+                    code = _pair_runs_buf(c, tj, reach, safe_reach, pr, downs, ups)
+                    if code == -2:
+                        if reach > _REACH_MOST_BUF:
+                            return -1
+                        downs = np.zeros(reach, np.int64)
+                        ups = np.zeros(reach, np.int64)
+                        code = _pair_runs_buf(c, tj, reach, safe_reach, pr, downs, ups)
+                    if c > 0 and code != -1:
+                        m_c[slot] = c
+                        m_t[slot] = tj
+                        m_code[slot] = code
+                        m_pr[slot, 0] = pr[0]
+                        m_pr[slot, 1] = pr[1]
+                        m_pr[slot, 2] = pr[2]
+                if code == -1:  # (past the loop's reach: the Python way does this gap)
+                    stopped = True
+                    break
+                if code == 0:
+                    pa = pr[0]
+                    pb = pr[1]
+                    pka = pr[2]
+                    kj = c
+                    found = True
+                    break
+        if stopped:
+            break
+        if found:
+            k[j] = kj
+        else:
+            if kj <= 0:
+                break
+            q = tj // kj
+            pa = q
+            pb = q + 1
+            pka = kj - (tj % kj)
+        if 0 < pka and pka < kj and last != -1 and pa != last and pb == last:
+            pos = _put_run(lens, vals, pos, kj - pka, pb)
+            pos = _put_run(lens, vals, pos, pka, pa)
+            last = pa
+        else:
+            pos = _put_run(lens, vals, pos, pka, pa)
+            pos = _put_run(lens, vals, pos, kj - pka, pb)
+            last = pb if pka < kj else pa
+        j += 1
+    res[0] = j
+    res[1] = last
+    res[2] = pos
+    return 0
+
+
+def fit_bars(ms, dk, kk, tt, bars, lengths, nudge, most, state):
+    """native_wraps.fit_bars: each gap's nudge (ticks, in ms' order), or None = not run; state handed on in place."""
+    i, n = np.int64, len(ms)
+    if not (isinstance(state, np.ndarray) and state.dtype == i and state.ndim == 1 and state.flags.c_contiguous):
+        return None
+    share, up, down, order = np.zeros(n, i), np.empty(n, i), np.empty(n, i), np.empty(n, i)
+    c = np.ascontiguousarray
+    got = _fit_bars_from_nb(c(ms, i), c(dk, i), c(kk, i), c(tt, i), c(bars, i), c(lengths, i), float(nudge),
+                            int(most), share, up, down, order, state)
+    return share if got >= 0 else None
+
+
+def written_lines(fl, lengths, carry_most):
+    """native_wraps.written_lines: (written lines, moved, unfit) or None = not run."""
+    i = np.int64
+    fl = np.ascontiguousarray(fl, i)
+    w, moved, unfit, counts = fl.copy(), np.empty(len(fl), i), np.empty(len(fl), i), np.zeros(2, i)
+    if _written_lines_nb(fl, np.ascontiguousarray(lengths, i), int(carry_most), w, moved, unfit, counts) < 0:
+        return None
+    return w, moved[:counts[0]].tolist(), unfit[:counts[1]].tolist()
+
+
+def bar_sigs(lines, bars, stop, own_s, own_top, own_pow, ppq, longest, prev=None):
+    """native_wraps.bar_sigs: (rows (n, 3), unfit ticks, (prev top, prev power) or None) or None = not run."""
+    i = np.int64
+    c = np.ascontiguousarray
+    out, unfit, counts = np.empty(6 * (stop + 1), i), np.empty(stop + 1, i), np.zeros(4, i)
+    state = np.array([-1, -1] if prev is None else prev, i)
+    if _bar_sigs_from_nb(c(lines, i), c(bars, i), int(stop), c(own_s, i), c(own_top, i), c(own_pow, i), int(ppq),
+                         int(longest), out, unfit, counts, state) < 0:
+        return None
+    prev = None if counts[2] < 0 else (int(counts[2]), int(counts[3]))
+    return out[:3 * counts[0]].reshape(-1, 3).copy(), unfit[:counts[1]].copy(), prev
+
+
+def flat_gaps(j, last, total, k, least, curved, reach, safe_reach, lens, vals):
+    """native_wraps.flat_gaps: (j, last, runs written), or None = not run (k changed in place)."""
+    i = np.int64
+    if isinstance(curved, np.ndarray) and curved.dtype == np.bool_:
+        curved = curved.view(np.uint8)
+    for a in (total, k, least, lens, vals):
+        if not (isinstance(a, np.ndarray) and a.dtype == i and a.ndim == 1 and a.flags.c_contiguous):
+            return None
+    if not (isinstance(curved, np.ndarray) and curved.dtype == np.uint8 and curved.ndim == 1
+            and curved.flags.c_contiguous):
+        return None
+    res = np.zeros(3, i)
+    if _flat_gaps_nb(int(j), int(last), total, k, least, curved, int(reach), int(safe_reach), lens, vals, 0, res) < 0:
+        return None
+    return int(res[0]), int(res[1]), int(res[2])
+
+
 def warm():
     """Compiles (or loads) every loop with the same kinds of values the program hands them. Only called on the
     Numba copy of this file (files/numba_loops.py: no own library, Numba installed); here it would just run them."""
@@ -6417,3 +7106,14 @@ def warm():
     chop_cut(pa, np.zeros(1), i1 * 0, i1, np.zeros(1), np.ones(1), np.ones(1), 1, 0.0, 4.0, np.zeros((1, 5), np.int64))
     gap, dup = row_gaps(pa, i1 * 0)
     run_mirror(pa, i1 * 0, gap, dup, 0, True)
+    carry_blocks(np.full(2, 5e5), np.full(2, 24, np.int64), 2, 64)
+    nearest_safe(np.full(4, 5e5), 64)
+    pair_runs(24, 24 * 500001 + 7, 8, 64, np.zeros(3, np.int64))
+    lens = np.array([960, 1440, 1920], np.int64)
+    fit_bars(i1 * 0, i1 * 0, i1 + 1920, i1 * 960000000, np.array([0, 1920], np.int64), lens, 0.01, 0xFFFFFF,
+             np.array([0, -1], np.int64))
+    written_lines(np.array([0, 1920, 3841], np.int64), lens, 64)
+    bar_sigs(np.array([0, 1920, 3840], np.int64), np.array([0, 1920, 3840], np.int64), 1, i1 * 0, i1 + 3, i1 + 2,
+             480, 1920)
+    flat_gaps(0, -1, i1 * 12000000, i1 + 24, i1.copy(), np.zeros(1, np.uint8), 8, 64, np.zeros(8, np.int64),
+              np.zeros(8, np.int64))
