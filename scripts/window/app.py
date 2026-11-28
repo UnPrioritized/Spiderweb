@@ -2334,6 +2334,16 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         After an edit on a big project (making the notes took > LATE_S, or now="late": a drag let go), the notes are
         made in a background thread: the view keeps working meanwhile, the first other click / key waits for them
         (notes_wait.py, late_ok, finish_notes)."""
+        self._changed_sync(now)
+        if self._changed_late(now, moving):
+            return
+        started, worked = self._changed_layout()
+        wanted, shown, stash = self._changed_make(now, started, worked)
+        self._changed_pattern(shown)
+        self._changed_finish(wanted)
+
+    def _changed_sync(self, now):
+        """shapes_changed's first part: the shapes' groups, cuts, merges and lengths brought up to date."""
         if now and now != "late":
             self._bg_notes = False  # (being made now: what's read on the way is read as it is, not waited for)
         self.shapes_gen += 1
@@ -2364,6 +2374,9 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             if (sh.get("hz") or {}).get("grow"):
                 fit_length(sh)
         self.steps_noted()
+
+    def _changed_late(self, now, moving):
+        """shapes_changed's late part: True when the notes are left for later (mouse rest / background thread)."""
         busy = self._notes_time + self._mask_time  # (the masks' preview is made after the notes, mask.py)
         slow = busy > 0.15 or self._merges_owed
         # (other drags make the notes AND repaint them all at every step: the repaint counts too)
@@ -2384,12 +2397,12 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 if not (self._coming and not self._coming["done"]):
                     self._late_notes = self.after_idle(self._make_coming, True, True)
                 self.roll.request_redraw()
-                return
+                return True
             # the notes are made in the background once the mouse rests: quick enough to paint = the real notes
             # show then, else they wait for the mouse to be let go (and are ready by then)
             self._late_notes = self.after(120 if moving else 250, self.notes_rested, not (moving and slow))
             self.roll.request_redraw()
-            return
+            return True
         if now in (False, "late") and (self._counting and self.keep_shown() or self.late_ok()):
             if not self._bg_notes:  # (the "Making notes…" box: from the first edit of a run, roll_draw)
                 self._bg_since = time.perf_counter()
@@ -2405,7 +2418,11 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             if self._bg_notes:
                 self.roll.request_redraw()
                 self.update_status()
-            return
+            return True
+        return False
+
+    def _changed_layout(self):
+        """shapes_changed's layout part: pictures, rendered places, the Multi channel rows."""
         self.notes_late = self._bg_notes = False
         self._made_shapes = list(self.shapes)
         if not self.roll.drag:
@@ -2438,6 +2455,10 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.sync_channels_fold()  # (", empty tracks" comes and goes with Channel per strip, hunt 10-27)
         if any("into_ch" in sh for sh in self.shapes):  # (a track's own channel gone with its shapes: it takes one it
             tidy_tracks(self)                           # still holds, PLAN #11 C; found by the track sweep)
+        return started, worked
+
+    def _changed_make(self, now, started, worked):
+        """shapes_changed's making part: the notes (or the background ones), taken in as the window's own."""
         made = self.notes_made(any_spot=now == "follow")
         for sh in self.shapes:  # a piece whose outline was changed is a shape of its own now (sliced.py)
             if "cut" in sh and moved_by(as_made(sh)) is None:
@@ -2475,6 +2496,10 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.made_version += 1
         if getattr(self, "tempo_pane", None) is not None:  # (Keep timing notes too close: looked at again soon)
             self.tempo_pane.dense_now()
+        return wanted, shown, stash
+
+    def _changed_pattern(self, shown):
+        """shapes_changed's pattern part: the pattern as it sounds, the masks' view, the drawn notes."""
         started = time.perf_counter()
         self.pattern, self.pattern_off = self.rendered, None
         if self.channel_mode.get() == "single" and any(is_mask(sh) and not silent(sh) for sh in self.shapes):
@@ -2498,6 +2523,9 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         if self.strips_window:  # (its strips each in a colour of its own while it shows them)
             self.drawn = strip_colours(self.drawn, self.strips_window.shown_owners())
         self._mask_time = time.perf_counter() - started
+
+    def _changed_finish(self, wanted):
+        """shapes_changed's last part: the windows and lists that show the notes just made."""
         if wanted != self.colours_wanted or self.count_owed:
             self.colours_wanted, self.count_owed = wanted, False
             self.after_idle(self.sync_custom)  # (the panel's warning; its note count when it waited for these)
