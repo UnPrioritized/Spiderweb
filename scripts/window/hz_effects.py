@@ -1529,10 +1529,8 @@ class FxPane:
         up = e.delta > 0
         if e.x < win.kb_w and not e.state & CTRL and self.names_over():
             return self.scroll_names(self.names_top + (-3 if up else 3) * self.row_h)
-        if e.state & CTRL:
-            b = win.beat_at(e.x)
-            win.sx = min(MAX_SX, max(MIN_SX, win.sx * (1.25 if up else 0.8)))
-            win.t0 = b - (e.x - win.kb_w) / win.sx
+        if e.state & CTRL:  # (the window's own zoom: "Even tick columns" snaps it too)
+            win.zoom_x(1.25 if up else 0.8, e.x)
         else:
             win.t0 += (-1 if up else 1) * 120 / win.sx
         win.clamp_view()

@@ -11,7 +11,8 @@ from files.mathexpr import fmt
 from notes.hzbass import (HZ_DEFAULTS, NOTE_BEND_MOST, all_tones, auto_state, bend_range, can_slide, glide, handle_u, heard, hz_of, layers_of,
                           bends, funnel_box, left_edge, links, pitch, slide_knob, slide_part, tone_keys)
 from roll.roll_shared import (ALT, CTRL, MAX_SX, MIN_SX, SELECTED_COLOR, SHIFT, SLOT_COLORS, draw_boxes, fade, note_name,
-                              key_name_y, recheck_pointer, ruler_boxes, even_rows, whole_fit, whole_row, key_button_f)
+                              key_name_y, recheck_pointer, ruler_boxes, even_rows, whole_fit, whole_row, key_button_f,
+                              even_cols, whole_ticks, col_shift)
 from notes.custom import box_frame
 from notes.hzbass import sound_span
 from notes.meter import bar_lines, beat_lines, sigs_of
@@ -78,7 +79,7 @@ class HzView:
             return
         if not all(map(math.isfinite, v.values())):
             return
-        self.sx = min(MAX_SX, max(MIN_SX, v["sx"] * self.s))
+        self.sx = self.even_sx(v["sx"] * self.s)
         self.sy = self.even_sy(min(60.0 * self.s, max(1.0, v["sy"] * self.s)))
         self.t0, self.top = v["t0"], v["top"]
         self.fitted = True
@@ -91,6 +92,23 @@ class HzView:
         lo, hi = self.key_room() if hasattr(self, "tones") else (0.0, 127.0)
         px = self.canvas.winfo_height() - self.ruler_h if hasattr(self, "canvas") else None
         return whole_row(sy, 60.0 * self.s, old, px if px and px > 1 else None, hi - lo + 1.0)
+
+    def even_sx(self, sx, old=None, fit=False):
+        """sx as this window's time zoom: with Settings → Piano roll "Even tick columns" on, ticks a pixel column
+        dividing the PPQ (or whole pixels a tick), like the main piano roll (roll_shared.whole_ticks)."""
+        sx = min(MAX_SX, max(MIN_SX, sx))
+        return whole_ticks(sx, self.app.ppq, old, fit) if even_cols(self.app) else sx
+
+    def cols_changed(self):
+        """"Even tick columns" was ticked / unticked: time zoom snapped (the beat in the middle stays)."""
+        if not even_cols(self.app):
+            return
+        x = (self.kb_w + self.canvas.winfo_width()) / 2
+        b = self.beat_at(x)
+        self.sx = self.even_sx(self.sx)
+        self.t0 = b - (x - self.kb_w) / self.sx
+        self.clamp_view()
+        self.redraw()
 
     def rows_changed(self):
         """"Even key rows" was ticked / unticked: rows snapped to the nearest whole height (the middle key stays)."""
@@ -140,6 +158,12 @@ class HzView:
         lo, hi = self.key_room()
         self.top = min(hi, max(min(hi, lo + rows - 1), self.top))
         self.t0 = max(-0.25, self.t0)
+        if even_cols(self.app):  # ("Even tick columns": tick 0 on its place inside a pixel, like the main roll)
+            d = col_shift(self.sx, self.app.ppq, self.kb_w - self.t0 * self.sx)
+            if abs(d) > 1e-7:
+                self.t0 += d / self.sx
+                if self.t0 < -0.25 - 1e-9:
+                    self.t0 -= math.floor((self.t0 + 0.25) * self.sx) / self.sx
 
     def on_wheel(self, e):
         """Like the main piano roll (PianoRoll.on_wheel; THE CONTROL SCHEME): wheel = up / down 3 keys, Shift =
@@ -189,7 +213,7 @@ class HzView:
         tones = self.every_tone()
         lo, hi = (0.0, max(n["t"] + n["len"] for n in tones)) if tones else (0.0, 4.0 * self.app.beats)
         span = max(hi - lo, 1.0)
-        self.sx, self.t0 = w / (span * 1.06), lo - span * 0.03
+        self.sx, self.t0 = self.even_sx(w / (span * 1.06), fit=True), lo - span * 0.03
         if tones:
             keys = [k for n in tones for k in tone_keys(n)]  # (bends too: they may go past keys 0 / 127)
             rows = math.ceil(max(keys) - min(keys)) + 1 + 4  # (two keys of room above and below)
@@ -203,7 +227,7 @@ class HzView:
     def zoom_x(self, f, x):
         """Zoom time by f; the beat at canvas x stays where it is."""
         b = self.beat_at(x)
-        self.sx = min(MAX_SX, max(MIN_SX, self.sx * f))
+        self.sx = self.even_sx(self.sx * f, self.sx)
         self.t0 = b - (x - self.kb_w) / self.sx
 
     def zoom_y(self, f, y):
@@ -241,7 +265,7 @@ class HzView:
         c = self.canvas
         if across:
             px = max(1, c.winfo_width() - self.kb_w)
-            self.sx = min(MAX_SX, max(MIN_SX, px / (b - a)))
+            self.sx = self.even_sx(px / (b - a))
             self.t0 = (a if which == "end" else b - px / self.sx) - 0.25
         else:
             px = max(1, c.winfo_height() - self.ruler_h)
