@@ -4,6 +4,8 @@ What changed in each version, newest first. This page opens by itself the first 
 
 What's new:
 
+• Fill and Spam with Outline: the outline now follows your drawn lines, the same notes Empty makes. Corners thinner than a key get real outline notes instead of 1-tick slivers, and lines crossing the middle come out whole instead of broken dots. See [page:fill#Normal / Outline|Fill].
+
 • Settings → Piano roll → Even tick columns: time zoom stops only where every pixel column holds the same number of ticks, one that divides the PPQ (for example 10 ticks at PPQ 960). Beats are always whole pixels, and notes on the grid come out the same width wherever they start, in the piano roll and the Hz bass window. See [page:settings#Even tick columns|Settings].
 
 • Dragging an end of a scrollbar with Even key rows or Even tick columns on: the piano roll snaps while you drag, and the bar itself follows the mouse and catches up when you let go.
@@ -17,6 +19,8 @@ What's new:
 • Faster: Recolour, Stir, Warp and Liquify on huge pastes with many tracks and long held notes (1 million notes in 256 tracks) now take about 0.1 s instead of up to 20 s. The colours come out exactly the same.
 
 • Before you update: Fill and Spam now follow lines that cross each other exactly (a star drawn as one crossing line, strokes drawn over each other). Before, the notes near a crossing could come out a little too long or too short, and could change with the shapes next to it. So shapes with crossing lines can get a few different notes near the crossings, usually a few ticks longer or shorter; where two notes touched, they can become one.
+
+• Before you update: shapes using Fill or Spam with Outline get their outline from the drawn lines now, so their outline (and inside) notes change in projects saved before.
 
 ## Version 1.8.1
 ^^ 2026/11/27 17:35:28 UTC+07:00 · b83c2683

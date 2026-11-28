@@ -1613,7 +1613,7 @@
  "panel_custom.normal_outline": "Normal / Outline",
  "panel_custom.normal": "Normal",
  "panel_custom.outline": "Outline",
- "panel_custom.normal_all_its_notes_together_outline": "Normal: all its notes together.\nOutline: the notes along the edge of what's filled go on a channel of their own\nand the inside's on another (the same gate, so they line up). Needs Channels: Multi channel.",
+ "panel_custom.normal_all_its_notes_together_outline": "Normal: all its notes together.\nOutline: the notes along your drawn lines go on a channel of their own\nand the inside's on another (the same gate, so they line up). Needs Channels: Multi channel.",
  "panel_custom.channels_isn_t_multi_channel_now": "\n\nChannels isn't Multi channel now, so it's all one channel (turns orange).",
  "panel_custom.fill_and_spam_where_outlines_overlap": "Fill and Spam: where outlines overlap, the overlap is left empty\n(a shape inside a shape makes a hole). Off: everything the lines close in is filled,\noverlaps and holes too, also where one line crosses itself.",
  "panel_custom.auto": "Auto",
