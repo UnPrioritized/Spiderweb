@@ -10,6 +10,10 @@ Double-click a row, press Enter or Change… to open that window and change its 
 
 Piano roll: Even key rows (off at first) makes every key row the same whole number of pixels tall, in the piano roll and the Hz bass window: zooming up and down snaps to whole row heights, and Fit view picks the biggest height where every key fits (the space left over stays at the bottom). Without it, rows can come out 7, 8, 7 pixels tall at some zoom levels. The Draw on Domino overlay doesn't use it: it follows Domino.
 
+Piano roll: Even tick columns (off at first) does the same for time, in the piano roll and the Hz bass window: zooming in time stops only where every pixel column holds the same number of ticks, one that divides the PPQ (at PPQ 960: 1, 2, 3, 4, 5, 6, 8, 10, 12, 15 ... 480, 960 ticks, then whole beats), or when zoomed far in, where every tick is the same whole number of pixels. Beats are then always whole pixels, and notes on the grid come out the same width wherever they start.
+
+A note whose length isn't a whole number of columns (80 ticks at 12 ticks a column = 6⅔ pixels) still alternates by a pixel: zoom one step (at 10 ticks a column it's exactly 8). Fit view picks the closest size where everything still fits.
+
 Space past the keys / Space before the start (room to scroll and put shapes past the keys and before the first beat; see Help → [page:view#Space past the edges|View]). Keep notes made there: shapes keep the notes they make in that space, drawn see-through (Opacity: how strongly, 1 to 100 %). They're kept only in the project file, unless Wrap them around puts them back onto the keys in exports, Domino copies and playback; Show wrapped notes shows where they land. See Help → [page:offrange|Notes past the keys].
 
 Look:

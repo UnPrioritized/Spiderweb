@@ -4,6 +4,10 @@ What changed in each version, newest first. This page opens by itself the first 
 
 What's new:
 
+• Settings → Piano roll → Even tick columns: time zoom stops only where every pixel column holds the same number of ticks, one that divides the PPQ (for example 10 ticks at PPQ 960). Beats are always whole pixels, and notes on the grid come out the same width wherever they start, in the piano roll and the Hz bass window. See [page:settings#Even tick columns|Settings].
+
+• Dragging an end of a scrollbar with Even key rows or Even tick columns on: the piano roll snaps while you drag, and the bar itself follows the mouse and catches up when you let go.
+
 • Playing a loaded MIDI now gives back the memory its dense parts took once playback moves past them. Before, it stayed in use until Stop (several GB after a dense wall).
 
 • Rendered ahead makes fewer, longer pieces while it's far enough ahead, so memory jumps less often while playing and Merlin spends about a third less time on the graphics card. It still switches back to small pieces by itself on stretches that are slow to make.
