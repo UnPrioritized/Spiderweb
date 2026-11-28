@@ -1006,6 +1006,10 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
         self.set_view(roof - a - (hi - lo), roof - a)
         self.request_redraw()
 
+    def bar_limits(self, across):
+        """(shortest, longest) span a dragged scrollbar end may ask for: its thumb stops there (hunt 2026-11-28)."""
+        return self.least_span() * 1.000001, math.inf
+
     def bar_zoom(self, across, a, b, which):
         roof = self.limits()[1]
         if b - a > self.least_span():

@@ -259,6 +259,15 @@ class HzView:
         self.clamp_view()
         self.redraw()
 
+    def bar_limits(self, across):
+        """(shortest, longest) span a dragged scrollbar end may ask for (the zoom's limits; hunt 2026-11-28)."""
+        c = self.canvas
+        if across:
+            px = max(1, c.winfo_width() - self.kb_w)
+            return px / self.even_sx(MAX_SX), px / self.even_sx(MIN_SX)
+        px = max(1, c.winfo_height() - self.ruler_h)
+        return px / (60.0 * self.s), px / 1.0
+
     def bar_zoom(self, across, a, b, which):
         """A scrollbar's end was dragged (which: "start" / "end"): the view shows a..b, the other end stays. Rows
         snap at once with "Even key rows" on; the bar follows the mouse, catching up at the let go (user 2026-11-28)."""

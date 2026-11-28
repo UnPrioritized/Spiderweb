@@ -258,12 +258,30 @@ def even_cols(app):
     return bool(getattr(getattr(app, "even_cols", None), "get", lambda: False)())
 
 
+COL_GAP_MOST = 2.0  # dividing sizes further apart than this get whole-tick sizes between them (hunt 2026-11-28: PPQ 97)
+
+
 @functools.lru_cache(maxsize=16)
 def _ppq_divisors(ppq):
-    """Every whole number dividing ppq, smallest first (1 .. ppq)."""
+    """The ticks a pixel column may hold up to one beat, smallest first (1 .. ppq): every whole number dividing ppq,
+    and where two of them are more than COL_GAP_MOST apart (prime / odd PPQs: 97 jumped from 1 tick to a whole beat),
+    whole numbers about x1.25 apart between them (beats may then alternate by a pixel at those sizes only; user
+    took the hunt's pick A 2026-11-28)."""
     ppq = max(1, int(ppq))
     small = [d for d in range(1, math.isqrt(ppq) + 1) if ppq % d == 0]
-    return tuple(sorted(set(small + [ppq // d for d in small])))
+    divs = sorted(set(small + [ppq // d for d in small]))
+    out = [divs[0]]
+    for b in divs[1:]:
+        a = out[-1]
+        if b / a > COL_GAP_MOST:
+            x = float(a)
+            while x * 1.25 * 1.12 < b:  # (no in-between size squeezed right against b)
+                x *= 1.25
+                k = round(x)
+                if out[-1] < k < b:
+                    out.append(k)
+        out.append(b)
+    return tuple(out)
 
 
 # ZOOM SIZES (user 2026-11-28, picked "sizes that divide the PPQ" after 80-tick notes alternated 6 / 7 px at 12 ticks

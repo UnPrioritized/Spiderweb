@@ -1088,6 +1088,15 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         self.clamp_view()
         self.request_redraw()
 
+    def bar_limits(self, across):
+        """(shortest, longest) span a dragged scrollbar end may ask for (the zoom's limits): its thumb stops there
+        instead of shrinking on while the view can't follow (hunt 2026-11-28)."""
+        if across:
+            px = max(1, self.winfo_width() - self.kb_w)
+            return px / self.even_sx(MAX_SX), px / self.even_sx(MIN_SX)
+        px = max(1, self.winfo_height() - self.ruler_h)
+        return px / (60 * self.scale), px / self.least_sy()
+
     def bar_zoom(self, across, a, b, which):
         """A scrollbar's end was dragged (which: "start" / "end"): the view shows a..b, the other end stays. The
         zoom snaps at once with "Even key rows" / "Even tick columns" on; the bar itself follows the mouse and

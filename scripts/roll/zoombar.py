@@ -18,7 +18,7 @@ class ZoomBar(tk.Canvas):
     Space past the edges, user 2026-11-06)."""
     STOP_PX = 6
 
-    def __init__(self, parent, scale, across, view, move, zoom, stops=None):
+    def __init__(self, parent, scale, across, view, move, zoom, stops=None, limits=None):
         self.thick = int(16 * scale)
         super().__init__(parent, bg=TROUGH, highlightthickness=0, width=self.thick, height=self.thick)
         self.scale, self.across, self.view, self.move, self.zoom = scale, across, view, move, zoom
@@ -26,6 +26,7 @@ class ZoomBar(tk.Canvas):
         # (a, b) a dragged end last asked for: the bar is drawn there until the let go (user 2026-11-28: with Even key
         # rows / Even tick columns the roll snaps at once, the bar snaps to it only when let go)
         self._asked = None
+        self.limits = limits  # () -> (shortest, longest) span the view can show: a dragged end stops there
         self.grip, self.least = 8 * scale, 28 * scale  # an end's draggable part; the bar's shortest length
         self._drag = None  # (what, mouse, start, end, total, bar length, first) when the mouse went down
         self._hot = False
@@ -148,6 +149,11 @@ class ZoomBar(tk.Canvas):
             self._asked = (min(b - least, max(first, self.caught(a + d * whole / track, stops, whole))), b)
         else:
             self._asked = (a, min(total, max(a + least, self.caught(b + d * whole / track, stops, whole))))
+        if self.limits is not None:  # (past the zoom's limits the view can't follow: the thumb stops too; hunt)
+            lo, hi = self.limits()
+            x, y = self._asked
+            span = min(hi, max(lo, y - x))
+            self._asked = (x, x + span) if what == "end" else (y - span, y)
         self.zoom(*self._asked, what)
         self.refresh()
 
@@ -178,7 +184,8 @@ def add_zoom_bars(box, roll, widget=None, axes=(True, False), up="keys"):
         bar = ZoomBar(row, s, across, lambda across=across: roll.bar_view(across),
                       lambda a, across=across: roll.bar_move(across, a),
                       lambda a, b, which, across=across: roll.bar_zoom(across, a, b, which),
-                      (lambda across=across: roll.bar_stops(across)) if hasattr(roll, "bar_stops") else None)
+                      (lambda across=across: roll.bar_stops(across)) if hasattr(roll, "bar_stops") else None,
+                      (lambda across=across: roll.bar_limits(across)) if hasattr(roll, "bar_limits") else None)
         bars.append(bar)
         side = "right" if across else "bottom"
         for text, f, tip in (("+", 1.25, "in"), ("−", 0.8, "out")):  # (packed from the far end: "-" comes first)

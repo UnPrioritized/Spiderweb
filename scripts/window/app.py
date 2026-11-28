@@ -1767,6 +1767,11 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         set_key_top(self.keys)
         self.sync_edo()
         self.roll.clamp_view()
+        if self.ppq != before[0]:  # ("Even tick columns": the zoom's sizes follow the PPQ; hunt 2026-11-28)
+            from roll.roll_shared import own_roll
+            own_roll(self).cols_changed()
+            if self.hz_window:
+                self.hz_window.cols_changed()
         warn = self.ppq >= PPQ_WARN
         self.ppq_box.config(style="Bad.TCombobox" if warn else "TCombobox")
         pack_shown(self.ppq_warning, warn, side="left", padx=(5, 0))

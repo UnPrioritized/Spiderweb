@@ -1319,6 +1319,7 @@ class ProjectFiles:
         self.sync_panel()
         if zoom[0] is not None:
             r.sx, r.sy, r.view_top = zoom
+            r.sx = r.even_sx(r.sx)  # ("Even tick columns": the kept zoom at the file's PPQ; hunt 2026-11-28)
             r.view_t = 0.0
             r.clamp_view()
         else:
