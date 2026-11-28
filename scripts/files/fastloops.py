@@ -1665,25 +1665,29 @@ def recolour_apart(order, ss, e, old, new, pick, bstart, bsize, nc):
     nothing more; the free one is found from the taken ones in order. Up to APART_TABLE_MOST colours x colours the
     pair counts are a full table; past it a small hash of the pairs sounding in the burst (_pslot; 256 tracks = 4096
     colours went note against note: 16 s at 1 M Sustain-held notes, heavy sweep 2026-11-16).
-    A note whose colour now AND its own one are taken needs the free colours: those with no note sounding (fen = a
-    running count of the sounding colours, _kth_free) + those whose sounding notes all share its colour before
-    (found through mine = the sounding notes per colour before, _apart_mine), when it has fewer such notes than there
-    are sounding colours; else every sounding colour is looked at (act). Both give the same colour."""
+    A note whose colour now AND its own one are taken needs the free colours: those with no note sounding + those
+    whose sounding notes all share its colour before (its OWN colours: per colour, how many colours before sound in
+    it (nb) and their sum (so: with one, that one)). Counted in blocks of bs colours (ab = sounding colours per
+    block, xb = own colours per colour before and block, xc = own colours per colour before), kept up to date as
+    notes start and stop: the free one = skip whole blocks, then look inside one (_apart_rth), ~2 sqrt(nc) steps
+    (2026-11-28: 1 M held notes in 4096 colours walked every sounding colour + sorted, 19.6 s). Up to APART_FEW
+    colours every sounding colour is looked at (act) instead. Both give the same colour."""
     most = max(1, bsize.max() if len(bsize) else 1)
-    he = np.empty(most, np.int64)  # (the heap: each sounding note's end + its place in the burst)
+    he = np.empty(most, np.int64)  # (the heap: each sounding note's end + the note)
     hi = np.empty(most, np.int64)
     now = np.zeros(nc, np.int64)  # (sounding notes per colour now)
-    fen = np.zeros(nc + 1, np.int64)  # (colours with now > 0, as a Fenwick tree: how many below any colour)
-    top = 1
-    while top * 2 <= nc:
-        top *= 2
-    head = np.full(nc, -1, np.int64)  # (mine: per colour before, its sounding notes (places in the burst), linked)
-    nxt = np.empty(most, np.int64)
-    prv = np.empty(most, np.int64)
-    cnt = np.zeros(nc, np.int64)  # (sounding notes per colour before)
-    mark = np.zeros(nc, np.bool_)
-    sl = np.empty(nc, np.int64)  # (the free sounding colours of one note)
-    many = nc > APART_FEW  # (few colours: walking the sounding ones is cheap, fen + mine not kept)
+    many = nc > APART_FEW  # (few colours: walking the sounding ones is cheap, own colours not kept)
+    bs = 1  # (block size: a power of two, about sqrt(nc), bigger when the xb table would pass APART_TABLE_MOST)
+    while bs * bs < nc:
+        bs *= 2
+    while nc * ((nc + bs - 1) // bs) > APART_TABLE_MOST:
+        bs *= 2
+    nbk = (nc + bs - 1) // bs if many else 0
+    nb = np.zeros(nc if many else 0, np.int64)  # (per colour now: how many colours before sound in it)
+    so = np.zeros(nc if many else 0, np.int64)  # (per colour now: the sum of those colours before)
+    xc = np.zeros(nc if many else 0, np.int64)  # (per colour before: how many own colours)
+    ab = np.zeros(nbk, np.int64)  # (per block: how many colours sound)
+    xb = np.zeros(nc * nbk, np.int64)  # (per colour before * nbk + block: how many own colours)
     if nc * nc <= APART_TABLE_MOST:  # (pair counts: per colour before * nc + colour now)
         mask = -1
         pair = np.zeros(nc * nc, np.int64)
@@ -1707,9 +1711,8 @@ def recolour_apart(order, ss, e, old, new, pick, bstart, bsize, nc):
         for j in range(b0, b0 + bsize[w]):
             i = order[j]
             while hn > 0 and he[0] <= ss[j]:  # (ending where this one starts: touching, fine)
-                jj = hi[0]  # (the heap holds the note's place in its burst (many) or the note itself)
-                na = _apart_let_go(jj, order[b0 + jj] if many else jj, old, new, nc, now, pair, hk, mask, act, apos,
-                                   na, fen, head, nxt, prv, cnt, many)
+                na = _apart_let_go(hi[0], old, new, nc, now, pair, hk, mask, act, apos, na, nb, so, xc, ab, xb, bs,
+                                   nbk, many)
                 hn -= 1
                 _heap_down(he, hi, hn)
             oi = old[i]
@@ -1718,13 +1721,13 @@ def recolour_apart(order, ss, e, old, new, pick, bstart, bsize, nc):
             if now[ni] - pair[_pslot(hk, base + ni, mask)] > 0:  # (its colour now is taken)
                 if now[oi] - pair[_pslot(hk, base + oi, mask)] <= 0:
                     new[i] = oi
-                elif many and cnt[oi] < na:  # (few notes share its colour before: the free ones from them + fen)
-                    s = _apart_mine(head[oi], nxt, order, b0, new, now, pair, hk, mask, base, mark, sl)
-                    free = nc - na + s
+                elif many:  # (the free ones: silent + its own colours)
+                    free = nc - na + xc[oi]
                     if free == 0:
                         new[i] = oi
                     else:
-                        new[i] = _rth_merged(fen, nc, top, sl, s, min(int(pick[i] * free), free - 1))
+                        new[i] = _apart_rth(now, nb, so, ab, xb, bs, nbk, nc, oi,
+                                            min(int(pick[i] * free), free - 1))
                 else:
                     count = 0
                     for q in range(na):
@@ -1743,28 +1746,29 @@ def recolour_apart(order, ss, e, old, new, pick, bstart, bsize, nc):
                 apos[ni] = na
                 na += 1
                 if many:
-                    _fen_add(fen, nc, ni, 1)
+                    ab[ni // bs] += 1
             now[ni] += 1
             h = _pslot(hk, base + ni, mask)
             if mask >= 0 and hk[h] < 0:
                 hk[h] = base + ni
                 used[nu] = h
                 nu += 1
+            if many and pair[h] == 0:  # (its colour before starts sounding in colour ni)
+                nb[ni] += 1
+                so[ni] += oi
+                if nb[ni] == 1:
+                    xc[oi] += 1
+                    xb[oi * nbk + ni // bs] += 1
+                elif nb[ni] == 2:
+                    o1 = so[ni] - oi
+                    xc[o1] -= 1
+                    xb[o1 * nbk + ni // bs] -= 1
             pair[h] += 1
-            jj = j - b0
-            if many:
-                nxt[jj] = head[oi]
-                prv[jj] = -1
-                if head[oi] >= 0:
-                    prv[head[oi]] = jj
-                head[oi] = jj
-                cnt[oi] += 1
-            _heap_up(he, hi, hn, e[i], jj if many else i)
+            _heap_up(he, hi, hn, e[i], i)
             hn += 1
         while hn > 0:  # (the burst over: its notes let go)
-            jj = hi[0]
-            na = _apart_let_go(jj, order[b0 + jj] if many else jj, old, new, nc, now, pair, hk, mask, act, apos, na,
-                               fen, head, nxt, prv, cnt, many)
+            na = _apart_let_go(hi[0], old, new, nc, now, pair, hk, mask, act, apos, na, nb, so, xc, ab, xb, bs, nbk,
+                               many)
             hn -= 1
             _heap_down(he, hi, hn)
         for k in range(nu):  # (every count is back at 0: the hash emptied for the next burst)
@@ -1773,96 +1777,49 @@ def recolour_apart(order, ss, e, old, new, pick, bstart, bsize, nc):
 
 
 @njit(nogil=True)
-def _apart_let_go(jj, x, old, new, nc, now, pair, hk, mask, act, apos, na, fen, head, nxt, prv, cnt, many):
-    """recolour_apart: note x (place jj in its burst) stops sounding: taken out of every count -> na."""
+def _apart_let_go(x, old, new, nc, now, pair, hk, mask, act, apos, na, nb, so, xc, ab, xb, bs, nbk, many):
+    """recolour_apart: note x stops sounding: taken out of every count -> na."""
     c = new[x]
     o = old[x]
     now[c] -= 1
-    pair[_pslot(hk, o * nc + c, mask)] -= 1
+    h = _pslot(hk, o * nc + c, mask)
+    pair[h] -= 1
     if now[c] == 0:
         na = _act_out(act, apos, na, c)
         if many:
-            _fen_add(fen, nc, c, -1)
-    if not many:
-        return na
-    if prv[jj] >= 0:
-        nxt[prv[jj]] = nxt[jj]
-    else:
-        head[o] = nxt[jj]
-    if nxt[jj] >= 0:
-        prv[nxt[jj]] = prv[jj]
-    cnt[o] -= 1
+            ab[c // bs] -= 1
+    if many and pair[h] == 0:  # (its colour before no longer sounds in colour c)
+        nb[c] -= 1
+        so[c] -= o
+        if nb[c] == 0:
+            xc[o] -= 1
+            xb[o * nbk + c // bs] -= 1
+        elif nb[c] == 1:
+            o1 = so[c]
+            xc[o1] += 1
+            xb[o1 * nbk + c // bs] += 1
     return na
 
 
 @njit(nogil=True)
-def _apart_mine(jj, nxt, order, b0, new, now, pair, hk, mask, base, mark, sl):
-    """recolour_apart: the sounding colours not taken for a note of colour before base / nc = those whose every
-    sounding note has that colour before, found through its sounding notes (from jj on, linked by nxt) -> how many,
-    in sl[:n] (marks cleared again)."""
-    s = 0
-    j0 = jj
-    while jj >= 0:
-        c = new[order[b0 + jj]]
-        if not mark[c]:
-            mark[c] = True
-            if now[c] == pair[_pslot(hk, base + c, mask)]:
-                sl[s] = c
-                s += 1
-        jj = nxt[jj]
-    jj = j0
-    while jj >= 0:  # (every mark set cleared, also the colours left out)
-        mark[new[order[b0 + jj]]] = False
-        jj = nxt[jj]
-    return s
-
-
-@njit(nogil=True)
-def _fen_add(fen, nc, c, d):
-    """recolour_apart's running count of the sounding colours: colour c in (d = 1) or out (d = -1)."""
-    q = c + 1
-    while q <= nc:
-        fen[q] += d
-        q += q & -q
-
-
-@njit(nogil=True)
-def _fen_below(fen, c):
-    """How many sounding colours are below colour c."""
-    t = 0
-    q = c
-    while q > 0:
-        t += fen[q]
-        q -= q & -q
-    return t
-
-
-@njit(nogil=True)
-def _kth_free(fen, nc, top, k):
-    """The k-th (from 0) colour, counting up, with no note sounding (k below their number)."""
-    pos = 0
-    step = top
-    while step > 0:
-        q = pos + step
-        if q <= nc and step - fen[q] <= k:
-            pos = q
-            k -= step - fen[q]
-        step >>= 1
-    return pos
-
-
-@njit(nogil=True)
-def _rth_merged(fen, nc, top, sl, s, r):
-    """The r-th (from 0) colour, counting up, that is either silent or one of sl[:s] (sounding, free; sorted here)."""
-    if s > 1:
-        sl[:s] = np.sort(sl[:s])
-    for k in range(s):
-        at = k + sl[k] - _fen_below(fen, sl[k])  # (its place among the free ones: k listed + the silent below)
-        if at == r:
-            return sl[k]
-        if at > r:
-            return _kth_free(fen, nc, top, r - k)
-    return _kth_free(fen, nc, top, r - s)
+def _apart_rth(now, nb, so, ab, xb, bs, nbk, nc, o, r):
+    """recolour_apart: the r-th (from 0) colour, counting up, that is free for colour before o (silent, or only o's
+    notes sound in it): whole blocks skipped by their counts, then the colours of one block looked at."""
+    k = 0
+    while k < nbk - 1:
+        lo = k * bs
+        got = min(bs, nc - lo) - ab[k] + xb[o * nbk + k]
+        if r < got:
+            break
+        r -= got
+        k += 1
+    c = k * bs
+    while True:
+        if now[c] == 0 or (nb[c] == 1 and so[c] == o):
+            if r == 0:
+                return c
+            r -= 1
+        c += 1
 
 
 @njit(nogil=True)
@@ -1901,7 +1858,7 @@ def _rth_free(tl, count, r):
 
 
 APART_TABLE_MOST = 1 << 22  # (recolour_apart: colours x colours in a full table at most; past it a hash)
-APART_FEW = 64  # (recolour_apart: up to this many colours no fen / mine kept: their upkeep cost 10-20 % there)
+APART_FEW = 64  # (recolour_apart: up to this many colours no own colours kept: their upkeep cost 10-20 % there)
 
 
 @njit(nogil=True)

@@ -1247,7 +1247,7 @@ pub fn recolour_apart(order: &[i64], ss: &[i64], e: &[i64], old: &[i64], new: &m
 
 /// fastloops.APART_TABLE_MOST: colours x colours in a full table at most; past it a hash (pslot).
 const APART_TABLE_MOST: i64 = 1 << 22;
-/// fastloops.APART_FEW: up to this many colours no fen / mine kept (their upkeep cost 10-20 % there).
+/// fastloops.APART_FEW: up to this many colours no own colours kept (their upkeep cost 10-20 % there).
 const APART_FEW: i64 = 64;
 
 /// fastloops._pslot: key's place in the pair counts (mask < 0: the full table, the key itself; else the hash
@@ -1274,11 +1274,9 @@ fn pslot(hk: &[i64], key: i64, mask: i64) -> usize {
 fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[i64], new: &mut [i64],
                                    pick: &[f64], bstart: &[i64], bsize: &[i64], nc: i64) -> i64 {
     let most = if bsize.is_empty() { 1 } else { bsize.iter().copied().max().unwrap_or(1).max(1) } as usize;
-    // the heap (ends + places in the burst) + mine (per colour before, its sounding notes linked: nxt / prv): ONE list
-    let mut heap = need!(zeros::<i64>(4 * most));
-    let (he, rest) = heap.split_at_mut(most);
-    let (hi, rest) = rest.split_at_mut(most);
-    let (nxt, prv) = rest.split_at_mut(most);
+    // the heap (ends + the notes): ONE list
+    let mut heap = need!(zeros::<i64>(2 * most));
+    let (he, hi) = heap.split_at_mut(most);
     let ncu = nc.max(0) as usize;
     // pair counts (colour before * nc + colour now): a full table, or past APART_TABLE_MOST a hash twice the
     // biggest burst (a burst holds at most that many pairs), emptied after each burst
@@ -1296,24 +1294,31 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
     let mut hk = need!(filled::<i64>(if dense { 0 } else { psize }, -1));
     let mut used = need!(zeros::<usize>(if dense { 0 } else { most }));
     let mut nu = 0usize;
-    // now + act (colours with now > 0, in no order; apos = each one's place) + tl (one note's taken colours) + head
-    // / cnt (mine: first sounding note / how many per colour before) + sl (one note's free sounding colours) + mark
-    // + fen (the sounding colours as a Fenwick tree): ONE list (tiny calls: each list made cost ~20 ns)
-    let mut cols = need!(zeros::<i64>(9 * ncu + 1)); // (8 lists of nc + fen's nc + 1)
+    let many = nc > APART_FEW; // (few colours: walking the sounding ones is cheap, own colours not kept)
+    // block size: a power of two about sqrt(nc), bigger when the xb table would pass APART_TABLE_MOST
+    let mut bs = 1usize;
+    while bs * bs < ncu {
+        bs *= 2;
+    }
+    while ncu * ncu.div_ceil(bs) > APART_TABLE_MOST as usize {
+        bs *= 2;
+    }
+    let nbk = if many { ncu.div_ceil(bs) } else { 0 };
+    let mk = if many { ncu } else { 0 };
+    // now + act (colours with now > 0, in no order; apos = each one's place) + tl (one note's taken colours) + own
+    // colours (ow: nb / so per colour now = how many colours before sound in it / their sum; xc per colour before =
+    // how many own colours; ab per block = sounding colours; xb per colour before * nbk + block = own colours): ONE
+    // list (tiny calls: each list made cost ~20 ns)
+    let mut cols = need!(zeros::<i64>(4 * ncu + 3 * mk + nbk + mk * nbk));
     let (now, rest) = cols.split_at_mut(ncu);
     let (act, rest) = rest.split_at_mut(ncu);
     let (apos, rest) = rest.split_at_mut(ncu);
     let (tl, rest) = rest.split_at_mut(ncu);
-    let (head, rest) = rest.split_at_mut(ncu);
-    let (cnt, rest) = rest.split_at_mut(ncu);
-    let (sl, rest) = rest.split_at_mut(ncu);
-    let (mark, fen) = rest.split_at_mut(ncu);
-    head.fill(-1);
-    let many = nc > APART_FEW; // (few colours: walking the sounding ones is cheap, fen + mine not kept)
-    let mut top = 1i64;
-    while top * 2 <= nc {
-        top *= 2;
-    }
+    let (nb, rest) = rest.split_at_mut(mk);
+    let (so, rest) = rest.split_at_mut(mk);
+    let (xc, rest) = rest.split_at_mut(mk);
+    let (ab, xb) = rest.split_at_mut(nbk);
+    let mut ow = Own { nb, so, xc, ab, xb, bs, nbk };
     let mut na = 0usize;
     for w in 0..bstart.len() {
         let mut hn = 0usize;
@@ -1323,10 +1328,7 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
             let i = at::<_, CHECK>(order, ju) as usize;
             let sj = at::<_, CHECK>(ss, ju);
             while hn > 0 && he[0] <= sj {
-                let jj = hi[0]; // (the heap holds the note's place in its burst (many) or the note itself)
-                let x = if many { at::<_, CHECK>(order, (b0 + jj) as usize) as usize } else { jj as usize };
-                na = let_go(jj as usize, x, old, new, nc, now, &mut pair, &hk, mask, act, apos, na, fen, head, nxt,
-                            prv, cnt, many);
+                na = let_go(hi[0] as usize, old, new, nc, now, &mut pair, &hk, mask, act, apos, na, &mut ow, many);
                 hn -= 1;
                 heap_down(he, hi, hn);
             }
@@ -1337,14 +1339,14 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
                 let ou = oi as usize;
                 if now[ou] - pair[pslot(&hk, base + oi, mask)] <= 0 {
                     new[i] = oi;
-                } else if many && (cnt[ou] as usize) < na {
-                    let s = apart_mine(head[ou], nxt, order, b0, new, now, &pair, &hk, mask, base, mark, sl);
-                    let free = nc - na as i64 + s as i64;
+                } else if many {
+                    // (the free ones: silent + its own colours)
+                    let free = nc - na as i64 + ow.xc[ou];
                     if free == 0 {
                         new[i] = oi;
                     } else {
                         let r = crate::maths::f2i(pick[i] * free as f64).min(free - 1);
-                        new[i] = rth_merged(fen, nc, top, &mut sl[..s], r);
+                        new[i] = ow.rth(now, ncu, oi, r);
                     }
                 } else {
                     let mut count = 0usize;
@@ -1370,7 +1372,7 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
                 apos[ni] = na as i64;
                 na += 1;
                 if many {
-                    fen_add(fen, nc, ni as i64, 1);
+                    ow.ab[ni / bs] += 1;
                 }
             }
             now[ni] += 1;
@@ -1380,26 +1382,23 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
                 used[nu] = h;
                 nu += 1;
             }
-            pair[h] += 1;
-            let jj = j - b0;
-            if many {
-                let ou = oi as usize;
-                nxt[jj as usize] = head[ou];
-                prv[jj as usize] = -1;
-                if head[ou] >= 0 {
-                    prv[head[ou] as usize] = jj;
+            if many && pair[h] == 0 {
+                // (its colour before starts sounding in colour ni)
+                ow.nb[ni] += 1;
+                ow.so[ni] += oi;
+                if ow.nb[ni] == 1 {
+                    ow.own(oi as usize, ni, 1);
+                } else if ow.nb[ni] == 2 {
+                    let first = (ow.so[ni] - oi) as usize;
+                    ow.own(first, ni, -1);
                 }
-                head[ou] = jj;
-                cnt[ou] += 1;
             }
-            heap_up(he, hi, hn, at::<_, CHECK>(e, i), if many { jj } else { i as i64 });
+            pair[h] += 1;
+            heap_up(he, hi, hn, at::<_, CHECK>(e, i), i as i64);
             hn += 1;
         }
         while hn > 0 {
-            let jj = hi[0];
-            let x = if many { order[(b0 + jj) as usize] as usize } else { jj as usize };
-            na = let_go(jj as usize, x, old, new, nc, now, &mut pair, &hk, mask, act, apos, na, fen, head, nxt, prv,
-                        cnt, many);
+            na = let_go(hi[0] as usize, old, new, nc, now, &mut pair, &hk, mask, act, apos, na, &mut ow, many);
             hn -= 1;
             heap_down(he, hi, hn);
         }
@@ -1411,114 +1410,83 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
     0
 }
 
-/// fastloops._apart_let_go: note x (place jj in its burst) stops sounding: out of every count -> na.
+/// recolour_apart's own colours (fastloops nb / so / xc / ab / xb): per colour now, how many colours before sound
+/// in it + their sum; per colour before, how many colours only its notes sound in, also per block of bs colours;
+/// per block, how many colours sound.
+struct Own<'a> {
+    nb: &'a mut [i64],
+    so: &'a mut [i64],
+    xc: &'a mut [i64],
+    ab: &'a mut [i64],
+    xb: &'a mut [i64],
+    bs: usize,
+    nbk: usize,
+}
+
+impl Own<'_> {
+    /// Colour c becomes (d = 1) or stops being (d = -1) one of colour before o's own colours.
+    #[inline(always)]
+    fn own(&mut self, o: usize, c: usize, d: i64) {
+        self.xc[o] += d;
+        self.xb[o * self.nbk + c / self.bs] += d;
+    }
+
+    /// fastloops._apart_rth: the r-th (from 0) colour counting up that is free for colour before o (silent, or
+    /// only o's notes sound in it): whole blocks skipped by their counts, then one block's colours looked at.
+    #[inline(always)]
+    fn rth(&self, now: &[i64], nc: usize, o: i64, mut r: i64) -> i64 {
+        let (bs, nbk) = (self.bs, self.nbk);
+        let row = &self.xb[o as usize * nbk..(o as usize + 1) * nbk];
+        let mut k = 0usize;
+        while k + 1 < nbk {
+            let got = bs.min(nc - k * bs) as i64 - self.ab[k] + row[k];
+            if r < got {
+                break;
+            }
+            r -= got;
+            k += 1;
+        }
+        let mut c = k * bs;
+        loop {
+            if now[c] == 0 || (self.nb[c] == 1 && self.so[c] == o) {
+                if r == 0 {
+                    return c as i64;
+                }
+                r -= 1;
+            }
+            c += 1;
+        }
+    }
+}
+
+/// fastloops._apart_let_go: note x stops sounding: out of every count -> na.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn let_go(jj: usize, x: usize, old: &[i64], new: &[i64], nc: i64, now: &mut [i64], pair: &mut [i64], hk: &[i64],
-          mask: i64, act: &mut [i64], apos: &mut [i64], mut na: usize, fen: &mut [i64], head: &mut [i64],
-          nxt: &mut [i64], prv: &mut [i64], cnt: &mut [i64], many: bool) -> usize {
+fn let_go(x: usize, old: &[i64], new: &[i64], nc: i64, now: &mut [i64], pair: &mut [i64], hk: &[i64], mask: i64,
+          act: &mut [i64], apos: &mut [i64], mut na: usize, ow: &mut Own, many: bool) -> usize {
     let c = new[x] as usize;
     let o = old[x];
     now[c] -= 1;
-    pair[pslot(hk, o * nc + c as i64, mask)] -= 1;
+    let h = pslot(hk, o * nc + c as i64, mask);
+    pair[h] -= 1;
     if now[c] == 0 {
         na = act_out(act, apos, na, c);
         if many {
-            fen_add(fen, nc, c as i64, -1);
+            ow.ab[c / ow.bs] -= 1;
         }
     }
-    if !many {
-        return na;
+    if many && pair[h] == 0 {
+        // (its colour before no longer sounds in colour c)
+        ow.nb[c] -= 1;
+        ow.so[c] -= o;
+        if ow.nb[c] == 0 {
+            ow.own(o as usize, c, -1);
+        } else if ow.nb[c] == 1 {
+            let left = ow.so[c] as usize;
+            ow.own(left, c, 1);
+        }
     }
-    if prv[jj] >= 0 {
-        nxt[prv[jj] as usize] = nxt[jj];
-    } else {
-        head[o as usize] = nxt[jj];
-    }
-    if nxt[jj] >= 0 {
-        prv[nxt[jj] as usize] = prv[jj];
-    }
-    cnt[o as usize] -= 1;
     na
-}
-
-/// fastloops._apart_mine: the sounding colours not taken for a note of colour before base / nc (every sounding note
-/// of the colour has that colour before), found through its sounding notes from place jj on -> how many, in sl.
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-fn apart_mine(j0: i64, nxt: &[i64], order: &[i64], b0: i64, new: &[i64], now: &[i64], pair: &[i64], hk: &[i64],
-              mask: i64, base: i64, mark: &mut [i64], sl: &mut [i64]) -> usize {
-    let mut s = 0usize;
-    let mut jj = j0;
-    while jj >= 0 {
-        let c = new[order[(b0 + jj) as usize] as usize];
-        if mark[c as usize] == 0 {
-            mark[c as usize] = 1;
-            if now[c as usize] == pair[pslot(hk, base + c, mask)] {
-                sl[s] = c;
-                s += 1;
-            }
-        }
-        jj = nxt[jj as usize];
-    }
-    jj = j0;
-    while jj >= 0 {
-        mark[new[order[(b0 + jj) as usize] as usize] as usize] = 0;
-        jj = nxt[jj as usize];
-    }
-    s
-}
-
-/// fastloops._fen_add: colour c in (d = 1) or out (d = -1) of the running count of sounding colours.
-#[inline(always)]
-fn fen_add(fen: &mut [i64], nc: i64, c: i64, d: i64) {
-    let mut q = c + 1;
-    while q <= nc {
-        fen[q as usize] += d;
-        q += q & -q;
-    }
-}
-
-/// fastloops._fen_below: how many sounding colours are below colour c.
-#[inline(always)]
-fn fen_below(fen: &[i64], c: i64) -> i64 {
-    let (mut t, mut q) = (0i64, c);
-    while q > 0 {
-        t += fen[q as usize];
-        q -= q & -q;
-    }
-    t
-}
-
-/// fastloops._kth_free: the k-th (from 0) colour counting up with no note sounding.
-#[inline(always)]
-fn kth_free(fen: &[i64], nc: i64, top: i64, mut k: i64) -> i64 {
-    let (mut pos, mut step) = (0i64, top);
-    while step > 0 {
-        let q = pos + step;
-        if q <= nc && step - fen[q as usize] <= k {
-            pos = q;
-            k -= step - fen[q as usize];
-        }
-        step >>= 1;
-    }
-    pos
-}
-
-/// fastloops._rth_merged: the r-th (from 0) colour counting up that is silent or one of sl (sorted here).
-#[inline(always)]
-fn rth_merged(fen: &[i64], nc: i64, top: i64, sl: &mut [i64], r: i64) -> i64 {
-    sl.sort_unstable();
-    for (k, &c) in sl.iter().enumerate() {
-        let at = k as i64 + c - fen_below(fen, c);
-        if at == r {
-            return c;
-        }
-        if at > r {
-            return kth_free(fen, nc, top, r - k as i64);
-        }
-    }
-    kth_free(fen, nc, top, r - sl.len() as i64)
 }
 
 /// fastloops._act_out: colour c out of the sounding colours (the last one moved into its place) -> na.
