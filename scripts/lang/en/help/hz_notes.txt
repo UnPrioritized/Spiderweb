@@ -18,4 +18,4 @@ Ctrl+C copies the selected notes, Ctrl+X cuts them (copies, then deletes) and Ct
 
 Notes copied in [page:domino|Domino] after that paste the same way (untested on Linux): each copied track goes into its own [page:hz_layers|layer], the first into the picked layer and the next ones into the layers under it (new layers are added as needed). A note's velocity becomes its own loudness line. Ticks are taken as they are: use the same PPQ.
 
-The window has its own Snap (Shift = no snap). The mouse wheel scrolls, Shift+wheel goes sideways, Ctrl+wheel zooms, the middle button drags the view. Fit view (top of the window) shows every note of every layer.
+The window has its own Snap (Shift = no snap). The mouse wheel scrolls, Shift+wheel goes sideways, Ctrl+wheel zooms, the middle button drags the view. Fit view (top of the window) shows every note of every layer. With [page:settings#Even key rows|Even key rows and Even tick columns] ticked in Settings, zooming here snaps to whole row heights and even tick columns too.
