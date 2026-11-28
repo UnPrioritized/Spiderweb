@@ -78,7 +78,9 @@ Each gives exactly what that NumPy code gives (dev/tests/fast_loops.py compares 
   piece_runs_sort, piece_runs_merge, piece_counted_track, piece_order_ok, piece_open_at   midi_piece's (Merlin pieces' counted
                  notes, PLAN D2)
   all_tops       track_list.loaded_tops: a loaded MIDI's tracks in the track list's All tracks row
-  dc_block       synth.dc_block (Rendered ahead's DC blocker, ahead of its limiter)"""
+  dc_block       synth.dc_block (Rendered ahead's DC blocker, ahead of its limiter)
+Numba-only (twin = the caller's own NumPy / Python; see NUMBA-ONLY LOOPS near the end):
+  unique_keep    engine.unique_index (rows repeating an earlier row left out)"""
 
 import math
 import threading
@@ -5954,6 +5956,79 @@ def all_tops(top, data, offs, nrows, nbytes, pklo, glo, pf, cols, used, uoff, id
                         break
 
 
+# ---- NUMBA-ONLY LOOPS (PLAN 2026-11-28): loops whose twin is the caller's own NumPy / Python code (not in NEEDS),
+# here only so a PC without the library but with Numba gets them compiled. Each public function has the name, the
+# arguments and the answers of its native_wraps wrapper (callers ask getattr(loops(), name)); the library's Loops
+# never copies these names (its wrappers have them), so plain Python never runs them.
+
+UNIQUE_MOST_SPAN = 1 << 20  # (rows.rs MOST_SPAN: keys spread wider = not run, the NumPy way)
+
+
+@njit(nogil=True)
+def _unique_keep_nb(a, kc, keep):
+    """rows.rs unique_keep's answer (keep[i] = 0 when row i repeats an EARLIER row in every column) by one hash
+    table over whole rows instead of key groups sorted: the same rows, exact compares (collisions never matter)."""
+    n, nc = a.shape
+    k0 = a[0, kc]
+    k1 = k0
+    for i in range(n):
+        k = a[i, kc]
+        if k < k0:
+            k0 = k
+        if k > k1:
+            k1 = k
+    span = k1 - k0  # (wraps past int64: refused, as the library ends up)
+    if span < 0 or span >= UNIQUE_MOST_SPAN:
+        return -1
+    size = 4
+    while size < 2 * n:
+        size *= 2
+    mask = size - 1
+    table = np.zeros(size, np.int64)  # (row + 1; 0 = free)
+    kept = 0
+    for i in range(n):
+        h = np.int64(-3750763034362895579)
+        for c in range(nc):
+            h = (h ^ a[i, c]) * np.int64(1099511628211)
+            h = h ^ ((h >> 29) & np.int64(0x7FFFFFFFF))
+        h = h * np.int64(-7046029254386353131)
+        h = (h ^ ((h >> 32) & np.int64(0xFFFFFFFF))) & mask
+        dup = False
+        while True:
+            t = table[h]
+            if t == 0:
+                table[h] = i + 1
+                break
+            j = t - 1
+            same = True
+            for c in range(nc):
+                if a[j, c] != a[i, c]:
+                    same = False
+                    break
+            if same:
+                dup = True
+                break
+            h = (h + 1) & mask
+        keep[i] = 0 if dup else 1
+        kept += 0 if dup else 1
+    return kept
+
+
+def unique_keep(a, kc):
+    """native_wraps.unique_keep: engine.unique_index's rows kept, or None = not run (its NumPy way)."""
+    a = np.ascontiguousarray(a, np.int64)
+    if a.ndim != 2 or kc < 0 or kc >= a.shape[1]:
+        return None
+    n = len(a)
+    if n == 0:
+        return np.arange(0)
+    keep = np.empty(n, np.uint8)
+    got = _unique_keep_nb(a, kc, keep)
+    if got < 0:
+        return None
+    return np.arange(n) if got == n else np.flatnonzero(keep)
+
+
 def warm():
     """Compiles (or loads) every loop with the same kinds of values the program hands them. Only called on the
     Numba copy of this file (files/numba_loops.py: no own library, Numba installed); here it would just run them."""
@@ -6118,3 +6193,4 @@ def warm():
     piece_held_head(np.zeros(1, np.int64), np.zeros(1, np.int64), np.ones(1, np.int64), -1, 0, np.zeros(16, np.uint8))
     piece_note_ons(np.array([0, 0x90, 60, 100, 0, 0xFF, 0x2F, 0], np.uint8), 0, 0, 0, 10, i1[:0], 0,
                    np.ones(midi_piece.QS, np.int8), np.zeros(4, np.int64), np.zeros(4, np.int64), np.zeros(4, np.int64))
+    unique_keep(np.zeros((2, 3), np.int64), 2)
