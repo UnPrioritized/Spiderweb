@@ -409,6 +409,22 @@ class CustomPanel:
             self.shapes_changed()
 
     def sync_custom(self):
+        tgts, placed, tool, live, even = self._sync_custom_rows()
+        if not self._rows["custom"]:
+            return
+        self.sync_polygon()
+        parts, text, pasted = self._sync_custom_layout(tgts, placed, tool)
+        if pasted:
+            self._sync_custom_pasted(tgts)
+            return
+        name, gaps, fill, shown, ends, rg = self._sync_custom_fill(tgts, placed, tool, live, text, even)
+        spam, hz, ranged = self._sync_custom_fill_box(tgts, placed, text, even, gaps, fill, shown, ends, rg)
+        apart, outline = self._sync_custom_apart(tgts, text, fill, shown, spam, hz)
+        self._sync_custom_shown_rows(tgts, placed, text, even, name, fill, shown, ends, spam, hz, ranged, apart,
+                                     outline)
+        self._sync_custom_info(tgts, placed, tool, live, parts, name, gaps, fill, shown)
+
+    def _sync_custom_rows(self):
         tgts = self.custom_targets()
         placed = bool(tgts) and tgts[0] is not self.custom_defaults
         tool = self.tool.get()
@@ -428,9 +444,9 @@ class CustomPanel:
         self._rows["custom"] = placed or bool(tgts and makes_custom)
         self.layout_rows()
         even = self.sync_even()  # (on: Ends, Centred, Copy angle and Turn hidden; free turn / skew too, roll)
-        if not self._rows["custom"]:
-            return
-        self.sync_polygon()
+        return tgts, placed, tool, live, even
+
+    def _sync_custom_layout(self, tgts, placed, tool):
         # text: no library shape to pick (its letters are the shape; a Hz bass made with the Hz bass tool is a
         # musical tool, not a shape, user: its box is only its notes)
         parts = self.merge_part_ids()
@@ -446,21 +462,25 @@ class CustomPanel:
         elif not text and not self.custom_shape_row.winfo_manager():
             self.custom_shape_row.pack(fill="x", before=self.custom_fill_row)
             self.custom_fill_row.pack_configure(pady=(4, 0))
-        if pasted:
-            self.missing_note.pack_forget()
-            self.custom_fill_row.pack_forget()
-            own = all(t.get("own_vel") for t in tgts)
-            if all("picture" in t for t in tgts):  # placed pictures (image_window.py)
-                n = sum(self.note_count(t) for t in tgts)
-                self.custom_info.config(text=trn("image.panel", n, value=n))
-                return
-            self.custom_info.config(text=(
-                trn("panel_custom.pasted_notes", sum(self.note_count(t) for t in tgts),
-                    value=sum(self.note_count(t) for t in tgts))
-                + (tr("panel_custom.they_keep_their_own_velocities_until")
-                   if own else "")
-                + tr("panel_custom.drag_a_corner_or_side_to")))
+        return parts, text, pasted
+
+    def _sync_custom_pasted(self, tgts):
+        self.missing_note.pack_forget()
+        self.custom_fill_row.pack_forget()
+        own = all(t.get("own_vel") for t in tgts)
+        if all("picture" in t for t in tgts):  # placed pictures (image_window.py)
+            n = sum(self.note_count(t) for t in tgts)
+            self.custom_info.config(text=trn("image.panel", n, value=n))
             return
+        self.custom_info.config(text=(
+            trn("panel_custom.pasted_notes", sum(self.note_count(t) for t in tgts),
+                value=sum(self.note_count(t) for t in tgts))
+            + (tr("panel_custom.they_keep_their_own_velocities_until")
+               if own else "")
+            + tr("panel_custom.drag_a_corner_or_side_to")))
+        return
+
+    def _sync_custom_fill(self, tgts, placed, tool, live, text, even):
         # gaps in the outline: Fill / Spam close them with straight lines (custom.fill_plan)
         if placed:
             name, gaps = tgts[0]["name"], max(len(gap_lines(t)) for t in tgts)
@@ -492,6 +512,9 @@ class CustomPanel:
         self.gate_tip.text = tr("panel_custom.gate_ranged_tip", a=gate_ticks(gate, self.ppq),
                                 b=gate_ticks(rg["to"], self.ppq)) if rg else ""
         self._loading = False
+        return name, gaps, fill, shown, ends, rg
+
+    def _sync_custom_fill_box(self, tgts, placed, text, even, gaps, fill, shown, ends, rg):
         gap = (tr("panel_custom.the_outline_has_a_gap_it") if gaps == 1 else
                tr("panel_custom.the_outline_has_gaps_each_is", gaps=gaps) if gaps else "")
         if gap:
@@ -521,6 +544,9 @@ class CustomPanel:
         for b in self.align_buttons:  # (stretched gates fill each key exactly: where they start doesn't matter)
             b.config(state="normal" if spam and not hz and (ends != "stretch" or even) else "disabled")
         pack_shown(self.align_buttons[2], not even, side="left", padx=(4, 0))  # (Centred: Auto with even steps)
+        return spam, hz, ranged
+
+    def _sync_custom_apart(self, tgts, text, fill, shown, spam, hz):
         self._loading = True
         self.cancel_var.set(not tgts[0].get("union"))
         apart = bool(tgts[0].get("apart"))
@@ -547,6 +573,10 @@ class CustomPanel:
         greyed_why(self.edge_entry, tr("panel_custom.why_outline"))
         greyed_why(self.edge_mode_box, tr("panel_custom.why_outline") if not outline else tr("panel_custom.why_edge"))
         greyed_why(self.cancel_box, tr("panel_custom.why_text") if text else tr("panel_custom.why_cancel"))
+        return apart, outline
+
+    def _sync_custom_shown_rows(self, tgts, placed, text, even, name, fill, shown, ends, spam, hz, ranged, apart,
+                                outline):
         ids = {id(t) for t in tgts}
         self.stale_ok += 1  # (notes made in the background: the last count, never waited for; their take-in syncs again)
         try:
@@ -572,6 +602,8 @@ class CustomPanel:
         rows.update(self.tiles_row_states(tgts[0], shown == "tiles"))
         rows.update(self.ripples_row_states(tgts[0], shown == "ripples"))
         self.show_custom_rows({w for w, on in rows.items() if on})
+
+    def _sync_custom_info(self, tgts, placed, tool, live, parts, name, gaps, fill, shown):
         if not placed and live:
             info = tr("panel_custom.live_shape_what_you_draw_goes")
         elif not placed and tool == "text":
