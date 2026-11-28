@@ -462,11 +462,43 @@ class Playback:
             self._instruments_job = None
             self.busy(None)
         if self.loaded_play is not None:
-            self.loaded_play.stop()
+            self.loaded_play.stop()  # (its "all notes off": the notes play their release, like the shapes' note-offs)
             self.loaded_play = None
         if self.loaded_group is not None:
-            self.loaded_group.close()
+            # (user 2026-11-29: closing it at once faded the releases out in 60 ms; it rings on, closed once quiet)
+            self.ring_out(self.loaded_group)
             self.loaded_group = None
+
+    RING_POLL_MS = 100
+    RING_MOST_S = 30.0  # (a release longer than this is cut, like the Hz preview's TAIL)
+
+    def ring_out(self, group):
+        """A stopped loaded MIDI's synths (LiveGroup) left playing their releases, closed once no voice sounds (or
+        after RING_MOST_S; at once when Spiderweb closes: close_ringing). Another Play meanwhile opens new ones."""
+        self._ringing.append((group, time.monotonic() + self.RING_MOST_S))
+        if len(self._ringing) == 1:
+            self.after(self.RING_POLL_MS, self._ring_check)
+
+    def _ring_check(self):
+        now, left = time.monotonic(), []
+        for group, until in self._ringing:
+            try:
+                quiet = now >= until or group.voices_playing() == 0
+            except Exception:
+                quiet = True
+            if quiet:
+                group.close()
+            else:
+                left.append((group, until))
+        self._ringing = left
+        if left:
+            self.after(self.RING_POLL_MS, self._ring_check)
+
+    def close_ringing(self):
+        """Every stopped loaded MIDI's synths closed now (Spiderweb closing)."""
+        for group, _ in self._ringing:
+            group.close()
+        self._ringing = []
 
     def play_changed(self):
         """The notes or the project's numbers changed while playing: it plays on with them from where it is (a new

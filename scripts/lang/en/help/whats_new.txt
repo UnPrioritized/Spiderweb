@@ -12,6 +12,8 @@ What's new:
 
 • Playing a loaded MIDI now gives back the memory its dense parts took once playback moves past them. Before, it stayed in use until Stop (several GB after a dense wall).
 
+• Stopping a loaded MIDI on Built-in BASSMIDI lets its notes ring out, like your shapes' notes do. Before, its sound faded away at once.
+
 • Rendered ahead makes fewer, longer pieces while it's far enough ahead, so memory jumps less often while playing and Merlin spends about a third less time on the graphics card. It still switches back to small pieces by itself on stretches that are slow to make.
 
 • Faster: Fill and Spam with many shapes side by side on the same keys (Tiles, Nested, Ripples, copies of a drawing) no longer slow down when the shapes sit at slightly different heights or one of them has lines crossing each other. 3,200 small squares now fill in about 5 ms instead of 1.5 s. Drawings with many lines crossing each other fill faster too: a circle turned 400 times by Deform → Copies takes about 0.15 s a change instead of 0.65 s, a long scribble crossing itself 9 ms instead of 47 ms.
