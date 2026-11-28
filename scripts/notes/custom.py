@@ -3537,7 +3537,7 @@ def _notes_groups(sh, ppq):
     if sh["fill"] == "fill":
         notes = np.concatenate([spans, flat])
         if apart:  # the edge's notes, and the inside's long notes between them
-            outline = edge_parts(notes)
+            outline = line_edge(sh, notes, ppq)
             if g:
                 ks, ss, es = merged_by_key(thicker(sh, outline, rows, g, ppq))
                 outline = np.column_stack([ss, es, ks]).astype(np.int64).reshape(-1, 3)
@@ -3575,13 +3575,12 @@ def _notes_groups(sh, ppq):
         ids = np.concatenate([colour_at(main, spans, area), flat_area(notes[len(main):])])
     lc = np.repeat(lc, chop(sh, lines, gate, count=True)) if len(lines) else lc
     lines = chop_outline(sh, lines, ppq)
-    if apart:  # the same spam; the notes on the edge of what's filled are the outline's
-        if not g:
-            edge = on_edge(notes)
-        elif sh.get("edge_mode") == "sideways":
-            edge = on_edge(notes) | near_edge(notes, rows, g)
-        else:  # (the even band: every note not wholly in the shrunk inside)
-            edge = on_edge(notes) | ~covered(notes, inner_ticks(sh, ppq, g, rows))
+    if apart:  # the same spam; the notes the outline (as Fill's: line_edge) passes through are the outline's
+        edge = colour_edges(notes, line_edge(sh, np.concatenate([rows, flat]), ppq, inside=True)) | row_ends(notes)
+        if g and sh.get("edge_mode") == "sideways":
+            edge |= near_edge(notes, rows, g)
+        elif g:  # (the even band: every note not wholly in the shrunk inside)
+            edge |= ~covered(notes, inner_ticks(sh, ppq, g, rows))
         if area is not None and sh.get("borders") and has_areas(sh):
             border = border_lines(sh, ppq)
             both = np.concatenate([spans, notes[len(main):]]), np.concatenate([area, ids[len(main):]])
@@ -3666,16 +3665,13 @@ def shifted(notes, keys):
     return out
 
 
-def on_edge(notes):
-    """Fill / Spam "Outline": which (start, end, key) notes are on the edge of the area they fill: not wholly
-    covered by the notes on the key above or below, or first / last on their key. So only the filled area's own
-    edge counts: outlines inside it (overlaps filled in) are left out, and where overlaps cancel out, every side of
-    every filled bit is the outline, whichever way it slants."""
+def row_ends(notes):
+    """Spam "Outline": which (start, end, key) notes are first or last on their key's stretch (nothing right before
+    or after them): a row always starts and ends with outline, also where the line's notes don't reach that far."""
     s, e = notes[:, 0:1], notes[:, 1:2]
     before = np.hstack([s - 1, s, notes[:, 2:3]])
     after = np.hstack([e, e + 1, notes[:, 2:3]])
-    return ~(covered(notes, shifted(notes, -1)) & covered(notes, shifted(notes, 1)) &
-             covered(before, notes) & covered(after, notes))
+    return ~(covered(before, notes) & covered(after, notes))
 
 
 def edge_parts(notes):
@@ -3687,6 +3683,56 @@ def edge_parts(notes):
     parts = np.concatenate([cut_out(notes, shifted(notes, -1)), cut_out(notes, shifted(notes, 1)), ends])
     ks, ss, es = merged_by_key(parts)
     return np.column_stack([ss, es, ks]).astype(np.int64).reshape(-1, 3)
+
+
+def line_edge(sh, notes, ppq, inside=False):
+    """Fill / Spam "Outline": the outline over the filled (start, end, key) notes as the drawn line's own notes (what
+    Inside: Empty makes; user 2026-11-28: corners thinner than a key and lines across the middle came out as slivers /
+    broken dots from the filled notes' edge). A line's notes sharing time with the fill on their key are kept whole
+    (a sloped line's notes reach past the fill, as Empty's do); ones lying wholly outside it are dropped (lines
+    between two emptied areas, a flat line on the empty side of a key line, an upright side's 1-tick notes just
+    past the fill's end). Where no line runs on the key or the keys beside it (closers, those dropped bits), the
+    filled notes' own edge (edge_parts) as before. Colour borders are left to "Outline between colours".
+    inside: only the line's parts over the fill count (Spam: notes past it can't be coloured)."""
+    if sh.get("text"):
+        line = outline_notes(sh, ppq)
+    else:
+        own = [k for k, st in enumerate(sh["strokes"]) if role_of(st) is None]  # (outline-only strokes: edge_lines)
+        line = outline_notes(sh, ppq, own) if own else np.zeros((0, 3), np.int64)
+    line = merged_rows(np.asarray(line, np.int64)[:, :3])
+    if len(line) and has_areas(sh):
+        b = border_lines(sh, ppq)
+        if len(b):  # (line pieces lying mostly on a colour border dropped: "Outline between colours" outlines
+            # those its own way, as before, or they stay off; the border comes from the areas' map, the line from
+            # the strokes: a few ticks apart, a flat one on the key beside)
+            b = np.column_stack([b[:, 0] - 2, b[:, 1] + 2, b[:, 2]])
+            line = line[~_mostly_on(line, np.concatenate([b, shifted(b, -1), shifted(b, 1)]))]
+    filled = merged_rows(notes)
+    edge = edge_parts(notes)
+    if len(line):
+        line = line[~covered(line, cut_out(line, filled))]
+    if len(line) and sh.get("union"):  # (Overlaps cancel out off: the outer edge only, no outline on the strokes
+        # closed inside, as before: only line pieces lying mostly on the filled notes' edge or a key beside it)
+        line = line[_mostly_on(line, np.concatenate([edge, shifted(edge, -1), shifted(edge, 1)]))]
+    if inside and len(line):  # (Spam: only notes inside are coloured, so line bits past the fill outline nothing)
+        line = cut_out(line, cut_out(line, filled))
+    near = np.concatenate([line, shifted(line, -1), shifted(line, 1)])
+    ks, ss, es = merged_by_key(filled)  # (and every stretch's first / last tick: a row never ends inside)
+    ends = np.column_stack([np.concatenate([ss, es - 1]), np.concatenate([ss + 1, es]), np.concatenate([ks, ks])])
+    return merged_rows(np.concatenate([line, cut_out(edge, near), cut_out(ends.astype(np.int64), line)]))
+
+
+def _mostly_on(line, others):
+    """Which of the merged (start, end, key) line pieces (sorted, as merged_rows gives) lie more than half on what
+    the others cover."""
+    off = cut_out(line, others)
+    left = np.zeros(len(line), np.int64)  # (each piece's ticks off the others)
+    if len(off):
+        ks, ss, es = merged_by_key(off)
+        big = np.int64(1) << 40
+        at = np.searchsorted(line[:, 2] * big + line[:, 0], ks * big + ss, "right") - 1
+        np.add.at(left, at, es - ss)
+    return 2 * left < line[:, 1] - line[:, 0]
 
 
 def _spans_overlap(spans):
