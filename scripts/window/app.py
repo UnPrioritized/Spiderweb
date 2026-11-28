@@ -2712,12 +2712,33 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 return False
         own, changed = list(self.own_tracks), False
         by_id = {t["id"]: t for t in own}
+        files, rows = self._fit_rows(made, rendered, own)
+        channel, at_end, shown_hidden, multi_hidden, apart_now = self._fit_tools(own, by_id, files, rows, use10, mode)
+        known = Known(by_id, files)  # (yours, also the ones added below, and the loaded MIDI's)
+        for i, n in need.items():
+            sh = self.shapes[i]
+            apart_now[0] = mode != "auto" and colours_apart(sh, mode)
+            hidden = multi_hidden if apart_now[0] else shown_hidden
+            sh.pop("into_new", False)  # (just drawn / pasted)
+            if self._fit_shape(sh, n, known, rows, hidden, channel, at_end, use10):
+                changed = True
+        if self._fit_finish(own):
+            changed = True
+        return changed
+
+    def _fit_rows(self, made, rendered, own):
+        """fit_into's rows: the track list's rows as ids; returns (files, rows)."""
         self.cut_emptied = made[6] if len(made) > 6 else frozenset()  # (this answer's, before least / filled)
         slots, filled = track_slots(rendered, self.pad_tracks(), self.least_tracks()), self.filled_slots(rendered)
         # (every row: an automatic slot s as -1 - s, yours by id, a loaded MIDI's track n as FILE0 + n; group D)
         files = self.file_tracks()
         rows = [(-1 - r if r >= 0 else FILE0 + key_track(-1 - r)) if type(r) is int else r["id"]  # (a part: its track)
                 for r in full_plan(self.file_rows(), slots, own, filled)]
+        return files, rows
+
+    def _fit_tools(self, own, by_id, files, rows, use10, mode):
+        """fit_into's helpers (channel, plays_on, port, new_channel, at_end) + the hidden track sets; returns
+        (channel, at_end, shown_hidden, multi_hidden, apart_now)."""
         def channel(v):
             if v >= FILE0:
                 return files[v - FILE0]["ch"] if v - FILE0 in files else 0
@@ -2797,101 +2818,109 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 v = -1 - (max([-1 - r for r in rows if r < 0] + [-1]) + 1)
             rows.append(v)
             return v
+        return channel, at_end, shown_hidden, multi_hidden, apart_now
 
-        known = Known(by_id, files)  # (yours, also the ones added below, and the loaded MIDI's)
-        for i, n in need.items():
-            sh = self.shapes[i]
-            apart_now[0] = mode != "auto" and colours_apart(sh, mode)
-            hidden = multi_hidden if apart_now[0] else shown_hidden
-            sh.pop("into_new", False)  # (just drawn / pasted)
-            have, cols = placed_on(sh, known), sh.get("cols")
-            if n <= 0 or not have or (len(have) >= n and not cols):
-                if have and len(have) > max(n, 1):  # (colours gone for now: their tracks kept aside, hunt 10-26;
-                    cut = max(n, 1)                 # their channels in a folder too, hunt C 2026-10-28: rest_ch)
-                    chs, homes = own_chs(sh)
-                    rchs, rhomes = rest_ch(sh)
-                    sh["into_rest"] = have[cut:] + list(sh.get("into_rest") or [])
-                    put_rest_ch(sh, chs[cut:len(have)] + rchs, homes[cut:len(have)] + rhomes)
-                    sh["into"] = have[:cut]
-                    changed = True
-                continue
-            rest = list(sh.get("into_rest") or []) if not cols else []
-            rchs, rhomes = rest_ch(sh) if not cols else ([], [])
-            chs, homes = own_chs(sh)
-            chs, homes = chs[:len(have)], homes[:len(have)]
-            while len(have) < n and rest and (rest[0] < 0 or rest[0] in known) and rest[0] not in have:
-                have.append(rest.pop(0))  # (a colour back: on the track it had, while that track is still there,
-                chs.append(rchs.pop(0))   # on the channel it had there)
-                homes.append(rhomes.pop(0))
-            if not cols:
-                if rest and len(have) < n:  # (its track went meanwhile: the rest laid as new ones)
-                    rest, rchs, rhomes = [], [], []
-                if rest:
-                    sh["into_rest"] = rest
-                else:
-                    sh.pop("into_rest", None)
-                put_rest_ch(sh, rchs, rhomes)
-                if len(have) >= n:
-                    sh["into"] = have
-                    if any(c >= 0 for c in chs):
-                        sh["into_ch"], sh["into_home"] = chs, homes
-                    changed = True
-                    continue
-            if have[0] not in rows:
-                continue
-            anchor = rows.index(have[0])
-            if cols:  # (a copy's columns, or a Domino paste's tracks: from the highlighted row, gaps kept; an open
-                # folder's Ch rows are rows too, a shut one = its first channel: user 2026-10-29)
-                lanes = [p for p in self.paste_lanes(rows) if p[0] not in hidden or p[0] in have]
-                start = (have[0], chs[0] if chs and chs[0] >= 0 else -1)
-                at = lanes.index(start) if start in lanes else next(
-                    (k for k, (v, _) in enumerate(lanes) if v == have[0]), 0)
-                laid, lchs, made_here = [], [], []
-                for k in range(n):
-                    r = at + cols[k] if k < len(cols) else at + (cols[-1] if cols else 0) + k - len(cols) + 1
-                    while r >= len(lanes):
-                        v = at_end(laid[0] >= 0 if laid else have[0] >= 0, laid or have[:1],
-                                   lanes[at][1] if lanes[at][1] >= 0 else channel(lanes[at][0]))
-                        made_here.append(v)
-                        lanes.append((v, -1))
-                    laid.append(lanes[r][0])
-                    lchs.append(lanes[r][1])
-                sh["into"] = laid
-                sh.pop("cols", None)
+    def _fit_shape(self, sh, n, known, rows, hidden, channel, at_end, use10):
+        """fit_into for one shape needing n colours' tracks: True if anything changed."""
+        have, cols = placed_on(sh, known), sh.get("cols")
+        if n <= 0 or not have or (len(have) >= n and not cols):
+            if have and len(have) > max(n, 1):  # (colours gone for now: their tracks kept aside, hunt 10-26;
+                cut = max(n, 1)                 # their channels in a folder too, hunt C 2026-10-28: rest_ch)
+                chs, homes = own_chs(sh)
+                rchs, rhomes = rest_ch(sh)
+                sh["into_rest"] = have[cut:] + list(sh.get("into_rest") or [])
+                put_rest_ch(sh, chs[cut:len(have)] + rchs, homes[cut:len(have)] + rhomes)
+                sh["into"] = have[:cut]
+                return True
+            return False
+        rest = list(sh.get("into_rest") or []) if not cols else []
+        rchs, rhomes = rest_ch(sh) if not cols else ([], [])
+        chs, homes = own_chs(sh)
+        chs, homes = chs[:len(have)], homes[:len(have)]
+        while len(have) < n and rest and (rest[0] < 0 or rest[0] in known) and rest[0] not in have:
+            have.append(rest.pop(0))  # (a colour back: on the track it had, while that track is still there,
+            chs.append(rchs.pop(0))   # on the channel it had there)
+            homes.append(rhomes.pop(0))
+        if not cols:
+            if rest and len(have) < n:  # (its track went meanwhile: the rest laid as new ones)
+                rest, rchs, rhomes = [], [], []
+            if rest:
+                sh["into_rest"] = rest
+            else:
                 sh.pop("into_rest", None)
-                if any(c >= 0 for c in lchs):
-                    sh["into_ch"], sh["into_home"] = lchs, list(laid)
-                else:
-                    sh.pop("into_ch", None)
-                    sh.pop("into_home", None)
-                gap = [v for v in made_here if v >= 0 and v not in laid]
-                if gap:
-                    sh["into_gap"] = sorted(set(sh.get("into_gap", [])) | set(gap))
-                if any(v < 0 for v in laid):
-                    sh["slots10"] = bool(use10) and any(channel(v) == 9 for v in laid if v < 0)
-                changed = True
-                continue
-            made_here = []
-            first_ch = chs[0] if chs and chs[0] >= 0 else channel(have[0])  # (on a folder's Ch row: its channel)
-            while len(have) < n:  # (colours gained later too, e.g. Repeated colours ticked: down the rows, whatever
-                # track is there, user 2026-10-31)
-                if have and have[-1] not in rows:  # (its last track isn't listed: nothing to go on from)
-                    break
-                r = rows.index(have[-1]) + 1 if have else anchor
-                while r < len(rows) and (rows[r] in have or rows[r] in hidden):  # (one of its own tracks dragged
-                    r += 1                                                       # below / a hidden one: the next)
-                while r >= len(rows):
-                    made_here.append(at_end(have[0] >= 0 if have else rows[anchor] >= 0, have, first_ch))
-                have.append(rows[r])
-            sh["into"] = have
-            if sh.pop("cols", None) is not None:  # (laid again from its columns: nothing kept aside)
-                sh.pop("into_rest", None)
-            gap =[v for v in made_here if v >= 0 and v not in have]
-            if gap:
-                sh["into_gap"] = sorted(set(sh.get("into_gap", [])) | set(gap))
-            if any(v < 0 for v in have):  # (its automatic tracks' channel rule, kept when Use channel 10 changes)
-                sh["slots10"] = bool(use10) and any(channel(v) == 9 for v in have if v < 0)
-            changed = True
+            put_rest_ch(sh, rchs, rhomes)
+            if len(have) >= n:
+                sh["into"] = have
+                if any(c >= 0 for c in chs):
+                    sh["into_ch"], sh["into_home"] = chs, homes
+                return True
+        if have[0] not in rows:
+            return False
+        anchor = rows.index(have[0])
+        if cols:
+            return self._fit_lay_cols(sh, have, chs, n, cols, rows, hidden, at_end, channel, use10)
+        return self._fit_lay_down(sh, have, chs, n, rows, anchor, hidden, at_end, channel, use10)
+
+    def _fit_lay_cols(self, sh, have, chs, n, cols, rows, hidden, at_end, channel, use10):
+        """fit_into: a copy's columns / a Domino paste's tracks laid from the highlighted row; returns True."""
+        # (a copy's columns, or a Domino paste's tracks: from the highlighted row, gaps kept; an open
+        # folder's Ch rows are rows too, a shut one = its first channel: user 2026-10-29)
+        lanes = [p for p in self.paste_lanes(rows) if p[0] not in hidden or p[0] in have]
+        start = (have[0], chs[0] if chs and chs[0] >= 0 else -1)
+        at = lanes.index(start) if start in lanes else next(
+            (k for k, (v, _) in enumerate(lanes) if v == have[0]), 0)
+        laid, lchs, made_here = [], [], []
+        for k in range(n):
+            r = at + cols[k] if k < len(cols) else at + (cols[-1] if cols else 0) + k - len(cols) + 1
+            while r >= len(lanes):
+                v = at_end(laid[0] >= 0 if laid else have[0] >= 0, laid or have[:1],
+                           lanes[at][1] if lanes[at][1] >= 0 else channel(lanes[at][0]))
+                made_here.append(v)
+                lanes.append((v, -1))
+            laid.append(lanes[r][0])
+            lchs.append(lanes[r][1])
+        sh["into"] = laid
+        sh.pop("cols", None)
+        sh.pop("into_rest", None)
+        if any(c >= 0 for c in lchs):
+            sh["into_ch"], sh["into_home"] = lchs, list(laid)
+        else:
+            sh.pop("into_ch", None)
+            sh.pop("into_home", None)
+        gap = [v for v in made_here if v >= 0 and v not in laid]
+        if gap:
+            sh["into_gap"] = sorted(set(sh.get("into_gap", [])) | set(gap))
+        if any(v < 0 for v in laid):
+            sh["slots10"] = bool(use10) and any(channel(v) == 9 for v in laid if v < 0)
+        return True
+
+    def _fit_lay_down(self, sh, have, chs, n, rows, anchor, hidden, at_end, channel, use10):
+        """fit_into: more colours laid down the rows below the first; returns True."""
+        made_here = []
+        first_ch = chs[0] if chs and chs[0] >= 0 else channel(have[0])  # (on a folder's Ch row: its channel)
+        while len(have) < n:  # (colours gained later too, e.g. Repeated colours ticked: down the rows, whatever
+            # track is there, user 2026-10-31)
+            if have and have[-1] not in rows:  # (its last track isn't listed: nothing to go on from)
+                break
+            r = rows.index(have[-1]) + 1 if have else anchor
+            while r < len(rows) and (rows[r] in have or rows[r] in hidden):  # (one of its own tracks dragged
+                r += 1                                                       # below / a hidden one: the next)
+            while r >= len(rows):
+                made_here.append(at_end(have[0] >= 0 if have else rows[anchor] >= 0, have, first_ch))
+            have.append(rows[r])
+        sh["into"] = have
+        if sh.pop("cols", None) is not None:  # (laid again from its columns: nothing kept aside)
+            sh.pop("into_rest", None)
+        gap =[v for v in made_here if v >= 0 and v not in have]
+        if gap:
+            sh["into_gap"] = sorted(set(sh.get("into_gap", [])) | set(gap))
+        if any(v < 0 for v in have):  # (its automatic tracks' channel rule, kept when Use channel 10 changes)
+            sh["slots10"] = bool(use10) and any(channel(v) == 9 for v in have if v < 0)
+        return True
+
+    def _fit_finish(self, own):
+        """fit_into's last part: each colour's channel kept, unused tinted tracks go; True if own_tracks changed."""
+        changed = False
         for sh in self.shapes:  # (each colour's own channel kept beside its track: one per "into" entry)
             if "into_ch" in sh:
                 sh.update(aligned_ch(sh))
