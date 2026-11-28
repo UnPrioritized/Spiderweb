@@ -1295,21 +1295,33 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
     let mut used = need!(zeros::<usize>(if dense { 0 } else { most }));
     let mut nu = 0usize;
     let many = nc > APART_FEW; // (few colours: walking the sounding ones is cheap, own colours not kept)
-    // block size: a power of two about sqrt(nc), bigger when the xb table would pass APART_TABLE_MOST
+    // block size: a power of two about sqrt(nc)
     let mut bs = 1usize;
     while bs * bs < ncu {
         bs *= 2;
     }
-    while ncu * ncu.div_ceil(bs) > APART_TABLE_MOST as usize {
-        bs *= 2;
-    }
     let nbk = if many { ncu.div_ceil(bs) } else { 0 };
     let mk = if many { ncu } else { 0 };
+    // xb (own colours per colour before * nbk + block): a full table, or past APART_TABLE_MOST a hash twice the
+    // biggest burst (each key comes from a sounding pair), emptied after each burst (a bigger block instead made
+    // 262,144 colours 25x slower)
+    let xdense = mk * nbk <= APART_TABLE_MOST as usize;
+    let (xmask, xsize) = if xdense {
+        (-1i64, mk * nbk)
+    } else {
+        let mut size = 16usize;
+        while size < 2 * most {
+            size *= 2;
+        }
+        (size as i64 - 1, size)
+    };
     // now + act (colours with now > 0, in no order; apos = each one's place) + tl (one note's taken colours) + own
     // colours (ow: nb / so per colour now = how many colours before sound in it / their sum; xc per colour before =
-    // how many own colours; ab per block = sounding colours; xb per colour before * nbk + block = own colours): ONE
-    // list (tiny calls: each list made cost ~20 ns)
-    let mut cols = need!(zeros::<i64>(4 * ncu + 3 * mk + nbk + mk * nbk));
+    // how many own colours; xh / xn / xp = each colour before's own colours linked; sl = one's gathered; fen = the
+    // sounding colours as a Fenwick tree; ab per block = sounding colours; xb): ONE list (tiny calls: each list made
+    // cost ~20 ns)
+    let fk = if many { ncu + 1 } else { 0 };
+    let mut cols = need!(zeros::<i64>(4 * ncu + 8 * mk + fk + nbk + xsize));
     let (now, rest) = cols.split_at_mut(ncu);
     let (act, rest) = rest.split_at_mut(ncu);
     let (apos, rest) = rest.split_at_mut(ncu);
@@ -1317,8 +1329,29 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
     let (nb, rest) = rest.split_at_mut(mk);
     let (so, rest) = rest.split_at_mut(mk);
     let (xc, rest) = rest.split_at_mut(mk);
+    let (xh, rest) = rest.split_at_mut(mk);
+    let (xn, rest) = rest.split_at_mut(mk);
+    let (xp, rest) = rest.split_at_mut(mk);
+    let (sl, rest) = rest.split_at_mut(mk);
+    let (prom, rest) = rest.split_at_mut(mk);
+    let (fen, rest) = rest.split_at_mut(fk);
     let (ab, xb) = rest.split_at_mut(nbk);
-    let mut ow = Own { nb, so, xc, ab, xb, bs, nbk };
+    xh.fill(-1);
+    let mut xk = need!(filled::<i64>(if xdense { 0 } else { xsize }, -1));
+    let mut xu = need!(zeros::<usize>(if xdense { 0 } else { most }));
+    let mut top = 1i64;
+    while top * 2 <= nc {
+        top *= 2;
+    }
+    // (a colour before with this many own colours or fewer: from its list, cheaper than the blocks; only those past
+    // it keep block counts (prom))
+    let mut lg = 1usize;
+    while (1usize << lg) < ncu {
+        lg += 1;
+    }
+    let xfew = (2 * bs / lg).max(1) as i64;
+    let mut ow = Own { nb, so, xc, ab, xb, xk: &mut xk, xmask, xu: &mut xu, nxu: 0, xh, xn, xp, fen, prom, xfew, bs,
+                       nbk };
     let mut na = 0usize;
     for w in 0..bstart.len() {
         let mut hn = 0usize;
@@ -1346,7 +1379,19 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
                         new[i] = oi;
                     } else {
                         let r = crate::maths::f2i(pick[i] * free as f64).min(free - 1);
-                        new[i] = ow.rth(now, ncu, oi, r);
+                        if ow.xc[ou] <= ow.xfew {
+                            // (few own colours: from its list + the silent ones)
+                            let mut s = 0usize;
+                            let mut c = ow.xh[ou];
+                            while c >= 0 {
+                                sl[s] = c;
+                                s += 1;
+                                c = ow.xn[c as usize];
+                            }
+                            new[i] = rth_merged(ow.fen, nc, top, &mut sl[..s], r);
+                        } else {
+                            new[i] = ow.rth(now, ncu, oi, r);
+                        }
                     }
                 } else {
                     let mut count = 0usize;
@@ -1373,6 +1418,7 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
                 na += 1;
                 if many {
                     ow.ab[ni / bs] += 1;
+                    fen_add(ow.fen, nc, ni as i64, 1);
                 }
             }
             now[ni] += 1;
@@ -1406,6 +1452,11 @@ fn apart_counts<const CHECK: bool>(order: &[i64], ss: &[i64], e: &[i64], old: &[
             hk[h] = -1;
         }
         nu = 0;
+        for k in 0..ow.nxu {
+            let h = ow.xu[k];
+            ow.xk[h] = -1;
+        }
+        ow.nxu = 0;
     }
     0
 }
@@ -1419,16 +1470,73 @@ struct Own<'a> {
     xc: &'a mut [i64],
     ab: &'a mut [i64],
     xb: &'a mut [i64],
+    xk: &'a mut [i64],
+    xmask: i64,
+    xu: &'a mut [usize],
+    nxu: usize,
+    xh: &'a mut [i64],
+    xn: &'a mut [i64],
+    xp: &'a mut [i64],
+    fen: &'a mut [i64],
+    prom: &'a mut [i64],
+    xfew: i64,
     bs: usize,
     nbk: usize,
 }
 
 impl Own<'_> {
-    /// Colour c becomes (d = 1) or stops being (d = -1) one of colour before o's own colours.
+    /// fastloops._apart_block: d added to xb's count for key (colour before * nbk + block; the hash: a new key's
+    /// slot noted in xu).
+    #[inline(always)]
+    fn block(&mut self, key: i64, d: i64) {
+        let h = pslot(self.xk, key, self.xmask);
+        if self.xmask >= 0 && self.xk[h] < 0 {
+            self.xk[h] = key;
+            self.xu[self.nxu] = h;
+            self.nxu += 1;
+        }
+        self.xb[h] += d;
+    }
+
+    /// fastloops._apart_own: colour c becomes (d = 1) or stops being (d = -1) one of colour before o's own colours:
+    /// its count, its list, and its block counts while it has them (prom: given past xfew own colours, built from
+    /// the list; taken away at xfew / 2 or fewer).
     #[inline(always)]
     fn own(&mut self, o: usize, c: usize, d: i64) {
         self.xc[o] += d;
-        self.xb[o * self.nbk + c / self.bs] += d;
+        let row = (o * self.nbk) as i64;
+        if self.prom[o] != 0 {
+            self.block(row + (c / self.bs) as i64, d);
+        }
+        if d > 0 {
+            let first = self.xh[o];
+            self.xn[c] = first;
+            self.xp[c] = -1;
+            if first >= 0 {
+                self.xp[first as usize] = c as i64;
+            }
+            self.xh[o] = c as i64;
+        } else {
+            let (p, n) = (self.xp[c], self.xn[c]);
+            if p >= 0 {
+                self.xn[p as usize] = n;
+            } else {
+                self.xh[o] = n;
+            }
+            if n >= 0 {
+                self.xp[n as usize] = p;
+            }
+        }
+        let give = self.prom[o] == 0 && self.xc[o] > self.xfew;
+        if give || (self.prom[o] != 0 && 2 * self.xc[o] <= self.xfew) {
+            let d = if give { 1 } else { -1 };
+            self.prom[o] = give as i64;
+            let mut q = self.xh[o];
+            while q >= 0 {
+                self.block(row + (q as usize / self.bs) as i64, d);
+                q = self.xn[q as usize];
+            }
+        }
     }
 
     /// fastloops._apart_rth: the r-th (from 0) colour counting up that is free for colour before o (silent, or
@@ -1436,10 +1544,11 @@ impl Own<'_> {
     #[inline(always)]
     fn rth(&self, now: &[i64], nc: usize, o: i64, mut r: i64) -> i64 {
         let (bs, nbk) = (self.bs, self.nbk);
-        let row = &self.xb[o as usize * nbk..(o as usize + 1) * nbk];
+        let base = o * nbk as i64;
         let mut k = 0usize;
         while k + 1 < nbk {
-            let got = bs.min(nc - k * bs) as i64 - self.ab[k] + row[k];
+            // (a key not in the hash: its slot holds 0)
+            let got = bs.min(nc - k * bs) as i64 - self.ab[k] + self.xb[pslot(self.xk, base + k as i64, self.xmask)];
             if r < got {
                 break;
             }
@@ -1473,6 +1582,7 @@ fn let_go(x: usize, old: &[i64], new: &[i64], nc: i64, now: &mut [i64], pair: &m
         na = act_out(act, apos, na, c);
         if many {
             ow.ab[c / ow.bs] -= 1;
+            fen_add(ow.fen, nc, c as i64, -1);
         }
     }
     if many && pair[h] == 0 {
@@ -1487,6 +1597,58 @@ fn let_go(x: usize, old: &[i64], new: &[i64], nc: i64, now: &mut [i64], pair: &m
         }
     }
     na
+}
+
+/// fastloops._fen_add: colour c in (d = 1) or out (d = -1) of the running count of sounding colours.
+#[inline(always)]
+fn fen_add(fen: &mut [i64], nc: i64, c: i64, d: i64) {
+    let mut q = c + 1;
+    while q <= nc {
+        fen[q as usize] += d;
+        q += q & -q;
+    }
+}
+
+/// fastloops._fen_below: how many sounding colours are below colour c.
+#[inline(always)]
+fn fen_below(fen: &[i64], c: i64) -> i64 {
+    let (mut t, mut q) = (0i64, c);
+    while q > 0 {
+        t += fen[q as usize];
+        q -= q & -q;
+    }
+    t
+}
+
+/// fastloops._kth_free: the k-th (from 0) colour counting up with no note sounding.
+#[inline(always)]
+fn kth_free(fen: &[i64], nc: i64, top: i64, mut k: i64) -> i64 {
+    let (mut pos, mut step) = (0i64, top);
+    while step > 0 {
+        let q = pos + step;
+        if q <= nc && step - fen[q as usize] <= k {
+            pos = q;
+            k -= step - fen[q as usize];
+        }
+        step >>= 1;
+    }
+    pos
+}
+
+/// fastloops._rth_merged: the r-th (from 0) colour counting up that is silent or one of sl (sorted here).
+#[inline(always)]
+fn rth_merged(fen: &[i64], nc: i64, top: i64, sl: &mut [i64], r: i64) -> i64 {
+    sl.sort_unstable();
+    for (k, &c) in sl.iter().enumerate() {
+        let at = k as i64 + c - fen_below(fen, c);
+        if at == r {
+            return c;
+        }
+        if at > r {
+            return kth_free(fen, nc, top, r - k as i64);
+        }
+    }
+    kth_free(fen, nc, top, r - sl.len() as i64)
 }
 
 /// fastloops._act_out: colour c out of the sounding colours (the last one moved into its place) -> na.
