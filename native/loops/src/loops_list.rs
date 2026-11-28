@@ -116,7 +116,8 @@ py_loops! {
     band_all(ax: &[f64], ay: &[f64], bx: &[f64], by: &[f64], length: &[f64], ys: &[f64], shift: &[f64],
              lkey: &[i64], in_off: &[i64], in_lo: &[f64], in_hi: &[f64], rs: &[f64], ppq: i64, per: i64)
              -> arrays => crate::fills::band_all;
-    rows_fill(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, q1: i64, ppq: i64, wind: bool) -> arrays
+    rows_fill(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], lp: &[i64], q0: i64, q1: i64, ppq: i64, wind: bool)
+              -> arrays
               => crate::fills::rows_fill;
     cut_rows(s: &[i64], e: &[i64], k: &[i64], ok: &[i64], os: &[i64], oe: &[i64], out: NdMut<i64, 2>)
              => crate::fills::cut_rows;

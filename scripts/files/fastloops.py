@@ -3486,40 +3486,39 @@ def _x_room(xa, ya, xb, yb, lo, hi):
 
 
 @njit(nogil=True)
-def _split_same(pe, py0, py1, gn, gstart, slot_row, row_split, xa, ya, xb, yb, wind):
-    """Whether split rows give exactly what the whole row would: in every gap of a split row the edges keep their
-    order from bottom to top (none cross inside it) and the crossings add up to outside (nonzero: in every gap of
-    every row, else the old way's "n-th in with n-th out" could pair across gaps)."""
+def _split_same(pe, gn, gstart, slot_row, row_split, ya, yb, wind, whole):
+    """Whether the split rows' crossings add up to outside in every gap (nonzero: in every gap of every row, else
+    the old way's "n-th in with n-th out" could pair across gaps) -> 0 yes, 1 = some split rows not (marked in
+    whole: those rows again unsplit; rows never change each other), 2 = an unsplit row not (the whole call the old
+    way). Edges crossing inside a gap are fine: each group is then filled as if it were alone in its row."""
+    bad = 0
     for i in range(len(slot_row)):
         cut = row_split[slot_row[i]]
         if not cut and not wind:
             continue
         for g in range(gstart[i], gstart[i + 1]):
             s, t = gn[g], gn[g + 1]
+            odd = False
             if wind:
                 run = 0
                 for p in range(s, t):
                     e = pe[p]
                     run += 1 if yb[e] > ya[e] else -1
-                if run != 0:
-                    return False
-            elif (t - s) % 2 != 0:
-                return False
-            if not cut:
-                continue
-            for p in range(s, t - 1):
-                e, f, y0, y1 = pe[p], pe[p + 1], py0[p], py1[p]
-                if not _edge_x(xa, ya, xb, yb, e, y0) <= _edge_x(xa, ya, xb, yb, f, y0):
-                    return False
-                if not _edge_x(xa, ya, xb, yb, e, y1) <= _edge_x(xa, ya, xb, yb, f, y1):
-                    return False
-    return True
+                odd = run != 0
+            else:
+                odd = (t - s) % 2 != 0
+            if odd:
+                if not cut:
+                    return 2
+                whole[slot_row[i]] = True
+                bad = 1
+    return bad
 
 
 @njit(nogil=True)
 def _edge_x(xa, ya, xb, yb, k, y):
-    """Edge k's x at height y: its own corner exactly at a corner's height (the sum can miss it by a last digit, and
-    two edges meeting at a tip would look crossed), else rows_fill's sum."""
+    """Edge k's x at height y: its own corner exactly at a corner's height (the sum can miss it by a last digit),
+    else rows_fill's sum."""
     if y == ya[k]:
         return xa[k]
     if y == yb[k]:
@@ -3528,28 +3527,95 @@ def _edge_x(xa, ya, xb, yb, k, y):
 
 
 @njit(nogil=True)
-def rows_fill(xa, ya, xb, yb, q0, q1, ppq, wind):
+def _pair_cross(xa, ya, xb, yb, e, f, lo, hi):
+    """The height strictly inside both edges' common part of the row lo..hi where edges e and f cross (one left of
+    the other at its bottom, right at its top), else NaN."""
+    a = max(max(min(ya[e], yb[e]), min(ya[f], yb[f])), lo)
+    b = min(min(max(ya[e], yb[e]), max(ya[f], yb[f])), hi)
+    if not a < b:
+        return math.nan
+    da = _edge_x(xa, ya, xb, yb, e, a) - _edge_x(xa, ya, xb, yb, f, a)
+    db = _edge_x(xa, ya, xb, yb, e, b) - _edge_x(xa, ya, xb, yb, f, b)
+    if (da < 0.0 and db > 0.0) or (da > 0.0 and db < 0.0):
+        y = a + (b - a) * (da / (da - db))
+        if a < y < b:
+            return y
+    return math.nan
+
+
+@njit(nogil=True)
+def _with_crossings(xa, ya, xb, yb, q0, slot_e, soff, slot_row, ns, loff, lv):
+    """Each slot's levels (loff, lv) + every height where two of its edges cross inside its row (Fill's slices then
+    never hold a crossing: the inside follows the lines exactly, and a shape's notes don't depend on the shapes
+    beside it). Only pairs whose x room in the row touches are asked."""
+    most = 0
+    for i in range(ns):
+        most = max(most, soff[i + 1] - soff[i])
+    rlo, rhi = np.empty(most), np.empty(most)
+    coff = np.zeros(ns + 1, np.int64)
+    cut = np.empty(0)
+    for rnd in range(2):  # (count, then fill)
+        c = 0
+        for i in range(ns):
+            lo, hi = (q0 + slot_row[i]) - 0.5, (q0 + slot_row[i]) + 0.5
+            s, m = soff[i], soff[i + 1] - soff[i]
+            for k in range(m):
+                e = slot_e[s + k]
+                rlo[k], rhi[k] = _x_room(xa[e], ya[e], xb[e], yb[e], lo, hi)
+            o = np.argsort(rlo[:m], kind="mergesort")
+            for j in range(m):
+                k = o[j]
+                t = j + 1
+                while t < m and not rlo[o[t]] > rhi[k]:
+                    y = _pair_cross(xa, ya, xb, yb, slot_e[s + k], slot_e[s + o[t]], lo, hi)
+                    if y == y:
+                        if rnd == 1:
+                            cut[c] = y
+                        c += 1
+                    t += 1
+            coff[i + 1] = c
+        if c == 0:
+            return loff, lv
+        if rnd == 0:
+            cut = np.empty(c)
+    loff2 = np.zeros(ns + 1, np.int64)
+    lv2 = np.empty(loff[ns] + coff[ns])
+    for i in range(ns):
+        a, b, c0, d = loff[i], loff[i + 1], coff[i], coff[i + 1]
+        w = loff2[i]
+        lv2[w:w + b - a] = lv[a:b]
+        lv2[w + b - a:w + b - a + d - c0] = cut[c0:d]
+        loff2[i + 1] = w + b - a + d - c0
+    return loff2, lv2
+
+
+@njit(nogil=True)
+def rows_fill(xa, ya, xb, yb, lp, q0, q1, ppq, wind):
     """custom.rows_spans (the inside of closed loops' edges, none level, on key rows q0..q1 in ticks; wind = nonzero,
-    else even-odd): the same sums in the same order. -> (row, start, end) arrays. A row with many edges is first
-    split into groups side by side whose crossings add up to "outside" (each cut only at its own corners: a row of
-    2400 bent squares cut every edge at every square's corners, 23 M pieces); a split that isn't exactly the same
-    (edges crossing inside a gap, loops not closed) -> the whole call the old way."""
-    ok, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, True)
-    if ok:
+    else even-odd; lp = each edge's loop): the same sums in the same order. -> (row, start, end) arrays. A row with
+    many edges is first split into groups side by side (whole loops whose x room touches; each cut only at its own
+    corners: a row of 2400 bent squares cut every edge at every square's corners, 23 M pieces); a split row whose
+    crossings don't add up (loops not closed) -> that row again unsplit; an unsplit one (nonzero) -> the whole call
+    the old way."""
+    whole = np.zeros(max(q1 - q0 + 1, 0), np.bool_)
+    st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, True, whole)
+    if st == 1:
+        st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, True, whole)
+    if st == 0:
         return oq, os_, ot
-    ok, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, False)
+    st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, False, whole)
     return oq, os_, ot
 
 
 @njit(nogil=True)
-def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
-    """rows_fill, rows with many edges split (split) or not -> (False, ...) when a split row wasn't exactly the
-    same."""
+def _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole):
+    """rows_fill, rows with many edges split (split; not the rows marked in whole) or not -> (status, ...): status
+    as _split_same's (1: whole now marks the rows to keep unsplit)."""
     ne = len(xa)
     nr = q1 - q0 + 1
     z = np.zeros(0, np.int64)
     if nr <= 0 or ne == 0:
-        return True, z, z.copy(), z.copy()
+        return 0, z, z.copy(), z.copy()
     r0 = np.empty(ne, np.int64)
     r1 = np.empty(ne, np.int64)
     roff = np.zeros(nr + 1, np.int64)
@@ -3563,7 +3629,7 @@ def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
     for i in range(nr):
         roff[i + 1] += roff[i]
     if roff[nr] == 0:
-        return True, z, z.copy(), z.copy()
+        return 0, z, z.copy(), z.copy()
     at = roff[:nr].copy()
     rows_e = np.empty(roff[nr], np.int64)  # (each row's edges, in the edges' order)
     for e in range(ne):
@@ -3571,8 +3637,8 @@ def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
             rows_e[at[q - q0]] = e
             at[q - q0] += 1
     # SLOTS: each row's edges (in the edges' order) as one slot, or, a row with many edges, groups side by side:
-    # edges whose x room touches go together, and groups are joined until the crossings of the row's middle line
-    # so far add up to outside (closed loops: then the same in every gap of the row)
+    # a loop's edges in the row always go together (its flat top / bottom, dropped, would leave its sides apart),
+    # and loops whose x room in the row touches, chained
     ents = roff[nr]
     slot_e = np.empty(ents, np.int64)
     soff = np.zeros(ents + nr + 1, np.int64)
@@ -3582,35 +3648,44 @@ def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
     for i in range(nr):
         most = max(most, roff[i + 1] - roff[i])
     big = most if split and most >= ROWS_SPLIT_FROM else 0
-    rlo, rhi, cross = np.empty(big), np.empty(big), np.empty(big, np.int64)
+    rlo, rhi, lpk = np.empty(big), np.empty(big), np.empty(big, np.int64)
     grp, cnt = np.empty(big, np.int64), np.empty(big + 1, np.int64)
+    lof, llo, lhi, lgrp = np.empty(big, np.int64), np.empty(big), np.empty(big), np.empty(big, np.int64)
     ns = 0
     w = 0
     for i in range(nr):
         n = roff[i + 1] - roff[i]
         groups = 1
-        if split and n >= ROWS_SPLIT_FROM:
-            lo, hi, mid = (q0 + i) - 0.5, (q0 + i) + 0.5, float(q0 + i)
+        if split and n >= ROWS_SPLIT_FROM and not whole[i]:
+            lo, hi = (q0 + i) - 0.5, (q0 + i) + 0.5
             fine = True
             for k in range(n):
                 e = rows_e[roff[i] + k]
                 a, b = _x_room(xa[e], ya[e], xb[e], yb[e], lo, hi)
                 fine = fine and math.isfinite(a) and math.isfinite(b)
                 rlo[k], rhi[k] = a, b
-                cross[k] = 0
-                if (ya[e] <= mid) != (yb[e] <= mid):
-                    cross[k] = -1 if wind and yb[e] < ya[e] else 1
+                lpk[k] = lp[e]
             if fine:
-                order = np.argsort(rlo[:n], kind="mergesort")
-                acc, reach, g = 0, -math.inf, 0
-                for k in order:
-                    if rlo[k] > reach and (acc == 0 if wind else acc % 2 == 0) and reach > -math.inf:
+                by_loop = np.argsort(lpk[:n], kind="mergesort")
+                nl = 0  # (each loop's x room in the row)
+                for j in range(n):
+                    k = by_loop[j]
+                    if j == 0 or lpk[k] != lpk[by_loop[j - 1]]:
+                        llo[nl], lhi[nl] = rlo[k], rhi[k]
+                        nl += 1
+                    else:
+                        llo[nl - 1], lhi[nl - 1] = min(llo[nl - 1], rlo[k]), max(lhi[nl - 1], rhi[k])
+                    lof[k] = nl - 1
+                order = np.argsort(llo[:nl], kind="mergesort")
+                reach, g = -math.inf, 0
+                for j in order:
+                    if llo[j] > reach and reach > -math.inf:
                         g += 1
-                    acc += cross[k]
-                    reach = max(reach, rhi[k])
-                    grp[k] = g
-                if acc == 0 if wind else acc % 2 == 0:
-                    groups = g + 1
+                    reach = max(reach, lhi[j])
+                    lgrp[j] = g
+                for k in range(n):
+                    grp[k] = lgrp[lof[k]]
+                groups = g + 1
         if groups == 1:
             slot_e[w:w + n] = rows_e[roff[i]:roff[i + 1]]
             w += n
@@ -3654,6 +3729,7 @@ def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
             if lo < yb[e] < hi:
                 lv[at_] = yb[e]
                 at_ += 1
+    loff, lv = _with_crossings(xa, ya, xb, yb, q0, slot_e, soff, slot_row, ns, loff, lv)
     nr = ns  # (from here on, "rows" are slots)
     lcnt = np.empty(nr, np.int64)
     for i in range(nr):  # (sorted, each value once)
@@ -3682,7 +3758,7 @@ def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
                 gn[gstart[i] + g + 1] += 1
                 total += 1
     if total == 0:
-        return True, z, z.copy(), z.copy()
+        return 0, z, z.copy(), z.copy()
     ng = gstart[nr]
     for g in range(ng):
         gn[g + 1] += gn[g]
@@ -3724,8 +3800,10 @@ def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
         u1 = xa[e] + (xb[e] - xa[e]) * (y1 - ya[e]) / (yb[e] - ya[e])
         left[p], right[p] = min(u0, u1), max(u0, u1)
         sgn[p] = 1 if yb[e] > ya[e] else -1
-    if row_split.any() and not _split_same(pe, py0, py1, gn, gstart, slot_row[:ns], row_split, xa, ya, xb, yb, wind):
-        return False, z, z.copy(), z.copy()
+    if row_split.any():
+        st = _split_same(pe, gn, gstart, slot_row[:ns], row_split, ya, yb, wind, whole)
+        if st:
+            return st, z, z.copy(), z.copy()
     pa = np.empty(total)
     pb = np.empty(total)
     pq = np.empty(total, np.int64)
@@ -3748,7 +3826,7 @@ def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
         wind = ni == no_
         if wind:
             if ni == 0:
-                return True, z, z.copy(), z.copy()
+                return 0, z, z.copy(), z.copy()
             for x in range(ni):
                 pa[m], pb[m], pq[m] = left[ins[x]], right[outs[x]], prow[ins[x]]
                 m += 1
@@ -3758,7 +3836,7 @@ def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
                 pa[m], pb[m], pq[m] = left[p], right[p + 1], prow[p]
                 m += 1
         if m == 0:
-            return True, z, z.copy(), z.copy()
+            return 0, z, z.copy(), z.copy()
     oq = np.empty(m, np.int64)
     os_ = np.empty(m, np.int64)
     ot = np.empty(m, np.int64)
@@ -3791,7 +3869,7 @@ def _rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, split):
                 w += 1
         no = w
         s = t
-    return True, oq[:no].copy(), os_[:no].copy(), ot[:no].copy()
+    return 0, oq[:no].copy(), os_[:no].copy(), ot[:no].copy()
 
 
 @njit(nogil=True)
@@ -5602,8 +5680,8 @@ def warm():
         warp_bend(np.zeros((g, g, 2)), kind, np.zeros(0), np.zeros(0), np.full(1, 0.5), np.full(1, 0.5), np.zeros(1),
                   np.zeros(1))
     sq = np.array([0.0, 1.0])
-    rows_fill(sq, np.array([0.0, 3.0]), sq, np.array([3.0, 0.0]), 0, 3, 960, False)
-    rows_fill(sq, np.array([0.0, 3.0]), sq, np.array([3.0, 0.0]), 0, 3, 960, True)
+    rows_fill(sq, np.array([0.0, 3.0]), sq, np.array([3.0, 0.0]), np.zeros(2, np.int64), 0, 3, 960, False)
+    rows_fill(sq, np.array([0.0, 3.0]), sq, np.array([3.0, 0.0]), np.zeros(2, np.int64), 0, 3, 960, True)
     band_all(f1, f1, f1 + 1, f1 + 1, f1 + 1, np.full(1, 0.5), np.zeros(1), z1, np.array([0, 1], np.int64),
              np.zeros(1), np.ones(1), np.full(1, 0.25), 960, 1)
     field_dist(f1, f1, f1 + 1, f1 + 1, f1, f1, 1.0, 24, np.zeros((1, 1)))

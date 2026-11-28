@@ -1417,16 +1417,22 @@ def _outline_compiled(paths, ppq):
     return fast.outline_notes(pts, offs, np.array([path_closed(p) for p in paths], bool), ppq)
 
 
-def poly_edges(polys):
+def poly_edges(polys, loops=False):
     """The closed polygons' edges as arrays (x and y where each starts, x and y where it ends), without the level
-    ones (row_spans works on these)."""
+    ones (row_spans works on these). loops: + a 5th array, each edge's polygon (rows_spans keeps a polygon's edges
+    in one group: its dropped flat top / bottom no longer tells)."""
     parts = [np.asarray(poly, float).reshape(-1, 2) for poly in polys]
-    parts = [p for p in parts if len(p) > 1]
+    ids = [i for i, p in enumerate(parts) if len(p) > 1]
+    parts = [parts[i] for i in ids]
     if not parts:
-        return (np.zeros(0),) * 4
+        return (np.zeros(0),) * 4 + ((np.zeros(0, np.int64),) if loops else ())
     a, b = np.concatenate([p[:-1] for p in parts]), np.concatenate([p[1:] for p in parts])
     keep = a[:, 1] != b[:, 1]
-    return tuple(np.ascontiguousarray(v[keep]) for v in (a[:, 0], a[:, 1], b[:, 0], b[:, 1]))
+    out = tuple(np.ascontiguousarray(v[keep]) for v in (a[:, 0], a[:, 1], b[:, 0], b[:, 1]))
+    if loops:
+        lp = np.repeat(np.arange(len(parts), dtype=np.int64), [len(p) - 1 for p in parts])
+        out += (np.ascontiguousarray(lp[keep]),)
+    return out
 
 
 def row_gaps(ya, yb, lo, hi):
@@ -1508,27 +1514,34 @@ def row_spans_all(polys, q0, q1):
 def rows_spans(edges, q0, q1, ppq, wind=False):
     """[(pitch, start tick, end tick)] of rows q0..q1: row_spans for every row at once (the same sums, so exactly
     the same notes; row by row was most of a Nested fill's time), in ticks like find_spans. wind: filled where the
-    loops wind round at all (nonzero), not even-odd."""
+    loops wind round at all (nonzero), not even-odd. edges: poly_edges(polys, loops=True) (without the 5th array
+    every edge counts as one polygon: rows never split, the same notes, slower)."""
     xa, ya, xb, yb = edges[:4]
     none = []
     if q1 < q0 or not len(xa):
         return none
+    c = np.ascontiguousarray
+    lp = c(edges[4], np.int64) if len(edges) > 4 else np.zeros(len(xa), np.int64)
     fast = compiled("rows_fill")
     if fast is not None:  # (the same, as a compiled loop: each of 480 Nested / Ripples copies spent ~2 ms here)
-        c = np.ascontiguousarray
-        q, s, t = fast.rows_fill(c(xa, float), c(ya, float), c(xb, float), c(yb, float), int(q0), int(q1), int(ppq),
-                                 bool(wind))
+        q, s, t = fast.rows_fill(c(xa, float), c(ya, float), c(xb, float), c(yb, float), lp, int(q0), int(q1),
+                                 int(ppq), bool(wind))
         return list(zip(q.tolist(), s.tolist(), t.tolist()))
-    got = _rows_spans(xa, ya, xb, yb, q0, q1, ppq, wind, True)
-    return got if got is not None else _rows_spans(xa, ya, xb, yb, q0, q1, ppq, wind, False)
+    got = _rows_spans(xa, ya, xb, yb, lp, q0, q1, ppq, wind, True)
+    if isinstance(got, np.ndarray):  # (split rows whose crossings don't add up: those rows again unsplit)
+        got = _rows_spans(xa, ya, xb, yb, lp, q0, q1, ppq, wind, True, got)
+    if got is None or isinstance(got, np.ndarray):
+        got = _rows_spans(xa, ya, xb, yb, lp, q0, q1, ppq, wind, False)
+    return got
 
 
-def _rows_spans(xa, ya, xb, yb, q0, q1, ppq, wind, split):
-    """rows_spans' NumPy way; split: rows with ROWS_SPLIT_FROM edges or more cut only at their own groups' corners
-    (rows_groups, as the compiled rows_fill: a row of 2,400 squares cut every edge at every square's corners) -> None
-    when that isn't exactly the same (edges crossing inside a gap, loops not closed): then call it with split off."""
+def _rows_spans(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole=None):
+    """rows_spans' NumPy way; split: rows with ROWS_SPLIT_FROM edges or more (not the rows in whole) cut only at
+    their own groups' corners (_row_groups, as the compiled rows_fill: a row of 2,400 squares cut every edge at every
+    square's corners). -> the spans; or, when a split row's crossings don't add up (loops not closed), those rows
+    (call again with them in whole); None when an unsplit row's don't (nonzero): call it with split off."""
     none = []
-    got = rows_gaps(xa, ya, xb, yb, q0, q1, split=split, wind=wind)
+    got = rows_gaps(xa, ya, xb, yb, q0, q1, split=split, loops=lp, whole=whole, crossings=True)
     if got is None:
         return none
     e, gap, y0, y1, mid, lv_row = got[:6]
@@ -1546,9 +1559,10 @@ def _rows_spans(xa, ya, xb, yb, q0, q1, ppq, wind, split):
     new[1:] = gap[1:] != gap[:-1]
     at = np.arange(len(gap))
     first_at = np.maximum.accumulate(np.where(new, at, 0))
-    if cut_gap is not None and not _split_same(order, gap, new, y0[order], y1[order], exa[order], eya[order],
-                                               exb[order], eyb[order], cut_gap, wind):
-        return None
+    if cut_gap is not None:
+        st = _split_same(gap, new, eya[order], eyb[order], cut_gap, lv_row, wind)
+        if st is not True:
+            return st
     if wind:  # (each crossing's way up or down: in from where the count leaves 0, out where it's back at 0)
         d = np.sign(yb - ya)[order].astype(np.int64)
         run = np.cumsum(d)
@@ -1573,43 +1587,34 @@ ROWS_SPLIT_FROM = 64  # (rows_spans: a key row with this many edges or more is s
 # fastloops.ROWS_SPLIT_FROM)
 
 
-def _split_same(order, gap, new, y0, y1, xa, ya, xb, yb, cut_gap, wind):
-    """fastloops._split_same in NumPy (everything in each gap's left-to-right order): the crossings of every gap add
-    up to outside (nonzero: every gap; else each gap of a split row has an even count) and in a split row's gaps
-    the edges keep their order at both of the gap's levels (none cross inside it)."""
+def _split_same(gap, new, ya, yb, cut_gap, gap_row, wind):
+    """fastloops._split_same in NumPy (everything in each gap's left-to-right order): whether the crossings of every
+    gap add up to outside (nonzero: every gap; else each gap of a split row has an even count) -> True, or the split
+    rows where they don't (keys), or None when an unsplit row's don't. Edges crossing inside a gap are fine: each
+    group is then filled as if it were alone in its row."""
     starts = np.flatnonzero(new)
+    g = gap[starts]
     if wind:
-        if np.add.reduceat(np.where(yb > ya, 1, -1), starts).any():
-            return False
+        odd = np.add.reduceat(np.where(yb > ya, 1, -1), starts) != 0
     else:
-        cnt = np.diff(np.r_[starts, len(gap)])
-        if (cnt[cut_gap[gap[starts]]] % 2).any():
-            return False
-    p = np.flatnonzero(~new[1:])  # (an edge and the next one in its gap)
-    p = p[cut_gap[gap[p]]]
-    if not len(p):
+        odd = (np.diff(np.r_[starts, len(gap)]) % 2 == 1) & cut_gap[g]
+    if not odd.any():
         return True
-
-    def ex(k, y):  # (an edge's own corner exactly at a corner's height: fastloops._edge_x)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            x = xa[k] + (xb[k] - xa[k]) * (y - ya[k]) / (yb[k] - ya[k])
-        return np.where(y == ya[k], xa[k], np.where(y == yb[k], xb[k], x))
-    for yy in (y0, y1):
-        if (~(ex(p, yy[p]) <= ex(p + 1, yy[p]))).any():
-            return False
-    return True
+    if (odd & ~cut_gap[g]).any():
+        return None
+    return np.unique(gap_row[g[odd]])
 
 
-def _row_groups(xa, ya, xb, yb, e, row, wind):
+def _row_groups(xa, ya, xb, yb, e, row, lp, whole=None):
     """fastloops._rows_fill_by's groups in NumPy: each (edge e, row) entry's group in its row (rows with fewer than
-    ROWS_SPLIT_FROM edges: one), and which rows were split. Edges whose x room in the row touches go together;
-    groups only end where the crossings of the row's middle line so far add up to outside."""
+    ROWS_SPLIT_FROM edges or in whole: one), and which rows were split. A polygon's edges (lp) in the row always go
+    together (its flat top / bottom, dropped, would leave its sides apart); polygons whose x room touches, chained."""
     grp = np.zeros(len(e), np.int64)
     starts = np.flatnonzero(np.r_[True, row[1:] != row[:-1]])
     ends = np.r_[starts[1:], len(row)]
     split = np.zeros(len(e), bool)
     for s, t in zip(starts, ends):
-        if t - s < ROWS_SPLIT_FROM:
+        if t - s < ROWS_SPLIT_FROM or whole is not None and row[s] in whole:
             continue
         k = e[s:t]
         lo, hi = row[s] - 0.5, row[s] + 0.5
@@ -1623,31 +1628,29 @@ def _row_groups(xa, ya, xb, yb, e, row, wind):
         rhi = rhi + 1e-9 * np.maximum(1.0, np.abs(rhi))
         if not (np.isfinite(rlo).all() and np.isfinite(rhi).all()):
             continue
-        mid = float(row[s])
-        cross = ((ya[k] <= mid) != (yb[k] <= mid)).astype(np.int64)
-        if wind:
-            cross = np.where(yb[k] < ya[k], -cross, cross)
-        o = np.argsort(rlo, kind="stable")
-        c = cross[o]
-        acc = np.cumsum(c) - c  # (crossings before each, in x order)
-        reach = np.r_[-np.inf, np.maximum.accumulate(rhi[o])[:-1]]
-        out = (acc == 0) if wind else (acc % 2 == 0)
-        start = (rlo[o] > reach) & out & (reach > -np.inf)
-        total = int(c.sum())
-        if not ((total == 0) if wind else (total % 2 == 0)) or not start.any():
+        ids, inv = np.unique(lp[k], return_inverse=True)  # (each polygon's x room in the row)
+        llo, lhi = np.full(len(ids), np.inf), np.full(len(ids), -np.inf)
+        np.minimum.at(llo, inv, rlo)
+        np.maximum.at(lhi, inv, rhi)
+        o = np.argsort(llo, kind="stable")
+        reach = np.r_[-np.inf, np.maximum.accumulate(lhi[o])[:-1]]
+        start = (llo[o] > reach) & (reach > -np.inf)
+        if not start.any():
             continue
-        g = np.empty(t - s, np.int64)
+        g = np.empty(len(ids), np.int64)
         g[o] = np.cumsum(start)
-        grp[s:t] = g
+        grp[s:t] = g[inv]
         split[s:t] = True
     return grp, split
 
 
-def rows_gaps(xa, ya, xb, yb, q0, q1, split=False, wind=False):
+def rows_gaps(xa, ya, xb, yb, q0, q1, split=False, loops=None, whole=None, crossings=False):
     """row_gaps for every row q0..q1 at once (rows_spans, walled_rows): (e, gap, y0, y1, mid, lv_row) with gap a
     place in one list of every row's levels (row by row) and lv_row[gap] its row, or None when no edge reaches a
-    row. split (rows_spans): a row with many edges as groups side by side, each with only its own corners as levels
-    (_row_groups); then a 7th item: per level, whether it lies in a split row (_split_same checks those)."""
+    row. split (rows_spans; loops = each edge's polygon): a row with many edges (not a key in whole) as groups side
+    by side, each with only its own corners as levels (_row_groups); then a 7th item: per level, whether it lies in
+    a split row (_split_same checks those). crossings (rows_spans; always with split): also a level wherever two
+    edges cross inside a row (_cross_levels)."""
     mn, mx = np.minimum(ya, yb), np.maximum(ya, yb)
 
     def first_row(v, below):  # the first row q with v < q + 0.5 (below) / the last with v > q - 0.5
@@ -1668,7 +1671,7 @@ def rows_gaps(xa, ya, xb, yb, q0, q1, split=False, wind=False):
     order = np.lexsort((e, row))
     e, row = e[order], row[order]
     if split:
-        grp, cut = _row_groups(xa, ya, xb, yb, e, row, wind)
+        grp, cut = _row_groups(xa, ya, xb, yb, e, row, loops, whole)
         if cut.any():
             return _slot_gaps(xa, ya, xb, yb, e, row, grp, cut, mn, mx)
     # each row's levels: its bottom and top edge and every corner strictly between them
@@ -1681,6 +1684,10 @@ def rows_gaps(xa, ya, xb, yb, q0, q1, split=False, wind=False):
         on = (ys > q - 0.5) & (ys < q + 0.5) & (q >= q0) & (q <= q1)
         lv_row.append(q[on].astype(np.int64))
         lv_val.append(ys[on])
+    if crossings:
+        ck, cy = _cross_levels(xa, ya, xb, yb, e, row, row)
+        lv_row.append(ck)
+        lv_val.append(cy)
     lv_row, lv_val = np.concatenate(lv_row), np.concatenate(lv_val)
     order = np.lexsort((lv_val, lv_row))
     lv_row, lv_val = lv_row[order], lv_val[order]
@@ -1713,10 +1720,69 @@ def rows_gaps(xa, ya, xb, yb, q0, q1, split=False, wind=False):
     return e, gap, y0, y1, (y0 + y1) / 2, lv_row
 
 
+def _edge_xs(xa, ya, xb, yb, k, y):
+    """fastloops._edge_x for many edges k at heights y."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        x = xa[k] + (xb[k] - xa[k]) * (y - ya[k]) / (yb[k] - ya[k])
+    return np.where(y == ya[k], xa[k], np.where(y == yb[k], xb[k], x))
+
+
+def _cross_levels(xa, ya, xb, yb, e, key, row):
+    """fastloops._with_crossings' heights in NumPy: entries (edge e in row, grouped by key: a slot or a row, each
+    key's entries together) -> (key, height) of every place where two edges of one key cross strictly inside their
+    common part of the row. Only pairs whose x room in the row touches are asked (the same pairs as the loop)."""
+    none = np.zeros(0, np.int64), np.zeros(0)
+    if len(e) < 2:
+        return none
+    lo, hi = row - 0.5, row + 0.5
+    ea, eb, xa_, xb_ = ya[e], yb[e], xa[e], xb[e]
+    with np.errstate(invalid="ignore", divide="ignore"):  # (fastloops._x_room)
+        y0 = np.maximum(np.minimum(ea, eb), lo)
+        y1 = np.minimum(np.maximum(ea, eb), hi)
+        u0 = xa_ + (xb_ - xa_) * (y0 - ea) / (eb - ea)
+        u1 = xa_ + (xb_ - xa_) * (y1 - ea) / (eb - ea)
+    flat = ea == eb
+    rlo = np.where(flat, np.minimum(xa_, xb_), np.minimum(u0, u1))
+    rhi = np.where(flat, np.maximum(xa_, xb_), np.maximum(u0, u1))
+    rlo = rlo - 1e-9 * np.maximum(1.0, np.abs(rlo))
+    rhi = rhi + 1e-9 * np.maximum(1.0, np.abs(rhi))
+    o = np.lexsort((rlo, key))
+    n = len(o)
+    ks, ls, hs = key[o], rlo[o], rhi[o]
+    # each one's last partner: how many of its key's rooms start at or before its own room's end
+    allk, allv = np.concatenate([ks, ks]), np.concatenate([ls, hs])
+    isq = np.r_[np.zeros(n, np.int64), np.ones(n, np.int64)]
+    oo = np.lexsort((isq, allv, allk))
+    data = 1 - isq[oo]
+    before = np.cumsum(data) - data
+    upto = np.empty(n, np.int64)
+    q = oo >= n
+    upto[oo[q] - n] = before[q]
+    c = np.maximum(upto - np.arange(n) - 1, 0)
+    if not c.sum():
+        return none
+    i = np.repeat(np.arange(n), c)
+    t = i + 1 + np.arange(int(c.sum())) - np.repeat(np.cumsum(c) - c, c)
+    f, g = e[o][i], e[o][t]
+    lo_, hi_ = lo[o][i], hi[o][i]
+    a = np.maximum(np.maximum(np.minimum(ya[f], yb[f]), np.minimum(ya[g], yb[g])), lo_)
+    b = np.minimum(np.minimum(np.maximum(ya[f], yb[f]), np.maximum(ya[g], yb[g])), hi_)
+    ok = a < b
+    f, g, a, b, kk = f[ok], g[ok], a[ok], b[ok], ks[i][ok]
+    da = _edge_xs(xa, ya, xb, yb, f, a) - _edge_xs(xa, ya, xb, yb, g, a)
+    db = _edge_xs(xa, ya, xb, yb, f, b) - _edge_xs(xa, ya, xb, yb, g, b)
+    sw = ((da < 0) & (db > 0)) | ((da > 0) & (db < 0))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        y = a + (b - a) * (da / (da - db))
+    sw &= (y > a) & (y < b)
+    return kk[sw], y[sw]
+
+
 def _slot_gaps(xa, ya, xb, yb, e, row, grp, cut, mn, mx):
-    """rows_gaps' end with split rows: each (row, group) a slot of its own whose levels are its row's bottom and top
-    and its own edges' corners strictly between (an unsplit row: every corner in it, as rows_gaps); the same
-    numbering of gaps, slot after slot. -> rows_gaps' items + per level whether its row was split."""
+    """rows_gaps' end with split rows: each (row, group) a slot of its own whose levels are its row's bottom and top,
+    its own edges' corners strictly between and where two of them cross (an unsplit row: every corner in it, as
+    rows_gaps); the same numbering of gaps, slot after slot. -> rows_gaps' items + per level whether its row was
+    split."""
     o = np.lexsort((e, grp, row))  # (in each slot the edges keep their order)
     e, row, grp, cut = e[o], row[o], grp[o], cut[o]
     new = np.r_[True, (row[1:] != row[:-1]) | (grp[1:] != grp[:-1])]
@@ -1727,8 +1793,9 @@ def _slot_gaps(xa, ya, xb, yb, e, row, grp, cut, mn, mx):
     ea, eb = ya[e], yb[e]
     ca, cb = (ea > lo) & (ea < hi), (eb > lo) & (eb < hi)
     every = np.arange(ns)
-    lv_key = np.concatenate([every, every, slot[ca], slot[cb]])
-    lv_val = np.concatenate([slot_row - 0.5, slot_row + 0.5, ea[ca], eb[cb]])
+    ck, cy = _cross_levels(xa, ya, xb, yb, e, slot, row)
+    lv_key = np.concatenate([every, every, slot[ca], slot[cb], ck])
+    lv_val = np.concatenate([slot_row - 0.5, slot_row + 0.5, ea[ca], eb[cb], cy])
     order = np.lexsort((lv_val, lv_key))
     lv_key, lv_val = lv_key[order], lv_val[order]
     keep = np.ones(len(lv_key), bool)
@@ -1862,7 +1929,7 @@ def find_spans(sh, ppq):
     if walled:  # (every piece of a row between two lines: filled as fill_test says)
         return walled_rows(poly_edges(polys), q0, q1, ppq, walled)
     if not tx:
-        return rows_spans(poly_edges(polys), q0, q1, ppq)
+        return rows_spans(poly_edges(polys, loops=True), q0, q1, ppq)
     out = []
     rows = None
     if tx:
@@ -1897,7 +1964,7 @@ def frame_spans(carried, frame, ppq):
     uv, walled = carried
     to_bp = frame_to_bp(frame)
     polys = [np.column_stack(to_bp(p[:, 0], p[:, 1])) for p in uv]
-    edges = poly_edges(polys)
+    edges = poly_edges(polys, loops=True)
     if not polys or not len(edges[0]):
         return []
     ys = np.concatenate([p[:, 1] for p in polys])

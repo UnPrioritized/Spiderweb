@@ -526,7 +526,7 @@ def loop_spans(polys, ppq):
         return []
     ps = np.concatenate(polys)[:, 1]
     q0, q1 = max(0, pitch_of(float(ps.min()))), min(top_key(), pitch_of(float(ps.max())))
-    return rows_spans(poly_edges(polys), q0, q1, ppq)
+    return rows_spans(poly_edges(polys, loops=True), q0, q1, ppq)
 
 
 def painted(steps, cfg, rounds=False):

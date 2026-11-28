@@ -821,41 +821,53 @@ fn x_room(xa: f64, ya: f64, xb: f64, yb: f64, lo: f64, hi: f64) -> (f64, f64) {
     (a - 1e-9 * pmax(1.0, a.abs()), b + 1e-9 * pmax(1.0, b.abs()))
 }
 
-/// fastloops.rows_fill (custom.rows_spans: closed loops' inside on key rows q0..q1 in ticks) -> (row, start, end).
-/// A row with many edges is first split into groups side by side whose crossings add up to "outside" (each cut only
-/// at its own corners: a row of 2400 bent squares cut every edge at every square's corners, 23 M pieces); a split
-/// that isn't exactly the same (edges crossing inside a gap, loops not closed) -> the whole call the old way.
-pub fn rows_fill(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, q1: i64, ppq: i64, wind: bool) -> Outs {
+/// fastloops.rows_fill (custom.rows_spans: closed loops' inside on key rows q0..q1 in ticks; lp = each edge's loop)
+/// -> (row, start, end). A row with many edges is first split into groups side by side (whole loops whose x room
+/// touches; each cut only at its own corners: a row of 2400 bent squares cut every edge at every square's corners,
+/// 23 M pieces); a split row whose crossings don't add up (loops not closed) -> that row again unsplit; an unsplit
+/// one (nonzero) -> the whole call the old way.
+pub fn rows_fill(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], lp: &[i64], q0: i64, q1: i64, ppq: i64, wind: bool)
+                 -> Outs {
     let ne = xa.len();
-    if ya.len() != ne || xb.len() != ne || yb.len() != ne {
+    if ya.len() != ne || xb.len() != ne || yb.len() != ne || lp.len() != ne {
         return Err(FAILED);
     }
     if q1 < q0 || ne == 0 {
         return Ok(vec![Out::I64(Vec::new(), 0), Out::I64(Vec::new(), 0), Out::I64(Vec::new(), 0)]);
     }
-    if let Some(got) = rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, true)? {
-        return Ok(got);
+    let mut whole: Vec<bool> = filled((q1 - q0 + 1) as usize, false)?;
+    let mut got = rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, true, &mut whole)?;
+    if let Err(1) = got {
+        got = rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, true, &mut whole)?;
     }
-    rows_fill_by(xa, ya, xb, yb, q0, q1, ppq, wind, false)?.ok_or(FAILED)
+    if let Ok(v) = got {
+        return Ok(v);
+    }
+    rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, false, &mut whole)?.map_err(|_| FAILED)
 }
 
-/// fastloops._rows_slots: the slots of rows with many edges split into groups side by side (rows_fill).
+/// fastloops._rows_fill_by's slots of rows with many edges split into groups side by side (rows_fill): a loop's
+/// edges in the row always go together (its flat top / bottom, dropped, would leave its sides apart), and loops
+/// whose x room in the row touches, chained. Rows marked in whole stay one slot.
 #[inline(never)]
-fn rows_slots(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, nr: usize, wind: bool, rows_e: &[usize],
-              roff: &[usize], big: usize, row_split: &mut [bool]) -> Result<(Vec<usize>, Vec<usize>, Vec<usize>), i64> {
+fn rows_slots(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], lp: &[i64], q0: i64, nr: usize, rows_e: &[usize],
+              roff: &[usize], big: usize, whole: &[bool], row_split: &mut [bool])
+              -> Result<(Vec<usize>, Vec<usize>, Vec<usize>), i64> {
     let ents = roff[nr];
     let (mut slot_e, mut soff, mut slot_row): (Vec<usize>, Vec<usize>, Vec<usize>) =
         (zeros(ents)?, room(ents + nr + 1)?, room(ents + nr)?);
-    let (mut rlo, mut rhi, mut cross): (Vec<f64>, Vec<f64>, Vec<i64>) = (zeros(big)?, zeros(big)?, zeros(big)?);
+    let (mut rlo, mut rhi): (Vec<f64>, Vec<f64>) = (zeros(big)?, zeros(big)?);
     let (mut order, mut grp, mut cnt): (Vec<usize>, Vec<usize>, Vec<usize>) = (zeros(big)?, zeros(big)?, zeros(big + 1)?);
+    let (mut lof, mut lorder, mut lgrp): (Vec<usize>, Vec<usize>, Vec<usize>) = (zeros(big)?, zeros(big)?, zeros(big)?);
+    let (mut llo, mut lhi): (Vec<f64>, Vec<f64>) = (zeros(big)?, zeros(big)?);
     soff.push(0);
     let mut w = 0usize;
     for i in 0..nr {
         let row = &rows_e[roff[i]..roff[i + 1]];
         let n = row.len();
         let mut groups = 1usize;
-        if n >= ROWS_SPLIT_FROM {
-            let (lo, hi, mid) = ((q0 + i as i64) as f64 - 0.5, (q0 + i as i64) as f64 + 0.5, (q0 + i as i64) as f64);
+        if n >= ROWS_SPLIT_FROM && !whole[i] {
+            let (lo, hi) = ((q0 + i as i64) as f64 - 0.5, (q0 + i as i64) as f64 + 0.5);
             let mut fine = true;
             for k in 0..n {
                 let e = row[k];
@@ -863,25 +875,41 @@ fn rows_slots(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, nr: usize
                 fine &= a.is_finite() && b.is_finite();
                 rlo[k] = a;
                 rhi[k] = b;
-                cross[k] = if (ya[e] <= mid) != (yb[e] <= mid) { if wind && yb[e] < ya[e] { -1 } else { 1 } } else { 0 };
                 order[k] = k;
             }
             if fine {
                 let o = &mut order[..n];
-                o.sort_unstable_by(|p, q| np_cmp(rlo[*p], rlo[*q]).then(p.cmp(q)));
-                let (mut acc, mut reach, mut g) = (0i64, f64::NEG_INFINITY, 0usize);
-                for &k in o.iter() {
-                    if rlo[k] > reach && (if wind { acc == 0 } else { acc % 2 == 0 }) && reach > f64::NEG_INFINITY {
+                o.sort_unstable_by(|p, q| lp[row[*p]].cmp(&lp[row[*q]]).then(p.cmp(q)));
+                let mut nl = 0usize; // (each loop's x room in the row)
+                for j in 0..n {
+                    let k = o[j];
+                    if j == 0 || lp[row[k]] != lp[row[o[j - 1]]] {
+                        llo[nl] = rlo[k];
+                        lhi[nl] = rhi[k];
+                        nl += 1;
+                    } else {
+                        llo[nl - 1] = pmin(llo[nl - 1], rlo[k]);
+                        lhi[nl - 1] = pmax(lhi[nl - 1], rhi[k]);
+                    }
+                    lof[k] = nl - 1;
+                }
+                let lo_ = &mut lorder[..nl];
+                for (j, v) in lo_.iter_mut().enumerate() {
+                    *v = j;
+                }
+                lo_.sort_unstable_by(|p, q| np_cmp(llo[*p], llo[*q]).then(p.cmp(q)));
+                let (mut reach, mut g) = (f64::NEG_INFINITY, 0usize);
+                for &j in lo_.iter() {
+                    if llo[j] > reach && reach > f64::NEG_INFINITY {
                         g += 1;
                     }
-                    acc += cross[k];
-                    reach = pmax(reach, rhi[k]);
-                    grp[k] = g;
+                    reach = pmax(reach, lhi[j]);
+                    lgrp[j] = g;
                 }
-                let closed = if wind { acc == 0 } else { acc % 2 == 0 };
-                if closed {
-                    groups = g + 1;
+                for k in 0..n {
+                    grp[k] = lgrp[lof[k]];
                 }
+                groups = g + 1;
             }
         }
         if groups == 1 {
@@ -988,12 +1016,13 @@ fn slot_levels(ya: &[f64], yb: &[f64], q0: i64, slot_e: &[usize], soff: &[usize]
     Ok((loff, lv))
 }
 
-/// rows_fill, rows with many edges split (split) or not; None = a split row wasn't exactly the same.
-fn rows_fill_by(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, q1: i64, ppq: i64, wind: bool, split: bool)
-                -> Result<Option<Vec<Out>>, i64> {
+/// rows_fill, rows with many edges split (split; not the rows marked in whole) or not; Err(status) as split_same's
+/// (1: whole now marks the rows to keep unsplit, 2: the whole call the old way).
+fn rows_fill_by(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], lp: &[i64], q0: i64, q1: i64, ppq: i64, wind: bool,
+                split: bool, whole: &mut [bool]) -> Result<Result<Vec<Out>, i64>, i64> {
     let ne = xa.len();
-    let empty = || -> Result<Option<Vec<Out>>, i64> {
-        Ok(Some(vec![Out::I64(Vec::new(), 0), Out::I64(Vec::new(), 0), Out::I64(Vec::new(), 0)]))
+    let empty = || -> Result<Result<Vec<Out>, i64>, i64> {
+        Ok(Ok(vec![Out::I64(Vec::new(), 0), Out::I64(Vec::new(), 0), Out::I64(Vec::new(), 0)]))
     };
     let nr = (q1 - q0 + 1) as usize;
     let (q0f, q1f) = (q0 as f64, q1 as f64);
@@ -1027,9 +1056,8 @@ fn rows_fill_by(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, q1: i64
             at[i] += 1;
         }
     }
-    // SLOTS: each row's edges (in the edges' order) as one slot, or, a row with many edges, groups side by side:
-    // edges whose x room touches go together, and groups are joined until the crossings of the row's middle line
-    // so far add up to outside (closed loops: then the same in every gap of the row)
+    // SLOTS: each row's edges (in the edges' order) as one slot, or, a row with many edges, groups side by side
+    // (rows_slots)
     let mut row_split: Vec<bool> = filled(nr, false)?;
     let most = (0..nr).map(|i| roff[i + 1] - roff[i]).max().unwrap_or(0);
     let big = if split && most >= ROWS_SPLIT_FROM { most } else { 0 };
@@ -1040,10 +1068,11 @@ fn rows_fill_by(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, q1: i64
         }
         (rows_e, roff, one)
     } else {
-        rows_slots(xa, ya, xb, yb, q0, nr, wind, &rows_e, &roff, big, &mut row_split)?
+        rows_slots(xa, ya, xb, yb, lp, q0, nr, &rows_e, &roff, big, whole, &mut row_split)?
     };
     let ns = slot_row.len();
     let (loff, lv) = if big == 0 { row_levels(ya, yb, q0, nr)? } else { slot_levels(ya, yb, q0, &slot_e, &soff, &slot_row)? };
+    let (loff, lv) = with_crossings(xa, ya, xb, yb, q0, &slot_e, &soff, &slot_row, loff, lv)?;
     let nr = ns; // (from here on, "rows" are slots)
     let mut lv = lv;
     let mut lcnt: Vec<usize> = zeros(nr)?;
@@ -1116,8 +1145,11 @@ fn rows_fill_by(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, q1: i64
         left[p] = pmin(u0, u1);
         right[p] = pmax(u0, u1);
     }
-    if row_split.iter().any(|&b| b) && !split_same(&pairs, &gn, &gstart, &slot_row, &row_split, xa, ya, xb, yb, wind) {
-        return Ok(None);
+    if row_split.iter().any(|&b| b) {
+        let st = split_same(&pairs, &gn, &gstart, &slot_row, &row_split, ya, yb, wind, whole);
+        if st != 0 {
+            return Ok(Err(st));
+        }
     }
     // (a, b, row, place) pieces
     let mut pieces: Vec<(f64, f64, i64, usize)> = room(total)?;
@@ -1204,11 +1236,11 @@ fn rows_fill_by(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, q1: i64
     oq.truncate(no);
     os.truncate(no);
     ot.truncate(no);
-    Ok(Some(vec![Out::I64(oq, 0), Out::I64(os, 0), Out::I64(ot, 0)]))
+    Ok(Ok(vec![Out::I64(oq, 0), Out::I64(os, 0), Out::I64(ot, 0)]))
 }
 
-/// Edge k's x at height y: its own corner exactly at a corner's height (the sum can miss it by a last digit, and two
-/// edges meeting at a tip would look crossed), else rows_fill's sum.
+/// Edge k's x at height y: its own corner exactly at a corner's height (the sum can miss it by a last digit), else
+/// rows_fill's sum.
 #[inline(always)]
 fn edge_x(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], k: usize, y: f64) -> f64 {
     if y == ya[k] {
@@ -1220,12 +1252,88 @@ fn edge_x(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], k: usize, y: f64) -> f
     }
 }
 
-/// fastloops._split_same: whether split rows give exactly what the whole row would: in every gap of a split row
-/// the edges keep their order from bottom to top (none cross inside it) and the crossings add up to outside (nonzero:
-/// in every gap of every row, else the old way's "n-th in with n-th out" could pair across gaps).
+/// fastloops._pair_cross: the height strictly inside both edges' common part of the row lo..hi where edges e and f
+/// cross (one left of the other at its bottom, right at its top), else NaN.
+#[inline(always)]
+fn pair_cross(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], e: usize, f: usize, lo: f64, hi: f64) -> f64 {
+    let a = pmax(pmax(pmin(ya[e], yb[e]), pmin(ya[f], yb[f])), lo);
+    let b = pmin(pmin(pmax(ya[e], yb[e]), pmax(ya[f], yb[f])), hi);
+    if !(a < b) {
+        return f64::NAN;
+    }
+    let da = edge_x(xa, ya, xb, yb, e, a) - edge_x(xa, ya, xb, yb, f, a);
+    let db = edge_x(xa, ya, xb, yb, e, b) - edge_x(xa, ya, xb, yb, f, b);
+    if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) {
+        let y = a + (b - a) * (da / (da - db));
+        if y > a && y < b {
+            return y;
+        }
+    }
+    f64::NAN
+}
+
+/// fastloops._with_crossings: each slot's levels (loff, lv) + every height where two of its edges cross inside its
+/// row (Fill's slices then never hold a crossing: the inside follows the lines exactly, and a shape's notes don't
+/// depend on the shapes beside it). Only pairs whose x room in the row touches are asked.
+#[inline(never)]
+fn with_crossings(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, slot_e: &[usize], soff: &[usize],
+                  slot_row: &[usize], loff: Vec<usize>, lv: Vec<f64>) -> Result<(Vec<usize>, Vec<f64>), i64> {
+    let ns = slot_row.len();
+    let most = (0..ns).map(|i| soff[i + 1] - soff[i]).max().unwrap_or(0);
+    let (mut rlo, mut rhi): (Vec<f64>, Vec<f64>) = (zeros(most)?, zeros(most)?);
+    let mut order: Vec<usize> = zeros(most)?;
+    let mut cut: Vec<f64> = room(0)?;
+    let mut coff: Vec<usize> = zeros(ns + 1)?;
+    for i in 0..ns {
+        let (lo, hi) = ((q0 + slot_row[i] as i64) as f64 - 0.5, (q0 + slot_row[i] as i64) as f64 + 0.5);
+        let es = &slot_e[soff[i]..soff[i + 1]];
+        let m = es.len();
+        for k in 0..m {
+            let e = es[k];
+            let (a, b) = x_room(xa[e], ya[e], xb[e], yb[e], lo, hi);
+            rlo[k] = a;
+            rhi[k] = b;
+            order[k] = k;
+        }
+        let o = &mut order[..m];
+        o.sort_unstable_by(|p, q| np_cmp(rlo[*p], rlo[*q]).then(p.cmp(q)));
+        for j in 0..m {
+            let k = o[j];
+            let mut t = j + 1;
+            while t < m && !(rlo[o[t]] > rhi[k]) {
+                let y = pair_cross(xa, ya, xb, yb, es[k], es[o[t]], lo, hi);
+                if y == y {
+                    grow(&mut cut, y)?;
+                }
+                t += 1;
+            }
+        }
+        coff[i + 1] = cut.len();
+    }
+    if cut.is_empty() {
+        return Ok((loff, lv));
+    }
+    let mut loff2: Vec<usize> = zeros(ns + 1)?;
+    let mut lv2: Vec<f64> = zeros(lv.len() + cut.len())?;
+    for i in 0..ns {
+        let (a, b) = (loff[i], loff[i + 1]);
+        let (c, d) = (coff[i], coff[i + 1]);
+        let w = loff2[i];
+        lv2[w..w + b - a].copy_from_slice(&lv[a..b]);
+        lv2[w + b - a..w + b - a + d - c].copy_from_slice(&cut[c..d]);
+        loff2[i + 1] = w + b - a + d - c;
+    }
+    Ok((loff2, lv2))
+}
+
+/// fastloops._split_same: whether the split rows' crossings add up to outside in every gap (nonzero: in every gap
+/// of every row, else the old way's "n-th in with n-th out" could pair across gaps) -> 0 yes, 1 = some split rows
+/// not (marked in whole), 2 = an unsplit row not. Edges crossing inside a gap are fine: each group is then filled
+/// as if it were alone in its row.
 #[inline(never)]
 fn split_same(pairs: &[(usize, f64, f64, i64, f64, usize)], gn: &[usize], gstart: &[usize], slot_row: &[usize],
-              row_split: &[bool], xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], wind: bool) -> bool {
+              row_split: &[bool], ya: &[f64], yb: &[f64], wind: bool, whole: &mut [bool]) -> i64 {
+    let mut bad = 0i64;
     for i in 0..slot_row.len() {
         let cut = row_split[slot_row[i]];
         if !cut && !wind {
@@ -1233,32 +1341,26 @@ fn split_same(pairs: &[(usize, f64, f64, i64, f64, usize)], gn: &[usize], gstart
         }
         for g in gstart[i]..gstart[i + 1] {
             let (s, t) = (gn[g], gn[g + 1]);
-            if wind {
+            let odd = if wind {
                 let mut run = 0i64;
                 for p in s..t {
                     let e = pairs[p].0;
                     run += if yb[e] > ya[e] { 1 } else { -1 };
                 }
-                if run != 0 {
-                    return false;
+                run != 0
+            } else {
+                (t - s) % 2 != 0
+            };
+            if odd {
+                if !cut {
+                    return 2;
                 }
-            } else if (t - s) % 2 != 0 {
-                return false;
-            }
-            if !cut {
-                continue;
-            }
-            for p in s..t.saturating_sub(1) {
-                let (e, y0, y1, _, _, _) = pairs[p];
-                let f = pairs[p + 1].0;
-                if !(edge_x(xa, ya, xb, yb, e, y0) <= edge_x(xa, ya, xb, yb, f, y0))
-                    || !(edge_x(xa, ya, xb, yb, e, y1) <= edge_x(xa, ya, xb, yb, f, y1)) {
-                    return false;
-                }
+                whole[slot_row[i]] = true;
+                bad = 1;
             }
         }
     }
-    true
+    bad
 }
 
 /// fastloops.cut_rows (custom.cut_out after its merged_by_key) -> how many pieces in out (room: len(s) + len(ok)).

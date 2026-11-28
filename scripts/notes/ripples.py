@@ -401,7 +401,7 @@ def spans_of(loops_bp, ppq, wind=False):
         return np.zeros((0, 3), np.int64)
     ps = np.concatenate(loops_bp)[:, 1]
     q0, q1 = max(0, pitch_of(float(ps.min()))), min(top_key(), pitch_of(float(ps.max())))
-    found = rows_spans(poly_edges(loops_bp), q0, q1, ppq, wind)
+    found = rows_spans(poly_edges(loops_bp, loops=True), q0, q1, ppq, wind)
     return np.asarray(found, np.int64).reshape(-1, 3)[:, [1, 2, 0]]
 
 

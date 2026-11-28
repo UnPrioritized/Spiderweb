@@ -492,8 +492,8 @@ class Wraps:
         got = self._tuple("band_all", args)
         return got if got is not None else self.base.band_all(*args)
 
-    def rows_fill(self, xa, ya, xb, yb, q0, q1, ppq, wind):
-        args = (xa, ya, xb, yb, q0, q1, ppq, wind)
+    def rows_fill(self, xa, ya, xb, yb, lp, q0, q1, ppq, wind):
+        args = (xa, ya, xb, yb, lp, q0, q1, ppq, wind)
         got = self._tuple("rows_fill", args)
         return got if got is not None else self.base.rows_fill(*args)
 
