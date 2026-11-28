@@ -1,7 +1,9 @@
 """What the piano roll's parts (and the velocity pane) share: colours, key names, modifier keys, shape outline
 caches."""
 
+import bisect
 import ctypes
+import functools
 import math
 import os
 import time
@@ -248,6 +250,104 @@ VEL_TOP = 2000.5  # the same made in the velocity pane: the ruler isn't black un
 # px per beat: how far the wheel / bars / buttons zoom time (both rolls). Low enough for Fit view on any song (at
 # 0.05 a very long one went past it, and "-" then zoomed in)
 MIN_SX, MAX_SX = 1e-5, 100000.0
+
+
+def even_cols(app):
+    """Settings → Piano roll "Even tick columns" (user 2026-11-28): time zoom only at sizes where every pixel column
+    is a whole number of ticks (or, zoomed far in, every tick a whole number of pixels), both piano rolls."""
+    return bool(getattr(getattr(app, "even_cols", None), "get", lambda: False)())
+
+
+@functools.lru_cache(maxsize=16)
+def _ppq_divisors(ppq):
+    """Every whole number dividing ppq, smallest first (1 .. ppq)."""
+    ppq = max(1, int(ppq))
+    small = [d for d in range(1, math.isqrt(ppq) + 1) if ppq % d == 0]
+    return tuple(sorted(set(small + [ppq // d for d in small])))
+
+
+# ZOOM SIZES (user 2026-11-28, picked "sizes that divide the PPQ" after 80-tick notes alternated 6 / 7 px at 12 ticks
+# a pixel): level v >= 0 = v + 1 pixels a tick; v < 0 = the (-v)th divisor of the PPQ ticks a pixel (divisor 0 = 1
+# tick = level 0), past the PPQ whole beats a pixel (2, 3, ... x PPQ). Beats are then always whole pixels.
+
+def _col_ticks(v, ppq):
+    """Ticks a pixel of zoom level v < 0."""
+    d = _ppq_divisors(ppq)
+    i = -v
+    return d[i] if i < len(d) else (i - len(d) + 2) * int(ppq)
+
+
+def _col_level(k, ppq):
+    """Zoom level of k ticks a pixel (k a divisor of the PPQ or whole beats)."""
+    d = _ppq_divisors(ppq)
+    if k <= d[-1]:
+        return -d.index(k)
+    return -(len(d) - 2 + k // int(ppq))
+
+
+def _col_sx(v, ppq):
+    """Zoom level v as pixels a beat."""
+    return ppq * (v + 1) if v >= 0 else ppq / _col_ticks(v, ppq)
+
+
+def _col_sizes(sx, ppq):
+    """The two zoom levels (smaller, bigger) around sx; the same twice when sx is one."""
+    x = sx / ppq
+    if x >= 1 - 1e-9:
+        return math.floor(x + 1e-9) - 1, math.ceil(x - 1e-9) - 1
+    t, d = 1 / x, _ppq_divisors(ppq)
+    if t <= d[-1] * (1 + 1e-9):
+        hi = bisect.bisect_left(d, t * (1 - 1e-9))  # (first divisor >= t: the smaller zoom)
+        lo = bisect.bisect_right(d, t * (1 + 1e-9)) - 1  # (last divisor <= t: the bigger zoom)
+        return _col_level(d[min(hi, len(d) - 1)], ppq), _col_level(d[max(lo, 0)], ppq)
+    j = t / int(ppq)
+    return (_col_level(int(ppq) * math.ceil(j - 1e-9), ppq),
+            _col_level(int(ppq) * max(1, math.floor(j + 1e-9)), ppq))
+
+
+def _col_ends(ppq, most, least):
+    """The smallest and biggest zoom level inside least .. most pixels a beat."""
+    a, b = _col_sizes(most, ppq)
+    top = b if _col_sx(b, ppq) <= most * (1 + 1e-9) else a
+    a, b = _col_sizes(least, ppq)
+    low = a if _col_sx(a, ppq) >= least * (1 - 1e-9) else b
+    return low, max(low, top)
+
+
+def whole_ticks(sx, ppq, old=None, fit=False, most=None, least=None):
+    """sx (pixels a beat) as an "Even tick columns" zoom: the nearest size where every pixel column holds a number
+    of ticks dividing the PPQ (or whole beats), or every tick a whole number of pixels. old = the zoom before a
+    wheel / button step: the step
+    then moves at least one size. fit = the biggest size not over sx (Fit view: everything still fits)."""
+    most, least = MAX_SX if most is None else most, MIN_SX if least is None else least
+    lo, hi = _col_sizes(sx, ppq)
+    if fit:
+        v = lo
+    else:
+        v = lo if abs(math.log(sx / _col_sx(lo, ppq))) <= abs(math.log(_col_sx(hi, ppq) / sx)) else hi
+    if old is not None:
+        a, b = _col_sizes(old, ppq)
+        was = a if abs(math.log(old / _col_sx(a, ppq))) <= abs(math.log(_col_sx(b, ppq) / old)) else b
+        if sx > old * (1 + 1e-9):
+            v = max(v, was + 1)
+        elif sx < old * (1 - 1e-9):
+            v = min(v, was - 1)
+    low, top = _col_ends(ppq, most, least)
+    return float(_col_sx(min(top, max(low, v)), ppq))
+
+
+def col_phase(sx, ppq):
+    """Where tick 0 sits inside its pixel with "Even tick columns" on (screen x of tick 0, mod 1): a pixel column
+    of k ticks puts every tick a quarter tick off a pixel's middle, so a note's ends never round half way (half
+    to even rounding gave notes of the same length 0 or 2 px). Zoomed in (whole pixels a tick): on the pixel."""
+    k = round(ppq / sx) if sx < ppq * (1 - 1e-9) else 1
+    return 0.25 / k if k > 1 else 0.0
+
+
+def col_shift(sx, ppq, x0):
+    """How many pixels to move tick 0's screen x (x0) so it sits on col_phase: in (-0.5, 0.5]."""
+    d = (x0 - col_phase(sx, ppq)) % 1.0
+    return d - 1.0 if d > 0.5 else d
 
 
 def grid_span(a, b, step, step_b=None):

@@ -737,7 +737,7 @@ class ProjectFiles:
                               "loud_on_top": self.stack_order.get() == "loud",
                               "hidden_shade": self.hidden_shade.get(),
                               "space_keys": self.space_keys.get(), "space_bars": self.space_bars.get(),
-                              "even_rows": self.even_rows.get(),
+                              "even_rows": self.even_rows.get(), "even_cols": self.even_cols.get(),
                               "keep_offrange": self.keep_offrange.get(),
                               "offrange_opacity": self.offrange_opacity.get(),
                               "wrap_offrange": self.wrap_offrange.get(),
@@ -1047,6 +1047,12 @@ class ProjectFiles:
                 roll = own_roll(self) if getattr(self, "roll", None) is not None else None  # (none yet at the start)
                 if roll is not None:
                     roll.rows_changed()
+            if self.even_cols.get() != (win.get("even_cols") is True):
+                self.even_cols.set(win.get("even_cols") is True)
+                from roll.roll_shared import own_roll
+                roll = own_roll(self) if getattr(self, "roll", None) is not None else None
+                if roll is not None:
+                    roll.cols_changed()
             self.wrap_offrange.set(win.get("wrap_offrange") is True)
             from files.settings import OFFRANGE_OPACITY, WRAP_SHOWN
             shown = win.get("show_wrapped")

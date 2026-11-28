@@ -3150,10 +3150,8 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
             return self.request_redraw()
         if e.state & CTRL and not e.state & (SHIFT | ALT):  # (the next / previous track, as the piano roll)
             return self.app.track_list.step_track(-1 if up else 1)
-        if e.state & CTRL:
-            b = roll.x2t(e.x)
-            roll.sx = min(100000.0, max(0.05, roll.sx * (1.25 if up else 0.8)))
-            roll.view_t = b - (e.x - roll.kb_w) / roll.sx
+        if e.state & CTRL:  # (the piano roll's own zoom: "Even tick columns" snaps it too)
+            roll.zoom_x(1.25 if up else 0.8, e.x)
         else:
             roll.view_t += (-1 if up else 1) * 120 / roll.sx
         roll.clamp_view()

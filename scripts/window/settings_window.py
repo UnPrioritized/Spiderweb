@@ -434,6 +434,16 @@ class SettingsWindow(tk.Toplevel):
             app.schedule_autosave()
         f.head(tr("settings.head_space"))
         f.row(None, self.tick(f.page, "settings.even_rows", app.even_rows, even, tip=tr("settings.even_rows_tip")))
+
+        def even_cols():  # ("Even tick columns", user 2026-11-28: both piano rolls' time zoom snaps at once)
+            from roll.roll_shared import own_roll
+            own_roll(app).cols_changed()
+            hz = getattr(app, "hz_window", None)
+            if hz is not None and hz.winfo_exists() and hasattr(hz, "cols_changed"):
+                hz.cols_changed()
+            app.schedule_autosave()
+        f.row(None, self.tick(f.page, "settings.even_cols", app.even_cols, even_cols,
+                              tip=tr("settings.even_cols_tip")))
         self.space_boxes = []
         for var, steps, row, tip, word in ((app.space_keys, SPACE_KEYS, "settings.space_keys",
                                             "settings.space_keys_tip", "settings.space_keys_n"),

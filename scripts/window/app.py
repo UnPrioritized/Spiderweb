@@ -352,6 +352,9 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         # Settings → Piano roll "Even key rows" (off; user 2026-11-25): every key row the same whole number of pixels
         # tall in both piano rolls (roll_shared.whole_row: up / down zoom + Fit view snap to it)
         self.even_rows = tk.BooleanVar(self, value=False)
+        # ... "Even tick columns" (off; user 2026-11-28): time zoom only where each pixel column is whole ticks
+        # (roll_shared.whole_ticks / col_phase)
+        self.even_cols = tk.BooleanVar(self, value=False)
         # ... "Keep notes made there" (off; user 2026-11-08): shapes keep the notes they make in that space, kept
         # apart from the real notes (App.offrange_tracks), so nothing that leaves Spiderweb ever gets them
         self.keep_offrange = tk.BooleanVar(self, value=False)

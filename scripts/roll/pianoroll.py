@@ -45,7 +45,8 @@ from roll.roll_path import PathEditing
 from roll.roll_shared import (ALT, BOX_CURSORS, BOX_SCROLL_MS, BOX_STILL, CTRL, MAX_SX, MIN_SX, PICK, SHIFT,
                               RULER_TOP, VEL_TOP, bind_double_right, black_bands, box_kind, boxes_side, boxes_upright,
                               cached_path, cached_strokes, grab_while_panning, grid_span, line_touches_box,
-                              note_name, ruler_boxes, even_rows, whole_fit, whole_row, key_button_f)
+                              note_name, ruler_boxes, even_rows, whole_fit, whole_row, key_button_f, even_cols,
+                              whole_ticks, col_shift)
 from roll.roll_lasso import LassoDrawing
 from roll.roll_drawtools import DrawTools
 from roll.roll_slice import SliceTool
@@ -929,7 +930,14 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         rows, top = (self.winfo_height() - self.ruler_h) / self.sy, self.app.keys - 0.5 + room
         low = rows - 0.5 - room  # (the view's bottom on the lowest place it may show)
         self.view_top = top if low >= top else min(top, max(low, self.view_top))
-        self.view_t = max(-self.room_beats(), self.view_t)
+        least = -self.room_beats()
+        self.view_t = max(least, self.view_t)
+        if self.sx and self.cols_on():  # ("Even tick columns": tick 0 on its place inside a pixel, see col_phase)
+            d = col_shift(self.sx, self.app.ppq, self.kb_w - self.view_t * self.sx)
+            if abs(d) > 1e-7:  # (a whole-pixel move keeps it: left alone, so the picture just slides along)
+                self.view_t += d / self.sx
+                if self.view_t < least - 1e-9:
+                    self.view_t -= 1.0 / self.sx * math.floor((self.view_t - least) * self.sx)
 
     def fit_view(self):
         w, h = self.winfo_width(), self.winfo_height()
@@ -945,12 +953,37 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
             bs += [shown_first(self.app) / lm.ppq, shown_end(self.app) / lm.ppq]
         lo, hi = (float(min(bs)), float(max(bs))) if bs else (0, 4 * self.app.beats)
         span = max(hi - lo, 1)
-        self.sx = (w - self.kb_w) / (span * 1.06)
+        self.sx = self.even_sx((w - self.kb_w) / (span * 1.06), fit=True)
         self.view_t = max(0.0, lo - span * 0.03)
         self.sy = (h - self.ruler_h) / self.app.keys
         if even_rows(self.app):  # (the biggest whole row height where every key fits; the rest left at the bottom)
             self.sy = whole_fit(h - self.ruler_h, self.app.keys, 60 * self.scale)
         self.view_top = self.app.keys - 0.5
+        self.clamp_view()
+        self.request_redraw()
+
+    def cols_on(self) -> bool:
+        """"Even tick columns" on for this piano roll (never Draw on Domino's overlay: it follows Domino)."""
+        return even_cols(self.app) and not self.companion_overlay()
+
+    def even_sx(self, sx, old=None, fit=False):
+        """sx as the time zoom the piano roll uses: whole ticks a pixel column (or whole pixels a tick) with "Even
+        tick columns" on (old: the zoom before a wheel / button step; fit: the biggest not over sx), else as it is."""
+        sx = min(MAX_SX, max(MIN_SX, sx))
+        if not self.cols_on():
+            return sx
+        return whole_ticks(sx, self.app.ppq, old, fit)
+
+    def cols_changed(self):
+        """"Even tick columns" ticked / unticked: time zoom snapped to the nearest even size (the beat in the middle
+        stays where it is)."""
+        if self.sx is None or not self.cols_on():
+            return
+        x = (self.kb_w + self.winfo_width()) / 2
+        b = self.x2t(x)
+        self.sx = self.even_sx(self.sx)
+        self.view_t = b - (x - self.kb_w) / self.sx
+        self.clamp_view()
         self.request_redraw()
 
     def even_sy(self, sy, old=None):
@@ -995,7 +1028,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
 
     def apply_saved_view(self):
         v, self._saved_view = self._saved_view, None
-        self.sx = min(MAX_SX, max(MIN_SX, v["sx"] * self.scale))
+        self.sx = self.even_sx(v["sx"] * self.scale)
         self.sy = self.even_sy(min(60 * self.scale, max(self.least_sy(), v["sy"] * self.scale)))
         self.view_t, self.view_top = v["t"], v["top"]
         self.clamp_view()
@@ -1056,10 +1089,12 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         self.request_redraw()
 
     def bar_zoom(self, across, a, b, which):
-        """A scrollbar's end was dragged (which: "start" / "end"): the view shows a..b, the other end stays."""
+        """A scrollbar's end was dragged (which: "start" / "end"): the view shows a..b, the other end stays. The
+        zoom snaps at once with "Even key rows" / "Even tick columns" on; the bar itself follows the mouse and
+        catches up at the let go (ZoomBar._asked; user 2026-11-28)."""
         if across:
             px = max(1, self.winfo_width() - self.kb_w)
-            self.sx = min(MAX_SX, max(MIN_SX, px / (b - a)))
+            self.sx = self.even_sx(px / (b - a))
             self.view_t = a if which == "end" else b - px / self.sx
         else:
             px = max(1, self.winfo_height() - self.ruler_h)
@@ -1076,7 +1111,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
     def zoom_x(self, f, x):
         """Zoom time by f; the beat at canvas x stays where it is."""
         b = self.x2t(x)
-        self.sx = min(MAX_SX, max(MIN_SX, self.sx * f))
+        self.sx = self.even_sx(self.sx * f, self.sx)
         self.view_t = b - (x - self.kb_w) / self.sx
 
     def zoom_y(self, f, y):

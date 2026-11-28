@@ -789,10 +789,8 @@ class VelocityPane(KeepsItems, tk.Canvas):
         up = e.delta > 0
         if e.state & CTRL and not e.state & (SHIFT | ALT):
             return self.app.track_list.step_track(-1 if up else 1)
-        if e.state & CTRL:
-            b = roll.x2t(e.x)
-            roll.sx = min(100000.0, max(0.05, roll.sx * (1.25 if up else 0.8)))
-            roll.view_t = b - (e.x - roll.kb_w) / roll.sx
+        if e.state & CTRL:  # (the piano roll's own zoom: "Even tick columns" snaps it too)
+            roll.zoom_x(1.25 if up else 0.8, e.x)
         else:
             roll.view_t += (-1 if up else 1) * 120 / roll.sx
         roll.clamp_view()

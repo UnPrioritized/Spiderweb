@@ -236,7 +236,8 @@ class HzView:
         self.redraw()
 
     def bar_zoom(self, across, a, b, which):
-        """A scrollbar's end was dragged (which: "start" / "end"): the view shows a..b, the other end stays."""
+        """A scrollbar's end was dragged (which: "start" / "end"): the view shows a..b, the other end stays. Rows
+        snap at once with "Even key rows" on; the bar follows the mouse, catching up at the let go (user 2026-11-28)."""
         c = self.canvas
         if across:
             px = max(1, c.winfo_width() - self.kb_w)

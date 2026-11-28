@@ -23,6 +23,9 @@ class ZoomBar(tk.Canvas):
         super().__init__(parent, bg=TROUGH, highlightthickness=0, width=self.thick, height=self.thick)
         self.scale, self.across, self.view, self.move, self.zoom = scale, across, view, move, zoom
         self.stops = stops or (lambda: None)
+        # (a, b) a dragged end last asked for: the bar is drawn there until the let go (user 2026-11-28: with Even key
+        # rows / Even tick columns the roll snaps at once, the bar snaps to it only when let go)
+        self._asked = None
         self.grip, self.least = 8 * scale, 28 * scale  # an end's draggable part; the bar's shortest length
         self._drag = None  # (what, mouse, start, end, total, bar length, first) when the mouse went down
         self._hot = False
@@ -47,6 +50,8 @@ class ZoomBar(tk.Canvas):
             return None
         a, b, total = v[:3]
         first = v[3] if len(v) > 3 else 0.0
+        if self._drag and self._asked is not None:  # (an end dragged: the bar follows the mouse, while the roll
+            a, b = self._asked                         # may snap its zoom; the bar catches up at the let go)
         if self._drag:
             total, first = max(self._drag[4], b), min(self._drag[6], a)
         track, span = self.track(), b - a
@@ -140,9 +145,11 @@ class ZoomBar(tk.Canvas):
             return
         least, whole = (b - a) * 1e-6, total - first
         if what == "start":
-            self.zoom(min(b - least, max(first, self.caught(a + d * whole / track, stops, whole))), b, what)
+            self._asked = (min(b - least, max(first, self.caught(a + d * whole / track, stops, whole))), b)
         else:
-            self.zoom(a, min(total, max(a + least, self.caught(b + d * whole / track, stops, whole))), what)
+            self._asked = (a, min(total, max(a + least, self.caught(b + d * whole / track, stops, whole))))
+        self.zoom(*self._asked, what)
+        self.refresh()
 
     def caught(self, v, stops, whole):
         """v on a stop when it's within STOP_PX of one (a dragged end catches on the keyboard's ends / beat 0)."""
@@ -152,7 +159,7 @@ class ZoomBar(tk.Canvas):
         return v
 
     def on_release(self, _):
-        self._drag = None
+        self._drag = self._asked = None
         self.refresh()
 
 
