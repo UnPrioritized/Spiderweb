@@ -192,7 +192,8 @@ class DrawerAreas:
     def colours_count(self):
         """How many colours the placed shape gets with Fill / Spam: (without "Outline", with it). The shape's own
         colour counts where an area is filled as normal or an outline-only line has no colour of its own (other
-        lines are the edge of the fill beside them); "Outline" adds one."""
+        lines are the edge of the fill beside them); "Outline" adds one, unless every drawn line has an outline colour
+        of its own (2026-11-28: with Fill / Spam + Outline a line's notes take its colour, custom.stroke_paints)."""
         amap, inside = self.area_info()
         paint = self.area_paint(amap)[:-1] if amap is not None else np.zeros(0, np.int64)
         if amap is not None:  # (only the areas shown: where many lines meet at a point, the map's cells leave
@@ -204,7 +205,8 @@ class DrawerAreas:
         used = {int(c) for c in paint if c > 0} | {colour_of(st) for st in shown if colour_of(st)}
         own_fill = amap is not None and bool((inside & (paint < 0)).any())
         own_line = any(not colour_of(st) and role_of(st) == "edge" for st in shown)
-        return len(used) + (own_fill or own_line), len(used) + own_fill + 1
+        plain_line = any(not colour_of(st) and role_of(st) is None for st in shown)  # (the "Outline" colour's notes)
+        return len(used) + (own_fill or own_line), len(used) + own_fill + (plain_line or own_line)
 
     def show_colours_count(self):
         if not self.area_bar.winfo_manager():

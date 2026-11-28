@@ -22,6 +22,8 @@ What's new:
 
 • Before you update: shapes using Fill or Spam with Outline get their outline from the drawn lines now, so their outline (and inside) notes change in projects saved before.
 
+• Before you update: with Overlaps cancel out, two lines lying exactly on each other now cancel. Before, they left a trail of thin notes along the shared lines (a shape pasted exactly on itself, Deform copies landing on each other, a drawing with a line traced twice). Such shapes lose that trail; a shape pasted exactly on itself now comes out empty.
+
 ## Version 1.8.1
 ^^ 2026/11/27 17:35:28 UTC+07:00 · b83c2683
 

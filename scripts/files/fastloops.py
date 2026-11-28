@@ -3586,6 +3586,14 @@ def _xm(xa, ya, xb, yb, e, y):
 
 
 @njit(nogil=True)
+def _twin_pair(xa, ya, xb, yb, L, R, ys, y):
+    """Edges L and R are the same line from ys to y (custom.TWIN / twin_pieces: two lines lying exactly on each
+    other, nothing between them to fill)."""
+    return (abs(_xm(xa, ya, xb, yb, R, ys) - _xm(xa, ya, xb, yb, L, ys)) <= 1e-9
+            and abs(_xm(xa, ya, xb, yb, R, y) - _xm(xa, ya, xb, yb, L, y)) <= 1e-9)
+
+
+@njit(nogil=True)
 def _ahead(xa, ya, xb, yb, e, f, y):
     """Edge e comes before edge f at height y: left of it, or at the same x with a lower number (the slices' sort)."""
     u, v = _xm(xa, ya, xb, yb, e, y), _xm(xa, ya, xb, yb, f, y)
@@ -3883,7 +3891,8 @@ def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt,
                 for p in range(no):
                     L, R = oL[p], oR[p]
                     if kept[L] != stamp and mate[L] == R:
-                        if ptick[L] != tick:  # (one started by a bunch on the right at this level: no height)
+                        # (one started by a bunch on the right at this level: no height; the same line twice: nothing)
+                        if ptick[L] != tick and not _twin_pair(xa, ya, xb, yb, L, R, pstart[L], y):
                             if m == cap:
                                 cap *= 2
                                 pa, pb, pq = _grown(pa, cap), _grown(pb, cap), _grown_i(pq, cap)
@@ -3925,7 +3934,7 @@ def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt,
             for p in range(n):
                 L = ordr[p]
                 R = mate[L]
-                if R >= 0:
+                if R >= 0 and not _twin_pair(xa, ya, xb, yb, L, R, pstart[L], y):
                     if m == cap:
                         cap *= 2
                         pa, pb, pq = _grown(pa, cap), _grown(pb, cap), _grown_i(pq, cap)

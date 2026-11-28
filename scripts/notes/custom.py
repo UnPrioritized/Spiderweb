@@ -1594,9 +1594,11 @@ def _rows_spans(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole=None):
 
     def x_of(p, y):
         return xo[p] + (xbo[p] - xo[p]) * (y - yo[p]) / (ybo[p] - yo[p])
-    a = np.minimum(x_of(lft[s], ys), x_of(lft[s], ye))
-    b = np.maximum(x_of(rgt[s], ys), x_of(rgt[s], ye))
-    return rows_merged(a, b, lv_row[g[s]], q0, q1, ppq)
+    l0, l1, r0, r1 = x_of(lft[s], ys), x_of(lft[s], ye), x_of(rgt[s], ys), x_of(rgt[s], ye)
+    # (two lines lying exactly on each other: nothing between them, twin_pieces)
+    keep = (np.abs(r0 - l0) > TWIN) | (np.abs(r1 - l1) > TWIN)
+    a, b = np.minimum(l0, l1)[keep], np.maximum(r0, r1)[keep]
+    return rows_merged(a, b, lv_row[g[s]][keep], q0, q1, ppq)
 
 
 ROWS_SPLIT_FROM = 64  # (rows_spans: a key row with this many edges or more is split into groups side by side, as
@@ -1864,6 +1866,17 @@ def rows_merged(a, b, q, q0, q1, ppq):
     return list(zip(q[keep].tolist(), s.tolist(), np.maximum(t, s + 1).tolist()))
 
 
+TWIN = 1e-9  # (beats: two lines this close at both ends of a slice are the same line)
+
+
+def twin_pieces(x0, x1, pi):
+    """Which pieces (from crossing pi to pi + 1 in a slice, x0 / x1 = each crossing line's x at the slice's bottom /
+    top) lie between two lines lying exactly on each other: zero width all through the slice, nothing to fill (user
+    2026-11-28: their middle spot sat ON the line, a toss-up; filled = a sliver as wide as the slope; with Overlaps
+    cancel out, two identical lines cancel)."""
+    return (np.abs(x0[pi + 1] - x0[pi]) <= TWIN) & (np.abs(x1[pi + 1] - x1[pi]) <= TWIN)
+
+
 def walled_rows(edges, q0, q1, ppq, test):
     """find_spans' walled rows (fill_test = test, nothing coloured by hand) q0..q1 all at once: the same notes as
     row_pieces row by row (each piece asked at its middle spot, as fill_test reads it; filled neighbours meet where
@@ -1884,7 +1897,8 @@ def walled_rows(edges, q0, q1, ppq, test):
     xm = x_at(mid)
     order = np.lexsort((xm, gap))
     gap, xm = gap[order], xm[order]
-    xl, xr = np.minimum(x_at(y0), x_at(y1))[order], np.maximum(x_at(y0), x_at(y1))[order]
+    x0, x1 = x_at(y0)[order], x_at(y1)[order]
+    xl, xr = np.minimum(x0, x1), np.maximum(x0, x1)
     start = np.ones(len(gap), bool)
     start[1:] = gap[1:] != gap[:-1]
     pi = np.flatnonzero(~np.append(start[1:], True))  # pieces: from crossing i to i + 1 in the same slice
@@ -1893,6 +1907,7 @@ def walled_rows(edges, q0, q1, ppq, test):
     y = y0 + (y1 - y0) * 0.5  # (row_cut's first spot: the piece's middle)
     xy = x_at(y)[order]
     filled = np.asarray(test(xy[pi] + (xy[pi + 1] - xy[pi]) * 0.5, y[order][pi]), bool).reshape(-1)
+    filled &= ~twin_pieces(x0, x1, pi)
     joined = np.zeros(len(pi), bool)
     joined[1:] = pi[1:] == pi[:-1] + 1  # (the piece before it is in the same slice)
     left_full = np.zeros(len(pi), bool)
@@ -2681,7 +2696,8 @@ def row_cut(edges, q):
     xm = x_at(mid)
     order = np.lexsort((xm, gap))
     gap, lid, mid, xm = gap[order], lid[order], mid[order], xm[order]
-    xl, xr = np.minimum(x_at(y0), x_at(y1))[order], np.maximum(x_at(y0), x_at(y1))[order]
+    x0, x1 = x_at(y0)[order], x_at(y1)[order]
+    xl, xr = np.minimum(x0, x1), np.maximum(x0, x1)
     m = len(gap)
     at = np.arange(m)
     start = np.ones(m, bool)
@@ -2702,7 +2718,7 @@ def row_cut(edges, q):
             xs.append(xy[pi] + (xy[pi + 1] - xy[pi]) * fx)
             ys.append(y[order][pi])
     cx, clid, cxs, cys = centre_spots(near, q)
-    pieces = (pi, depth, xm, xl, xr, (y1 - y0)[order], cx, clid)
+    pieces = (pi, depth, xm, xl, xr, (y1 - y0)[order], cx, clid, twin_pieces(x0, x1, pi))
     return pieces, (np.column_stack(xs), np.column_stack(ys)), (cxs, cys)
 
 
@@ -2741,8 +2757,8 @@ def row_done(cut, c, wall, cpaint, cwall, size=None):
     Where two colours meet, the SMALLER area's notes cover the line like on an outside edge and the bigger one fills
     up to it (user: every line looks the same, a small area like its shape drawn alone); about as big: they meet
     where the line crosses the row's middle."""
-    pi, depth, xm, xl, xr, tall, cx, clid = cut[0]
-    filled = np.where(c >= 0, c > 0, wall if wall is not None else depth[pi] % 2 == 1)
+    pi, depth, xm, xl, xr, tall, cx, clid, twin = cut[0]
+    filled = np.where(c >= 0, c > 0, wall if wall is not None else depth[pi] % 2 == 1) & ~twin
     group = np.where(c > 0, c, 0)
     size = np.ones(len(pi)) if size is None else np.asarray(size, float)
     joined = np.zeros(len(pi), bool)

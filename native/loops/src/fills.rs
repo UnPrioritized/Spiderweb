@@ -1247,6 +1247,14 @@ fn xm(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], e: usize, y: f64) -> f64 {
     xa[e] + (xb[e] - xa[e]) * (y - ya[e]) / (yb[e] - ya[e])
 }
 
+/// fastloops._twin_pair (custom.TWIN / twin_pieces): edges l and r are the same line from ys to y (two lines lying
+/// exactly on each other: nothing between them to fill).
+#[inline(always)]
+fn twin_pair(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], l: usize, r: usize, ys: f64, y: f64) -> bool {
+    (xm(xa, ya, xb, yb, r, ys) - xm(xa, ya, xb, yb, l, ys)).abs() <= 1e-9
+        && (xm(xa, ya, xb, yb, r, y) - xm(xa, ya, xb, yb, l, y)).abs() <= 1e-9
+}
+
 /// fastloops._ahead: edge e comes before edge f at height y (left of it, or at the same x with a lower number).
 #[inline(always)]
 fn ahead(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], e: usize, f: usize, y: f64) -> bool {
@@ -1617,8 +1625,9 @@ fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, sl
                 for p in 0..no {
                     let (l, r) = (o_l[p], o_r[p]);
                     if kept[l] != stamp && mate[l] == r {
-                        if ptick[l] != tick {
-                            // (one started by a bunch on the right at this level: no height)
+                        if ptick[l] != tick && !twin_pair(xa, ya, xb, yb, l, r, pstart[l], y) {
+                            // (one started by a bunch on the right at this level: no height; the same line twice:
+                            // nothing between)
                             let ys = pstart[l];
                             grow(pieces, (pmin(xm(xa, ya, xb, yb, l, ys), xm(xa, ya, xb, yb, l, y)),
                                           pmax(xm(xa, ya, xb, yb, r, ys), xm(xa, ya, xb, yb, r, y)), q0 + row as i64,
@@ -1667,7 +1676,7 @@ fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, sl
             for p in 0..n {
                 let l = ordr[p];
                 let r = mate[l];
-                if r != usize::MAX {
+                if r != usize::MAX && !twin_pair(xa, ya, xb, yb, l, r, pstart[l], y) {
                     let ys = pstart[l];
                     grow(pieces, (pmin(xm(xa, ya, xb, yb, l, ys), xm(xa, ya, xb, yb, l, y)),
                                   pmax(xm(xa, ya, xb, yb, r, ys), xm(xa, ya, xb, yb, r, y)), q0 + row as i64, place))?;
