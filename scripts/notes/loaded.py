@@ -32,6 +32,11 @@ NO_LANES = (np.zeros(0, np.int64), np.zeros(0, np.int64))
 EXTRACT_ASK, EXTRACT_MOST = 1_000_000, 10_000_000  # Extract: asked past this many notes, refused past that many
 NO_SKIP = np.zeros(0, np.int64)  # (gather_box every=True: no notes left out)
 TAKEN_SPARE = 512 << 20  # bytes of Extract reads kept for boxes no shape holds now (undo / redo: no read again)
+# A small file's overview is narrower (2026-11-28: a 2-note MIDI ending near beat 16,000 took 1.3 GB, a damaged
+# 9 KB one 2.6 GB): buckets across at most file bytes / BYTES_PER_COL, SMALL_COLS at least (GRID_MOST from 16 MB on).
+# Its exact pictures are always quick, so the overview rarely shows. Such a file is walked once first for its
+# length (a moment: it's small), so its buckets are wide enough before the real read.
+SMALL_COLS, BYTES_PER_COL = 4096, 64
 
 
 class TrackInfo:
@@ -1374,6 +1379,12 @@ class Loader:
         self._index = loops.midi_index if loops else midi_index.index
         self._close = loops.midi_close if loops else midi_index.close
         self._grid = loops.midi_grid if loops else midi_index.grid
+        cols = min(GRID_MOST, max(SMALL_COLS, self.total // BYTES_PER_COL))
+        if cols < GRID_MOST:  # (a small file: its length first, so the overview's buckets fit in cols)
+            self.mf.scan(cancel=lambda: self.cancelled)
+            far = max((t.last_tick for t in self.mf.tracks), default=0)
+            if far // self.G >= cols - 2:
+                self.G = self._fit(far, cols)
         self.mf.scan(progress=self._progress, cancel=lambda: self.cancelled, each=self._each)
         far = max((t.last_tick for t in self.mf.tracks), default=0)
         if far // self.G >= GRID_MOST - 2 and not self.cancelled:  # (a song past the overview's reach, 16,384 beats:
@@ -1393,8 +1404,7 @@ class Loader:
     def _wider(self, far):
         """The overview's buckets made wide enough for ticks up to far (a whole number of the usual 1/16 beat each),
         everything the first read made thrown away (read again: _run)."""
-        step = -(-(far + 1) // (GRID_MOST - 4))
-        self.G *= -(-step // self.G)
+        self.G = self._fit(far, GRID_MOST)
         self._base, self.total = self.total, 2 * self.total  # (the bar goes on, never back)
         self._infos = [None] * len(self.mf.tracks)
         self.cnt = np.zeros((128, 1024), np.int32)
@@ -1403,6 +1413,11 @@ class Loader:
         self._local = threading.local()
         self.notes_found = self.tracks_done = self.cc_kept = 0
         self.cc_over = False
+
+    def _fit(self, far, cols):
+        """Bucket ticks (a whole number of the usual 1/16 beat) putting ticks up to far inside cols buckets."""
+        step = -(-(far + 1) // (cols - 4))
+        return self.G * -(-step // self.G)
 
     def _progress(self, done, total):
         self.done = self._base + done
