@@ -80,7 +80,8 @@ Each gives exactly what that NumPy code gives (dev/tests/fast_loops.py compares 
   all_tops       track_list.loaded_tops: a loaded MIDI's tracks in the track list's All tracks row
   dc_block       synth.dc_block (Rendered ahead's DC blocker, ahead of its limiter)
 Numba-only (twin = the caller's own NumPy / Python; see NUMBA-ONLY LOOPS near the end):
-  unique_keep    engine.unique_index (rows repeating an earlier row left out)"""
+  unique_keep    engine.unique_index (rows repeating an earlier row left out)
+  chop_cut, row_gaps, run_mirror   Chop's pieces, Sustain's gaps, Gate aware flip's mirrored runs (pages.rs)"""
 
 import math
 import threading
@@ -6029,6 +6030,224 @@ def unique_keep(a, kc):
     return np.arange(n) if got == n else np.flatnonzero(keep)
 
 
+_I64_TOP = np.int64(9223372036854775807)
+_I64_LOW = -_I64_TOP - np.int64(1)
+
+
+@njit(nogil=True)
+def _as_i64_sat(x):
+    """Rust's `f64 as i64`: truncated, saturated, NaN = 0 (Numba's own cast is undefined out of range)."""
+    if x != x:
+        return np.int64(0)
+    if x >= 9223372036854775807.0:
+        return _I64_TOP
+    if x <= -9223372036854775808.0:
+        return _I64_LOW
+    return np.int64(x)
+
+
+@njit(nogil=True)
+def _chop_cut_nb(a, nc, n, origin, k0, reps, ps, pe, vk, vmode, keep, cycle, out, out_rows):
+    """pages.rs chop_cut (chop._pieces for every note at once) -> pieces written, -1 = not run."""
+    np_ = ps.shape[0]
+    if nc < 2 or (vmode != 0 and nc < 4):
+        return -1
+    if origin.shape[0] != n or k0.shape[0] < n or reps.shape[0] < n or pe.shape[0] < np_:
+        return -1
+    if vmode != 0 and vk.shape[0] < np_:
+        return -1
+    if a.shape[0] < n * nc:
+        return -1
+    if not (cycle - cycle == 0.0):  # (not finite)
+        return -1
+    if not (keep >= -1e300 and keep < 1e300):
+        return -1
+    total = np.int64(0)
+    for i in range(n):
+        r = reps[i]
+        if r < 0 or not (origin[i] - origin[i] == 0.0):
+            return -1
+        if r > _I64_TOP - total:  # (checked_add)
+            return -1
+        total += r
+    for i in range(np_):
+        if not (ps[i] - ps[i] == 0.0):
+            return -1
+    for i in range(pe.shape[0]):
+        if not (pe[i] - pe[i] == 0.0):
+            return -1
+    if vmode != 0:
+        for i in range(np_):
+            if not (vk[i] - vk[i] == 0.0):
+                return -1
+    if np_ != 0 and total > out_rows // np_:  # (total * np_ > out rows, without overflow)
+        return -1
+    if out.shape[0] < out_rows * nc:
+        return -1
+    m = 0
+    for i in range(n):
+        row = i * nc
+        s = float(a[row])
+        e = float(a[row + 1])
+        o = origin[i]
+        k0i = k0[i]
+        for r in range(reps[i]):
+            base = o + float(k0i + r) * cycle
+            for w in range(np_):
+                x = base + ps[w]
+                rlo = x if x >= s else s
+                y = base + pe[w]
+                rhi = y if y <= e else e
+                lo = np.rint(rlo)
+                hi = np.rint(rhi)
+                if hi <= lo and rhi > rlo and lo < e:
+                    hi = lo + 1.0  # (a piece under a tick = a 1-tick note)
+                if not (hi > lo):
+                    continue
+                at = m * nc
+                for c in range(nc):
+                    out[at + c] = a[row + c]
+                out[at] = _as_i64_sat(lo)
+                out[at + 1] = _as_i64_sat(hi)
+                if vmode != 0:
+                    v = float(a[row + 3])
+                    xv = np.rint(keep * v + vk[w]) if vmode == 2 else np.rint(v * vk[w])
+                    if xv < 1.0:  # (no NaN here: every input checked finite)
+                        xv = 1.0
+                    if xv > 127.0:
+                        xv = 127.0
+                    out[at + 3] = _as_i64_sat(xv)
+                m += 1
+    return m
+
+
+@njit(nogil=True)
+def _row_gaps_nb(nt, nc, rows, order, gap, dup):
+    """pages.rs row_gaps (sustain.row_order's gaps + exact copies) -> 0, -1 = not run."""
+    n = order.shape[0]
+    if nc < 3 or nt.shape[0] < rows * nc or gap.shape[0] < n or dup.shape[0] < n:
+        return -1
+    for idx in range(n):
+        if order[idx] < 0 or order[idx] >= rows:
+            return -1
+    ps = np.int64(0)
+    pe = np.int64(0)
+    pp = np.int64(0)
+    ran = np.int64(0)
+    for idx in range(n):
+        i = order[idx] * nc
+        s = nt[i]
+        e = nt[i + 1]
+        p = nt[i + 2]
+        if idx == 0 or p != pp:
+            gap[idx] = -1
+            dup[idx] = 0
+            ran = e
+        else:
+            g = s - ran  # (wraps, as the library's build)
+            gap[idx] = g if g > 0 else 0
+            dup[idx] = 1 if (s == ps and e == pe) else 0
+            if e > ran:
+                ran = e
+        ps = s
+        pe = e
+        pp = p
+    return 0
+
+
+@njit(nogil=True)
+def _run_mirror_nb(nt, nc, rows, order, gap, dup, usual, carry, out, out_rows, out_nc):
+    """pages.rs run_mirror (gateflip.mirrored_runs: each run on a key mirrored inside itself) -> 0, -1 = not run."""
+    n = order.shape[0]
+    if nc < 3 or n != rows or nt.shape[0] < rows * nc or out_rows != rows or out_nc != nc:
+        return -1
+    if out.shape[0] < rows * nc or gap.shape[0] < n or dup.shape[0] < n:
+        return -1
+    for idx in range(n):
+        if order[idx] < 0 or order[idx] >= rows:
+            return -1
+    f = 0
+    while f < n:
+        i0 = order[f] * nc
+        lo = nt[i0]
+        hi = nt[i0 + 1]
+        l = f + 1
+        while l < n:
+            g = gap[l]
+            if g < 0 or (g > usual and dup[l] == 0):
+                break
+            i = order[l] * nc
+            if nt[i] < lo:
+                lo = nt[i]
+            if nt[i + 1] > hi:
+                hi = nt[i + 1]
+            l += 1
+        both = lo + hi
+        for idx in range(f, l):
+            i = order[idx] * nc
+            for c in range(nc):
+                out[i + c] = nt[i + c]
+            out[i] = both - nt[i + 1]
+            out[i + 1] = both - nt[i]
+            if (not carry) and nc > 3:
+                j = order[f + l - 1 - idx] * nc
+                out[i + 3] = nt[j + 3]
+        f = l
+    return 0
+
+
+def _flat_1d(x, dtype):
+    """np.ascontiguousarray(x, dtype), or None when it isn't 1-D."""
+    x = np.ascontiguousarray(x, dtype)
+    return x if x.ndim == 1 else None
+
+
+def chop_cut(a, origin, k0, reps, ps, pe, vk, vmode, keep, cycle, out):
+    """native_wraps.chop_cut: chop._pieces for every note at once into out -> how many, or None = not run."""
+    f, i = np.float64, np.int64
+    a = np.ascontiguousarray(a, i)
+    if a.ndim != 2 or not isinstance(out, np.ndarray) or out.dtype != i or out.ndim != 2 \
+            or not out.flags["C_CONTIGUOUS"] or not out.flags["WRITEABLE"]:
+        return None
+    arrs = [_flat_1d(origin, f), _flat_1d(k0, i), _flat_1d(reps, i), _flat_1d(ps, f), _flat_1d(pe, f),
+            _flat_1d(vk, f)]
+    if any(x is None for x in arrs):
+        return None
+    origin, k0, reps, ps, pe, vk = arrs
+    n, nc = a.shape
+    if out.shape[1] != nc:
+        return None
+    got = _chop_cut_nb(a.reshape(-1), nc, n, origin, k0, reps, ps, pe, vk, int(vmode), float(keep), float(cycle),
+                       out.reshape(-1), out.shape[0])
+    return int(got) if got >= 0 else None
+
+
+def row_gaps(notes, order):
+    """native_wraps.row_gaps: sustain.row_order's gaps (+ exact copies), or None = not run."""
+    notes = np.ascontiguousarray(notes, np.int64)
+    order = np.ascontiguousarray(order, np.int64)
+    if notes.ndim != 2 or order.ndim != 1:
+        return None
+    gap, dup = np.empty(len(order), np.int64), np.empty(len(order), np.uint8)
+    got = _row_gaps_nb(notes.reshape(-1), notes.shape[1], notes.shape[0], order, gap, dup)
+    return (gap, dup.view(bool)) if got >= 0 else None
+
+
+def run_mirror(notes, order, gap, dup, usual, carry):
+    """native_wraps.run_mirror: gateflip.mirrored_runs' notes, or None = not run."""
+    notes = np.ascontiguousarray(notes, np.int64)
+    out = np.empty_like(notes)
+    order = np.ascontiguousarray(order, np.int64)
+    gap = np.ascontiguousarray(gap)
+    dup = np.ascontiguousarray(dup)
+    if notes.ndim != 2 or order.ndim != 1 or gap.ndim != 1 or dup.ndim != 1 or gap.dtype != np.int64 \
+            or dup.dtype.itemsize != 1:
+        return None
+    got = _run_mirror_nb(notes.reshape(-1), notes.shape[1], notes.shape[0], order, gap, dup.view(np.uint8),
+                         np.int64(usual), bool(carry), out.reshape(-1), out.shape[0], out.shape[1])
+    return out if got >= 0 else None
+
+
 def warm():
     """Compiles (or loads) every loop with the same kinds of values the program hands them. Only called on the
     Numba copy of this file (files/numba_loops.py: no own library, Numba installed); here it would just run them."""
@@ -6194,3 +6413,7 @@ def warm():
     piece_note_ons(np.array([0, 0x90, 60, 100, 0, 0xFF, 0x2F, 0], np.uint8), 0, 0, 0, 10, i1[:0], 0,
                    np.ones(midi_piece.QS, np.int8), np.zeros(4, np.int64), np.zeros(4, np.int64), np.zeros(4, np.int64))
     unique_keep(np.zeros((2, 3), np.int64), 2)
+    pa = np.array([[0, 10, 60, 100, 0]], np.int64)
+    chop_cut(pa, np.zeros(1), i1 * 0, i1, np.zeros(1), np.ones(1), np.ones(1), 1, 0.0, 4.0, np.zeros((1, 5), np.int64))
+    gap, dup = row_gaps(pa, i1 * 0)
+    run_mirror(pa, i1 * 0, gap, dup, 0, True)
