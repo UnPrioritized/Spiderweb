@@ -1163,6 +1163,20 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
                          tr("stir.shape", name=app.shape_label(tgts[0])) if len(tgts) == 1 else
                          tr("stir.n_shapes", n=len(tgts)))
         on = bool(tgts) and not self.drawing
+        self._sync_knobs(held, sts, on)
+        self._sync_picks(sts, on)
+        self._sync_area_box(sts, on)
+        self._sync_reach(sts, on)
+        areas = [s for s in sts if s["reach"] is not None]  # (Round as seen + Stretch: only with an area)
+        self._sync_looks(sts, areas, on)
+        self._sync_live(sts, areas, on)
+        self._sync_ticks(sts, tgts, areas, on)
+        shape = self._sync_shape(sts, tgts, areas, on)
+        self.reset.state(["!disabled" if on and any(s != full_stir(None) for s in sts) else "disabled"])
+        self._sync_why(sts, on, shape)
+        self._sync_pick_warn(tgts, sts, shape)
+
+    def _sync_knobs(self, held, sts, on):
         for name, knob, vals in (("turn", self.turn_knob, [s["turn"] for s in sts]),
                                  ("twist", self.twist_knob, [s["twist"] for s in sts]),
                                  ("bulge", self.bulge_knob, [s["bulge"] for s in sts]),
@@ -1188,6 +1202,8 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
                 b["var"].set(text)
             b["shown"] = text
             b["entry"].config(state="normal" if on else "disabled")
+
+    def _sync_picks(self, sts, on):
         with_area = [s for s in sts if s["reach"] is not None]
         for key, p in self.picks.items():
             # (the area's own settings: only stirs with an area, like the ticks beside them; a shape without one
@@ -1198,7 +1214,8 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
                 p["box"].current(p["choices"].index(next(iter(vals))))
             show_mixed(p["box"], len(vals) > 1, p["tip"], tr(f"stir.{key}_tip"))
             p["box"].config(state="readonly" if on else "disabled")
-        reaches = [s["reach"] for s in sts]
+
+    def _sync_area_box(self, sts, on):
         drawn = {id(s["shape"]): s["shape"] for s in sts if s["reach"] is not None and s["area"] == DRAWN}
         # (equal drawings are one object: recolour.clean_area_shape; no writing every one out, hunt C 8)
         kinds = {"whole" if s["reach"] is None else s["area"] if s["area"] != DRAWN else id(s["shape"])
@@ -1220,6 +1237,9 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         if plain and self.shown_plain == (self.tab, False) and not self.area_kept:
             self.forget_area()
         self.shown_plain, self.area_kept = (self.tab, plain), False
+
+    def _sync_reach(self, sts, on):
+        reaches = [s["reach"] for s in sts]
         sizes = {r for r in reaches if r is not None}
         if len(sizes) == 1:
             self.reach_last = next(iter(sizes))
@@ -1229,7 +1249,8 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
             b["var"].set(text)
         b["shown"] = text
         b["entry"].config(state="normal" if on and sizes else "disabled")
-        areas = [s for s in sts if s["reach"] is not None]  # (Round as seen + Stretch: only with an area)
+
+    def _sync_looks(self, sts, areas, on):
         looks = {(s["round"], s["stretch"], s["stretch_up"], s["seen"] if s["round"] else None,
                   tuple(s["spot"] or ()), s["tilt"], s["skew"]) + tuple(s[k] for k in AREA_KEPT) for s in areas}
         if len(looks) == 1:  # (what picking an area again brings back; the round-3 settings too, hunt 11-04 5)
@@ -1262,6 +1283,8 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
             var.set(vals == {True} if vals else key.startswith("area_"))
             tick.state(["alternate" if len(vals) > 1 else "!alternate", "!disabled" if on and areas else "disabled"])
         self.flip_in["box"].config(state="readonly" if on and areas else "disabled")
+
+    def _sync_live(self, sts, areas, on):
         # (Mirror across: only flips in / outside the area; Size of: with any area since the circle around differs
         # without Round as seen too, 11-05 (the circle inside alone is the box then); Sideways by: only with the
         # sideways flip)
@@ -1302,6 +1325,8 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
             b["shown"] = text
             live = key not in second or any(s[second[key]] for s in sts)
             b["entry"].config(state="normal" if on and live else "disabled")
+
+    def _sync_ticks(self, sts, tgts, areas, on):
         # (Cut notes where bent: drawn shapes' Shape tabs only (pasted notes are always cut); Colours bend too only
         # where the outline bends (a tab not cut), user 2026-11-17)
         # (a tab cut anyway: pasted notes / funnels / Glissandos..., or an earlier Shape tab already cuts: shown
@@ -1333,6 +1358,9 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
             var.set(vals == {True})
             tick.state(["alternate" if len(vals) > 1 else "!alternate", "!disabled" if on else "disabled"])
         self.middle.state(["!disabled" if on and any(s["centre"] != [50.0, 50.0] for s in sts) else "disabled"])
+
+    def _sync_shape(self, sts, tgts, areas, on):
+        app = self.app
         owns = [app.colour_owns(t, then=lambda: self.winfo_exists() and self.sync()) for t in tgts]
         if all(o is not None for o in owns):  # (notes not made yet: the row stays as it is until they are)
             many = any(len(o) > 1 for o in owns)
@@ -1360,7 +1388,9 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         if self.hint.cget("text") != hint:
             self.hint.config(text=hint)
         self.sync_parts(sts, areas)
-        self.reset.state(["!disabled" if on and any(s != full_stir(None) for s in sts) else "disabled"])
+        return shape
+
+    def _sync_why(self, sts, on, shape):
         # (greyed controls say why, QoL H user 2026-11-23: the window waiting first, then a Shape tab, then each
         # control's own reason, the same conditions as above)
         off = tr("stir.why_drawing") if self.drawing else tr("deform.why_select")
@@ -1396,6 +1426,9 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
             put(tick, off, True)
         put(self.middle, tr("stir.why_middle"))
         put(self.reset, tr("stir.why_reset"))
+
+    def _sync_pick_warn(self, tgts, sts, shape):
+        app = self.app
         d = self.drawing
         if d and d["pick"] and app.sels:  # (a shape clicked while picking: its outline = the area; a selection
             # from anything else (Ctrl+Z / Ctrl+A / the Shapes list) picks nothing and is let go, hunt 11-04 1)
