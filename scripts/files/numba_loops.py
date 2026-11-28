@@ -161,24 +161,27 @@ def _cold():
 
 def _warm_groups():
     """warm()'s calls as independent groups, each the source of a small function _warm_group(): a statement joins
-    the group of any earlier statement whose names it uses; plain setup lines (no loop called) go into every group.
-    -> [(order key, source)], heaviest known first. Worked out from warm()'s own code (follows it when it changes)."""
+    the group of any earlier statement whose names it uses and of any other statement calling the same loop (each
+    loop compiled by one helper only); plain setup lines (no loop used, nothing a loop line made read) go into
+    every group. -> [(order key, source)], heaviest known first. Worked out from warm()'s own code (follows it)."""
     import ast
     import inspect
     import textwrap
-    from files import fastloops
+    import types as _types
+    from files import fastloops, loop_marks
     fn = ast.parse(textwrap.dedent(inspect.getsource(fastloops.warm))).body[0]
     body = [s for s in fn.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
-    loops = {n for n, v in vars(fastloops).items() if callable(v) and not n.startswith("_") and n != "warm"}
-    loops |= {n for n, v in vars(fastloops).items() if n.startswith("_") and hasattr(v, "py_func")}
+    marks = set(vars(loop_marks))
+    # (a loop = any function fastloops holds, its own or brought in (midi_scan.walk...), private ones too; the
+    # plain module has plain functions here, Numba's marks do nothing in it)
+    loops = {n for n, v in vars(fastloops).items()
+             if isinstance(v, _types.FunctionType) and n != "warm" and n not in marks}
     info = []
     for s in body:
         nodes = list(ast.walk(s))
         names = {n.id for n in nodes if isinstance(n, ast.Name)}
         stores = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
-        called = {n.func.id for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-        info.append((names, stores, (called | names) & loops))
-    setup = {i for i, (_, _, used) in enumerate(info) if not used and not isinstance(body[i], (ast.For, ast.If))}
+        info.append((names, stores, names & loops))
     parent = list(range(len(body)))
 
     def root(i):
@@ -186,13 +189,17 @@ def _warm_groups():
             parent[i] = parent[parent[i]]
             i = parent[i]
         return i
-    made_at = {}
-    for i, (names, stores, _) in enumerate(info):
-        if i not in setup:
-            for nm in names:
-                j = made_at.get(nm)
-                if j is not None and j not in setup:
-                    parent[root(i)] = root(j)
+    setup, made_at, loop_at = set(), {}, {}
+    for i, (names, stores, used) in enumerate(info):
+        reads = [made_at[nm] for nm in names - stores if nm in made_at and made_at[nm] not in setup]
+        if not used and not reads and not isinstance(body[i], (ast.For, ast.If, ast.While, ast.With, ast.Try)):
+            setup.add(i)
+        else:
+            for j in [made_at[nm] for nm in names if nm in made_at and made_at[nm] not in setup] + \
+                     [loop_at[lp] for lp in used if lp in loop_at]:
+                parent[root(i)] = root(j)
+            for lp in used:
+                loop_at.setdefault(lp, i)
         for nm in stores:
             made_at[nm] = i
     groups = {}
@@ -306,6 +313,8 @@ def load(warm=True):
     except Exception:  # noqa: BLE001 (installed but broken: the NumPy code)
         return None
     _drop_stale()
+    if warm and _failed_before():  # (Numba couldn't make these loops last time: the NumPy code at once)
+        return None
     if warm and got is None and warm_helpers() and _cold():
         try:
             parallel_warm(warm_helpers())
@@ -326,7 +335,35 @@ def load(warm=True):
     errors.note("compiled loops", "Numba's saved loops failed, made again: " + repr(first)[:200])
     sys.modules.pop("files.numba_fastloops", None)
     _drop_saved()
-    return _compile(False, warm)
+    for path in (_mark_path(),):  # (nothing saved now: the next start is a first start again)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    try:
+        return _compile(False, warm)
+    except Exception:  # noqa: BLE001 (Numba can't make them here: remembered until Numba / fastloops change)
+        if warm:
+            try:
+                from files import safefile
+                safefile.write_text(_failed_path(), _warm_mark())
+            except OSError:
+                pass
+        raise
+
+
+def _failed_path():
+    return os.path.join(_folder(), "fastloops-failed.txt")
+
+
+def _failed_before():
+    """True when Numba failed to make these very loops (same fastloops.py, Numba, Python) on an earlier start: no
+    helpers and no whole retry each start (hunt 2026-11-28); a Numba or Spiderweb update tries again."""
+    try:
+        with open(_failed_path(), encoding="utf-8") as f:
+            return f.read() == _warm_mark()
+    except (OSError, ImportError):
+        return False
 
 
 _backup = {}
