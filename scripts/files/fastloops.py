@@ -1688,7 +1688,7 @@ def recolour_apart(order, ss, e, old, new, pick, bstart, bsize, nc):
     hi = np.empty(most, np.int64)
     now = np.zeros(nc, np.int64)  # (sounding notes per colour now)
     many = nc > APART_FEW  # (few colours: walking the sounding ones is cheap, own colours not kept)
-    bs = 1  # (block size: a power of two, about sqrt(nc))
+    bs = int(1)  # (block size: a power of two, about sqrt(nc); int(): see rows_fill)
     while bs * bs < nc:
         bs *= 2
     nbk = (nc + bs - 1) // bs if many else 0
@@ -1738,7 +1738,7 @@ def recolour_apart(order, ss, e, old, new, pick, bstart, bsize, nc):
     act = np.empty(nc, np.int64)  # (the colours with now > 0, in no order; apos = each one's place there)
     apos = np.zeros(nc, np.int64)
     tl = np.empty(nc, np.int64)  # (the taken colours of one note)
-    na = 0
+    na = int(0)
     for w in range(len(bstart)):
         hn = 0
         b0 = bstart[w]
@@ -1800,9 +1800,9 @@ def recolour_apart(order, ss, e, old, new, pick, bstart, bsize, nc):
                 nb[ni] += 1
                 so[ni] += oi
                 if nb[ni] == 1:
-                    _apart_own(xc, xb, xk, xmask, xu, xh, xn, xp, prom, xfew, oi, ni, bs, nbk, 1)
+                    _apart_own(xc, xb, xk, xmask, xu, xh, xn, xp, prom, xfew, oi, ni, bs, nbk, int(1))
                 elif nb[ni] == 2:
-                    _apart_own(xc, xb, xk, xmask, xu, xh, xn, xp, prom, xfew, so[ni] - oi, ni, bs, nbk, -1)
+                    _apart_own(xc, xb, xk, xmask, xu, xh, xn, xp, prom, xfew, so[ni] - oi, ni, bs, nbk, int(-1))
             pair[h] += 1
             _heap_up(he, hi, hn, e[i], i)
             hn += 1
@@ -1837,9 +1837,9 @@ def _apart_let_go(x, old, new, nc, now, pair, hk, mask, act, apos, na, nb, so, x
         nb[c] -= 1
         so[c] -= o
         if nb[c] == 0:
-            _apart_own(xc, xb, xk, xmask, xu, xh, xn, xp, prom, xfew, o, c, bs, nbk, -1)
+            _apart_own(xc, xb, xk, xmask, xu, xh, xn, xp, prom, xfew, o, c, bs, nbk, int(-1))
         elif nb[c] == 1:
-            _apart_own(xc, xb, xk, xmask, xu, xh, xn, xp, prom, xfew, so[c], c, bs, nbk, 1)
+            _apart_own(xc, xb, xk, xmask, xu, xh, xn, xp, prom, xfew, so[c], c, bs, nbk, int(1))
     return na
 
 
@@ -1868,13 +1868,13 @@ def _apart_own(xc, xb, xk, xmask, xu, xh, xn, xp, prom, xfew, o, c, bs, nbk, d):
         prom[o] = 1
         q = xh[o]
         while q >= 0:
-            _apart_block(xb, xk, xmask, xu, o * nbk + q // bs, 1)
+            _apart_block(xb, xk, xmask, xu, o * nbk + q // bs, int(1))
             q = xn[q]
     elif prom[o] and 2 * xc[o] <= xfew:
         prom[o] = 0
         q = xh[o]
         while q >= 0:
-            _apart_block(xb, xk, xmask, xu, o * nbk + q // bs, -1)
+            _apart_block(xb, xk, xmask, xu, o * nbk + q // bs, int(-1))
             q = xn[q]
 
 
@@ -4041,14 +4041,17 @@ def rows_fill(xa, ya, xb, yb, lp, q0, q1, ppq, wind):
     crossings don't add up (loops not closed) -> that row again unsplit; an unsplit one (nonzero) -> the whole call
     the old way."""
     whole = np.zeros(max(q1 - q0 + 1, 0), np.bool_)
-    st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, True, whole)
+    # (bool(...): a written-in True / False made Numba compile _rows_fill_by, _sweep... once per constant, ~17 s of
+    # a first start; bool() of it is a plain value = one compile, the same code)
+    yes, no = bool(True), bool(False)
+    st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, yes, whole)
     if st == 1:
-        st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, True, whole)
+        st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, yes, whole)
     if st == 0:
         return oq, os_, ot
-    st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, False, whole)
+    st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, no, whole)
     if st != 0:  # (nonzero with loops that don't add up: even-odd, as the old "n-th in with n-th out" fell back)
-        st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, False, False, whole)
+        st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, no, no, whole)
     return oq, os_, ot
 
 
@@ -4096,7 +4099,7 @@ def _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole):
     rlo, rhi, lpk = np.empty(big), np.empty(big), np.empty(big, np.int64)
     grp, cnt = np.empty(big, np.int64), np.empty(big + 1, np.int64)
     lof, llo, lhi, lgrp = np.empty(big, np.int64), np.empty(big), np.empty(big), np.empty(big, np.int64)
-    ns = 0
+    ns = int(0)  # (int(): one compile of _sweep / _with_crossings, see rows_fill)
     w = 0
     for i in range(nr):
         n = roff[i + 1] - roff[i]
@@ -4547,7 +4550,7 @@ def short_pieces(bs, be, bk, rs, re, rk, rd, least):
     alive = np.empty(2 * m + 1, np.int64)
     pair = np.zeros(2, np.int64)
     out = np.empty((4, 64), np.int64)
-    no = 0
+    no = int(0)
     for i in range(len(bs)):
         s0, e0, k = bs[i], be[i], bk[i]
         lo, hi = 0, m  # (the first stretch at or past (k, e0))
@@ -4862,7 +4865,7 @@ def band_all(ax, ay, bx, by, length, ys, shift, lkey, in_off, in_lo, in_hi, rs, 
         ex0[e], ex1[e] = min(ax[e], bx[e]), max(ax[e], bx[e])
         ey0[e], ey1[e] = min(ay[e], by[e]), max(ay[e], by[e])
     out = np.empty((4, 64), np.int64)
-    no = 0
+    no = int(0)
     if len(rs):
         rmax = rs[len(rs) - 1] * (1 + 1e-9) + 1e-9
         for q in range(len(ys) // per):
@@ -5206,8 +5209,8 @@ def _full_pair_n(n, target, reach, safe_reach):
     q = target / n
     downs = np.empty(reach, np.int64)
     ups = np.empty(reach, np.int64)
-    nd = _safe_side_n(np.int64(math.floor(q)), -1, reach, safe_reach, downs)
-    nu = _safe_side_n(np.int64(math.ceil(q)), 1, reach, safe_reach, ups)
+    nd = _safe_side_n(np.int64(math.floor(q)), int(-1), reach, safe_reach, downs)
+    nu = _safe_side_n(np.int64(math.ceil(q)), int(1), reach, safe_reach, ups)
     if nd == 0 or nu == 0:
         return 1, 0, 0, 0
     for ia in range(nd):  # (a pair of one value adding up exactly: the first, a then b)
@@ -5828,8 +5831,8 @@ def midi_cover_many(faint, klo, khi, starts, ends, e0s, e1s, cp_tick, cp_run, li
         st[_index.C_TICK] = tick0
         st[_index.C_RUN] = cp_run[i]
         colour = behind if faint[i] else normal
-        p = midi_cover(b8, 0, size, starts[i], skip, st, cnt_q, first_q, vel_q, t1, -1, ax, bx, W, k_lo, colour, tab,
-                       nx, filled, marks, sq, sa, sb, sv, bd)
+        p = midi_cover(b8, int(0), size, starts[i], skip, st, cnt_q, first_q, vel_q, t1, int(-1), ax, bx, W, k_lo,
+                       colour, tab, nx, filled, marks, sq, sa, sb, sv, bd)
         close = t1 + 1 if st[_index.C_STOP] == 1 or ends[i] < limits[i] else max(st[_index.C_TICK], lasts[i])
         midi_cover(b8, p, p, starts[i], skip, st, cnt_q, first_q, vel_q, t1, close, ax, bx, W, k_lo, colour, tab, nx,
                    filled, marks, sq, sa, sb, sv, bd)
@@ -6527,7 +6530,7 @@ def _fit_bars_from_nb(ms, dk, kk, tt, bars, lengths, nudge, most, share, up, dow
     cand = np.zeros(6, np.int64)
     carry = state[0]
     last = state[1]
-    lo = 0
+    lo = int(0)  # (int(): one compile of _bar_nudge, not one for a written-in 0 too)
     while lo < n:
         m = ms[lo]
         hi = lo + 1
@@ -6729,8 +6732,8 @@ def _bar_sigs_from_nb(lines, bars, stop, own_s, own_top, own_pow, ppq, longest, 
 def _full_pair_buf(n, target, reach, safe_reach, downs, ups):
     """_full_pair_n with its lists handed in (flat_gaps makes them once, only when a gap needs them)."""
     q = np.float64(target) / np.float64(n)
-    nd = _safe_side_n(_f2i(np.floor(q)), np.int64(-1), reach, safe_reach, downs)
-    nu = _safe_side_n(_f2i(np.ceil(q)), np.int64(1), reach, safe_reach, ups)
+    nd = _safe_side_n(_f2i(np.floor(q)), int(-1), reach, safe_reach, downs)
+    nu = _safe_side_n(_f2i(np.ceil(q)), int(1), reach, safe_reach, ups)
     if nd == 0 or nu == 0:
         return np.int64(1), np.int64(0), np.int64(0), np.int64(0)
     for ia in range(nd):

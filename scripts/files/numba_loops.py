@@ -122,10 +122,180 @@ def _compile(cache, warm=True):
     return m
 
 
+# ---- FIRST START IN SEVERAL PROCESSES (PLAN stage E, user 2026-11-28): with nothing fresh saved (the first start,
+# the first after an update) warm()'s calls are compiled by helper processes side by side into the saved-copy folder
+# (half the cores, at most 8: a cold start 74 s -> ~31 s on 8 cores); the usual warm afterwards then only loads them
+# (and makes whatever a helper missed: a failed / slow helper never breaks the start).
+
+WARM_FIRST = ("rows_fill", "face_build", "gap_plan", "recolour_apart", "band_all", "overlap_order", "clash_levels",
+              "turn_sample", "hz_finish", "short_pieces")  # (slowest to compile, measured 2026-11-28: handed out first)
+WARM_MOST_S = 600  # (helpers still busy after this: ended, the usual warm does the rest)
+_helpers_running = []
+
+
+def warm_helpers():
+    """How many helper processes a cold start uses: half the cores, at most 8 (fewer than 2 = none)."""
+    n = min(8, (os.cpu_count() or 2) // 2)
+    return n if n >= 2 else 0
+
+
+def _warm_mark():
+    """What the saved loops were made from: fastloops.py's size + time, Numba's and Python's versions."""
+    import numba
+    st = os.stat(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fastloops.py"))
+    return repr((st.st_size, st.st_mtime_ns, numba.__version__, sys.version))
+
+
+def _mark_path():
+    return os.path.join(_folder(), "fastloops-warm.txt")
+
+
+def _cold():
+    """True when nothing fresh is saved: no mark of a finished warm made from this very fastloops.py."""
+    try:
+        with open(_mark_path(), encoding="utf-8") as f:
+            return f.read() != _warm_mark()
+    except OSError:
+        return True
+
+
+def _warm_groups():
+    """warm()'s calls as independent groups, each the source of a small function _warm_group(): a statement joins
+    the group of any earlier statement whose names it uses; plain setup lines (no loop called) go into every group.
+    -> [(order key, source)], heaviest known first. Worked out from warm()'s own code (follows it when it changes)."""
+    import ast
+    import inspect
+    import textwrap
+    from files import fastloops
+    fn = ast.parse(textwrap.dedent(inspect.getsource(fastloops.warm))).body[0]
+    body = [s for s in fn.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
+    loops = {n for n, v in vars(fastloops).items() if callable(v) and not n.startswith("_") and n != "warm"}
+    loops |= {n for n, v in vars(fastloops).items() if n.startswith("_") and hasattr(v, "py_func")}
+    info = []
+    for s in body:
+        nodes = list(ast.walk(s))
+        names = {n.id for n in nodes if isinstance(n, ast.Name)}
+        stores = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        called = {n.func.id for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        info.append((names, stores, (called | names) & loops))
+    setup = {i for i, (_, _, used) in enumerate(info) if not used and not isinstance(body[i], (ast.For, ast.If))}
+    parent = list(range(len(body)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    made_at = {}
+    for i, (names, stores, _) in enumerate(info):
+        if i not in setup:
+            for nm in names:
+                j = made_at.get(nm)
+                if j is not None and j not in setup:
+                    parent[root(i)] = root(j)
+        for nm in stores:
+            made_at[nm] = i
+    groups = {}
+    for i in range(len(body)):
+        if i not in setup:
+            groups.setdefault(root(i), []).append(i)
+    out = []
+    for idx in groups.values():
+        used = set().union(*(info[i][2] for i in idx))
+        first = min((WARM_FIRST.index(n) for n in used if n in WARM_FIRST), default=len(WARM_FIRST))
+        keep = sorted(set(idx) | setup)
+        src = "def _warm_group():\n" + "\n".join(textwrap.indent(ast.unparse(body[i]), "    ") for i in keep)
+        out.append(((first, -len(idx)), src))
+    out.sort(key=lambda g: g[0])
+    return out
+
+
+def _end_helpers():
+    for p in list(_helpers_running):
+        try:
+            if p.poll() is None:
+                p.kill()
+        except OSError:
+            pass
+    _helpers_running.clear()
+
+
+def parallel_warm(n):
+    """warm()'s groups compiled by n helper processes (each fed one group at a time) into the saved-copy folder.
+    Whatever goes wrong: nothing raised, the usual warm afterwards makes what's missing."""
+    import atexit
+    import queue
+    import subprocess
+    import time
+    try:
+        groups = _warm_groups()
+    except Exception:  # noqa: BLE001 (no source to read, an odd warm(): the usual one-process warm)
+        return
+    todo = queue.Queue()
+    for k in range(len(groups)):
+        todo.put(k)
+    deadline = time.monotonic() + WARM_MOST_S
+    atexit.register(_end_helpers)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    env.pop("SPIDERWEB_NUMBA", None)
+
+    def helper():
+        try:
+            p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "--warm-helper"], env=env,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                 cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        except OSError:
+            return
+        _helpers_running.append(p)
+        try:
+            while time.monotonic() < deadline:
+                try:
+                    k = todo.get_nowait()
+                except queue.Empty:
+                    break
+                p.stdin.write("%d\n" % k)
+                p.stdin.flush()
+                if not p.stdout.readline():  # (the helper ended: its group is left to the usual warm)
+                    return
+            p.stdin.write("end\n")
+            p.stdin.flush()
+            p.wait(timeout=max(1.0, deadline - time.monotonic()))
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+    threads = [threading.Thread(target=helper, daemon=True, name="Numba warm helper") for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(max(1.0, deadline - time.monotonic() + 5))
+    _end_helpers()
+
+
+def _serve_helper():
+    """A helper process (parallel_warm): compiles the groups whose numbers come in on stdin, "ok" after each."""
+    m = load(warm=False)
+    groups = _warm_groups()
+    for line in sys.stdin:
+        line = line.strip()
+        if line == "end" or m is None:
+            break
+        ns = dict(vars(m))
+        try:
+            exec(groups[int(line)][1], ns)  # noqa: S102 (our own warm()'s lines, regrouped)
+            ns["_warm_group"]()
+            print("ok", flush=True)
+        except Exception:  # noqa: BLE001 (that group left to the usual warm)
+            print("err", flush=True)
+
+
 def load(warm=True):
     """The Numba-compiled loops, or None (no Numba, the exe, or it fails here: the NumPy code is used). Saved loops
     that fail (a damaged file, can't be written) are thrown away and the loops made again without saving.
-    warm=False: nothing made yet (each loop on its first call)."""
+    warm=False: nothing made yet (each loop on its first call). warm with nothing fresh saved: helper processes
+    compile side by side first (parallel_warm)."""
     if not available():
         return None
     got = sys.modules.get("files.numba_fastloops")
@@ -136,8 +306,20 @@ def load(warm=True):
     except Exception:  # noqa: BLE001 (installed but broken: the NumPy code)
         return None
     _drop_stale()
+    if warm and got is None and warm_helpers() and _cold():
+        try:
+            parallel_warm(warm_helpers())
+        except Exception:  # noqa: BLE001 (the usual warm makes everything)
+            pass
     try:
-        return _compile(True, warm)
+        m = _compile(True, warm)
+        if warm:
+            try:
+                from files import safefile
+                safefile.write_text(_mark_path(), _warm_mark())
+            except OSError:
+                pass
+        return m
     except Exception:  # noqa: BLE001
         first = sys.exc_info()[1]
     from files import errors
@@ -162,3 +344,11 @@ def backup():
                 except Exception:  # noqa: BLE001 (Numba failing here: the plain twin)
                     _backup["m"] = None
     return _backup["m"]
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--warm-helper"]:  # (a parallel_warm helper process)
+    _here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _here]
+    sys.path.insert(0, os.path.dirname(_here))  # (scripts/: "from files import ..." as in the program)
+    from files import numba_loops as _self
+    _self._serve_helper()
