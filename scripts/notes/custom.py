@@ -1554,7 +1554,6 @@ def _rows_spans(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole=None):
 
     order = np.lexsort((x_at(mid), gap))
     gap = gap[order]
-    left, right = np.minimum(x_at(y0), x_at(y1))[order], np.maximum(x_at(y0), x_at(y1))[order]
     new = np.ones(len(gap), bool)
     new[1:] = gap[1:] != gap[:-1]
     at = np.arange(len(gap))
@@ -1573,14 +1572,31 @@ def _rows_spans(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole=None):
         if wind:
             if not len(ins):
                 return none
-            a, b, q = left[ins], right[outs], lv_row[gap[ins]]
+            lft, rgt = ins, outs
     if not wind:
         rank = at - first_at
-        pair = np.flatnonzero((rank % 2 == 0) & np.append(~new[1:], False))
-        if not len(pair):
+        lft = np.flatnonzero((rank % 2 == 0) & np.append(~new[1:], False))
+        if not len(lft):
             return none
-        a, b, q = left[pair], right[pair + 1], lv_row[gap[pair]]
-    return rows_merged(a, b, q, q0, q1, ppq)
+        rgt = lft + 1
+    # one piece per pair of edges for as long as it goes on (slices one after the other with the same left and right
+    # edge joined: fastloops._sweep's pieces), [min of the left edge's x at both ends, max of the right edge's]
+    eo = e[order]
+    el, er, g = eo[lft], eo[rgt], gap[lft]
+    o = np.lexsort((g, er, el))
+    lft, rgt, el, er, g = lft[o], rgt[o], el[o], er[o], g[o]
+    start = np.ones(len(g), bool)
+    start[1:] = (el[1:] != el[:-1]) | (er[1:] != er[:-1]) | (g[1:] != g[:-1] + 1)
+    s = np.flatnonzero(start)
+    t = np.r_[s[1:], len(g)] - 1
+    ys, ye = y0[order][lft[s]], y1[order][lft[t]]
+    xo, yo, xbo, ybo = xa[order], ya[order], xb[order], yb[order]
+
+    def x_of(p, y):
+        return xo[p] + (xbo[p] - xo[p]) * (y - yo[p]) / (ybo[p] - yo[p])
+    a = np.minimum(x_of(lft[s], ys), x_of(lft[s], ye))
+    b = np.maximum(x_of(rgt[s], ys), x_of(rgt[s], ye))
+    return rows_merged(a, b, lv_row[g[s]], q0, q1, ppq)
 
 
 ROWS_SPLIT_FROM = 64  # (rows_spans: a key row with this many edges or more is split into groups side by side, as

@@ -3486,33 +3486,379 @@ def _x_room(xa, ya, xb, yb, lo, hi):
 
 
 @njit(nogil=True)
-def _split_same(pe, gn, gstart, slot_row, row_split, ya, yb, wind, whole):
-    """Whether the split rows' crossings add up to outside in every gap (nonzero: in every gap of every row, else
-    the old way's "n-th in with n-th out" could pair across gaps) -> 0 yes, 1 = some split rows not (marked in
-    whole: those rows again unsplit; rows never change each other), 2 = an unsplit row not (the whole call the old
-    way). Edges crossing inside a gap are fine: each group is then filled as if it were alone in its row."""
-    bad = 0
-    for i in range(len(slot_row)):
-        cut = row_split[slot_row[i]]
-        if not cut and not wind:
-            continue
-        for g in range(gstart[i], gstart[i + 1]):
-            s, t = gn[g], gn[g + 1]
-            odd = False
+def _xm(xa, ya, xb, yb, e, y):
+    """Edge e's x at height y (the slices' sum)."""
+    return xa[e] + (xb[e] - xa[e]) * (y - ya[e]) / (yb[e] - ya[e])
+
+
+@njit(nogil=True)
+def _ahead(xa, ya, xb, yb, e, f, y):
+    """Edge e comes before edge f at height y: left of it, or at the same x with a lower number (the slices' sort)."""
+    u, v = _xm(xa, ya, xb, yb, e, y), _xm(xa, ya, xb, yb, f, y)
+    return u < v or (u == v and e < f)
+
+
+@njit(nogil=True)
+def _sorted_seg(xa, ya, xb, yb, ordr, a, b, gone, tick, add, na, y, seg):
+    """ordr[a..=b] without the edges marked gone (gone[e] == tick) + add[:na], sorted at height y -> how many in seg."""
+    k = 0
+    for p in range(a, b + 1):
+        if gone[ordr[p]] != tick:
+            seg[k] = ordr[p]
+            k += 1
+    for p in range(na):
+        seg[k] = add[p]
+        k += 1
+    if k > 1:
+        o = np.argsort(seg[:k], kind="mergesort")
+        xs = np.empty(k)
+        for p in range(k):
+            xs[p] = _xm(xa, ya, xb, yb, seg[o[p]], y)
+        o = o[np.argsort(xs, kind="mergesort")]
+        seg[:k] = seg[:k][o]
+    return k
+
+
+@njit(nogil=True)
+def _run_end(ya, yb, seg, k, r):
+    """The nonzero count after seg[:k], starting from r."""
+    for p in range(k):
+        r += 1 if yb[seg[p]] > ya[seg[p]] else -1
+    return r
+
+
+@njit(nogil=True)
+def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt, coff, ce, cf, cy, row_split, whole):
+    """rows_fill's pieces, each slot swept from its row's bottom to its top: its edges kept in order left to right
+    (an edge joins / leaves at its corners, two swap at their crossing: only those places are sorted again, each
+    bunch of neighbouring changes on its own), and every filled stretch's pair of edges (even-odd: 1st + 2nd, 3rd +
+    4th...; nonzero: where the count leaves 0 and where it's back) made ONE piece from where the pair starts to where
+    it ends: [min of the left edge's x at both heights, max of the right edge's]. The same pieces as slicing the row
+    at every corner and crossing and joining a pair's slices (custom._rows_spans), without cutting every edge at
+    every crossing (a flower of 200 crossing copies: millions of slices). -> (status, pa, pb, pq, m): pieces a..b on
+    row pq; status as the old count check: 1 = a split row's count didn't add up (marked in whole: that row again
+    unsplit), 2 = an unsplit row's (nonzero)."""
+    ne = len(xa)
+    cap = 64
+    pa, pb, pq = np.empty(cap), np.empty(cap), np.empty(cap, np.int64)
+    m = 0
+    status = 0
+    most = 1
+    for i in range(ns):
+        most = max(most, soff[i + 1] - soff[i])
+    nlm = 2
+    for i in range(ns):
+        nlm = max(nlm, lcnt[i])
+    pos = np.zeros(ne, np.int64)
+    mate = np.full(ne, -1, np.int64)
+    pstart = np.zeros(ne)
+    ptick = np.zeros(ne, np.int64)  # (the level a pair started at, numbered)
+    gone = np.zeros(ne, np.int64)
+    born = np.zeros(ne, np.int64)
+    inord = np.zeros(ne, np.bool_)
+    kept = np.zeros(ne, np.int64)
+    tick = 0
+    stamp = 0
+    ordr = np.empty(most, np.int64)
+    rb = np.zeros(most + 1, np.int64)  # (nonzero: the count before each place)
+    seg = np.empty(most, np.int64)
+    oL, oR = np.empty(most, np.int64), np.empty(most, np.int64)
+    nL, nR = np.empty(most, np.int64), np.empty(most, np.int64)
+    s_off, e_off = np.zeros(nlm + 1, np.int64), np.zeros(nlm + 1, np.int64)
+    s_list, e_list = np.empty(most, np.int64), np.empty(most, np.int64)
+    fi, li = np.empty(most, np.int64), np.empty(most, np.int64)
+    tlo, thi = np.empty(3 * most + 2, np.int64), np.empty(3 * most + 2, np.int64)
+    ca, cb = np.empty(3 * most + 2, np.int64), np.empty(3 * most + 2, np.int64)
+    ip = np.empty(most, np.int64)
+    addc = np.empty(most, np.int64)
+    for i in range(ns):
+        row = slot_row[i]
+        lo, hi = (q0 + row) - 0.5, (q0 + row) + 0.5
+        s0, nl = loff[i], lcnt[i]
+        es0, ms = soff[i], soff[i + 1] - soff[i]
+        # each edge's first and last level, bucketed: who joins / leaves at each level
+        s_off[:nl + 1] = 0
+        e_off[:nl + 1] = 0
+        for k in range(ms):
+            e = slot_e[es0 + k]
+            mn, mx = min(ya[e], yb[e]), max(ya[e], yb[e])
+            f = _lower(lv, s0, s0 + nl, max(mn, lo))
+            l = _lower(lv, s0, s0 + nl, min(mx, hi))
+            fi[k], li[k] = f, l
+            if f < l:
+                s_off[f + 1] += 1
+                e_off[l + 1] += 1
+        for j in range(nl):
+            s_off[j + 1] += s_off[j]
+            e_off[j + 1] += e_off[j]
+        sat, eat = s_off[:nl].copy(), e_off[:nl].copy()
+        for k in range(ms):
+            if fi[k] < li[k]:
+                s_list[sat[fi[k]]] = slot_e[es0 + k]
+                sat[fi[k]] += 1
+                e_list[eat[li[k]]] = slot_e[es0 + k]
+                eat[li[k]] += 1
+        c0, nc = coff[i], coff[i + 1] - coff[i]
+        cl = np.empty(nc, np.int64)  # (each crossing's level, in level order)
+        for c in range(nc):
+            cl[c] = _lower(lv, s0, s0 + nl, cy[c0 + c])
+        corder = np.argsort(cl, kind="mergesort")
+        we, wf, wl = np.empty(nc, np.int64), np.empty(nc, np.int64), np.empty(nc, np.int64)
+        wpost = np.empty(nc, np.bool_)
+        ci = 0
+        n = 0
+        rb[0] = 0
+        bad = False
+        # crossings WATCHED from the first slice reaching a billionth under them until the two have swapped (their
+        # order above, by x at the top of where both run): sorted again at each level in between, as slicing would
+        # (a crossing a hair under the next level only shows swapped in the slice after it; slices a few last digits
+        # under it can already)
+        nw = 0
+        for j in range(nl - 1):
+            n_s, n_e = s_off[j + 1] - s_off[j], e_off[j + 1] - e_off[j]
+            while ci < nc and cy[c0 + corder[ci]] - 1e-9 * max(1.0, abs(cy[c0 + corder[ci]])) <= lv[s0 + j + 1]:
+                c = c0 + corder[ci]
+                we[nw], wf[nw], wl[nw] = ce[c], cf[c], cl[corder[ci]]
+                b_ = min(min(max(ya[ce[c]], yb[ce[c]]), max(ya[cf[c]], yb[cf[c]])), hi)
+                wpost[nw] = _edge_x(xa, ya, xb, yb, ce[c], b_) < _edge_x(xa, ya, xb, yb, cf[c], b_)
+                nw += 1
+                ci += 1
+            if n_s == 0 and n_e == 0 and nw == 0:
+                continue
+            y = lv[s0 + j]
+            mid = (lv[s0 + j] + lv[s0 + j + 1]) / 2
+            tick += 1
+            add = s_list[s_off[j]:s_off[j + 1]]
+            for p in range(n_s):
+                born[add[p]] = tick
+            # the places touched: edges leaving, watched edges already in, where each new edge goes in
+            if n_e + 2 * nw + n_s > len(tlo):
+                tlo, thi = np.empty(2 * (n_e + 2 * nw + n_s), np.int64), np.empty(2 * (n_e + 2 * nw + n_s), np.int64)
+                ca, cb = np.empty(len(tlo), np.int64), np.empty(len(tlo), np.int64)
+            nt = 0
+            for p in range(e_off[j], e_off[j + 1]):
+                e = e_list[p]
+                gone[e] = tick
+                tlo[nt], thi[nt] = pos[e], pos[e]
+                nt += 1
+            for w in range(nw):
+                for e in (we[w], wf[w]):
+                    if inord[e] and born[e] != tick:  # (watched before both run: only the one already in)
+                        tlo[nt], thi[nt] = pos[e], pos[e]
+                        nt += 1
+            for p in range(n_s):
+                e = add[p]
+                lo_, hi_ = 0, n
+                while lo_ < hi_:
+                    h = (lo_ + hi_) // 2
+                    if _ahead(xa, ya, xb, yb, ordr[h], e, mid):
+                        lo_ = h + 1
+                    else:
+                        hi_ = h
+                ip[p] = lo_
+                tlo[nt], thi[nt] = max(lo_ - 1, 0), min(lo_, n - 1)
+                nt += 1
+            # ... in bunches of neighbours, each sorted again on its own, right to left (places on the left stay)
+            o = np.argsort(tlo[:nt], kind="mergesort")
+            nb = 0
+            for t in range(nt):
+                a_, b_ = tlo[o[t]], thi[o[t]]
+                if nb and a_ <= cb[nb - 1] + 1:
+                    cb[nb - 1] = max(cb[nb - 1], b_)
+                else:
+                    ca[nb], cb[nb] = a_, b_
+                    nb += 1
+            bi = nb - 1
+            while bi >= 0:
+                A, B = ca[bi], cb[bi]
+                bi -= 1
+                while True:
+                    na = 0
+                    for p in range(n_s):
+                        if A <= ip[p] <= B + 1 and born[add[p]] == tick:
+                            addc[na] = add[p]
+                            na += 1
+                    ng = 0
+                    for p in range(A, B + 1):
+                        if gone[ordr[p]] == tick:
+                            ng += 1
+                    d = na - ng
+                    k = _sorted_seg(xa, ya, xb, yb, ordr, A, B, gone, tick, addc, na, mid, seg)
+                    if k and A > 0 and not _ahead(xa, ya, xb, yb, ordr[A - 1], seg[0], mid):
+                        A -= 1
+                    elif k and B + 1 < n and not _ahead(xa, ya, xb, yb, seg[k - 1], ordr[B + 1], mid):
+                        B += 1
+                    elif not wind and A % 2:
+                        A -= 1
+                    elif not wind and d % 2 and B < n - 1:
+                        B = n - 1
+                    elif not wind and (B - A) % 2 == 0 and B + 1 < n:
+                        B += 1
+                    elif wind and B < n - 1 and _run_end(ya, yb, seg, k, rb[A]) != rb[B + 1]:
+                        B = n - 1  # (the count after it changes too: a corner's other edge went in elsewhere)
+                    elif wind and (A > 0 and rb[A] != 0 or B + 1 < n and rb[B + 1] != 0):
+                        r = rb[A]  # (a stretch's start / end inside, before or after: the whole stretches)
+                        edge = r == 0
+                        for p in range(A, B + 1):
+                            r += 1 if yb[ordr[p]] > ya[ordr[p]] else -1
+                            edge = edge or r == 0
+                        r = rb[A]
+                        for p in range(k):
+                            r += 1 if yb[seg[p]] > ya[seg[p]] else -1
+                            edge = edge or r == 0
+                        if not edge:
+                            break
+                        A0, B0 = A, B
+                        while A > 0 and rb[A] != 0:
+                            A -= 1
+                        while B + 1 < n and rb[B + 1] != 0:
+                            B += 1
+                        if A == A0 and B == B0:
+                            break
+                    else:
+                        break
+                    while bi >= 0 and A <= cb[bi] + 1:  # (grown into the next bunch: one bunch)
+                        A = min(A, ca[bi])
+                        bi -= 1
+                for p in range(na):
+                    born[addc[p]] = 0  # (placed)
+                # the pairs before
+                no = 0
+                if not wind:
+                    p = A
+                    while p + 1 <= B:
+                        oL[no], oR[no] = ordr[p], ordr[p + 1]
+                        no += 1
+                        p += 2
+                elif rb[A] == 0:
+                    for p in range(A, B + 1):
+                        if rb[p] == 0:
+                            oL[no] = ordr[p]
+                        if rb[p + 1] == 0:
+                            oR[no] = ordr[p]
+                            no += 1
+                # swap in the new order
+                n2 = n + d
+                if d > 0:
+                    for p in range(n - 1, B, -1):
+                        ordr[p + d] = ordr[p]
+                    for p in range(n, B, -1):
+                        rb[p + d] = rb[p]
+                elif d < 0:
+                    for p in range(B + 1, n):
+                        ordr[p + d] = ordr[p]
+                    for p in range(B + 1, n + 1):
+                        rb[p + d] = rb[p]
+                for p in range(k):
+                    ordr[A + p] = seg[p]
+                for p in range(A, n2 if d != 0 else A + k):
+                    pos[ordr[p]] = p
+                for p in range(k):
+                    inord[seg[p]] = True
+                r = rb[A]
+                for p in range(A, A + k):
+                    rb[p] = r
+                    r += 1 if yb[ordr[p]] > ya[ordr[p]] else -1
+                if r != rb[A + k] or d % 2:  # (loops not closed: the count after changes too)
+                    for p in range(A + k, n2):
+                        rb[p] = r
+                        r += 1 if yb[ordr[p]] > ya[ordr[p]] else -1
+                    rb[n2] = r
+                else:
+                    rb[A + k] = r
+                n = n2
+                # the pairs after
+                nn = 0
+                if not wind:
+                    p = A
+                    while p + 1 <= A + k - 1:
+                        nL[nn], nR[nn] = ordr[p], ordr[p + 1]
+                        nn += 1
+                        p += 2
+                elif rb[A] == 0:
+                    for p in range(A, A + k):
+                        if rb[p] == 0:
+                            nL[nn] = ordr[p]
+                        if rb[p + 1] == 0:
+                            nR[nn] = ordr[p]
+                            nn += 1
+                stamp += 1
+                for p in range(nn):  # (a pair going on keeps its start)
+                    if mate[nL[p]] == nR[p]:
+                        kept[nL[p]] = stamp
+                for p in range(no):
+                    L, R = oL[p], oR[p]
+                    if kept[L] != stamp and mate[L] == R:
+                        if ptick[L] != tick:  # (one started by a bunch on the right at this level: no height)
+                            if m == cap:
+                                cap *= 2
+                                pa, pb, pq = _grown(pa, cap), _grown(pb, cap), _grown_i(pq, cap)
+                            ys = pstart[L]
+                            pa[m] = min(_xm(xa, ya, xb, yb, L, ys), _xm(xa, ya, xb, yb, L, y))
+                            pb[m] = max(_xm(xa, ya, xb, yb, R, ys), _xm(xa, ya, xb, yb, R, y))
+                            pq[m] = q0 + row
+                            m += 1
+                        mate[L] = -1
+                for p in range(nn):
+                    if kept[nL[p]] != stamp:
+                        mate[nL[p]], pstart[nL[p]], ptick[nL[p]] = nR[p], y, tick
+            for p in range(e_off[j], e_off[j + 1]):
+                inord[e_list[p]] = False
+            w2 = 0  # (watched crossings: done once swapped, or when one of the two ends)
+            for w in range(nw):
+                e, f = we[w], wf[w]
+                if gone[e] == tick or gone[f] == tick or (wl[w] <= j and inord[e] and inord[f]
+                                                          and (pos[e] < pos[f]) == wpost[w]):
+                    continue
+                we[w2], wf[w2], wl[w2], wpost[w2] = e, f, wl[w], wpost[w]
+                w2 += 1
+            nw = w2
+            # (the old count check, per slice)
             if wind:
-                run = 0
-                for p in range(s, t):
-                    e = pe[p]
-                    run += 1 if yb[e] > ya[e] else -1
-                odd = run != 0
-            else:
-                odd = (t - s) % 2 != 0
-            if odd:
-                if not cut:
-                    return 2
-                whole[slot_row[i]] = True
-                bad = 1
-    return bad
+                if rb[n] != 0:
+                    if not row_split[row]:
+                        return 2, pa, pb, pq, m
+                    bad = True
+            elif n % 2 and row_split[row]:
+                bad = True
+            if bad:
+                break
+        if bad:
+            whole[row] = True
+            status = 1
+        else:  # (the pairs still going end at the row's top)
+            y = lv[s0 + nl - 1]
+            for p in range(n):
+                L = ordr[p]
+                R = mate[L]
+                if R >= 0:
+                    if m == cap:
+                        cap *= 2
+                        pa, pb, pq = _grown(pa, cap), _grown(pb, cap), _grown_i(pq, cap)
+                    ys = pstart[L]
+                    pa[m] = min(_xm(xa, ya, xb, yb, L, ys), _xm(xa, ya, xb, yb, L, y))
+                    pb[m] = max(_xm(xa, ya, xb, yb, R, ys), _xm(xa, ya, xb, yb, R, y))
+                    pq[m] = q0 + row
+                    m += 1
+        for k in range(ms):
+            mate[slot_e[es0 + k]] = -1
+            inord[slot_e[es0 + k]] = False
+            born[slot_e[es0 + k]] = 0
+    return status, pa, pb, pq, m
+
+
+@njit(nogil=True)
+def _grown(a, cap):
+    out = np.empty(cap)
+    out[:len(a)] = a
+    return out
+
+
+@njit(nogil=True)
+def _grown_i(a, cap):
+    out = np.empty(cap, np.int64)
+    out[:len(a)] = a
+    return out
 
 
 @njit(nogil=True)
@@ -3547,13 +3893,16 @@ def _pair_cross(xa, ya, xb, yb, e, f, lo, hi):
 def _with_crossings(xa, ya, xb, yb, q0, slot_e, soff, slot_row, ns, loff, lv):
     """Each slot's levels (loff, lv) + every height where two of its edges cross inside its row (Fill's slices then
     never hold a crossing: the inside follows the lines exactly, and a shape's notes don't depend on the shapes
-    beside it). Only pairs whose x room in the row touches are asked."""
+    beside it). Only pairs whose x room in the row touches are asked. -> (loff, lv, coff, ce, cf, cy): + each slot's
+    crossings coff[i]..coff[i + 1] (edges ce / cf meet at height cy), for _sweep."""
     most = 0
     for i in range(ns):
         most = max(most, soff[i + 1] - soff[i])
     rlo, rhi = np.empty(most), np.empty(most)
     coff = np.zeros(ns + 1, np.int64)
     cut = np.empty(0)
+    ce = np.empty(0, np.int64)
+    cf = np.empty(0, np.int64)
     for rnd in range(2):  # (count, then fill)
         c = 0
         for i in range(ns):
@@ -3570,14 +3919,14 @@ def _with_crossings(xa, ya, xb, yb, q0, slot_e, soff, slot_row, ns, loff, lv):
                     y = _pair_cross(xa, ya, xb, yb, slot_e[s + k], slot_e[s + o[t]], lo, hi)
                     if y == y:
                         if rnd == 1:
-                            cut[c] = y
+                            cut[c], ce[c], cf[c] = y, slot_e[s + k], slot_e[s + o[t]]
                         c += 1
                     t += 1
             coff[i + 1] = c
         if c == 0:
-            return loff, lv
+            return loff, lv, coff, ce, cf, cut
         if rnd == 0:
-            cut = np.empty(c)
+            cut, ce, cf = np.empty(c), np.empty(c, np.int64), np.empty(c, np.int64)
     loff2 = np.zeros(ns + 1, np.int64)
     lv2 = np.empty(loff[ns] + coff[ns])
     for i in range(ns):
@@ -3586,7 +3935,7 @@ def _with_crossings(xa, ya, xb, yb, q0, slot_e, soff, slot_row, ns, loff, lv):
         lv2[w:w + b - a] = lv[a:b]
         lv2[w + b - a:w + b - a + d - c0] = cut[c0:d]
         loff2[i + 1] = w + b - a + d - c0
-    return loff2, lv2
+    return loff2, lv2, coff, ce, cf, cut
 
 
 @njit(nogil=True)
@@ -3604,6 +3953,8 @@ def rows_fill(xa, ya, xb, yb, lp, q0, q1, ppq, wind):
     if st == 0:
         return oq, os_, ot
     st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, False, whole)
+    if st != 0:  # (nonzero with loops that don't add up: even-odd, as the old "n-th in with n-th out" fell back)
+        st, oq, os_, ot = _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, False, False, whole)
     return oq, os_, ot
 
 
@@ -3729,10 +4080,9 @@ def _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole):
             if lo < yb[e] < hi:
                 lv[at_] = yb[e]
                 at_ += 1
-    loff, lv = _with_crossings(xa, ya, xb, yb, q0, slot_e, soff, slot_row, ns, loff, lv)
-    nr = ns  # (from here on, "rows" are slots)
-    lcnt = np.empty(nr, np.int64)
-    for i in range(nr):  # (sorted, each value once)
+    loff, lv, coff, ce, cf, cy = _with_crossings(xa, ya, xb, yb, q0, slot_e, soff, slot_row, ns, loff, lv)
+    lcnt = np.empty(ns, np.int64)
+    for i in range(ns):  # (sorted, each value once)
         s, t = loff[i], loff[i + 1]
         lv[s:t] = np.sort(lv[s:t])
         w = s
@@ -3741,102 +4091,12 @@ def _rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole):
                 lv[w] = lv[x]
                 w += 1
         lcnt[i] = w - s
-    gstart = np.zeros(nr + 1, np.int64)  # (each row's gaps, numbered all through)
-    for i in range(nr):
-        gstart[i + 1] = gstart[i] + max(lcnt[i] - 1, 0)
-    gn = np.zeros(gstart[nr] + 1, np.int64)
-    total = 0
-    for i in range(nr):
-        lo, hi = (q0 + slot_row[i]) - 0.5, (q0 + slot_row[i]) + 0.5
-        s = loff[i]
-        for x in range(soff[i], soff[i + 1]):
-            e = slot_e[x]
-            mn, mx = min(ya[e], yb[e]), max(ya[e], yb[e])
-            f = _lower(lv, s, s + lcnt[i], max(mn, lo))
-            l = _lower(lv, s, s + lcnt[i], min(mx, hi))
-            for g in range(f, l):
-                gn[gstart[i] + g + 1] += 1
-                total += 1
-    if total == 0:
+    st, pa, pb, pq, m = _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt, coff, ce, cf,
+                               cy, row_split, whole)
+    if st:
+        return st, z, z.copy(), z.copy()
+    if m == 0:
         return 0, z, z.copy(), z.copy()
-    ng = gstart[nr]
-    for g in range(ng):
-        gn[g + 1] += gn[g]
-    at = gn[:ng].copy()
-    pe = np.empty(total, np.int64)
-    py0 = np.empty(total)
-    py1 = np.empty(total)
-    prow = np.empty(total, np.int64)
-    for i in range(nr):
-        lo, hi = (q0 + slot_row[i]) - 0.5, (q0 + slot_row[i]) + 0.5
-        s = loff[i]
-        for x in range(soff[i], soff[i + 1]):
-            e = slot_e[x]
-            mn, mx = min(ya[e], yb[e]), max(ya[e], yb[e])
-            f = _lower(lv, s, s + lcnt[i], max(mn, lo))
-            l = _lower(lv, s, s + lcnt[i], min(mx, hi))
-            for g in range(f, l):
-                p = at[gstart[i] + g]
-                pe[p], py0[p], py1[p], prow[p] = e, lv[s + g], lv[s + g + 1], q0 + slot_row[i]
-                at[gstart[i] + g] += 1
-    left = np.empty(total)
-    right = np.empty(total)
-    sgn = np.empty(total, np.int64)
-    xm = np.empty(total)
-    for p in range(total):
-        e = pe[p]
-        y0, y1 = py0[p], py1[p]
-        mid = (y0 + y1) / 2
-        xm[p] = xa[e] + (xb[e] - xa[e]) * (mid - ya[e]) / (yb[e] - ya[e])
-    for g in range(ng):  # (in each gap from left to right; the same spot: in the edges' order)
-        s, t = gn[g], gn[g + 1]
-        if t - s > 1:
-            o = np.argsort(xm[s:t], kind="mergesort")
-            pe[s:t], py0[s:t], py1[s:t], prow[s:t] = pe[s:t][o], py0[s:t][o], py1[s:t][o], prow[s:t][o]
-    for p in range(total):
-        e = pe[p]
-        y0, y1 = py0[p], py1[p]
-        u0 = xa[e] + (xb[e] - xa[e]) * (y0 - ya[e]) / (yb[e] - ya[e])
-        u1 = xa[e] + (xb[e] - xa[e]) * (y1 - ya[e]) / (yb[e] - ya[e])
-        left[p], right[p] = min(u0, u1), max(u0, u1)
-        sgn[p] = 1 if yb[e] > ya[e] else -1
-    if row_split.any():
-        st = _split_same(pe, gn, gstart, slot_row[:ns], row_split, ya, yb, wind, whole)
-        if st:
-            return st, z, z.copy(), z.copy()
-    pa = np.empty(total)
-    pb = np.empty(total)
-    pq = np.empty(total, np.int64)
-    m = 0
-    if wind:  # (in where the count leaves 0, out where it's back at 0; the n-th in with the n-th out)
-        ins = np.empty(total, np.int64)
-        outs = np.empty(total, np.int64)
-        ni = no_ = 0
-        for g in range(ng):
-            run = 0
-            for p in range(gn[g], gn[g + 1]):
-                was = run
-                run += sgn[p]
-                if was == 0 and run != 0:
-                    ins[ni] = p
-                    ni += 1
-                elif was != 0 and run == 0:
-                    outs[no_] = p
-                    no_ += 1
-        wind = ni == no_
-        if wind:
-            if ni == 0:
-                return 0, z, z.copy(), z.copy()
-            for x in range(ni):
-                pa[m], pb[m], pq[m] = left[ins[x]], right[outs[x]], prow[ins[x]]
-                m += 1
-    if not wind:
-        for g in range(ng):
-            for p in range(gn[g], gn[g + 1] - 1, 2):
-                pa[m], pb[m], pq[m] = left[p], right[p + 1], prow[p]
-                m += 1
-        if m == 0:
-            return 0, z, z.copy(), z.copy()
     oq = np.empty(m, np.int64)
     os_ = np.empty(m, np.int64)
     ot = np.empty(m, np.int64)

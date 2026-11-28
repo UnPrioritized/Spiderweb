@@ -843,7 +843,11 @@ pub fn rows_fill(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], lp: &[i64], q0:
     if let Ok(v) = got {
         return Ok(v);
     }
-    rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, false, &mut whole)?.map_err(|_| FAILED)
+    match rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, wind, false, &mut whole)? {
+        Ok(v) => Ok(v),
+        // (nonzero with loops that don't add up: even-odd, as the old "n-th in with n-th out" fell back)
+        Err(_) => rows_fill_by(xa, ya, xb, yb, lp, q0, q1, ppq, false, false, &mut whole)?.map_err(|_| FAILED),
+    }
 }
 
 /// fastloops._rows_fill_by's slots of rows with many edges split into groups side by side (rows_fill): a loop's
@@ -1072,7 +1076,7 @@ fn rows_fill_by(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], lp: &[i64], q0: 
     };
     let ns = slot_row.len();
     let (loff, lv) = if big == 0 { row_levels(ya, yb, q0, nr)? } else { slot_levels(ya, yb, q0, &slot_e, &soff, &slot_row)? };
-    let (loff, lv) = with_crossings(xa, ya, xb, yb, q0, &slot_e, &soff, &slot_row, loff, lv)?;
+    let (loff, lv, coff, ce, cf, cy) = with_crossings(xa, ya, xb, yb, q0, &slot_e, &soff, &slot_row, loff, lv)?;
     let nr = ns; // (from here on, "rows" are slots)
     let mut lv = lv;
     let mut lcnt: Vec<usize> = zeros(nr)?;
@@ -1088,109 +1092,15 @@ fn rows_fill_by(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], lp: &[i64], q0: 
         }
         lcnt[i] = w;
     }
-    let mut gstart: Vec<usize> = zeros(nr + 1)?;
-    for i in 0..nr {
-        gstart[i + 1] = gstart[i] + lcnt[i].saturating_sub(1);
-    }
-    let ng = gstart[nr];
-    let mut gn: Vec<usize> = zeros(ng + 1)?;
-    let span_of = |i: usize, e: usize, lv: &[f64]| -> (usize, usize) {
-        let (lo, hi) = ((q0 + slot_row[i] as i64) as f64 - 0.5, (q0 + slot_row[i] as i64) as f64 + 0.5);
-        let levels = &lv[loff[i]..loff[i] + lcnt[i]];
-        let (mn, mx) = (pmin(ya[e], yb[e]), pmax(ya[e], yb[e]));
-        (lower(levels, pmax(mn, lo)), lower(levels, pmin(mx, hi)))
-    };
-    let mut total = 0usize;
-    for i in 0..nr {
-        for x in soff[i]..soff[i + 1] {
-            let (f, l) = span_of(i, slot_e[x], &lv);
-            for g in f..l {
-                gn[gstart[i] + g + 1] += 1;
-                total += 1;
-            }
-        }
-    }
-    if total == 0 {
-        return empty();
-    }
-    for g in 0..ng {
-        gn[g + 1] += gn[g];
-    }
-    let mut at: Vec<usize> = copied(&gn[..ng])?;
-    // (edge, y0, y1, row, x in the middle, place): each edge with each gap it runs through, gap by gap
-    let mut pairs: Vec<(usize, f64, f64, i64, f64, usize)> = filled(total, (0, 0.0, 0.0, 0, 0.0, 0))?;
-    for i in 0..nr {
-        let s = loff[i];
-        for x in soff[i]..soff[i + 1] {
-            let e = slot_e[x];
-            let (f, l) = span_of(i, e, &lv);
-            for g in f..l {
-                let p = at[gstart[i] + g];
-                let (y0, y1) = (lv[s + g], lv[s + g + 1]);
-                let mid = (y0 + y1) / 2.0;
-                let xm = xa[e] + (xb[e] - xa[e]) * (mid - ya[e]) / (yb[e] - ya[e]);
-                pairs[p] = (e, y0, y1, q0 + slot_row[i] as i64, xm, p);
-                at[gstart[i] + g] += 1;
-            }
-        }
-    }
-    for g in 0..ng {
-        // (in each gap from left to right; the same spot: in the edges' order)
-        pairs[gn[g]..gn[g + 1]].sort_unstable_by(|p, q| np_cmp(p.4, q.4).then(p.5.cmp(&q.5)));
-    }
-    let (mut left, mut right): (Vec<f64>, Vec<f64>) = (zeros(total)?, zeros(total)?);
-    for (p, &(e, y0, y1, _, _, _)) in pairs.iter().enumerate() {
-        let u0 = xa[e] + (xb[e] - xa[e]) * (y0 - ya[e]) / (yb[e] - ya[e]);
-        let u1 = xa[e] + (xb[e] - xa[e]) * (y1 - ya[e]) / (yb[e] - ya[e]);
-        left[p] = pmin(u0, u1);
-        right[p] = pmax(u0, u1);
-    }
-    if row_split.iter().any(|&b| b) {
-        let st = split_same(&pairs, &gn, &gstart, &slot_row, &row_split, ya, yb, wind, whole);
-        if st != 0 {
-            return Ok(Err(st));
-        }
-    }
     // (a, b, row, place) pieces
-    let mut pieces: Vec<(f64, f64, i64, usize)> = room(total)?;
-    let mut even = true;
-    if wind {
-        let (mut ins, mut outs): (Vec<usize>, Vec<usize>) = (room(total)?, room(total)?);
-        for g in 0..ng {
-            let mut run = 0i64;
-            for p in gn[g]..gn[g + 1] {
-                let e = pairs[p].0;
-                let was = run;
-                run += if yb[e] > ya[e] { 1 } else { -1 };
-                if was == 0 && run != 0 {
-                    ins.push(p);
-                } else if was != 0 && run == 0 {
-                    outs.push(p);
-                }
-            }
-        }
-        if ins.len() == outs.len() {
-            if ins.is_empty() {
-                return empty();
-            }
-            for (x, (&i, &o)) in ins.iter().zip(outs.iter()).enumerate() {
-                pieces.push((left[i], right[o], pairs[i].3, x));
-            }
-            even = false;
-        }
+    let mut pieces: Vec<(f64, f64, i64, usize)> = room(0)?;
+    let st = sweep(xa, ya, xb, yb, q0, wind, &slot_e, &soff, &slot_row, &loff, &lv, &lcnt, &coff, &ce, &cf, &cy,
+                   &row_split, whole, &mut pieces)?;
+    if st != 0 {
+        return Ok(Err(st));
     }
-    if even {
-        for g in 0..ng {
-            let mut p = gn[g];
-            while p + 1 < gn[g + 1] {
-                let x = pieces.len();
-                pieces.push((left[p], right[p + 1], pairs[p].3, x));
-                p += 2;
-            }
-        }
-        if pieces.is_empty() {
-            return empty();
-        }
+    if pieces.is_empty() {
+        return empty();
     }
     let m = pieces.len();
     let (mut oq, mut os, mut ot): (Vec<i64>, Vec<i64>, Vec<i64>) = (zeros(m)?, zeros(m)?, zeros(m)?);
@@ -1274,15 +1184,18 @@ fn pair_cross(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], e: usize, f: usize
 
 /// fastloops._with_crossings: each slot's levels (loff, lv) + every height where two of its edges cross inside its
 /// row (Fill's slices then never hold a crossing: the inside follows the lines exactly, and a shape's notes don't
-/// depend on the shapes beside it). Only pairs whose x room in the row touches are asked.
+/// depend on the shapes beside it). Only pairs whose x room in the row touches are asked. -> (loff, lv, coff, ce, cf,
+/// cy): + each slot's crossings coff[i]..coff[i + 1] (edges ce / cf meet at height cy), for sweep.
 #[inline(never)]
 fn with_crossings(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, slot_e: &[usize], soff: &[usize],
-                  slot_row: &[usize], loff: Vec<usize>, lv: Vec<f64>) -> Result<(Vec<usize>, Vec<f64>), i64> {
+                  slot_row: &[usize], loff: Vec<usize>, lv: Vec<f64>)
+                  -> Result<(Vec<usize>, Vec<f64>, Vec<usize>, Vec<usize>, Vec<usize>, Vec<f64>), i64> {
     let ns = slot_row.len();
     let most = (0..ns).map(|i| soff[i + 1] - soff[i]).max().unwrap_or(0);
     let (mut rlo, mut rhi): (Vec<f64>, Vec<f64>) = (zeros(most)?, zeros(most)?);
     let mut order: Vec<usize> = zeros(most)?;
     let mut cut: Vec<f64> = room(0)?;
+    let (mut ce, mut cf): (Vec<usize>, Vec<usize>) = (room(0)?, room(0)?);
     let mut coff: Vec<usize> = zeros(ns + 1)?;
     for i in 0..ns {
         let (lo, hi) = ((q0 + slot_row[i] as i64) as f64 - 0.5, (q0 + slot_row[i] as i64) as f64 + 0.5);
@@ -1304,6 +1217,8 @@ fn with_crossings(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, slot_
                 let y = pair_cross(xa, ya, xb, yb, es[k], es[o[t]], lo, hi);
                 if y == y {
                     grow(&mut cut, y)?;
+                    grow(&mut ce, es[k])?;
+                    grow(&mut cf, es[o[t]])?;
                 }
                 t += 1;
             }
@@ -1311,7 +1226,7 @@ fn with_crossings(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, slot_
         coff[i + 1] = cut.len();
     }
     if cut.is_empty() {
-        return Ok((loff, lv));
+        return Ok((loff, lv, coff, ce, cf, cut));
     }
     let mut loff2: Vec<usize> = zeros(ns + 1)?;
     let mut lv2: Vec<f64> = zeros(lv.len() + cut.len())?;
@@ -1323,44 +1238,450 @@ fn with_crossings(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, slot_
         lv2[w + b - a..w + b - a + d - c].copy_from_slice(&cut[c..d]);
         loff2[i + 1] = w + b - a + d - c;
     }
-    Ok((loff2, lv2))
+    Ok((loff2, lv2, coff, ce, cf, cut))
 }
 
-/// fastloops._split_same: whether the split rows' crossings add up to outside in every gap (nonzero: in every gap
-/// of every row, else the old way's "n-th in with n-th out" could pair across gaps) -> 0 yes, 1 = some split rows
-/// not (marked in whole), 2 = an unsplit row not. Edges crossing inside a gap are fine: each group is then filled
-/// as if it were alone in its row.
-#[inline(never)]
-fn split_same(pairs: &[(usize, f64, f64, i64, f64, usize)], gn: &[usize], gstart: &[usize], slot_row: &[usize],
-              row_split: &[bool], ya: &[f64], yb: &[f64], wind: bool, whole: &mut [bool]) -> i64 {
-    let mut bad = 0i64;
-    for i in 0..slot_row.len() {
-        let cut = row_split[slot_row[i]];
-        if !cut && !wind {
-            continue;
+/// fastloops._xm: edge e's x at height y (the slices' sum).
+#[inline(always)]
+fn xm(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], e: usize, y: f64) -> f64 {
+    xa[e] + (xb[e] - xa[e]) * (y - ya[e]) / (yb[e] - ya[e])
+}
+
+/// fastloops._ahead: edge e comes before edge f at height y (left of it, or at the same x with a lower number).
+#[inline(always)]
+fn ahead(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], e: usize, f: usize, y: f64) -> bool {
+    let (u, v) = (xm(xa, ya, xb, yb, e, y), xm(xa, ya, xb, yb, f, y));
+    u < v || (u == v && e < f)
+}
+
+/// fastloops._sorted_seg: ordr[a..=b] without the edges gone at this level + add, sorted at height y -> how many.
+#[inline(always)]
+fn sorted_seg(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], ordr: &[usize], a: usize, b: isize, gone: &[u64],
+              tick: u64, add: &[usize], y: f64, seg: &mut [usize], keys: &mut [(f64, usize)]) -> usize {
+    let mut k = 0usize;
+    let mut p = a as isize;
+    while p <= b {
+        let e = ordr[p as usize];
+        if gone[e] != tick {
+            keys[k] = (xm(xa, ya, xb, yb, e, y), e);
+            k += 1;
         }
-        for g in gstart[i]..gstart[i + 1] {
-            let (s, t) = (gn[g], gn[g + 1]);
-            let odd = if wind {
-                let mut run = 0i64;
-                for p in s..t {
-                    let e = pairs[p].0;
-                    run += if yb[e] > ya[e] { 1 } else { -1 };
-                }
-                run != 0
-            } else {
-                (t - s) % 2 != 0
-            };
-            if odd {
-                if !cut {
-                    return 2;
-                }
-                whole[slot_row[i]] = true;
-                bad = 1;
+        p += 1;
+    }
+    for &e in add {
+        keys[k] = (xm(xa, ya, xb, yb, e, y), e);
+        k += 1;
+    }
+    keys[..k].sort_unstable_by(|p, q| np_cmp(p.0, q.0).then(p.1.cmp(&q.1)));
+    for p in 0..k {
+        seg[p] = keys[p].1;
+    }
+    k
+}
+
+#[inline(always)]
+fn dir(ya: &[f64], yb: &[f64], e: usize) -> i64 {
+    if yb[e] > ya[e] { 1 } else { -1 }
+}
+
+/// fastloops._sweep: rows_fill's pieces, each slot swept from its row's bottom to its top: its edges kept in order
+/// left to right (an edge joins / leaves at its corners, two swap at their crossing: only those places are sorted
+/// again, each bunch of neighbouring changes on its own), and every filled stretch's pair of edges (even-odd: 1st +
+/// 2nd, 3rd + 4th...; nonzero: where the count leaves 0 and where it's back) made ONE piece from where the pair
+/// starts to where it ends. The same pieces as slicing the row at every corner and crossing and joining a pair's
+/// slices (custom._rows_spans), without cutting every edge at every crossing (a flower of 200 crossing copies:
+/// millions of slices). Status as the old count check: 1 = a split row's count didn't add up (marked in whole),
+/// 2 = an unsplit row's (nonzero).
+#[inline(never)]
+fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, slot_e: &[usize], soff: &[usize],
+         slot_row: &[usize], loff: &[usize], lv: &[f64], lcnt: &[usize], coff: &[usize], ce: &[usize], cf: &[usize],
+         cy: &[f64], row_split: &[bool], whole: &mut [bool], pieces: &mut Vec<(f64, f64, i64, usize)>)
+         -> Result<i64, i64> {
+    let ne = xa.len();
+    let ns = slot_row.len();
+    let most = (0..ns).map(|i| soff[i + 1] - soff[i]).max().unwrap_or(0).max(1);
+    let nlm = (0..ns).map(|i| lcnt[i]).max().unwrap_or(0).max(2);
+    let mut status = 0i64;
+    let mut pos: Vec<usize> = zeros(ne)?;
+    let mut mate: Vec<usize> = filled(ne, usize::MAX)?;
+    let mut pstart: Vec<f64> = zeros(ne)?;
+    let mut ptick: Vec<u64> = zeros(ne)?; // (the level a pair started at, numbered)
+    let (mut gone, mut kept, mut born): (Vec<u64>, Vec<u64>, Vec<u64>) = (zeros(ne)?, zeros(ne)?, zeros(ne)?);
+    let mut inord: Vec<bool> = filled(ne, false)?;
+    let mut watch: Vec<(usize, usize, usize, bool)> = room(0)?; // (edge, edge, level, swapped order: e first)
+    let (mut tick, mut stamp) = (0u64, 0u64);
+    let mut ordr: Vec<usize> = zeros(most)?;
+    let mut rb: Vec<i64> = zeros(most + 1)?;
+    let mut seg: Vec<usize> = zeros(most)?;
+    let mut keys: Vec<(f64, usize)> = filled(most, (0.0, 0))?;
+    let (mut o_l, mut o_r, mut n_l, mut n_r): (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>) =
+        (zeros(most)?, zeros(most)?, zeros(most)?, zeros(most)?);
+    let (mut s_off, mut e_off): (Vec<usize>, Vec<usize>) = (zeros(nlm + 1)?, zeros(nlm + 1)?);
+    let (mut s_list, mut e_list): (Vec<usize>, Vec<usize>) = (zeros(most)?, zeros(most)?);
+    let (mut fi, mut li): (Vec<usize>, Vec<usize>) = (zeros(most)?, zeros(most)?);
+    let (mut sat, mut eat): (Vec<usize>, Vec<usize>) = (zeros(nlm)?, zeros(nlm)?);
+    let mut cl: Vec<(usize, usize)> = room(0)?; // (level, crossing) of one slot, in level order
+    let mut touched: Vec<(isize, isize)> = room(0)?;
+    let mut bunches: Vec<(isize, isize)> = room(0)?;
+    let mut ip: Vec<usize> = zeros(most)?;
+    let mut addc: Vec<usize> = zeros(most)?;
+    let mut place = pieces.len();
+    for i in 0..ns {
+        let row = slot_row[i];
+        let (lo, hi) = ((q0 + row as i64) as f64 - 0.5, (q0 + row as i64) as f64 + 0.5);
+        let (s0, nl) = (loff[i], lcnt[i]);
+        let levels = &lv[s0..s0 + nl];
+        let es = &slot_e[soff[i]..soff[i + 1]];
+        let ms = es.len();
+        for v in s_off[..nl + 1].iter_mut() {
+            *v = 0;
+        }
+        for v in e_off[..nl + 1].iter_mut() {
+            *v = 0;
+        }
+        for k in 0..ms {
+            let e = es[k];
+            let (mn, mx) = (pmin(ya[e], yb[e]), pmax(ya[e], yb[e]));
+            let (f, l) = (lower(levels, pmax(mn, lo)), lower(levels, pmin(mx, hi)));
+            fi[k] = f;
+            li[k] = l;
+            if f < l {
+                s_off[f + 1] += 1;
+                e_off[l + 1] += 1;
             }
         }
+        for j in 0..nl {
+            s_off[j + 1] += s_off[j];
+            e_off[j + 1] += e_off[j];
+        }
+        sat[..nl].copy_from_slice(&s_off[..nl]);
+        eat[..nl].copy_from_slice(&e_off[..nl]);
+        for k in 0..ms {
+            if fi[k] < li[k] {
+                s_list[sat[fi[k]]] = es[k];
+                sat[fi[k]] += 1;
+                e_list[eat[li[k]]] = es[k];
+                eat[li[k]] += 1;
+            }
+        }
+        cl.clear();
+        for c in coff[i]..coff[i + 1] {
+            grow(&mut cl, (lower(levels, cy[c]), c))?;
+        }
+        cl.sort_unstable_by(|p, q| p.0.cmp(&q.0).then(p.1.cmp(&q.1)));
+        let (mut ci, nc) = (0usize, cl.len());
+        let mut n = 0usize;
+        rb[0] = 0;
+        let mut bad = false;
+        // crossings WATCHED from the first slice reaching a billionth under them until the two have swapped (their
+        // order above, by x at the top of where both run): sorted again at each level in between, as slicing would
+        watch.clear();
+        for j in 0..nl - 1 {
+            let (n_s, n_e) = (s_off[j + 1] - s_off[j], e_off[j + 1] - e_off[j]);
+            while ci < nc && cy[cl[ci].1] - 1e-9 * pmax(1.0, cy[cl[ci].1].abs()) <= levels[j + 1] {
+                let (lvl, c) = cl[ci];
+                let (e, f) = (ce[c], cf[c]);
+                let b_ = pmin(pmin(pmax(ya[e], yb[e]), pmax(ya[f], yb[f])), hi);
+                grow(&mut watch, (e, f, lvl, edge_x(xa, ya, xb, yb, e, b_) < edge_x(xa, ya, xb, yb, f, b_)))?;
+                ci += 1;
+            }
+            if n_s == 0 && n_e == 0 && watch.is_empty() {
+                continue;
+            }
+            let y = levels[j];
+            let mid = (levels[j] + levels[j + 1]) / 2.0;
+            tick += 1;
+            let add = &s_list[s_off[j]..s_off[j + 1]];
+            for &e in add {
+                born[e] = tick;
+            }
+            // the places touched: edges leaving, watched edges already in, where each new edge goes in
+            touched.clear();
+            for &e in &e_list[e_off[j]..e_off[j + 1]] {
+                gone[e] = tick;
+                grow(&mut touched, (pos[e] as isize, pos[e] as isize))?;
+            }
+            for &(e, f, _, _) in watch.iter() {
+                for g in [e, f] {
+                    if inord[g] && born[g] != tick {
+                        // (watched before both run: only the one already in)
+                        grow(&mut touched, (pos[g] as isize, pos[g] as isize))?;
+                    }
+                }
+            }
+            for (p, &e) in add.iter().enumerate() {
+                let (mut l0, mut h0) = (0usize, n);
+                while l0 < h0 {
+                    let h = (l0 + h0) / 2;
+                    if ahead(xa, ya, xb, yb, ordr[h], e, mid) {
+                        l0 = h + 1;
+                    } else {
+                        h0 = h;
+                    }
+                }
+                ip[p] = l0;
+                grow(&mut touched, ((l0 as isize - 1).max(0), (l0 as isize).min(n as isize - 1)))?;
+            }
+            // ... in bunches of neighbours, each sorted again on its own, right to left (places on the left stay)
+            touched.sort_unstable_by(|p, q| p.0.cmp(&q.0).then(p.1.cmp(&q.1)));
+            bunches.clear();
+            for &(a_, b_) in touched.iter() {
+                let nb = bunches.len();
+                if nb > 0 && a_ <= bunches[nb - 1].1 + 1 {
+                    bunches[nb - 1].1 = bunches[nb - 1].1.max(b_);
+                } else {
+                    grow(&mut bunches, (a_, b_))?;
+                }
+            }
+            let mut bi = bunches.len() as isize - 1;
+            while bi >= 0 {
+                let (mut a, mut b) = bunches[bi as usize];
+                bi -= 1;
+                let ni = n as isize;
+                let (mut k, mut na, mut d);
+                loop {
+                    na = 0usize;
+                    for (p, &e) in add.iter().enumerate() {
+                        let q = ip[p] as isize;
+                        if a <= q && q <= b + 1 && born[e] == tick {
+                            addc[na] = e;
+                            na += 1;
+                        }
+                    }
+                    let mut ng = 0isize;
+                    let mut p = a;
+                    while p <= b {
+                        if gone[ordr[p as usize]] == tick {
+                            ng += 1;
+                        }
+                        p += 1;
+                    }
+                    d = na as isize - ng;
+                    k = sorted_seg(xa, ya, xb, yb, &ordr, a as usize, b, &gone, tick, &addc[..na], mid, &mut seg,
+                                   &mut keys);
+                    if k > 0 && a > 0 && !ahead(xa, ya, xb, yb, ordr[a as usize - 1], seg[0], mid) {
+                        a -= 1;
+                    } else if k > 0 && b + 1 < ni && !ahead(xa, ya, xb, yb, seg[k - 1], ordr[(b + 1) as usize], mid) {
+                        b += 1;
+                    } else if !wind && a % 2 != 0 {
+                        a -= 1;
+                    } else if !wind && d % 2 != 0 && b < ni - 1 {
+                        b = ni - 1;
+                    } else if !wind && (b - a) % 2 == 0 && b + 1 < ni {
+                        b += 1;
+                    } else if wind && b < ni - 1 && {
+                        let mut r = rb[a as usize];
+                        for &e in &seg[..k] {
+                            r += dir(ya, yb, e);
+                        }
+                        r != rb[(b + 1) as usize]
+                    } {
+                        b = ni - 1; // (the count after it changes too: a corner's other edge went in elsewhere)
+                    } else if wind && ((a > 0 && rb[a as usize] != 0) || (b + 1 < ni && rb[(b + 1) as usize] != 0)) {
+                        // (a stretch's start / end inside, before or after: the whole stretches)
+                        let mut r = rb[a as usize];
+                        let mut edge = r == 0;
+                        let mut p = a;
+                        while p <= b {
+                            r += dir(ya, yb, ordr[p as usize]);
+                            edge = edge || r == 0;
+                            p += 1;
+                        }
+                        r = rb[a as usize];
+                        for p in 0..k {
+                            r += dir(ya, yb, seg[p]);
+                            edge = edge || r == 0;
+                        }
+                        if !edge {
+                            break;
+                        }
+                        let (a0, b0) = (a, b);
+                        while a > 0 && rb[a as usize] != 0 {
+                            a -= 1;
+                        }
+                        while b + 1 < ni && rb[(b + 1) as usize] != 0 {
+                            b += 1;
+                        }
+                        if a == a0 && b == b0 {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                    while bi >= 0 && a <= bunches[bi as usize].1 + 1 {
+                        // (grown into the next bunch: one bunch)
+                        a = a.min(bunches[bi as usize].0);
+                        bi -= 1;
+                    }
+                }
+                for &e in &addc[..na] {
+                    born[e] = 0; // (placed)
+                }
+                let au = a as usize;
+                // the pairs before
+                let mut no = 0usize;
+                if !wind {
+                    let mut p = a;
+                    while p + 1 <= b {
+                        o_l[no] = ordr[p as usize];
+                        o_r[no] = ordr[(p + 1) as usize];
+                        no += 1;
+                        p += 2;
+                    }
+                } else if rb[au] == 0 {
+                    let mut p = a;
+                    while p <= b {
+                        let pu = p as usize;
+                        if rb[pu] == 0 {
+                            o_l[no] = ordr[pu];
+                        }
+                        if rb[pu + 1] == 0 {
+                            o_r[no] = ordr[pu];
+                            no += 1;
+                        }
+                        p += 1;
+                    }
+                }
+                // swap in the new order
+                let n2 = (ni + d) as usize;
+                let b1 = (b + 1) as usize;
+                if d > 0 {
+                    let du = d as usize;
+                    for p in (b1..n).rev() {
+                        ordr[p + du] = ordr[p];
+                    }
+                    for p in (b1..n + 1).rev() {
+                        rb[p + du] = rb[p];
+                    }
+                } else if d < 0 {
+                    let du = (-d) as usize;
+                    for p in b1..n {
+                        ordr[p - du] = ordr[p];
+                    }
+                    for p in b1..n + 1 {
+                        rb[p - du] = rb[p];
+                    }
+                }
+                ordr[au..au + k].copy_from_slice(&seg[..k]);
+                let upto = if d != 0 { n2 } else { au + k };
+                for p in au..upto {
+                    pos[ordr[p]] = p;
+                }
+                for &e in &seg[..k] {
+                    inord[e] = true;
+                }
+                let mut r = rb[au];
+                for p in au..au + k {
+                    rb[p] = r;
+                    r += dir(ya, yb, ordr[p]);
+                }
+                if r != rb[au + k] || d % 2 != 0 {
+                    // (loops not closed: the count after changes too)
+                    for p in au + k..n2 {
+                        rb[p] = r;
+                        r += dir(ya, yb, ordr[p]);
+                    }
+                    rb[n2] = r;
+                } else {
+                    rb[au + k] = r;
+                }
+                n = n2;
+                // the pairs after
+                let mut nn = 0usize;
+                if !wind {
+                    let mut p = au;
+                    while p + 2 <= au + k {
+                        n_l[nn] = ordr[p];
+                        n_r[nn] = ordr[p + 1];
+                        nn += 1;
+                        p += 2;
+                    }
+                } else if rb[au] == 0 {
+                    for p in au..au + k {
+                        if rb[p] == 0 {
+                            n_l[nn] = ordr[p];
+                        }
+                        if rb[p + 1] == 0 {
+                            n_r[nn] = ordr[p];
+                            nn += 1;
+                        }
+                    }
+                }
+                stamp += 1;
+                for p in 0..nn {
+                    // (a pair going on keeps its start)
+                    if mate[n_l[p]] == n_r[p] {
+                        kept[n_l[p]] = stamp;
+                    }
+                }
+                for p in 0..no {
+                    let (l, r) = (o_l[p], o_r[p]);
+                    if kept[l] != stamp && mate[l] == r {
+                        if ptick[l] != tick {
+                            // (one started by a bunch on the right at this level: no height)
+                            let ys = pstart[l];
+                            grow(pieces, (pmin(xm(xa, ya, xb, yb, l, ys), xm(xa, ya, xb, yb, l, y)),
+                                          pmax(xm(xa, ya, xb, yb, r, ys), xm(xa, ya, xb, yb, r, y)), q0 + row as i64,
+                                          place))?;
+                            place += 1;
+                        }
+                        mate[l] = usize::MAX;
+                    }
+                }
+                for p in 0..nn {
+                    if kept[n_l[p]] != stamp {
+                        mate[n_l[p]] = n_r[p];
+                        pstart[n_l[p]] = y;
+                        ptick[n_l[p]] = tick;
+                    }
+                }
+            }
+            for &e in &e_list[e_off[j]..e_off[j + 1]] {
+                inord[e] = false;
+            }
+            // (watched crossings: done once swapped, or when one of the two ends)
+            watch.retain(|&(e, f, lvl, post)| {
+                !(gone[e] == tick || gone[f] == tick || (lvl <= j && inord[e] && inord[f] && (pos[e] < pos[f]) == post))
+            });
+            // (the old count check, per slice)
+            if wind {
+                if rb[n] != 0 {
+                    if !row_split[row] {
+                        return Ok(2);
+                    }
+                    bad = true;
+                }
+            } else if n % 2 != 0 && row_split[row] {
+                bad = true;
+            }
+            if bad {
+                break;
+            }
+        }
+        if bad {
+            whole[row] = true;
+            status = 1;
+        } else {
+            // (the pairs still going end at the row's top)
+            let y = levels[nl - 1];
+            for p in 0..n {
+                let l = ordr[p];
+                let r = mate[l];
+                if r != usize::MAX {
+                    let ys = pstart[l];
+                    grow(pieces, (pmin(xm(xa, ya, xb, yb, l, ys), xm(xa, ya, xb, yb, l, y)),
+                                  pmax(xm(xa, ya, xb, yb, r, ys), xm(xa, ya, xb, yb, r, y)), q0 + row as i64, place))?;
+                    place += 1;
+                }
+            }
+        }
+        for &e in es {
+            mate[e] = usize::MAX;
+            inord[e] = false;
+            born[e] = 0;
+        }
     }
-    bad
+    Ok(status)
 }
 
 /// fastloops.cut_rows (custom.cut_out after its merged_by_key) -> how many pieces in out (room: len(s) + len(ok)).
