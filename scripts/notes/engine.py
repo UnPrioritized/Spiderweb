@@ -368,6 +368,33 @@ def clean_shape(sh):
         # (its group's colour turn, kept when Turn into plain notes unlinked it, + its repeat: between.turns)
         out["team"] = list(tm)
     clean_tracks(sh, out)
+    sh = _clean_shape_lines(sh, out)  # (custom may give back its own copy of sh)
+    if sh is None:
+        return None
+    if not _clean_shape_curves(sh, out):
+        return None
+    sus = clean_sustain(sh.get("sustain"))
+    if sus is not None:  # its notes held on (sustain.py)
+        out["sustain"] = sus
+    sub = clean_subtract(sh.get("subtract"))
+    if sub is not None:  # its gates made shorter (subtract.py)
+        out["subtract"] = sub
+    ext = clean_extend(sh.get("extend"))
+    if ext is not None:  # its gates made longer (extend.py)
+        out["extend"] = ext
+    rc = clean_recolour(sh.get("recolour"))
+    if rc is not None:  # its notes' colours changed (recolour.py)
+        out["recolour"] = rc
+    from notes.steps import kept_in
+    kept_in(out, sh)  # (the order of its steps + the ones switched off: steps.py; saved only when not the default)
+    # (again on what was read: a number written as text, "nan" or "1e400", got past sane as text; and where it
+    # reaches, its strokes too)
+    return out if sane(out) and within_reach(out) else None
+
+
+def _clean_shape_lines(sh, out):
+    """clean_shape's custom / gliss / arc / free / pen parts: fills out; gives back sh (custom: its own copy) or None
+    for a bad shape."""
     if out["kind"] == "custom":
         sh = clean_custom(sh, out)
         if sh is None:
@@ -399,10 +426,15 @@ def clean_shape(sh):
         ink = clean_ink(sh.get("ink"), len(out["pts"]))
         if ink:
             out["ink"] = ink
+    return sh
+
+
+def _clean_shape_curves(sh, out):
+    """clean_shape's curve / formula / funnel parts: fills out; False for a bad shape."""
     if out["kind"] == "curve":  # anchor, handle, handle, anchor, ... (bezier.py)
         n = len(out["pts"])
         if n < 4:
-            return None
+            return False
         c = clean_curve(sh, out["pts"][:n - (n - 1) % 3])
         del c["kind"]
         out.update(c)
@@ -422,29 +454,13 @@ def clean_shape(sh):
             if len(out["pts"]) == 2 and starts is None:
                 out["pts"], starts = old_funnel(dict(sh, pts=out["pts"]))
             if len(out["pts"]) < 4 or len(out["pts"]) % 2:
-                return None
+                return False
             out.update(clean_funnel(sh))
             out["starts"] = clean_starts(starts, len(out["pts"]) // 2 - 1)
         except (TypeError, ValueError, AttributeError):
-            return None
+            return False
         clean_hz_of(sh, out)
-    sus = clean_sustain(sh.get("sustain"))
-    if sus is not None:  # its notes held on (sustain.py)
-        out["sustain"] = sus
-    sub = clean_subtract(sh.get("subtract"))
-    if sub is not None:  # its gates made shorter (subtract.py)
-        out["subtract"] = sub
-    ext = clean_extend(sh.get("extend"))
-    if ext is not None:  # its gates made longer (extend.py)
-        out["extend"] = ext
-    rc = clean_recolour(sh.get("recolour"))
-    if rc is not None:  # its notes' colours changed (recolour.py)
-        out["recolour"] = rc
-    from notes.steps import kept_in
-    kept_in(out, sh)  # (the order of its steps + the ones switched off: steps.py; saved only when not the default)
-    # (again on what was read: a number written as text, "nan" or "1e400", got past sane as text; and where it
-    # reaches, its strokes too)
-    return out if sane(out) and within_reach(out) else None
+    return True
 
 
 def clean_tracks(sh, out):
