@@ -272,6 +272,20 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         notes_wait.install(self)  # (a big project's notes made in the background after an edit: shapes_changed)
         look.apply(self)  # (the dark look, before any widget is made)
         palettes.start()  # (the note colours picked in Settings)
+        s = self._init_window(autosave)
+        self._init_play_basics()
+        self._init_settings_vars()
+        self._init_sound_options()
+        self._init_defaults_windows()
+        self._init_render_state()
+        self._init_tools()
+        self._init_project_state(s)
+        self._init_start()
+        self._init_traces()
+        self._init_keys()
+        self._init_keys_more()
+
+    def _init_window(self, autosave):
         self.title(tr("app.spiderweb", VERSION=VERSION))
         try:  # title bar + taskbar icon; True = every other window (drawer, Help, ...) gets it too
             self.icons = [tk.PhotoImage(file=os.path.join(ICONS, f"icon-{n}.png")) for n in (16, 24, 32, 48, 64, 256)]
@@ -289,7 +303,9 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.minsize(min(int(1000 * s), int(self.winfo_screenwidth() * 0.9)),
                      min(int(600 * s), int(self.winfo_screenheight() * 0.85)))
         self.autosave_path = autosave
+        return s
 
+    def _init_play_basics(self):
         self.shapes = []
         self.sel = None     # the shape the panel shows (the last one clicked)
         self.sels = set()   # every selected shape
@@ -325,6 +341,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.edo_pin_a = tk.BooleanVar(self, value=False)
         self.edo_a = EDO_A_DEFAULT  # (the Hz in use with "A =", kept while C pinned is picked)
         self.edo_a_var = tk.StringVar(self, value=f"{EDO_A_DEFAULT:g}")
+
+    def _init_settings_vars(self):
         # synths side by side playing a loaded MIDI (user 2026-10-24: all cores would halt the PC; half to start)
         self.loaded_synths = GROUP_DEFAULT
         self.synths_var = tk.StringVar(self, value=str(GROUP_DEFAULT))
@@ -374,6 +392,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         # (+1 each time rendered / off_all are made again: outgoing / wrapped_rows / scrub_wrapped keys; an array's
         # id alone can be handed to a new one once the old is gone)
         self.made_version = 0
+
+    def _init_sound_options(self):
         # Kestrel (GPU)'s own settings (Settings → Sound; files.kestrel.Kestrel's keywords): all but "lower" are used
         # when it opens (a change = opened again at the next Play: fresh_builtin)
         self.kestrel_opts = dict(KESTREL_DEFAULTS)
@@ -409,6 +429,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.builtin_window = self.voices_entry = None  # (window/builtin_settings.py)
         self._play_job = None
         self._scrub_held = {}
+
+    def _init_defaults_windows(self):
         self.defaults = dict(SHAPE_DEFAULTS)
         self.custom_defaults = dict(CUSTOM_DEFAULTS)  # inside fill and spam gate for new custom shapes
         self.custom_shape = "Circle"  # the library shape new custom shapes are made of
@@ -471,6 +493,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.hz_defaults = {"lo": 48, "hi": 58}  # the keys a new Hz bass repeats
         self.hz_preview = clean_preview({})  # the Hz bass preview's settings (hz_preview.py; with the window's)
         self.synth = None  # the built-in synth (files/synth.py), started when the preview or Built-in BASSMIDI is first used
+
+    def _init_render_state(self):
         self.rendered, self.slot_count, self.voice_slots = NO_NOTES, 0, {}  # (start, end, pitch, velocity, slot, owner) rows
         self.drawn, self.mask_covered = NO_NOTES, set()  # the notes as painted with the masks (mask.mask_view)
         self.drawn_slots = NO_NOTES[:, 4]  # each of them's real track (drawn's own can be strip colours)
@@ -527,6 +551,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self._position = None
         self._normal_geometry = None
 
+    def _init_tools(self):
         self.tool = tk.StringVar(value="select")  # (each tool's tip shows when it's picked, see help.py)
         self.slice_mode = tk.StringVar(value="line")  # the Slice tool's ▾: "line" (drag a line) / "shape" (Slice with
         #                                               shape: click the shape to cut with)
@@ -590,6 +615,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.show_velocity = tk.BooleanVar(value=False)  # off on a fresh start: turning it on shows its tip
         self.vel_tool = tk.StringVar(value="line")
         self.midi_device = tk.StringVar(value=DEFAULT_DEVICE)
+
+    def _init_project_state(self, s):
         self._vel_height = int(170 * s)
         self.tempo = empty_tempo()  # the Tempo pane's line (notes/tempo.py), saved with the project, undo steps too
         self.own_tracks = []  # tracks added by hand (files/own_tracks.py), saved + undone like the tempo line;
@@ -637,6 +664,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.project_entries = {}  # BPM, Beats per bar
         self.point_rows = []
 
+    def _init_start(self):
         ttk.Style(self).configure("Bad.TEntry", foreground=look.ERROR)
         ttk.Style(self).configure("Bad.TCombobox", foreground=look.ERROR)
         remember_good(self)  # (a wrong value typed in a number box goes back to its last good one)
@@ -655,6 +683,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             self.after(app_playback.READY_AFTER_MS, self.ready_builtin)
             self.after(app_playback.READY_AFTER_MS, self.kick_ahead)  # (Rendered ahead: made while stopped, M2)
 
+    def _init_traces(self):
         for k, v in self.pvar.items():  # (the output file name changes no notes: typing it remade them all, slow)
             v.trace_add("write", lambda *_, k=k: self.schedule_autosave() if k == "output" else self.on_project_change(True))
         for k, v in self.fvars.items():
@@ -676,6 +705,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.snap.trace_add("write", lambda *_: self.roll.request_redraw())
         self.hz_snap.trace_add("write", lambda *_: (self.hz_window and self.hz_window.redraw(),
                                                     self.schedule_autosave()))
+
+    def _init_keys(self):
         # Tk hands Alt (pressed alone, or with a key) and F10 to the Windows window menu, which then eats the next
         # key or beeps (e.g. after an Alt-drag); only Alt+F4 (close) and Alt+Space (window menu) still go there
         for seq in ("<Key-Alt_L>", "<KeyRelease-Alt_L>", "<Key-Alt_R>", "<KeyRelease-Alt_R>",
@@ -708,6 +739,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             fn.in_list = self.track_list.key_delete  # (the track list showing: its Select box's notes, group E)
             return self.hotkey(fn, main_only=True, while_held=True)(e)
         self.bind_all("<Delete>", delete_key)
+
+    def _init_keys_more(self):
         for keys, fn in (("Control-n Control-N", self.new_project), ("Control-o Control-O", self.open_project),
                          ("Control-e Control-E", self.generate),  # (the File menu's keys, user 2026-10-22)
                          ("Control-c Control-C", self.copy_selected),
