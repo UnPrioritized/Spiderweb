@@ -279,7 +279,7 @@ def bin_file(path, name, parent, title):
         return True
     try:
         return system.bin_or_delete(path, lambda: messagebox.askyesno(title, tr("presets.no_bin", name=name),
-                                                                       parent=parent))
+                                                                       parent=parent), parent)
     except system.BinError:
         messagebox.showerror(title, tr("presets.bin_in_use", name=name), parent=parent)
     except OSError as e:

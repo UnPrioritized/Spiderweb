@@ -418,7 +418,25 @@ class BinError(OSError):
 BIN_RETRY_S = 0.3  # (to_trash: a failed move tried once more after this: another program may let go meanwhile)
 
 
-def to_trash(path):
+def owner_hwnd(widget=None):
+    """The real top-level window handle of widget (a Tk widget) to own a Windows box; without one, the window in
+    front when it is ours. None when unknown (the box then has no owner)."""
+    if not WINDOWS:
+        return None
+    try:
+        u = ctypes.windll.user32
+        if widget is not None:
+            return int(widget.winfo_toplevel().wm_frame(), 16) or None
+        fg = u.GetForegroundWindow()
+        pid = wintypes.DWORD()
+        u.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+        import os
+        return fg if fg and pid.value == os.getpid() else None
+    except Exception:
+        return None
+
+
+def to_trash(path, owner=None):
     """A file / folder moved to the Recycle Bin (Windows; Mac: the Trash; Linux: the desktop's trash folder).
     True = gone; False = no trash for it here (nothing done); None = Windows' own "delete for good?" question (a
     drive without a Recycle Bin) was cancelled. Raises BinError when the move failed (in use...). Mac / Linux
@@ -436,7 +454,7 @@ def to_trash(path):
                                 ("maps", ctypes.c_void_p), ("title", wintypes.LPCWSTR)]
                 # FO_DELETE; ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI | WANTNUKEWARNING (asks before
                 # deleting for good where there is no Recycle Bin)
-                op = OP(None, 3, path + "\0", None, 0x40 | 0x10 | 0x4 | 0x400 | 0x4000, False, None, None)
+                op = OP(owner_hwnd(owner), 3, path + "\0", None, 0x40 | 0x10 | 0x4 | 0x400 | 0x4000, False, None, None)
                 failed = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
             except (AttributeError, OSError):
                 return False
@@ -491,12 +509,12 @@ def to_trash(path):
     return True
 
 
-def bin_or_delete(path, ask_for_good):
+def bin_or_delete(path, ask_for_good, owner=None):
     """The user's own file deleted (user 2026-11-24: everything goes to the Recycle Bin): to_trash; no bin here =
     ask_for_good() (the window asks "delete for good?") and only then removed. True = gone, False = kept (cancelled).
     Raises OSError."""
     import os
-    got = to_trash(path)
+    got = to_trash(path, owner)
     if got is False and ask_for_good():
         os.remove(path)
         return True

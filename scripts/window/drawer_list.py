@@ -373,7 +373,7 @@ class LibraryList:
         from files import system
         return system.bin_or_delete(row["path"], lambda: messagebox.askyesno(
             tr("drawer.spiderweb"), tr("drawer.no_bin_shape", name=row["name"]), icon="warning", default="no",
-            parent=self))
+            parent=self), self)
 
     def list_menu(self, e):
         """Right-click on the list (THE CONTROL SCHEME: a menu, never deleting by itself): the row under the mouse

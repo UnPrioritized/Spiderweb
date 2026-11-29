@@ -380,11 +380,18 @@ def front_window():
     return _u().GetForegroundWindow() if system.WINDOWS else None
 
 
+def busy_now(d):
+    """True when Domino doesn't answer within 100 ms (a slow paste / undo still running): moving the keyboard
+    from its input queue would wait on it then, so the hand-back functions leave it for the next time."""
+    res = ctypes.c_size_t()
+    return not _u().SendMessageTimeoutW(d.top, 0, 0, 0, 0x2, 100, ctypes.byref(res))  # WM_NULL: answers?
+
+
 def give_back(d, was):
     """was (front_window() before something was sent to Domino) was ours and Domino took the keyboard since: back
     to was (Ctrl+Z / Esc keep going to Spiderweb). Windows lets a program in front hand it on: done from Domino's
     input queue (AttachThreadInput), no key pressed."""
-    if not system.WINDOWS or not was or dv._pid(was) != os.getpid() or not in_front(d):
+    if not system.WINDOWS or not was or dv._pid(was) != os.getpid() or not in_front(d) or busy_now(d):
         return
     u, k = _u(), ctypes.windll.kernel32
     fg = u.GetForegroundWindow()
@@ -400,7 +407,7 @@ def give_back(d, was):
 def take_keyboard(d, hwnd):
     """The keyboard from Domino to hwnd (Spiderweb's window over it) when Domino has it now (never from another
     program): from Domino's input queue (AttachThreadInput), no key pressed. True when moved."""
-    if not system.WINDOWS or not hwnd or not in_front(d):
+    if not system.WINDOWS or not hwnd or not in_front(d) or busy_now(d):
         return False
     u, k = _u(), ctypes.windll.kernel32
     theirs = u.GetWindowThreadProcessId(u.GetForegroundWindow(), None)
@@ -423,7 +430,7 @@ def to_domino(d):
         return True
     u, k = _u(), ctypes.windll.kernel32
     fg = u.GetForegroundWindow()
-    if not fg or dv._pid(fg) != os.getpid():
+    if not fg or dv._pid(fg) != os.getpid() or busy_now(d):
         return False
     theirs = u.GetWindowThreadProcessId(fg, None)
     mine = k.GetCurrentThreadId()
