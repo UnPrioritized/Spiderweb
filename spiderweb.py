@@ -638,6 +638,9 @@ def log_quietly(where):
 
 
 if __name__ == "__main__":
+    from files.system import WINE
+    if WINE:  # (NumPy's maths library with one thread, not one per core: an emulated phone crashed at random while
+        os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # starting; that library only does a few colour sums)
     from files import c_fill
     c_filled = c_fill.fill()  # (before NumPy loads: some systems' C runtime has stand-ins that end the program)
     if "--loops-check" in sys.argv[1:]:  # (a run of its own: does the compiled loops' level work here? native.py)
@@ -705,7 +708,6 @@ if __name__ == "__main__":
     except Exception:
         log_quietly("(starting up: update leftovers)")
     from files.about import FROZEN
-    from files.system import WINE
     if WINE and FROZEN:  # (old one-file exes' unpacked copies a hard-ended session left in Temp)
         import threading
         from files.system import clean_old_unpacked
@@ -719,6 +721,8 @@ if __name__ == "__main__":
     errors.watch_crashes()
     if c_filled:
         errors.note("C runtime", f"{len(c_filled)} complex functions filled in")
+    if os.environ.get("SPIDERWEB_START_TRY"):  # (the starter started it again: the last try crashed while starting)
+        errors.note("start try", os.environ["SPIDERWEB_START_TRY"] + " (the one before crashed while starting)")
     from files import signs
     signs_said = signs.install()  # (signs the fonts here can't draw: plain stand-ins; Wine only, before any window)
     if signs_said:

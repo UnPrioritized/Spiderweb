@@ -50,6 +50,10 @@ const NO_PYTHON: c_int = 0x5357_0001;
 const MARK_ENV: &str = "SPIDERWEB_START_MARK";
 /// How often the watching starter looks at Spiderweb while it starts.
 const WATCH_MS: u64 = 150;
+/// Under Wine: how many starts in a row may crash while starting before the crash is said (the first ones quietly).
+const WINE_TRIES: u32 = 3;
+/// Handed to a start tried again ("2", "3"; spiderweb.py notes it in crash-now.log).
+const TRY_ENV: &str = "SPIDERWEB_START_TRY";
 /// Handed to Spiderweb when an older version's folder is still there and whole (files/repair.py offer: its own
 /// "repair?" question is left to this starter then, which can offer that version too).
 const PREVIOUS_ENV: &str = "SPIDERWEB_PREVIOUS";
@@ -356,42 +360,62 @@ fn main() {
     // is still said at once, not silently (user 2026-11-27). This start's own mark (MARK_ENV) goes into the log's
     // start line and its "ready" note (files/errors.py), so another run's lines (an old Spiderweb closing after
     // "Update and restart") never count.
-    let mark = format!("{}-{}", std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.arg(CHILD_ARG).env(MARK_ENV, &mark);
-    if let Some(p) = &prev {
-        cmd.env(PREVIOUS_ENV, p);
-    }
-    if repair {
-        cmd.arg(REPAIR_ARG);
-    }
-    cmd.args(std::env::args_os().skip(1).filter(|a| a != REPAIR_ARG && a != CHILD_ARG));
-    let Ok(mut child) = cmd.spawn() else {
-        std::process::exit(match run(&dll, &exe, &data, repair) { Some(c) => c, None => broken() });
-    };
-    win::allow_front(child.id());
     let read = || std::fs::read_to_string(&log).unwrap_or_default();
-    let ours = |t: &str| t.contains(&format!("   start {mark}"));  // (this start rewrote the log)
-    let code = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.code().unwrap_or(1),
-            Ok(None) => {}
-            Err(_) => std::process::exit(0),
-        }
-        let t = read();
-        if t.contains(&format!(" ready: {mark}")) {
-            std::process::exit(0);  // (fully started: from here Spiderweb's own error handling takes over)
-        }
-        if !ours(&t) && win::shows_window(child.id()) {
-            std::process::exit(0);  // (its window is up but the log can't be written here: nothing more to watch)
-        }
-        std::thread::sleep(std::time::Duration::from_millis(WATCH_MS));
-    };
-    if code == NO_PYTHON {
-        broken();
+    // Under Wine (emulated phones): a crash while starting is tried again quietly first (an emulator there crashed
+    // Tk at random while it made the first menu; most later starts worked). Real Windows: said at once, as always.
+    let wine = win::wine();
+    if wine {
+        win::no_crash_box();
     }
-    let written = ours(&read());
+    let tries = if wine { WINE_TRIES } else { 1 };
+    let mut tried = 0;
+    let (code, written) = loop {
+        tried += 1;
+        let mark = format!("{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg(CHILD_ARG).env(MARK_ENV, &mark);
+        if let Some(p) = &prev {
+            cmd.env(PREVIOUS_ENV, p);
+        }
+        if tried > 1 {
+            cmd.env(TRY_ENV, tried.to_string());
+        }
+        if repair {
+            cmd.arg(REPAIR_ARG);
+        }
+        cmd.args(std::env::args_os().skip(1).filter(|a| a != REPAIR_ARG && a != CHILD_ARG));
+        let Ok(mut child) = cmd.spawn() else {
+            std::process::exit(match run(&dll, &exe, &data, repair) { Some(c) => c, None => broken() });
+        };
+        win::allow_front(child.id());
+        let ours = |t: &str| t.contains(&format!("   start {mark}"));  // (this start rewrote the log)
+        let code = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.code().unwrap_or(1),
+                Ok(None) => {}
+                Err(_) => std::process::exit(0),
+            }
+            let t = read();
+            if t.contains(&format!(" ready: {mark}")) {
+                std::process::exit(0);  // (fully started: from here Spiderweb's own error handling takes over)
+            }
+            if !ours(&t) && win::shows_window(child.id()) {
+                std::process::exit(0);  // (its window is up but the log can't be written here: nothing more to watch)
+            }
+            std::thread::sleep(std::time::Duration::from_millis(WATCH_MS));
+        };
+        if code == NO_PYTHON {
+            broken();
+        }
+        let written = ours(&read());
+        if tried < tries && code != 0 && code != 3 && code != STARTER_ASKS && !repair && written
+            && crashed_starting(&top) {
+            crash_answered(&log);  // (the next try doesn't say it; its dump stays in spiderweb-crash.log)
+            continue;
+        }
+        break (code, written);
+    };
     // Crashed while starting (a dump in the log this start wrote, no closing line, never ready): said now.
     if code != 0 && code != 3 && code != STARTER_ASKS && !repair && written && crashed_starting(&top) {
         crash_answered(&log);  // (the next start doesn't ask about this crash again)
@@ -601,6 +625,9 @@ fn child_main(exe: &Path) -> ! {
     let top = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     let data = top.join("data").join(version(&top.join("data")));
     let repair = std::env::args_os().skip(1).any(|a| a == REPAIR_ARG);
+    if win::wine() {
+        win::no_crash_box();  // (also set here: Wine may not hand the starter's on to this copy)
+    }
     let code = core_ok(&data).and_then(|dll| run(&dll, exe, &data, repair));
     std::process::exit(code.unwrap_or(NO_PYTHON));
 }

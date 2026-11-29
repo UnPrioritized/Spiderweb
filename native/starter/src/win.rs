@@ -7,6 +7,22 @@ use std::os::windows::ffi::OsStrExt;
 extern "system" {
     fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    fn SetErrorMode(mode: u32) -> u32;
+}
+
+/// A crash ends the program at once, with no crash helper waiting for a click (Wine's waits for ever, so a crash
+/// while starting was never seen by the watching starter). Programs this one starts take it over.
+pub fn no_crash_box() {
+    unsafe { SetErrorMode(0x0001 | 0x0002 | 0x8000) };  // (FAILCRITICALERRORS | NOGPFAULTERRORBOX | NOOPENFILEERRORBOX)
+}
+
+/// Whether this Windows is really a Windows-compatible layer (Wine adds wine_get_version to ntdll; files/system.py
+/// asks the same way).
+pub fn wine() -> bool {
+    let n = wide(OsStr::new("ntdll.dll"));
+    let m = unsafe { GetModuleHandleW(n.as_ptr()) };
+    !m.is_null() && !unsafe { GetProcAddress(m, b"wine_get_version\0".as_ptr()) }.is_null()
 }
 #[link(name = "user32")]
 extern "system" {
