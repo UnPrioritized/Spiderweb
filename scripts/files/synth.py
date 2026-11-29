@@ -412,18 +412,27 @@ class Synth:
             raise SynthError("synth.pack_codec", name=os.path.basename(path))
         return font
 
-    def _close_first(self, wait=3.0):
-        """The open soundfonts closed before the same files are opened again: BASSMIDI shares sample files between
-        open copies, so a sample that failed stays silent while any copy is open (measured 2026-10-16). Sound
-        still being made with them is waited for (wait seconds at most; then they're closed once that ends)."""
+    def _close_first(self):
+        """The open soundfonts let go before the same files are opened again: BASSMIDI shares sample files between
+        open copies, so a sample that failed stays silent while any copy is open (measured 2026-10-16). Never waits
+        (it slept up to 3 s on the window's thread, freeze hunt 2026-11-29): copies still making sound (a ringing
+        loaded MIDI, pieces) are closed by _give once nothing uses them. TRADE-OFF: until then a fresh copy may still
+        share a failed sample with the old one (silent until the old sound has died away); every copy not in use is
+        closed right here as before."""
         with self._lock:
             old, self.font, self.font_paths, self.font_path = self.font, (), (), None
             self._old |= set(old)
             self._presets = set()
-        end = time.monotonic() + wait
-        while any(self._users.get(f) for f in old) and time.monotonic() < end:
-            time.sleep(0.02)
         self._free_unused()
+
+    def busy_now(self):
+        """True when taking a soundfont open or the sample loading right now would wait for another thread (Rendered
+        ahead / Hz preview pieces, warm_piano, load_presets, ready_builtin): the window opens the synth apart then."""
+        for lock in (self._opening, self._loading):
+            if not lock.acquire(blocking=False):
+                return True
+            lock.release()
+        return False
 
     def _font_init(self, path):
         """BASSMIDI's handle for the soundfont at path (0 = it can't be read). File names: UTF-16 on Windows, UTF-8

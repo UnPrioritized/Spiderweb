@@ -211,8 +211,14 @@ class Playback:
         if dev == KESTREL and not (self.out.handle and self.out.name == dev) and self._kestrel_made is None:
             self.kestrel_first(keep)  # (plays once it's started)
             return
+        if dev == MAESTRO and not (self.out.handle and self.out.name == dev) and self._maestro_made is None:
+            self.maestro_first(keep)  # (plays once it's open)
+            return
         fresh = dev == BUILTIN and not (self.out.handle and self.out.name == dev)
         err = self.out.open(dev)
+        if err and dev == BUILTIN and self._live_job is not None:  # (opening apart: the play goes on when it's ready)
+            self._live_job["play"] = (keep,)
+            return
         while err and dev in (BUILTIN, KESTREL) and self.font_failed:  # (moved, gone, broken: offer another)
             if not messagebox.askyesno(tr("app.spiderweb_2"), err + "\n\n" + tr("synth.pick_other"), parent=self) \
                     or not self.pick_soundfont(self.font_failed):
@@ -1054,10 +1060,23 @@ class Playback:
         fonts = font_list(self.hz_preview)
         if not fonts:
             raise SynthError("synth.no_font")
+        made, self._live_made = self._live_made, None
+        if made is not None:  # (opened apart by live_apart)
+            if made[1] == fonts:
+                self.note_builtin()
+                self.ring_check()
+                return made[0]
+            made[0].close()
+        if self._live_job is not None:  # (still opening apart: this call is told to try again)
+            raise SynthError("synth.still_opening")
+        if self.synth is None:
+            self.synth = Synth()
+        if self.synth.busy_now():  # (pieces / warming still read samples: waiting for them froze the window, freeze
+            # hunt 2026-11-29; opened on a thread, the play goes on when it's ready)
+            self.live_apart(fonts)
+            raise SynthError("synth.still_opening")
         self.busy(tr("app.opening_soundfont"))  # (a big soundfont takes a moment)
         try:
-            if self.synth is None:
-                self.synth = Synth()
             if self.synth.needs_open(fonts):
                 try:
                     self.synth.set_fonts(fonts)
@@ -1070,6 +1089,97 @@ class Playback:
             return live
         finally:
             self.busy(None)
+
+    def take_maestro(self):
+        """(MidiOut.open) The Maestro opened apart by maestro_first (a MaestroOut or its error), once."""
+        made, self._maestro_made = self._maestro_made, None
+        return made
+
+    def maestro_first(self, keep):
+        """Maestro opened on a thread for a play (it loads its soundfonts for seconds: the window waited, freeze hunt
+        2026-11-29), "Opening Maestro…" on the status line meanwhile; the play goes on once it's open. Play again
+        while it opens = nothing new."""
+        if self._maestro_job is not None:
+            return
+        from files.playback import close_maestro_apart, make_maestro
+        from files.synth import SynthError, load_dlls
+        try:
+            load_dlls()  # (ours first, as MidiOut._open_maestro does)
+        except SynthError:
+            pass
+        job = self._maestro_job = {"made": None}
+        self.busy(tr("app.opening_maestro"))
+
+        def work():
+            try:
+                job["made"] = make_maestro()
+            except Exception as e:  # (said by MidiOut._open_maestro like a failed open)
+                job["made"] = e
+        thread = threading.Thread(target=work, daemon=True, name="maestro-open")
+        thread.start()
+
+        def done():
+            if thread.is_alive():
+                self.after(30, done)
+                return
+            self._maestro_job = None
+            if not self.winfo_exists():
+                if not isinstance(job["made"], Exception):
+                    job["made"].close()
+                return
+            self.busy(None)
+            if self.midi_device.get() != MAESTRO or self.out.handle is not None:  # (another out meanwhile)
+                if not isinstance(job["made"], Exception):
+                    close_maestro_apart(job["made"])
+                return
+            self._maestro_made = job["made"]
+            if not self.player.running:
+                self.start_play(keep)
+        self.after(30, done)
+
+    def live_apart(self, fonts):
+        """Built-in BASSMIDI's synth opened on a thread (make_live found the soundfonts / samples busy): the status
+        line says so; a Play waiting for it (start_play sets job["play"]) goes on once it's ready, else the next
+        open takes it (_live_made)."""
+        synth, voices, limiter = self.synth, self.play_voices, self.play_limiter.get()
+        job = self._live_job = {"play": None, "live": None, "err": None}
+        self.busy(tr("app.opening_soundfont"))
+
+        def work():
+            try:
+                if synth.needs_open(fonts):
+                    synth.set_fonts(fonts)
+                job["live"] = Live(synth, voices, limiter=limiter)
+            except SynthError as e:
+                job["err"] = e
+            except Exception as e:  # (said like a failed start)
+                job["err"] = SynthError("synth.failed", err=e)
+        thread = threading.Thread(target=work, daemon=True, name="live-open")
+        thread.start()
+
+        def done():
+            if thread.is_alive():
+                self.after(30, done)
+                return
+            self._live_job = None
+            if not self.winfo_exists():
+                return
+            self.busy(None)
+            live, err, play = job["live"], job["err"], job["play"]
+            if err is not None:
+                self.font_failed = err.path
+                if play is not None:
+                    messagebox.showerror(tr("app.spiderweb_2"), str(err), parent=self)
+                else:
+                    self.status.config(text=str(err))
+                return
+            if font_list(self.hz_preview) != fonts:  # (picked again meanwhile: opened anew at the next note)
+                live.close()
+                return
+            self._live_made = (live, fonts)
+            if play is not None and not self.player.running:
+                self.start_play(play[0])
+        self.after(30, done)
 
     def ready_builtin(self):
         """Built-in BASSMIDI made ready before the first Space (user 2026-10-25: "the first play after the app is
@@ -1140,6 +1250,9 @@ class Playback:
             self.stop_play()
             self.scrub_end()
             self.out.close()
+        if self._live_made is not None:  # (opened apart, not used yet: the old soundfonts let go)
+            self._live_made[0].close()
+            self._live_made = None
         from files import kestrel  # (Kestrel's kept soundfonts: only ones no longer listed / picked again read anew)
         kestrel.stop_starts()  # (a start reading the old list: given up, never read again for nothing)
         # (Rendered ahead's + the Hz preview's pieces on the card stopped first: a piece holds the card queue,

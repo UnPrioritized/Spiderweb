@@ -322,6 +322,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.stroke_clip, self.clip_kind, self.stroke_pastes = None, None, 0  # a copied stroke (roll_live.py)
         self.playhead = 0.0  # beat of the play line
         self.out = MidiOut(self.make_live, self.make_kestrel)
+        self.out.take_maestro = self.take_maestro  # (a Maestro opened apart, App.maestro_first)
         self.font_failed = None  # (make_live: the soundfont that couldn't be read)
         self.player = Player(self.out)
         from files.ahead_play import AheadPlay
@@ -604,6 +605,10 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self._instruments_job = None  # ... its instruments loading before it plays (start_loaded)
         self._kestrel_job = None  # Kestrel (GPU) starting on a thread for a play (kestrel_first)
         self._kestrel_made = None  # ... started, waiting for MidiOut.open: (out, error, soundfonts)
+        self._live_job = None  # Built-in BASSMIDI opening on a thread (live_apart)
+        self._maestro_job = None  # Maestro opening on a thread (maestro_first)
+        self._maestro_made = None  # ... opened, waiting for MidiOut.open: a MaestroOut or its error
+        self._live_made = None  # ... Built-in's synth opened apart, waiting for MidiOut.open: (Live, soundfonts)
         self._thin_seen = (0, 0.0)  # (its thinned count, when it last grew: "Overloaded")
         self._thin_hist = collections.deque()  # (a loaded MIDI's (time, notes left out, sent): notes_left_text)
         set_key_top(self.keys)

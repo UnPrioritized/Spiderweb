@@ -265,6 +265,25 @@ def keep_saved(name):
     return bool(_winmm) or OLD_NAMES.get(name, name) in devices()
 
 
+_maestro_closing = []  # (threads closing a Maestro: the next open waits for them, one engine at a time)
+
+
+def close_maestro_apart(handle):
+    """handle.close() on a thread (Maestro's close waits for its settings thread: freeze hunt 2026-11-29)."""
+    t = threading.Thread(target=handle.close, daemon=True, name="maestro-close")
+    _maestro_closing[:] = [x for x in _maestro_closing if x.is_alive()] + [t]
+    t.start()
+
+
+def make_maestro():
+    """A MaestroOut opened (seconds: it loads the soundfonts on the calling thread; measured ~5 s), after any Maestro
+    still closing has ended. Raises maestro.MaestroError / OSError. Callable from any thread."""
+    from files import maestro
+    for t in list(_maestro_closing):
+        t.join()
+    return maestro.MaestroOut()
+
+
 class MidiOut:
     """One open MIDI-OUT device, kept open until another is picked. handle = winmm's, or the built-in synth's Live."""
 
@@ -277,6 +296,7 @@ class MidiOut:
         self.edo_first = EDO_FIRST  # (its first channel on this out: Kestrel's moves, App.kestrel_parts)
         self.edo_bent = None  # (Kestrel: the first channel its 31-EDO bends were sent from, None = none bent)
         self.edo_drums = True  # (31-EDO: channel 10 = drums, keys as written; False = rows too, Settings → Sound)
+        self.take_maestro = None  # () -> a MaestroOut (or its error) opened apart, None = none (App.take_maestro)
 
     @property
     def drum_code(self):
@@ -402,8 +422,11 @@ class MidiOut:
             load_dlls()  # (ours first: Maestro uses a BASS already loaded, ours, rather than a second copy)
         except SynthError:
             pass
+        made = self.take_maestro() if self.take_maestro else None  # (opened apart by the window: App.maestro_first)
         try:
-            self.handle = maestro.MaestroOut()
+            if isinstance(made, Exception):
+                raise made
+            self.handle = made or make_maestro()
         except maestro.MaestroError as e:
             if e.disabled:
                 return tr("playback.maestro_disabled")
@@ -433,7 +456,9 @@ class MidiOut:
 
     def close(self):
         if self.handle:
-            if self.name in (BUILTIN, KESTREL, MAESTRO, AHEAD):
+            if self.name == MAESTRO:  # (waits for Maestro's settings thread: closed on a thread of its own)
+                close_maestro_apart(self.handle)
+            elif self.name in (BUILTIN, KESTREL, AHEAD):
                 self.handle.close()
             elif self.name == KDMAPI:
                 self.handle.ResetKDMAPIStream()
