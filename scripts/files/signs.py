@@ -4,9 +4,11 @@ of an empty box or nothing ("→" -> "->", "▶" -> ">").
 Each place that draws text is checked with its own font, by drawing every sign off screen the system's way (a sign
 the system borrows from a linked font counts as drawn) and comparing it with the "missing" picture / nothing:
 - message boxes: the system's message font (BOX); menus: its menu font (MENU);
-- Tk's own widgets: the panels' font and Tk's default one (= the message font) (WIDGETS). Tk borrows signs from
-  other fonts too, but not reliably (under Wine it took "▾" from a font that only draws a box there), so a sign
-  these fonts can't draw is swapped even when Tk might have found it elsewhere: always readable.
+- Tk's own widgets: the panels' font (WIDGETS; under Wine look.apply_size gives Tk's own named fonts that family
+  too, so every Tk widget draws with it; Tk's default was the message font, which lacks far more: user 2026-11-29,
+  a "→" the panel font draws had become "->"). Tk borrows signs from other fonts too, but not reliably (under Wine
+  it took "▾" from a font that only draws a box there), so a sign this font can't draw is swapped even when Tk might
+  have found it elsewhere: always readable.
 Once at start. Real Windows / Linux / Mac: nothing here runs. SPIDERWEB_SIGNS_MISSING (signs, e.g. "→▶") pretends
 those are missing everywhere (checks)."""
 
@@ -24,7 +26,7 @@ STAND_INS = {
     "∈": "in", "≡": "=", "♯": "#", "⚙": "*", "⠿": ":", "“": '"', "”": '"', "─": "-",
 }
 MISSING = "￿"  # (never in any font: drawn as the "missing" picture, a box or nothing)
-TK_FACES = ("Segoe UI",)  # (the panels' font, look.SANS)
+TK_FACES = ("Segoe UI",)  # (the panels' font, look.SANS; install(faces) = Settings → Look's Font when picked)
 
 WIDGETS, BOX, MENU = {}, {}, {}  # str.translate tables: {ord(sign): stand-in} (empty = nothing swapped)
 TEXT_OPTIONS = ("-text",)  # (Tk widgets, canvas texts, tabs, headings)
@@ -119,13 +121,13 @@ def _once(text):
     return "".join(dict.fromkeys(text))
 
 
-def find_missing():
-    """(widgets, box, menu): the signs Tk's widgets / the message boxes / the menus can't draw (strs)."""
+def find_missing(faces=TK_FACES):
+    """(widgets, box, menu): the signs Tk's widgets (drawn with faces) / the message boxes / the menus can't draw
+    (strs). A text swapped for a widget may also show in a box or menu: their own lists include the widgets'."""
     signs = "".join(STAND_INS)
     menu_font, box_font = _system_fonts()
-    box = _not_drawn(box_font, signs)
-    widgets = _once(box + "".join(_not_drawn(_face(face), signs) for face in TK_FACES))
-    return widgets, _once(box + widgets), _once(_not_drawn(menu_font, signs) + widgets)
+    widgets = _once("".join(_not_drawn(_face(face), signs) for face in faces))
+    return widgets, _once(_not_drawn(box_font, signs) + widgets), _once(_not_drawn(menu_font, signs) + widgets)
 
 
 def _table(signs):
@@ -155,14 +157,15 @@ def _hook_tk():
         formatted(optdict, script, ignore), ((TEXT_OPTIONS, WIDGETS),))
 
 
-def install():
-    """Under WINE: finds the signs that can't be drawn and swaps them from now on (texts from tr too). Returns the
-    note for the logs ("" = nothing missing / not WINE). Never raises."""
+def install(faces=TK_FACES):
+    """Under WINE: finds the signs that can't be drawn and swaps them from now on (texts from tr too); faces = the
+    font families Tk's widgets draw with. Returns the note for the logs ("" = nothing missing / not WINE). Never
+    raises."""
     pretend = os.environ.get("SPIDERWEB_SIGNS_MISSING", "")
     if not pretend and not (WINE and WINDOWS):
         return ""
     try:
-        widgets, box, menu = (pretend,) * 3 if pretend else find_missing()
+        widgets, box, menu = (pretend,) * 3 if pretend else find_missing(faces)
     except Exception as e:  # noqa: BLE001 (a check that fails: signs shown as before)
         return f"not checked ({type(e).__name__})"
     WIDGETS.update(_table(widgets))

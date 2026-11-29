@@ -12,7 +12,7 @@ import os
 from files import settings
 from files.about import USER
 from files.colours import hex_of, lighter, rgb  # (rgb used from here by other parts)
-from files.system import WINDOWS, dark_system
+from files.system import WINDOWS, WINE, dark_system
 
 LOOKS = ("light", "dark", "windows")  # (saved as these; windows = follow the system's setting)
 LOOK_FILE = os.path.join(USER, "look.json")  # (older versions' file: moved into settings.ini once, kept as look-old)
@@ -481,7 +481,10 @@ def apply_size(root):
         pass
     if family:
         SANS = family
-    if family or STEP or size != "system":
+    # (Wine: Tk's own fonts = the panels' too: its default, the message font there, lacks signs like "→" that the
+    # panels' draws; files/signs.py checks only that family for Tk's widgets; user 2026-11-29)
+    tk_family = family or (SANS if WINE else "")
+    if tk_family or STEP or size != "system":
         for name in TK_FONTS:
             try:
                 f = tkfont.nametofont(name, root=root)
@@ -490,7 +493,7 @@ def apply_size(root):
             points = f.cget("size")
             if points < 0:  # (in pixels on some Linux setups: as points, so Size grows them too)
                 points = round(-points * 72 / dpi)
-            f.configure(size=max(6, points + STEP), **({"family": family} if family else {}))
+            f.configure(size=max(6, points + STEP), **({"family": tk_family} if tk_family else {}))
     if size != "system":
         root.tk.call("tk", "scaling", size / 100 * 96 / 72)
     WIDE = text_wider(root)

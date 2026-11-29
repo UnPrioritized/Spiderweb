@@ -725,7 +725,10 @@ if __name__ == "__main__":
     if os.environ.get("SPIDERWEB_START_TRY"):  # (the starter started it again: the last try crashed while starting)
         errors.note("start try", os.environ["SPIDERWEB_START_TRY"] + " (the one before crashed while starting)")
     from files import signs
-    signs_said = signs.install()  # (signs the fonts here can't draw: plain stand-ins; Wine only, before any window)
+    from window import look
+    # (signs the fonts here can't draw: plain stand-ins; Wine only, before any window; Tk's widgets draw with the
+    # panels' font there, or Settings → Look's Font: look.apply_size)
+    signs_said = signs.install((look.read_font() or look.SANS,))
     if signs_said:
         errors.note("signs", signs_said)
     errors.mark("signs")
