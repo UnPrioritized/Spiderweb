@@ -4525,6 +4525,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.out.close()  # (a Kestrel not making sound / a busy card queue: closed on a thread, never waited for)
         if kestrel.start_blocked():  # (that close went apart, or a piece is stuck: same as above)
             self.end_hard()
+        from files.playback import maestro_closed
+        maestro_closed(2.0)  # (a Maestro closing on its thread: let it finish its close first, never for long)
         self.destroy()
 
     def end_hard(self):

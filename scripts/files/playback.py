@@ -275,6 +275,13 @@ def close_maestro_apart(handle):
     t.start()
 
 
+def maestro_closed(most):
+    """(closing Spiderweb) Waits for Maestros closing on their threads, `most` seconds at most in all."""
+    end = time.monotonic() + most
+    for t in list(_maestro_closing):
+        t.join(max(0.0, end - time.monotonic()))
+
+
 def make_maestro():
     """A MaestroOut opened (seconds: it loads the soundfonts on the calling thread; measured ~5 s), after any Maestro
     still closing has ended. Raises maestro.MaestroError / OSError. Callable from any thread."""
