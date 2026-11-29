@@ -18,7 +18,7 @@ import time
 
 import numpy as np
 
-from files.about import PARTS
+from files.about import FROZEN, HERE, PARTS
 from files.synth import RATE, SynthError, _ATTRIB_BUFFER, _SAMPLE_FLOAT, _STREAMPROC
 from files.system import WINDOWS
 
@@ -64,6 +64,11 @@ _cards_lock = threading.Lock()
 _cards_ask = None  # ([Event, answer] of the check running now)
 _cards_broken = False  # (the drivers crashed / got stuck answering: never asked again this run)
 CARD_STUCK_S = 10.0  # (a card check inside the drivers this long = stuck: let go, see _OpenLock)
+# (user 2026-11-29: a card list crashing in the drivers was caught, but left them broken inside Spiderweb: the next
+# Kestrel start got stuck on the card. Now asked by a RUN OF ITS OWN (spiderweb.py --cards-check): a crash or a hang
+# there ends only that run. False = asked here (tests' fake connectors)
+CARDS_APART = True
+CARDS_OUT = "SPIDERWEB_CARDS_OUT"  # (the run of its own writes the list to this file)
 
 
 def cards():
@@ -111,7 +116,7 @@ def _ask_cards():
     try:
         if _cards_broken:
             return None
-        text = dll.kb_cards()
+        text = _cards_apart() if CARDS_APART else dll.kb_cards()
     except OSError:
         # (user 2026-11-13 + 11-14: an access violation inside the graphics drivers' listing; never asked again:
         # a crash stopped mid-way may leave the drivers' locks held, a second ask could hang. "Can't say" =
@@ -130,6 +135,56 @@ def _ask_cards():
             out.append(tuple(parts))
     _cards_seen = out
     return out
+
+
+def _cards_apart():
+    """The connector's card list (bytes) asked by a run of its own (spiderweb.py --cards-check), None when it can't
+    say; OSError when that run crashed or got stuck (killed after CARD_STUCK_S, never waited for again)."""
+    import subprocess
+    fd, path = tempfile.mkstemp(".txt", "spiderweb-cards-")
+    os.close(fd)
+    start = [sys.executable] if FROZEN else [sys.executable, os.path.join(HERE, "spiderweb.py")]
+    try:
+        try:
+            p = subprocess.Popen(start + ["--cards-check"], env=dict(os.environ, **{CARDS_OUT: path}), cwd=HERE,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError):  # (couldn't start: Automatic only)
+            return None
+        try:
+            code = p.wait(CARD_STUCK_S)
+        except subprocess.TimeoutExpired:
+            try:
+                p.kill()
+            except OSError:
+                pass
+            raise OSError("the card check got stuck in the graphics drivers") from None
+        if code == 0:
+            with open(path, "rb") as f:
+                return f.read()
+        if code in (2, 3):  # (the connector can't say / can't load)
+            return None
+        raise OSError(f"the card check crashed in the graphics drivers (code {code & 0xFFFFFFFF:#x})")
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def cards_child():
+    """(spiderweb.py --cards-check, a run of its own) The connector's card list written to CARDS_OUT's file. Exit
+    code: 0 = written, 2 = the connector can't say, 3 = no connector (a crash in the drivers ends this run anyway)."""
+    from files import safefile
+    try:
+        dll = load()
+    except SynthError:
+        return 3
+    text = dll.kb_cards()
+    if text is None:
+        return 2
+    safefile.write_bytes(os.environ[CARDS_OUT], text)
+    return 0
 
 
 def seen_cards():
@@ -582,8 +637,9 @@ def loaded_for(fonts, card="", filter=True):
     """(any thread) The kept Loaded when it is for these soundfonts (+ card, Filter: Settings → Sound's), else a new
     one (the old one closed FIRST: one copy on the graphics card; only soundfonts not kept read; banks no longer
     listed freed)."""
-    global _kept
+    global _kept, _begun
     era = _era
+    _begun += 1  # (tidy's stale jobs: a start after them = theirs skipped)
     with _STARTING:  # (one start at a time: a later one finds the earlier one's kept)
         _given_up(era)
         wanted, card = card, card_in_use(card)
@@ -646,11 +702,80 @@ def forget(keep=None, paths=None):
                 load().kb_font_free(h)
 
 
-def let_go():
-    """Everything Kestrel kept freed (another MIDI out picked); starts on their way give up."""
-    stop_starts()
+# THE WINDOW NEVER WAITS FOR KESTREL (user 2026-11-29: a start stuck in the graphics drivers, "Use Built-in BASSMIDI"
+# pressed = the window waited for that start's locks forever): what the window's thread frees (let_go, fonts_changed,
+# drop_loaded_soon) runs at once when nothing is on its way, else on a helper thread once the start lets go. A job
+# queued before a later start is skipped when stale (that start keeps what it made).
+_tidy_lock = threading.Lock()
+_tidy_jobs = []  # ([starts begun when queued or None = always run, fn], ...) in order
+_tidy_on = False  # (the helper thread is working through _tidy_jobs)
+_begun = 0  # (starts begun so far: loaded_for)
+
+
+def _tidy(fn, stale_ok=True):
+    """fn() now when nothing Kestrel holds is busy, else on the helper thread (never waited for here)."""
+    global _tidy_on
+    with _tidy_lock:
+        busy = _tidy_jobs or _STARTING.locked() or _BANKS.locked() or _OPENING.busy()
+        if busy:
+            _tidy_jobs.append((_begun if stale_ok else None, fn))
+            if not _tidy_on:
+                _tidy_on = True
+                threading.Thread(target=_tidy_run, daemon=True, name="kestrel-tidy").start()
+    if not busy:
+        fn()
+
+
+def _tidy_run():
+    global _tidy_on
+    import traceback
+    while True:
+        with _STARTING:  # (a start on its way finishes first; a stuck one: this thread waits, nobody else)
+            with _tidy_lock:
+                if not _tidy_jobs:
+                    _tidy_on = False
+                    return
+                begun, fn = _tidy_jobs.pop(0)
+            if begun is None or begun == _begun:
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001 (logged; the next jobs still run)
+                    traceback.print_exc()
+
+
+def tidy_waiting():
+    """Freeing still queued on the helper thread (tests)."""
+    return bool(_tidy_jobs) or _tidy_on
+
+
+def _let_go_now():
     drop_loaded()
     forget()
+
+
+def let_go():
+    """(window's thread) Everything Kestrel kept freed (another MIDI out picked); starts on their way give up. Never
+    waits: a start still on its way = freed once it lets go (unless Kestrel started again meanwhile)."""
+    stop_starts()
+    _tidy(_let_go_now)
+
+
+def drop_loaded_soon():
+    """(window's thread) drop_loaded without waiting (see let_go)."""
+    _tidy(drop_loaded)
+
+
+def fonts_changed(keep, again=()):
+    """(window's thread) The soundfont list changed: the card's part let go, soundfonts no longer listed freed (+
+    again = picked again, read anew), starts on their way give up. Never waits (see let_go); always done."""
+    stop_starts()
+
+    def job():
+        drop_loaded()
+        forget(keep=keep)
+        if again:
+            forget(paths=again)
+    _tidy(job, stale_ok=False)
 
 
 # RENDERED AHEAD's pieces (PLAN.md stage M): a small MIDI file made into audio by Merlin (Kestrel 1.4.0's per-key

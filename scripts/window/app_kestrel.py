@@ -257,9 +257,11 @@ class KestrelSetup:
         common, never fail silently): the reason in plain words + a way on. Use Built-in BASSMIDI = the MIDI out
         switched (and playing, when a play was asked for); Pick another MIDI out… = Settings → Sound; Cancel = as
         it was (the next Play tries Kestrel again). A soundfont it can't read = Built-in's "pick another" question."""
-        from files.kestrel import drop_loaded, plain_reason
+        from files.kestrel import drop_loaded_soon, plain_reason
         from window.load_midi import ask_choice
-        drop_loaded()  # (the graphics card's part made again at the next try; the soundfonts stay read)
+        # (the graphics card's part made again at the next try; the soundfonts stay read. Never waits: the "timed
+        # out" backstop comes while the start is still stuck)
+        drop_loaded_soon()
         why = plain_reason(err)
         errors.note("Kestrel (GPU)", f"{'stopped' if during else 'failed'}: {err}")
         self.drop_read_ahead()  # (nothing read ahead for a Kestrel that doesn't play)

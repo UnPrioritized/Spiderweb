@@ -1147,10 +1147,8 @@ class Playback:
         self.ahead_play.drop()
         if self.hz_window:
             self.hz_window.preview.clear()
-        kestrel.drop_loaded()
-        kestrel.forget(keep=font_list(self.hz_preview))
-        if again and added:
-            kestrel.forget(paths=added)
+        # (never waits: a start stuck in the drivers = done once it lets go, user 2026-11-29)
+        kestrel.fonts_changed(font_list(self.hz_preview), added if again and added else ())
         if getattr(self, "_scrub_side", None) is not None:  # (Kestrel's listening synth: opens them anew)
             self.scrub_end()
             self._scrub_side.close()

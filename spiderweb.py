@@ -646,6 +646,13 @@ if __name__ == "__main__":
         except (AttributeError, OSError):
             pass
         sys.exit(native.self_check())
+    if "--cards-check" in sys.argv[1:]:  # (a run of its own: the graphics cards Kestrel can play on, kestrel.py)
+        try:  # (a crash in the graphics drivers ends this run at once: no crash box waiting for a click)
+            ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
+        except (AttributeError, OSError):
+            pass
+        from files import kestrel
+        sys.exit(kestrel.cards_child())
     # Tell Windows we handle display scaling ourselves, so the window isn't stretched (blurry)
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
