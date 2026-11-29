@@ -4528,6 +4528,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             self.end_hard()
         from files.playback import maestro_closed
         maestro_closed(2.0)  # (a Maestro closing on its thread: let it finish its close first, never for long)
+        errors.stop_freeze_watch()  # (letting go of BASS / Kestrel after this isn't the window freezing)
         self.destroy()
 
     def end_hard(self):

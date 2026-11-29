@@ -235,7 +235,9 @@ def watch_crashes():
     crashed = any(line.strip() and not line.startswith(("==== ", NOTE)) for line in last.splitlines())
     if crashed and not append(CRASH_LOG, OLD_CRASH_LOG, hide_folders(last) + "\n\n"):
         return  # (crash-now.log kept for the next start rather than lost)
-    if crashed and CLOSED not in last:  # (a dump in a run that closed normally = a DLL caught it: logged, not said)
+    # (a dump in a run that closed normally = a DLL caught it: logged, not said; a freeze record alone, even when the
+    # frozen Spiderweb was ended by hand: logged, not said either, user 2026-11-29)
+    if crashed and CLOSED not in last and _crashed_for_real(last):
         last_crash = _in_use(last)
         last_crash_text = last
     try:
@@ -256,8 +258,92 @@ def watch_crashes():
 
 def ready():
     """(once start-up is over: window made, last session opened, first drawn) The "ready" note: the watching starter
-    leaves, and a crash after this is no longer a crash while starting."""
+    leaves, and a crash after this is no longer a crash while starting. The freeze recorder starts here (a slow
+    start-up isn't a freeze, and the starter has stopped reading the log by then)."""
     note("ready", START_MARK or "yes")
+    watch_freezes()
+
+
+# FREEZE RECORDER (user 2026-11-29, PLAN.md stage D): the window's thread ticks a heartbeat; a watch thread finding
+# it quiet FREEZE_S writes every thread's place into crash-now.log AT ONCE (a Spiderweb killed while frozen still
+# leaves it), the next start moves it into spiderweb-crash.log. Coming back adds "answering again after N s", so a
+# slow moment never reads as a crash. Only written in the log, never said (user).
+FREEZE_S = 10.0
+BEAT_MS = 500
+FROZE = "==== Window stopped answering for "  # (its block's own heading: say_crash never counts it as a crash)
+AGAIN = "==== Window answering again after "
+_beat = [0.0]
+_freeze_stop = threading.Event()
+_freeze_on = [False]
+
+
+def watch_freezes():
+    """(window's thread, once) The heartbeat + the watch thread. SPIDERWEB_FREEZE_REC=off (tests) = none."""
+    if _app is None or _crash_file is None or _freeze_on[0] or os.environ.get("SPIDERWEB_FREEZE_REC") == "off":
+        return
+    _freeze_on[0] = True
+    app = _app
+
+    def beat():
+        _beat[0] = time.monotonic()
+        if not _freeze_stop.is_set():
+            try:
+                app.after(BEAT_MS, beat)
+            except Exception:  # noqa: BLE001 (window gone)
+                pass
+    beat()
+    threading.Thread(target=_freeze_watch, daemon=True, name="freeze watch").start()
+
+
+def stop_freeze_watch():
+    """(closing) No more freeze records: closing's own waits and Python's end aren't the window freezing."""
+    _freeze_stop.set()
+
+
+def _freeze_line(text):
+    with _state_lock:
+        _crash_file.write(text)
+        _crash_file.flush()
+
+
+def _freeze_watch():
+    import faulthandler
+    last, since = time.monotonic(), None
+    while not _freeze_stop.wait(1.0):
+        now = time.monotonic()
+        if now - last > 5.0:  # (this thread didn't run either: the PC slept, not the window's fault)
+            _beat[0] = last = now
+            continue
+        last = now
+        try:
+            if since is None and now - _beat[0] >= FREEZE_S:
+                since = _beat[0]
+                with _state_lock:  # (note() writes the same file: whole blocks, never mixed)
+                    _crash_file.write(f"{FROZE}{FREEZE_S:.0f} s ({time.strftime('%H:%M:%S')}): where every thread "
+                                      f"was\n")
+                    _crash_file.flush()
+                    faulthandler.dump_traceback(_crash_file, all_threads=True)
+            elif since is not None and _beat[0] > since:
+                _freeze_line(f"{AGAIN}{_beat[0] - since:.0f} s ({time.strftime('%H:%M:%S')})\n")
+                since = None
+        except (OSError, ValueError, AttributeError):  # (log not writable / closed: nothing to record into)
+            return
+
+
+def _crashed_for_real(text):
+    """A crash dump in text that isn't only a freeze record (a freeze's block runs from its FROZE heading to the next
+    heading / note, or to a real crash's own first line)."""
+    inside = False
+    for line in text.splitlines():
+        if line.startswith(FROZE):
+            inside = True
+        elif line.startswith(("==== ", NOTE)):
+            inside = False
+        elif line.startswith(("Windows fatal exception", "Fatal Python error")):
+            return True
+        elif line.strip() and not inside:
+            return True
+    return False
 
 
 def closing_line():
@@ -267,6 +353,7 @@ def closing_line():
 
 def _closed():
     """(at a normal end) The closing line: the next start tells a crash from a dump a DLL caught itself."""
+    stop_freeze_watch()
     try:
         _crash_file.write(f"{CLOSED}{time.strftime('%H:%M:%S')}\n")
         _crash_file.flush()
