@@ -125,23 +125,34 @@ class AheadLimiter:
     DELAY = 2 * BLOCK
     FAST, SLOW, HOLD_S = 0.05, 0.3, 0.02
 
+    omni = None
+
     def __init__(self, mode=2, ceiling_db=0.0, dc=True):
         self.mode = mode
         # (DC blocker ahead of it, user 2026-11-04: Shinki's wall end is nearly all DC (117 dB of 117.5 dB), the
         # limiter pulled everything down with it: a dark dip before the end, a noisy tail after)
         self.dc = None
+        from files import kestrel
+        if mode == kestrel.OMNI:
+            # (user 2026-11-30: Built-in's OmniMIDI-style limiter (synth.live_limit) after the DC blocker, at full
+            # volume like it (no ceiling); Kestrel's stage with its limiter off = the DC blocker alone)
+            from files import synth as S
+            st = S.limit_state()
+            st[S.LIM_ON] = st[S.LIM_MIX] = 1.0  # (on from the start: nothing to fade from)
+            self.omni = (st, np.zeros(S.LIM_SLOTS))
+            self.DELAY = S.LIM_DELAY
+            self.kestrel = kestrel.Stage.make(0, 0.0, True) if dc else None
+            if dc and self.kestrel is None:
+                self.dc = self._own_dc()
+            return
         # (user 2026-11-04: KESTREL'S OWN output stage when the connector has it (0.7.0): DC blocker + its Balanced /
         # Brickwall, exactly as official renders sound; ours below = the fallback (BASSMIDI-only setups))
-        from files import kestrel
         self.kestrel = kestrel.Stage.make(mode, ceiling_db, dc)
         if self.kestrel is not None:
             self.DELAY = self.kestrel.latency
             return
         if dc:
-            from files import speed
-            fast = speed.loops()
-            # (picked once: the two keep their own states, switching mid-song would click)
-            self.dc = DcCompiled(fast.dc_block) if fast is not None else DcNumpy()
+            self.dc = self._own_dc()
         self.top = 10 ** (ceiling_db / 20)
         self.inp = np.zeros((self.BLOCK, 2), np.float32)
         self.out = [np.zeros((self.BLOCK, 2), np.float32)]
@@ -150,7 +161,24 @@ class AheadLimiter:
         self.fall = math.exp(-self.BLOCK / (release * RATE))
         self.hold = max(1, int(self.HOLD_S * RATE / self.BLOCK))
 
+    @staticmethod
+    def _own_dc():
+        from files import speed
+        fast = speed.loops()
+        # (picked once: the two keep their own states, switching mid-song would click)
+        return DcCompiled(fast.dc_block) if fast is not None else DcNumpy()
+
     def process(self, x):
+        if self.omni is not None:
+            if self.kestrel is not None:
+                x = self.kestrel.process(x)  # (a copy: changed in place below)
+            elif self.dc is not None and len(x):
+                x = self.dc.process(x)
+            x = np.array(x, np.float32)
+            if len(x):
+                from files.synth import live_limit
+                live_limit(self.omni[0], x, self.omni[1], 0)
+            return x
         if self.kestrel is not None:
             return self.kestrel.process(x)
         if self.dc is not None and len(x):

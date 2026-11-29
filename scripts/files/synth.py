@@ -1139,6 +1139,25 @@ class _Limited:
             done()
 
 
+class StreamLimiter(_Limited):
+    """The limiters above on another program part's playing stream (Kestrel live's OmniMIDI, user 2026-11-30).
+    let_go() right before that stream is freed: gives its slot back."""
+
+    def __init__(self, synth, handle):
+        self.synth, self.handle, self._lock = synth, handle, threading.Lock()
+        self._no_limiter()
+
+    def let_go(self):
+        with self._lock:
+            self.handle = 0
+            slot, self.slot = self.slot, None
+            stage, self.stage = self.stage, None
+        if slot is not None:
+            lim_give(slot)
+        if stage is not None:
+            stage.close()
+
+
 class Live(_Limited):
     """A BASSMIDI stream with LIVE_CHANNELS channels (0-15 as on any GM synth, but 10 is a piano too; 16-95 =
     ports 2-6's channels, 16 each, for a Hz bass's own channel per note; 96-114 = 31-EDO's, each retuned once

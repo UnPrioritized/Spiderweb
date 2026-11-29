@@ -99,6 +99,16 @@ class BuiltinPanel(ttk.Frame):
 
         self.refresh()
 
+    def grey_ceiling(self, var, entry):
+        """A Ceiling box greyed while its Limiter is OmniMIDI (works at full volume) or Off (user 2026-11-30)."""
+        from files.synth import LIMIT_BALANCED, LIMIT_BRICKWALL
+
+        def show(*_):
+            if entry.winfo_exists():
+                entry.state(["!disabled"] if var.get() in (LIMIT_BALANCED, LIMIT_BRICKWALL) else ["disabled"])
+        follow(entry, var, show)
+        show()
+
     def builtin_limiter_rows(self, r):
         """Built-in BASSMIDI's Limiter list + Ceiling (user 2026-11-30: Kestrel's list, + OmniMIDI; heard at once).
         The Ceiling box is greyed for OmniMIDI / Off (OmniMIDI's works at full volume, as the driver's)."""
@@ -252,6 +262,7 @@ class BuiltinPanel(ttk.Frame):
         r = self.choice_row(r, "limiter", "ks.limiter", order=kestrel.LIMITER_ORDER)
         r = self.number_row(r, "ceiling_db", "ks.ceiling", kestrel.DECIMALS["ceiling_db"], unit=tr("ks.ceiling_unit"),
                             steps=(0.5, 3, 0.1))
+        self.grey_ceiling(vars_["limiter"], app.kestrel_entries["ceiling_db"])
         c = ttk.Checkbutton(box, text=tr("ks.dc"), variable=vars_["dc_blocker"],
                             command=lambda: app.on_kestrel_opt("dc_blocker"), takefocus=False)
         c.grid(row=r, column=1, columnspan=2, sticky="w", pady=3)
@@ -374,6 +385,7 @@ class BuiltinPanel(ttk.Frame):
         keyed("ceiling_db", lambda r: self.number_row(r, "ceiling_db", "ks.ceiling", (-24.0, 0.0),
                                                       unit=tr("ks.ceiling_unit"), steps=(0.5, 3, 0.1), ahead=True,
                                                       tip="ks.ceiling_tip"))
+        self.grey_ceiling(app.ahead_vars["limiter"], app.ahead_entries["ceiling_db"])
 
         def dc_row(r):  # (user 2026-11-04: beside its limiter, as Kestrel's own)
             c = ttk.Checkbutton(box, text=tr("ks.dc"), variable=app.ahead_vars["dc_blocker"],
