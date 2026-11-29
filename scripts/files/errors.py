@@ -87,10 +87,23 @@ def _folder_rules():
         if len(folder) < 4:  # (not there, a drive's root, or "~" not found)
             continue
         # (an error's message quotes paths with doubled backslashes: 'C:\\Users\\...')
-        pattern = r"[\\/]+".join(re.escape(part) for part in re.split(r"[\\/]", folder))
-        rules.append((re.compile(pattern + r"(?=[\\/\s\"',;)\]]|$)", re.IGNORECASE if os.name == "nt" else 0),
-                      name.replace("\\", "\\\\")))
+        parts = re.split(r"[\\/]", folder)
+        # (faulthandler writes non-ASCII letters as \xNN / \uNNNN / \UNNNNNNNN: that spelling is hidden too)
+        for spelling in dict.fromkeys((tuple(parts), tuple(_fh_escape(p) for p in parts))):
+            pattern = r"[\\/]+".join(re.escape(part) for part in spelling)
+            rules.append((re.compile(pattern + r"(?=[\\/\s\"',;)\]]|$)", re.IGNORECASE if os.name == "nt" else 0),
+                          name.replace("\\", "\\\\")))
     return rules
+
+
+def _fh_escape(text):
+    """text as faulthandler writes a string: plain ASCII stays, the rest is \\xNN, \\uNNNN or \\UNNNNNNNN."""
+    out = []
+    for ch in text:
+        c = ord(ch)
+        out.append(ch if 32 <= c <= 126 else f"\\x{c:02x}" if c <= 0xff else f"\\u{c:04x}" if c <= 0xffff
+                   else f"\\U{c:08x}")
+    return "".join(out)
 
 
 _FOLDERS = _folder_rules()
@@ -270,80 +283,118 @@ def ready():
 # slow moment never reads as a crash. Only written in the log, never said (user).
 FREEZE_S = 10.0
 BEAT_MS = 500
-FROZE = "==== Window stopped answering for "  # (its block's own heading: say_crash never counts it as a crash)
+FROZE = "==== Window stopped answering for "  # (heading-only record; builds before the fix wrote it + a dump)
+TIMEOUT = "Timeout ("  # (faulthandler's own heading for the dump its timer writes while the window is frozen)
 AGAIN = "==== Window answering again after "
-_beat = [0.0]
+FREEZE_DUMPS_MOST = 3  # (full dumps for this many freezes a session; later ones are a heading line: the log is 1 MB)
+_beat = [0.0]  # (monotonic time of the last heartbeat)
+_beat_wall = [0.0]  # (the same moment on the wall clock: PC sleep shows as wall time passing that monotonic misses)
 _freeze_stop = threading.Event()
 _freeze_on = [False]
+_armed = [False]  # (faulthandler's timer is set by us)
+_freezes = [0]  # (freezes that came back this session)
+_headed = [0.0]  # (the beat a heading-only record was written for)
 
 
 def watch_freezes():
-    """(window's thread, once) The heartbeat + the watch thread. SPIDERWEB_FREEZE_REC=off (tests) = none."""
+    """(window's thread, once) The heartbeat + the watch thread. SPIDERWEB_FREEZE_REC=off (tests) = none.
+    Each beat sets faulthandler's timer FREEZE_S ahead: it runs without Python's lock, so it writes every thread's
+    place even while one long call holds everything (a late beat never lets it fire)."""
     if _app is None or _crash_file is None or _freeze_on[0] or os.environ.get("SPIDERWEB_FREEZE_REC") == "off":
         return
     _freeze_on[0] = True
     app = _app
+    _beat[0], _beat_wall[0] = time.monotonic(), time.time()
 
     def beat():
-        _beat[0] = time.monotonic()
-        if not _freeze_stop.is_set():
-            try:
-                app.after(BEAT_MS, beat)
-            except Exception:  # noqa: BLE001 (window gone)
-                pass
+        now, wall = time.monotonic(), time.time()
+        gap = now - _beat[0]
+        slept = (wall - _beat_wall[0]) - gap > 5.0  # (the PC slept: not a freeze)
+        came_back = gap >= FREEZE_S and not slept and (_armed[0] or _headed[0] == _beat[0])
+        _beat[0], _beat_wall[0] = now, wall
+        if _freeze_stop.is_set():
+            return
+        if came_back:  # (only the window's own beat says it answers again)
+            _freezes[0] += 1
+            _freeze_line(f"{AGAIN}{gap:.0f} s ({time.strftime('%H:%M:%S')})\n")
+        _arm_dump()
+        try:
+            app.after(BEAT_MS, beat)
+        except Exception:  # noqa: BLE001 (window gone)
+            pass
     beat()
     threading.Thread(target=_freeze_watch, daemon=True, name="freeze watch").start()
+
+
+def _arm_dump():
+    """(window's thread) The timer moves FREEZE_S ahead; after FREEZE_DUMPS_MOST freezes it isn't set any more (the
+    watch thread writes a heading line instead)."""
+    import faulthandler
+    try:
+        if _armed[0]:
+            faulthandler.cancel_dump_traceback_later()
+            _armed[0] = False
+        if _freezes[0] < FREEZE_DUMPS_MOST:
+            faulthandler.dump_traceback_later(FREEZE_S, repeat=False, file=_crash_file, exit=False)
+            _armed[0] = True
+    except (OSError, ValueError, RuntimeError, AttributeError):  # (log closed / no file number: no dump this time)
+        pass
 
 
 def stop_freeze_watch():
     """(closing) No more freeze records: closing's own waits and Python's end aren't the window freezing."""
     _freeze_stop.set()
+    if _armed[0]:  # (only a timer we set ourselves)
+        _armed[0] = False
+        try:
+            import faulthandler
+            faulthandler.cancel_dump_traceback_later()
+        except (ValueError, RuntimeError):
+            pass
 
 
 def _freeze_line(text):
-    with _state_lock:
-        _crash_file.write(text)
-        _crash_file.flush()
+    """One record in the crash file; a write that fails is skipped, the recorder goes on."""
+    try:
+        with _state_lock:
+            _crash_file.write(text)
+            _crash_file.flush()
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def _freeze_watch():
-    import faulthandler
-    last, since = time.monotonic(), None
+    """After FREEZE_DUMPS_MOST freezes: a quiet window gets a heading line (no dump). Never writes "again"."""
+    last = time.monotonic()
     while not _freeze_stop.wait(1.0):
         now = time.monotonic()
-        if now - last > 5.0:  # (this thread didn't run either: the PC slept, not the window's fault)
-            _beat[0] = last = now
-            continue
+        late = now - last > 5.0  # (this thread didn't run either: slept / held: its look at the beat means nothing)
         last = now
-        try:
-            if since is None and now - _beat[0] >= FREEZE_S:
-                since = _beat[0]
-                with _state_lock:  # (note() writes the same file: whole blocks, never mixed)
-                    _crash_file.write(f"{FROZE}{FREEZE_S:.0f} s ({time.strftime('%H:%M:%S')}): where every thread "
-                                      f"was\n")
-                    _crash_file.flush()
-                    faulthandler.dump_traceback(_crash_file, all_threads=True)
-            elif since is not None and _beat[0] > since:
-                _freeze_line(f"{AGAIN}{_beat[0] - since:.0f} s ({time.strftime('%H:%M:%S')})\n")
-                since = None
-        except (OSError, ValueError, AttributeError):  # (log not writable / closed: nothing to record into)
-            return
+        beat = _beat[0]
+        if not late and _freezes[0] >= FREEZE_DUMPS_MOST and _headed[0] != beat and now - beat >= FREEZE_S:
+            _headed[0] = beat
+            _freeze_line(f"{FROZE}{FREEZE_S:.0f} s ({time.strftime('%H:%M:%S')}): not dumped, "
+                         f"{FREEZE_DUMPS_MOST} dumps written already\n")
 
 
 def _crashed_for_real(text):
-    """A crash dump in text that isn't only a freeze record (a freeze's block runs from its FROZE heading to the next
-    heading / note, or to a real crash's own first line)."""
+    """The run ended in a crash dump that isn't a freeze record. A freeze's block runs from its heading (FROZE, or
+    faulthandler's Timeout) to the next heading / note / crash's first line. Only the LAST block counts: a freeze
+    after an earlier dump means the program went on (a DLL caught that one)."""
     inside = False
+    crashed = False
     for line in text.splitlines():
-        if line.startswith(FROZE):
+        if line.startswith((FROZE, TIMEOUT)):
             inside = True
+            crashed = False
         elif line.startswith(("==== ", NOTE)):
             inside = False
         elif line.startswith(("Windows fatal exception", "Fatal Python error")):
-            return True
+            inside = False
+            crashed = True
         elif line.strip() and not inside:
-            return True
-    return False
+            crashed = True
+    return crashed
 
 
 def closing_line():
