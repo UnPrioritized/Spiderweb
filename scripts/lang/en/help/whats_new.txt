@@ -8,7 +8,7 @@ What's new:
 
 • When Kestrel gets stuck in the graphics driver, switching to another MIDI out, changing soundfonts or closing Spiderweb no longer freezes: Play says Kestrel is stuck and to restart Spiderweb before using it again.
 
-• With another program (a spreadsheet, Remote Desktop) holding the clipboard and not answering, the right-click menu, double-click and paste no longer freeze: "The clipboard isn't answering." instead.
+• With another program (a spreadsheet, Remote Desktop) holding the clipboard and not answering, the right-click menu, double-click and paste no longer freeze: "The clipboard isn't answering. Try again in a moment." instead.
 
 • Stop always comes back at once: on a huge project right after Play, on a dense loaded MIDI, and when a MIDI device stops answering (it's closed with a message and opened again at the next Play).
 

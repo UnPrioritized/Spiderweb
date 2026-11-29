@@ -583,7 +583,8 @@ BLOCKED_ERR = "Kestrel is stuck in the graphics driver"  # (errors.log; plain_re
 
 
 PIECE_STUCK_S = 5.0  # (a piece still there this long after it was cancelled / asked to free = stuck)
-_dead_closes = 0  # (Kestrels found dead whose close is still on its thread: Kestrel.close_apart(dead=True))
+DEAD_CLOSE_S = 3.0  # (a close sent apart still running this long = stuck: start_blocked; a quick one never counts)
+_dead_closes = {}  # (id of a Kestrel -> time.monotonic() its close went apart: Kestrel.close_apart(dead=True))
 _count_lock = threading.Lock()
 _FREEING = {}  # (id of a Piece in kb_piece_free: time.monotonic() it began)
 _ASKED = weakref.WeakSet()  # (pieces cancelled and not closed yet)
@@ -623,7 +624,21 @@ def start_blocked():
     after being given up was taken for stuck); neither does the card check. Also stuck: a Kestrel found not making
     sound whose close is still on its thread (close_apart), a piece that doesn't end PIECE_STUCK_S after it was
     cancelled / asked to free (freeze hunt 2026-11-29)."""
-    return _OPENING.stuck_call() or _dead_closes > 0 or pieces_stuck()
+    return _OPENING.stuck_call() or dead_closing(DEAD_CLOSE_S) or pieces_stuck()
+
+
+def dead_closing(older=0.0):
+    """A Kestrel's close sent apart is still running, `older` seconds or more after it was sent."""
+    now = time.monotonic()
+    return any(now - t >= older for t in list(_dead_closes.values()))
+
+
+def apart_closed(most):
+    """(closing Spiderweb) Waits up to `most` seconds for closes sent apart; True when none is left."""
+    end = time.monotonic() + most
+    while dead_closing() and time.monotonic() < end:
+        time.sleep(0.02)
+    return not dead_closing()
 
 
 def starting():
@@ -1178,20 +1193,29 @@ class Kestrel:
     def alive(self, wait=0.3):
         """It is still making sound: its rendered-frames counter moves within `wait` seconds (it keeps making silence
         while nothing plays; one block is ~11-43 ms). A stuck render thread never moves it."""
-        first = self.stats()["rendered"]
+        return self.health(wait) == "alive"
+
+    def health(self, wait=0.3):
+        """"alive" = its rendered counter moves; "dead" = it doesn't while the device keeps pulling (frames or
+        silence handed out: the same idea as App.kestrel_stuck); "unknown" = nothing moves, the device takes no
+        sound (unplugged, exclusive mode): the render waits for it, a healthy Kestrel does that too."""
+        st = self.stats()
+        first = st["rendered"]
+        pulled = st["handed"] + st["silence"]
         end = time.monotonic() + wait
         while time.monotonic() < end:
             time.sleep(0.01)
-            if self.stats()["rendered"] != first:
-                return True
-        return False
+            st = self.stats()
+            if st["rendered"] != first:
+                return "alive"
+        return "dead" if st["handed"] + st["silence"] != pulled else "unknown"
 
     def close(self):
         """Stream freed first (it calls into the connector), then the connector. On the window's thread (freeze hunt
         2026-11-29: the connector's close joins the render thread, a stuck one never answers) a Kestrel not making
         sound, or the card queue not free in WINDOW_WAIT_S, is closed on a thread of its own (close_apart)."""
-        if _on_window() and self.handle and not self.alive():
-            self.close_apart(dead=True)
+        if _on_window() and self.handle and self.health() != "alive":
+            self.close_apart(dead=True)  # (the device taking no sound: apart too, stuck only if it lasts)
             return
         self._close()
 
@@ -1210,16 +1234,14 @@ class Kestrel:
 
     def close_apart(self, dead=False):
         """close() on a thread of its own, never waiting here. dead = it isn't making sound: start_blocked() is True
-        until that close has ended (maybe never)."""
-        global _dead_closes
+        once that close has run DEAD_CLOSE_S (maybe never ends)."""
         if not self.handle and not self.stream:
             return
         if dead:
             with _count_lock:
-                _dead_closes += 1
+                _dead_closes[id(self)] = time.monotonic()
 
         def run():
-            global _dead_closes
             try:
                 self._close()
             except Exception:  # noqa: BLE001 (nobody to tell: errors.log)
@@ -1228,7 +1250,7 @@ class Kestrel:
             finally:
                 if dead:
                     with _count_lock:
-                        _dead_closes -= 1
+                        _dead_closes.pop(id(self), None)
         threading.Thread(target=run, daemon=True, name="kestrel-close").start()
 
 

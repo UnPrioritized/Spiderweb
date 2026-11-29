@@ -323,6 +323,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.playhead = 0.0  # beat of the play line
         self.out = MidiOut(self.make_live, self.make_kestrel)
         self.out.take_maestro = self.take_maestro  # (a Maestro opened apart, App.maestro_first)
+        self.out.maestro_opening = lambda: self._maestro_job is not None  # (no second one meanwhile)
         self.font_failed = None  # (make_live: the soundfont that couldn't be read)
         self.player = Player(self.out)
         from files.ahead_play import AheadPlay
@@ -4533,9 +4534,11 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.stop_play()
         self.close_ringing()  # (a stopped loaded MIDI's releases: cut now, before BASS goes)
         self.out.close()  # (a Kestrel not making sound / a busy card queue: closed on a thread, never waited for)
-        if kestrel.start_blocked():  # (that close went apart, or a piece is stuck: same as above)
+        kestrel.apart_closed(1.0)  # (a close sent apart: a healthy one ends in a moment, only a stuck one is left)
+        if kestrel.start_blocked():  # (a close still running after seconds, or a piece is stuck: same as above)
             self.end_hard()
         from files.playback import maestro_closed
+        self.maestro_open_end(2.0)  # (a Maestro opening for Play: closed once it arrives)
         maestro_closed(2.0)  # (a Maestro closing on its thread: let it finish its close first, never for long)
         errors.stop_freeze_watch()  # (letting go of BASS / Kestrel after this isn't the window freezing)
         self.destroy()

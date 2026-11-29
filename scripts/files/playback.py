@@ -304,7 +304,8 @@ class MidiOut:
         self.edo_first = EDO_FIRST  # (its first channel on this out: Kestrel's moves, App.kestrel_parts)
         self.edo_bent = None  # (Kestrel: the first channel its 31-EDO bends were sent from, None = none bent)
         self.edo_drums = True  # (31-EDO: channel 10 = drums, keys as written; False = rows too, Settings → Sound)
-        self.take_maestro = None  # () -> a MaestroOut (or its error) opened apart, None = none (App.take_maestro)
+        self.maestro_opening = None  # () -> True while a Maestro opens apart (App.maestro_first)
+        self.take_maestro = None  #() -> a MaestroOut (or its error) opened apart, None = none (App.take_maestro)
 
     @property
     def drum_code(self):
@@ -431,6 +432,8 @@ class MidiOut:
         except SynthError:
             pass
         made = self.take_maestro() if self.take_maestro else None  # (opened apart by the window: App.maestro_first)
+        if made is None and self.maestro_opening is not None and self.maestro_opening():
+            return tr("playback.maestro_still_opening")  # (one is opening for a Play: never a second engine)
         try:
             if isinstance(made, Exception):
                 raise made

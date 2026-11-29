@@ -126,7 +126,22 @@ LIVE_SETTLE_S = 0.4  # a synth opened right at Space runs this long before the n
 class Playback:
     """Mixed into App."""
 
+    def waiting_play(self):
+        """A Play is waiting for Built-in's or Maestro's background open."""
+        return bool(self._live_job and self._live_job["play"]) or bool(self._maestro_job and self._maestro_job["play"])
+
+    def forget_waiting_play(self):
+        """Stop / Esc / Space / another MIDI out: the Play waiting for a background open never starts (what opens
+        is kept for the next open, or closed by midi_device_picked)."""
+        if self._live_job:
+            self._live_job["play"] = None
+        if self._maestro_job:
+            self._maestro_job["play"] = None
+
     def toggle_play(self):
+        if self.waiting_play():  # (Space while it waits = Stop)
+            self.forget_waiting_play()
+            return
         if self.player.running:
             self.stop_play()
             self.stopped_back()
@@ -815,6 +830,7 @@ class Playback:
         return None, False, False, False, None
 
     def stop_play(self):
+        self.forget_waiting_play()
         if self._play_job:
             self.after_cancel(self._play_job)
             self._play_job = None
@@ -957,6 +973,7 @@ class Playback:
         self._device_was = self.midi_device.get()
         self.stop_play()
         self.out.close()
+        self.close_unused_made()
         if self._device_was != AHEAD:  # (Rendered ahead's made sound: let go, memory)
             self.ahead_play.drop()
         if self._device_was != KESTREL:  # (only Kestrel uses it)
@@ -1081,6 +1098,8 @@ class Playback:
         made, self._live_made = self._live_made, None
         if made is not None:  # (opened apart by live_apart)
             if made[1] == fonts:
+                made[0].set_voices(self.play_voices)  # (opened apart: Settings may have changed meanwhile)
+                made[0].set_limiter(self.play_limiter.get())
                 self.note_builtin()
                 self.ring_check()
                 return made[0]
@@ -1108,6 +1127,42 @@ class Playback:
         finally:
             self.busy(None)
 
+    def close_unused_made(self):
+        """The MIDI out changed: a synth opened apart that nobody took is closed (Maestro's on a thread)."""
+        dev = self.midi_device.get()
+        if self._live_made is not None and dev not in (BUILTIN, KESTREL, AHEAD):  # (those listen on it)
+            live, self._live_made = self._live_made[0], None
+            live.close()
+        if self._maestro_made is not None and dev != MAESTRO:
+            made, self._maestro_made = self._maestro_made, None
+            if not isinstance(made, Exception):
+                from files.playback import close_maestro_apart
+                close_maestro_apart(made)
+
+    def maestro_open_end(self, most):
+        """(closing Spiderweb) A Maestro opening apart or opened and not taken: waits up to `most` seconds, then
+        closes it; one still opening is closed by a thread once it arrives."""
+        from files.playback import close_maestro_apart
+        job = self._maestro_job
+        made, self._maestro_made = self._maestro_made, None
+        if made is not None and not isinstance(made, Exception):
+            close_maestro_apart(made)
+        if job is None:
+            return
+        job["play"] = None
+        thread = job["thread"]
+        end = time.monotonic() + most
+        while thread.is_alive() and time.monotonic() < end:
+            time.sleep(0.02)
+        if thread.is_alive():  # (still opening: a thread of its own closes it when it arrives)
+            def late():
+                thread.join()
+                if job["made"] is not None and not isinstance(job["made"], Exception):
+                    job["made"].close()
+            threading.Thread(target=late, daemon=True, name="maestro-late").start()
+        elif job["made"] is not None and not isinstance(job["made"], Exception):
+            close_maestro_apart(job["made"])
+
     def take_maestro(self):
         """(MidiOut.open) The Maestro opened apart by maestro_first (a MaestroOut or its error), once."""
         made, self._maestro_made = self._maestro_made, None
@@ -1125,7 +1180,7 @@ class Playback:
             load_dlls()  # (ours first, as MidiOut._open_maestro does)
         except SynthError:
             pass
-        job = self._maestro_job = {"made": None}
+        job = self._maestro_job = {"made": None, "play": (keep,)}
         self.busy(tr("app.opening_maestro"))
 
         def work():
@@ -1134,6 +1189,7 @@ class Playback:
             except Exception as e:  # (said by MidiOut._open_maestro like a failed open)
                 job["made"] = e
         thread = threading.Thread(target=work, daemon=True, name="maestro-open")
+        job["thread"] = thread
         thread.start()
 
         def done():
@@ -1151,7 +1207,7 @@ class Playback:
                     close_maestro_apart(job["made"])
                 return
             self._maestro_made = job["made"]
-            if not self.player.running:
+            if job["play"] is not None and not self.player.running:  # (Stop meanwhile: kept for the next open)
                 self.start_play(keep)
         self.after(30, done)
 
@@ -1191,8 +1247,8 @@ class Playback:
                 else:
                     self.status.config(text=str(err))
                 return
-            if font_list(self.hz_preview) != fonts:  # (picked again meanwhile: opened anew at the next note)
-                live.close()
+            if font_list(self.hz_preview) != fonts or self.midi_device.get() not in (BUILTIN, KESTREL, AHEAD):
+                live.close()  # (picked again / another MIDI out meanwhile: opened anew at the next note)
                 return
             self._live_made = (live, fonts)
             if play is not None and not self.player.running:

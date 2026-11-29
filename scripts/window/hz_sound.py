@@ -32,8 +32,10 @@ class HzSound:
         from files.playback import AHEAD
         # (Rendered ahead can't make what the mouse decides ahead: Built-in BASSMIDI's listening synth, user 11-03)
         out = self.key_out = app.scrub_out() if app.midi_device.get() == AHEAD else app.out
-        if not out.handle and out.open(app.scrub_device() if out is not app.out else app.midi_device.get()):
-            return  # (no device: silent)
+        err = None if out.handle else out.open(app.scrub_device() if out is not app.out else app.midi_device.get())
+        if err:
+            app.status.config(text=err)  # (no device: silent; Maestro still opening: said)
+            return
         sh, ch, vel = self.target(), 0, app.defaults["vel0"]
         if sh is not None:  # the shape's own channel and velocity
             vel = sh.get("vel0", vel)
