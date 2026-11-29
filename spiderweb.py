@@ -303,6 +303,7 @@ Files (the scripts live in scripts/, one subfolder per group):
     (window/) button_look.py  Settings → Look's Button style (system's own, Plain, Raised, Outlined, Flat)
     system.py        what's asked of Windows / Linux (double-click speed, free memory, an error box)
     c_fill.py        makes a C runtime's do-nothing complex-number stand-ins work (before NumPy loads)
+    signs.py         signs the fonts can't draw (Wine on a phone: "→", "▶") shown as plain stand-ins ("->", ">")
     update_check.py  asking GitHub for newer versions (and their notes)
     midi_bytes.py    small MIDI byte helpers shared by the writers (variable-length numbers)
     midi_out.py      MIDI file writer
@@ -718,6 +719,10 @@ if __name__ == "__main__":
     errors.watch_crashes()
     if c_filled:
         errors.note("C runtime", f"{len(c_filled)} complex functions filled in")
+    from files import signs
+    signs_said = signs.install()  # (signs the fonts here can't draw: plain stand-ins; Wine only, before any window)
+    if signs_said:
+        errors.note("signs", signs_said)
     if not check_numpy():
         sys.exit(1)
     try:

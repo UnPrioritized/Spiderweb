@@ -16,7 +16,7 @@ import json
 import os
 import re
 
-from files import settings
+from files import settings, signs
 from files.about import HERE, PARTS
 
 
@@ -269,6 +269,8 @@ def tr(key_, **values):
             text = text.format(**values)
         except Exception:  # (a translation with a broken {place}: shown as it is)
             pass
+    if signs.WIDGETS:  # (signs the fonts here can't draw, e.g. a phone's few fonts: their plain stand-ins)
+        text = text.translate(signs.WIDGETS)
     return text
 
 
