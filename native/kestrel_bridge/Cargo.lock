@@ -536,7 +536,7 @@ dependencies = [
 [[package]]
 name = "kestrel"
 version = "1.4.0"
-source = "git+https://github.com/UnPrioritized/kestrel-midi?rev=a91cd6759ea8899aa9d4d16f9cc62bc59fde5d0d#a91cd6759ea8899aa9d4d16f9cc62bc59fde5d0d"
+source = "git+https://github.com/UnPrioritized/kestrel-midi?rev=7ea45133569f455c339eee19726fa0b7049ce91b#7ea45133569f455c339eee19726fa0b7049ce91b"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel_bridge"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "kestrel",

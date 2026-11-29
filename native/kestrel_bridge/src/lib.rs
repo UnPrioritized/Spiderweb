@@ -1128,7 +1128,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.10.1; Kestrel 1.4.0 (mbms0/kestrel-midi 844b002 moved onto 1.4.0 + Spiderweb's changes UnPrioritized/kestrel-midi ab58df8)";
+    static V: &CStr = c"0.10.2; Kestrel 1.4.0 (mbms0/kestrel-midi 844b002 moved onto 1.4.0 + Spiderweb's changes UnPrioritized/kestrel-midi 1e9549c)";
     V.as_ptr()
 }
 
@@ -1288,6 +1288,14 @@ pub unsafe extern "C" fn kb_voices_top(l: *const Loaded, opts: *const KbOptions)
             0
         }
     })
+}
+
+/// Rendered ahead: the graphics card devices Merlin keeps between pieces (each piece starts ~0.25 s sooner on one)
+/// let go, with the driver memory they hold (~500 MB after a dense song). Spiderweb calls it when the song closes
+/// (New, Open, another MIDI out). Returns how many were let go (0.10.2 on).
+#[no_mangle]
+pub extern "C" fn kb_merlin_let_go() -> i32 {
+    guard(0, || kestrel::merlin::kmgpu::drop_idle() as i32)
 }
 
 /// Rendered ahead: the longest any note of this set keeps sounding after its note-off, in seconds (every region's
