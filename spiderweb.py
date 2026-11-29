@@ -157,6 +157,7 @@ Files (the scripts live in scripts/, one subfolder per group):
     warp_window.py   Recolour's Warp… window (a grid on the piano roll bending the colours)
     edit_line.py     the line the Stir / Warp / Liquify / Shares windows show while later colour steps are skipped
     properties_window.py the Properties window (a shape's steps in order; Alt+Enter)
+    shape_names.py     shapes' own names: the Shapes list's rename box, slow click, F2, right-click menu
     export_window.py the small window while a loaded MIDI is exported (its steps, a bar, Cancel)
     load_extract.py  Load MIDI's Extract: the loaded notes inside a Select box taken out as your own
     settings_new.py  Settings → New projects (the song settings a new project starts with)

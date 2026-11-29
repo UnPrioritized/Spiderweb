@@ -43,7 +43,7 @@ def keys_of(sh):
     return {"custom": CUSTOM_OUTLINE, "funnel": FUNNEL_OUTLINE}.get(sh["kind"], OUTLINE)
 
 
-SET_SKIP = set(OUTLINE) | set(VELOCITY) | set(WHOLE_TOOLS) | {"cut", "name", "cut_of", "colour_cut", "sel"}
+SET_SKIP = set(OUTLINE) | set(VELOCITY) | set(WHOLE_TOOLS) | {"cut", "name", "cut_of", "colour_cut", "sel", "own_name"}
 
 
 def settings_of(sh):

@@ -311,6 +311,17 @@ def rest_ch(sh):
     return (chs + [-1] * n)[:n], (home + [-1] * n)[:n]
 
 
+OWN_NAME_MOST = 100  # letters in a shape's own name (Shapes list rename)
+
+
+def clean_own_name(v):
+    """A shape's own name made valid: one line, trimmed, at most OWN_NAME_MOST letters; None = no name."""
+    if not isinstance(v, str):
+        return None
+    v = " ".join(v.split())[:OWN_NAME_MOST].strip()
+    return v or None
+
+
 def clean_shape(sh):
     """Shape loaded from a file -> valid shape, or None if it's a kind we no longer support or has a number that
     can't be used."""
@@ -319,6 +330,9 @@ def clean_shape(sh):
     out = clean_basics(sh)
     out["kind"] = sh["kind"]
     out["pts"] = [[float(b), float(p)] for b, p in sh["pts"]]
+    own = clean_own_name(sh.get("own_name"))
+    if own:  # (the user's own name for it, Shapes list rename: QoL 20; changes no note)
+        out["own_name"] = own
     env = sh.get("vel_env")
     if env:
         out["vel_env"] = [[float(u), max(1.0, min(127.0, float(v)))] for u, v in env]
@@ -1245,8 +1259,8 @@ def shape_key_made(sh):
     lines (made_from), and one with another Channel per strip (strips.py: only channels change, App.notes_key keeps
     it; hunt 2026-10-23: each gap tried kept another copy of a 2 M-note paste)."""
     sh = made_from(sh)
-    if "strips" in sh:
-        sh = {k: v for k, v in sh.items() if k != "strips"}
+    if "strips" in sh or "own_name" in sh:  # (own name: the same notes, nothing made again on a rename)
+        sh = {k: v for k, v in sh.items() if k not in ("strips", "own_name")}
     if (sh.get("hz") or {}).get("layer"):
         sh = dict(sh, hz=with_layers(sh["hz"], layers_of(sh["hz"]), 0))
     if isinstance(sh.get("text"), dict) and "anchor" in sh["text"]:

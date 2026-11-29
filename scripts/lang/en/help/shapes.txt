@@ -4,6 +4,14 @@ The list is in the order the shapes were made, the newest at the bottom. Further
 
 Click a row to select that shape; Ctrl+click or Shift+click selects more. Selecting on the piano roll highlights the rows too.
 
+## Naming shapes
+
+Give a shape your own name: right-click its row → Rename, press F2, or click the row once more when it's already the only one picked (slowly, not a double-click). Type the name, then Enter (or click elsewhere) keeps it, Esc doesn't. The row then shows your name first and the kind after it: "Left wing (Line)". The name box in [page:properties|Properties] does the same. Right-click → Clear the name (or an empty name) goes back to the automatic one. A name changes no note, and Ctrl+Z takes it back.
+
+Right-click a row for Rename, Clear the name and Properties…. Double-click a row to jump to its shape on the piano roll.
+
+## Buttons
+
 Duplicate copies the selected shapes one snap step later (one beat with Snap off). Delete removes the selected shapes. Delete all asks first; Ctrl+Z brings them back either way.
 
 Some rows say more: (Sustained), (Gates flipped) or (Subtracted) after the name, and an [page:between|Add between] group is one row (clicking it selects the whole group).

@@ -29,6 +29,7 @@ from window.widgets import help_page  # (THE CONTROL SCHEME)
 from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
 from window import look
 from window.default_pin import DefaultPin
+from window.shape_names import own_name, with_own_name
 from window.widgets import LocalUndo, PointGraph, Scrub, menu_click, Tooltip, chart_edges, remember_place
 
 
@@ -1040,13 +1041,14 @@ class BetweenGroups:
                 uses = tr("app.channels_2", chans=used) if used > 1 else ""
                 n = sum(1 for j in row if self.shapes[j]["between"]["role"] in ("step", "key"))
                 total = sum(counts[j] for j in row)
-                text = tr("between.row", i=i + 1, steps=trn("n.steps", n, n=n), notes=trn("n.notes", total, n=total),
-                          uses=uses)
+                own = own_name(sh)  # (the user's own name for the group: QoL 20)
+                text = tr("between.row_named" if own else "between.row", i=i + 1, steps=trn("n.steps", n, n=n),
+                          notes=trn("n.notes", total, n=total), uses=uses, name=own or "")
             else:
                 used = chans[i]
                 warn = used if tints is None else tints[i]
                 uses = tr("app.channels_2", chans=used) if used > 1 else ""
-                label = self.shape_label(sh)
+                label = self.shape_label(sh, named=False)
                 if all_flipped(sh):  # (its gates laid from the right: gateflip.py)
                     label = tr("gate_flip.list", name=label)
                 if is_sustained(sh):  # (its notes held on: sustain.py)
@@ -1059,7 +1061,8 @@ class BetweenGroups:
                     label = tr("strips.list", name=label)
                 if "cc" in sh:  # (pasted notes carrying CCs: passengers.py, user 2026-10-22)
                     label = tr("app.with_cc_list", name=label)
-                text = tr("app.notes_one" if counts[i] == 1 else "app.notes", i=i + 1,
+                label = with_own_name(sh, label)  # (the user's own name first: QoL 20)
+                text =tr("app.notes_one" if counts[i] == 1 else "app.notes", i=i + 1,
                           shape_label=label, counts=counts[i], uses=uses)
                 if (not counts[i] and (self.overlap_rule() or {}).get("across") and not (is_mask(sh) and silent(sh))
                         and len(self.notes_of(sh))):  # (a silent mask has none to lose: hunt 2026-11-06)

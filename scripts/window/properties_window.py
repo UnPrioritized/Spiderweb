@@ -30,6 +30,7 @@ from notes.fx import is_page, pages
 from notes.recolour import (KEEP, MODES, PAGE, clean_recolour, edited_step, new_seed, ordered, order_of as rc_order,
                             page_removed, shape_order, shape_step_removed, stirs_of, tags_of as rc_tags, turned_map)
 from window.widgets import help_page  # (THE CONTROL SCHEME)
+from window.shape_names import own_name, rename_shapes
 from window import look
 from window.edit_line import is_shape_tag, names_line, tag_name
 from window.props_text import (LIKE_KEYS, MADE_BY, channel_text, clumps_hidden, colour_removed, colours_text, fill_text,
@@ -245,7 +246,12 @@ class PropertiesWindow(tk.Toplevel):
 
         self.heads = {"shape": head("props.head_shape", "shape")}
         self.kind = value("kind", "props.kind")
-        self.name = value("name", "props.name")
+        # (the user's own name, typed here too: QoL 20, user 2026-11-30; empty = the automatic name)
+        var = self.vars["name"] = tk.StringVar()
+        e = self.entries["name"] = ttk.Entry(f, textvariable=var, width=26)
+        e.bind("<Return>", lambda ev: self.on_name())
+        leave_box(self.app, e, var, lambda left=False, e=e: self.on_name(left and e))
+        self.name = row("name", "props.name", e, "props.name_tip")
         self.made = value("made", "props.made_by", "props.made_by_tip")
         self.heads["place"] = head("props.head_place", "place")
         self.start = number("start", "props.start", "unit.ticks", "props.start_tip", self.on_place)
@@ -507,7 +513,7 @@ class PropertiesWindow(tk.Toplevel):
                 if not w.winfo_manager():
                     w.grid()
         self.show_value("kind", self.kind, [(i, kind_text(sh)) for i, sh in picks])
-        self.show_value("name", self.name, [(i, app.shape_label(sh)) for i, sh in picks])
+        self.put_all("name", [(i, own_name(sh) or app.shape_label(sh, named=False)) for i, sh in picks])
         self.show_part("kind", True)
         self.show_part("name", True)
         made = [(i, made_text(sh)) for i, sh in picks]
@@ -1279,6 +1285,24 @@ class PropertiesWindow(tk.Toplevel):
             if sh.get("range"):  # (a gate typed = one flat gate again, kept for the Range window: like the panel)
                 sh["range_kept"] = sh.pop("range")
         self.done()
+
+    def on_name(self, left=None):
+        """A name typed (Enter / left the box): every picked shape gets it (empty = the automatic name back; empty
+        while it shows Mixed = nothing), one undo step (shape_names.rename_shapes)."""
+        app = self.app
+        if app._loading or self.busy or left is not None and unchanged(left):
+            return
+        picks = self.picks()
+        typed = self.vars["name"].get()
+        if not typed.strip() and len({own_name(sh) or app.shape_label(sh, named=False) for _, sh in picks}) > 1:
+            return self.blank("name")
+        self.busy = True
+        try:
+            app.commit_typing()
+        finally:
+            self.busy = False
+        rename_shapes(app, [i for i, _ in picks], typed)
+        self.sync(follow=False)
 
     def on_velocity(self, key, left=None):
         app = self.app

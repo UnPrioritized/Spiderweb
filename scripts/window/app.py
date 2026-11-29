@@ -99,6 +99,7 @@ from window.join_split import JoinSplit
 from window.join_merge import JoinMerge
 from window.join_lines import JoinLines
 from window.between_window import BetweenGroups
+from window.shape_names import with_own_name, ShapeListNames
 from notes.between import (copied as between_copied, keep_pushes, push_sizes, sync_groups, turns as between_turns,
                            whole_groups)
 from window.app_pictures import Pictures
@@ -1376,7 +1377,9 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         ListTip(self.listbox)
         # hand the keys back to the roll, so Space plays instead of picking a list row
         self.listbox.bind("<ButtonRelease-1>", lambda e: self.roll.focus_set(), add="+")
-        bind_double(self.listbox, self.on_list_double)
+        names = self.list_names = ShapeListNames(self)  # (own names: right-click menu, F2, slow click; QoL 20)
+        # (a 3rd quick click after a double-click: nothing, never a slow-click rename)
+        bind_double(self.listbox, lambda e: (names.stop_slow(), self.on_list_double(e)), names.stop_slow)
         btns = ttk.Frame(box)
         btns.pack(fill="x", pady=(4, 0))
         ttk.Button(btns, text=tr("app.duplicate"), command=self.duplicate).pack(side="left")
@@ -4002,9 +4005,11 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         if not on:
             self.tips.show("gate_flip", wait=True)  # (the first time: what it does)
 
-    def shape_label(self, sh):
+    def shape_label(self, sh, named=True):
+        """A shape's name in lists / messages: the user's own name first when it has one (named=False: never)."""
         label = self.plain_label(sh)
-        return tr("mask.label", label=label) if is_mask(sh) else label
+        label = tr("mask.label", label=label) if is_mask(sh) else label
+        return with_own_name(sh, label) if named else label
 
     def plain_label(self, sh):
         made = sh.get("made") if "notes" in sh else None  # (named by what it is: the same in every language)
