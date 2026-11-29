@@ -175,6 +175,9 @@ def pillow():
         from PIL import Image, ImageTk
     except ImportError:
         return None
+    if not getattr(ImageTk.PhotoImage.__del__, "_tk_threads", False):
+        from window import tk_threads  # (its __del__ calls Tk: must not run on another thread)
+        tk_threads.wrap_pillow()
     return Image, ImageTk
 
 

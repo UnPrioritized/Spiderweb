@@ -3,9 +3,11 @@ garbage collector runs in whatever thread happens to be making objects, so a Tk 
 a reference cycle can be deleted inside the notes thread. Its __del__ calls Tk, which hands the call to Tk's thread
 and waits; Tk's thread was waiting for the notes thread (App.notes_made's join) = both wait for ever. Here those
 __del__s, on any thread but Tk's, only note the object down; Tk's thread lets it go at its next callback
-(notes_wait._call -> tidy)."""
+(notes_wait._call -> tidy). Pillow's ImageTk.PhotoImage has the same __del__: wrapped too (wrap_pillow, also
+called when speed.pillow() first imports Pillow)."""
 
 import collections
+import sys
 import threading
 import tkinter as tk
 from tkinter import font as tkfont
@@ -25,12 +27,25 @@ def _later(orig):
     return __del__
 
 
-def install():
-    """Called once by App (before its notes thread first runs)."""
-    for cls in (tk.Variable, tk.Image, tkfont.Font):
+def _wrap(classes):
+    for cls in classes:
         orig = cls.__dict__.get("__del__")
         if orig is not None and not getattr(orig, "_tk_threads", False):
             cls.__del__ = _later(orig)
+
+
+def wrap_pillow():
+    """Pillow's ImageTk.PhotoImage / BitmapImage have their own __del__ calling Tk (same freeze). Only does
+    something once Pillow's ImageTk is loaded (files/speed.pillow calls this after importing it)."""
+    mod = sys.modules.get("PIL.ImageTk")
+    if mod is not None:
+        _wrap([c for c in (getattr(mod, "PhotoImage", None), getattr(mod, "BitmapImage", None)) if c])
+
+
+def install():
+    """Called once by App (before its notes thread first runs)."""
+    _wrap((tk.Variable, tk.Image, tkfont.Font))
+    wrap_pillow()
 
 
 def tidy():
