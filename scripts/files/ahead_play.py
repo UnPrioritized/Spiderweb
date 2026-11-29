@@ -133,23 +133,22 @@ class AheadLimiter:
         # limiter pulled everything down with it: a dark dip before the end, a noisy tail after)
         self.dc = None
         from files import kestrel
+        # (user 2026-11-04: KESTREL'S OWN output stage when the connector has it (0.7.0): DC blocker + its Balanced /
+        # Brickwall (+ Omni, 0.10.3), exactly as official renders sound; ours below = the fallback (BASSMIDI-only
+        # setups))
+        self.kestrel = kestrel.Stage.make(mode, ceiling_db, dc)
+        if self.kestrel is not None:
+            self.DELAY = self.kestrel.latency
+            return
         if mode == kestrel.OMNI:
-            # (user 2026-11-30: Built-in's OmniMIDI-style limiter (synth.live_limit) after the DC blocker, at full
-            # volume like it (no ceiling); Kestrel's stage with its limiter off = the DC blocker alone)
+            # (no stage: Built-in's OmniMIDI-style limiter (synth.live_limit) after our DC blocker, at full volume)
             from files import synth as S
             st = S.limit_state()
             st[S.LIM_ON] = st[S.LIM_MIX] = 1.0  # (on from the start: nothing to fade from)
             self.omni = (st, np.zeros(S.LIM_SLOTS))
             self.DELAY = S.LIM_DELAY
-            self.kestrel = kestrel.Stage.make(0, 0.0, True) if dc else None
-            if dc and self.kestrel is None:
+            if dc:
                 self.dc = self._own_dc()
-            return
-        # (user 2026-11-04: KESTREL'S OWN output stage when the connector has it (0.7.0): DC blocker + its Balanced /
-        # Brickwall, exactly as official renders sound; ours below = the fallback (BASSMIDI-only setups))
-        self.kestrel = kestrel.Stage.make(mode, ceiling_db, dc)
-        if self.kestrel is not None:
-            self.DELAY = self.kestrel.latency
             return
         if dc:
             self.dc = self._own_dc()
@@ -170,9 +169,7 @@ class AheadLimiter:
 
     def process(self, x):
         if self.omni is not None:
-            if self.kestrel is not None:
-                x = self.kestrel.process(x)  # (a copy: changed in place below)
-            elif self.dc is not None and len(x):
+            if self.dc is not None and len(x):
                 x = self.dc.process(x)
             x = np.array(x, np.float32)
             if len(x):

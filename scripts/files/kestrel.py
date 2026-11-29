@@ -48,7 +48,9 @@ KESTREL_DEFAULTS = {"voices": LIVE_VOICES, "lower": True, "block": BLOCK,
 # entry, settings.APP_KEYS line, BuiltinPanel row, texts (git: d292586). Filter would also need loaded_for's filter.)
 # (the lists' places = the connector's numbers: Nearest / Linear / Cubic)
 CHOICES = {"interpolation": 3, "limiter": 4}
-# (user 2026-11-30: + OmniMIDI = 3, the same list as Built-in's: synth.LIMIT_*; the connector never sees 3)
+# (user 2026-11-30: + OmniMIDI = 3, the same list as Built-in's: synth.LIMIT_*. The connector (0.10.3) makes it
+# Kestrel's own Omni: its port of the OmniMIDI-style limiter, then the brickwall at the ceiling. Ours after the stage
+# heard nothing: the stage's last step cuts everything at full volume. An older connector plays 3 as Brickwall)
 OMNI = 3
 LIMITER_ORDER = (2, 1, 3, 0)  # (shown Balanced, Brickwall, OmniMIDI, Off)
 RANGES = {"min_velocity": (0, 127)}
@@ -376,7 +378,7 @@ def _options(block=BLOCK, ahead=AHEAD, voices=MAX_VOICES, lower=True, limiter=2,
     """The connector's options from Kestrel's keywords (App.kestrel_opts; card = Loaded's, not a synth's).
     clock_seed = a piece's tempo clock starts with this carried (0: pieces have one tempo since 2026-11-22,
     ahead_pieces.Retime)."""
-    limiter = int(limiter) if int(limiter) in (0, 1, 2) else 0  # (OMNI: Kestrel's own off, ours on its stream)
+    limiter = int(limiter) if int(limiter) in (0, 1, 2, OMNI) else 0
     return _Options(ctypes.sizeof(_Options), RATE, block, ahead, voices, int(lower), limiter, float(ceiling_db),
                     int(dc_blocker), dc_blocker_hz, interpolation, steal, release_floor, min_velocity, admit, max_steal,
                     max_layers, int(filter), int(lfo), int(mod_env), float(clock_seed))
@@ -1093,7 +1095,6 @@ class Kestrel:
     soundfont list, top first (each overrides the ones above it); loaded = a Loaded for them (opens in a moment),
     None = read and stacked just for this synth. synth = files.synth.Synth (BASS + the sound device). Opening
     without loaded takes seconds (the soundfonts load): not on the window's thread. SynthError when it can't."""
-    omni = None
 
     def __init__(self, synth, fonts, block=BLOCK, ahead=None, loaded=None, **sound):
         """sound = _options' keywords (Max voices, Lower it by itself, Limiter, the sound rows...)."""
@@ -1128,11 +1129,6 @@ class Kestrel:
             d.kb_close(h)
             raise SynthError("synth.failed", err=self.bass.BASS_ErrorGetCode())
         self.bass.BASS_ChannelSetAttribute(self.stream, _ATTRIB_BUFFER, 0.0)
-        self.omni = None  # (Limiter OmniMIDI, user 2026-11-30: Kestrel's own off, Built-in's one on its stream)
-        if sound.get("limiter") == OMNI:
-            from files.synth import LIMIT_OMNI, StreamLimiter
-            self.omni = StreamLimiter(synth, self.stream)
-            self.omni.set_limiter(LIMIT_OMNI)
         self.bass.BASS_ChannelPlay(self.stream, 0)
 
     def push_copies(self, frames, msgs, tracks, copies):
@@ -1257,9 +1253,6 @@ class Kestrel:
         if self.stream:
             self.bass.BASS_StreamFree(self.stream)
             self.stream = 0
-            if self.omni is not None:  # (its stream gone: the limiter's slot back)
-                self.omni.let_go()
-                self.omni = None
         if self.handle:
             try:
                 with _card_queue():  # (its part of the card freed in turn, never beside a start)

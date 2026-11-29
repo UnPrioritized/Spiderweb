@@ -100,12 +100,13 @@ class BuiltinPanel(ttk.Frame):
         self.refresh()
 
     def grey_ceiling(self, var, entry):
-        """A Ceiling box greyed while its Limiter is OmniMIDI (works at full volume) or Off (user 2026-11-30)."""
-        from files.synth import LIMIT_BALANCED, LIMIT_BRICKWALL
+        """Kestrel's / Rendered ahead's Ceiling box greyed while its Limiter is Off (user 2026-11-30; their OmniMIDI =
+        Kestrel's Omni, its brickwall at the ceiling: used)."""
+        from files.synth import LIMIT_OFF
 
         def show(*_):
             if entry.winfo_exists():
-                entry.state(["!disabled"] if var.get() in (LIMIT_BALANCED, LIMIT_BRICKWALL) else ["disabled"])
+                entry.state(["!disabled"] if var.get() != LIMIT_OFF else ["disabled"])
         follow(entry, var, show)
         show()
 

@@ -422,7 +422,13 @@ fn config(opts: &KbOptions) -> Result<Config> {
         limiter: opts.limiter != 0,
         // (1 = Brickwall, as "on" was before 1.4.0; 2 = Balanced: a leveler ahead of the brickwall, Kestrel 1.4.0's
         // render default. Both keep 1.4.0's 20 ms brickwall hold: less distortion on low notes, ~1 dB quieter walls)
-        limiter_mode: if opts.limiter == 2 { LimiterMode::Balanced } else { LimiterMode::Brickwall },
+        // (3 = Omni, 0.10.3: Kestrel's port of the OmniMIDI-style limiter, then its brickwall at the ceiling. Spiderweb
+        // can't put its own after the stage: the stage's last step cuts everything at full volume)
+        limiter_mode: match opts.limiter {
+            2 => LimiterMode::Balanced,
+            3 => LimiterMode::Omni,
+            _ => LimiterMode::Brickwall,
+        },
         dc_blocker: opts.dc_blocker != 0,
         dc_blocker_hz: if opts.dc_blocker_hz.is_finite() && opts.dc_blocker_hz > 0.0 {
             (opts.dc_blocker_hz as f64).clamp(1.0, 200.0)
@@ -1128,7 +1134,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.10.2; Kestrel 1.4.0 (mbms0/kestrel-midi 844b002 moved onto 1.4.0 + Spiderweb's changes UnPrioritized/kestrel-midi 1e9549c)";
+    static V: &CStr = c"0.10.3; Kestrel 1.4.0 (mbms0/kestrel-midi 844b002 moved onto 1.4.0 + Spiderweb's changes UnPrioritized/kestrel-midi 1e9549c)";
     V.as_ptr()
 }
 
