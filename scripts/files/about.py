@@ -25,6 +25,17 @@ HERE = (os.path.dirname(os.path.dirname(BUNDLE)) if FROZEN
         else os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 # The folder holding the program's own parts (icons, lang, loops, kestrel, bass): scripts/, or data/<version>/
 PARTS = BUNDLE if FROZEN else os.path.join(HERE, "scripts")
+# (native/starter: given FIRST, it runs Python at once: no watching start, no file check, no repair questions)
+STARTER_CHILD = "--spiderweb-child"
+
+
+def run_of_its_own(*args):
+    """The command for a hidden run of Spiderweb itself (--loops-check, --cards-check). In the exe through the
+    starter's child mark: its watching start took any odd exit code (a crash in a driver, "can't say") for damaged
+    program files and asked to repair them (hunt 2026-11-29)."""
+    if FROZEN:
+        return [sys.executable, STARTER_CHILD, *args]
+    return [sys.executable, os.path.join(HERE, "spiderweb.py"), *args]
 # The app's own files (autosave, settings, presets, saved shapes): one folder, so the spiderweb folder
 # holds only the program and the user's own files
 USER = os.path.join(HERE, "user")

@@ -443,6 +443,13 @@ class MidiOut:
                 _winmm.midiOutClose(self.handle)
         self.handle = self.name = None
 
+    def close_apart(self):
+        """(Kestrel stopped / stuck while playing) close() without waiting: the handle let go on a thread of its own
+        (closing a Kestrel stuck in the graphics drivers waits for it for good: the window froze, hunt 2026-11-29)."""
+        h, self.handle, self.name = self.handle, None, None
+        if h:
+            threading.Thread(target=h.close, daemon=True, name="out-close").start()
+
 
 class _Ons:
     """The notes to play, in the order they start: only the order is worked out (the notes stay where they are, so

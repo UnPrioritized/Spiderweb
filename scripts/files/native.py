@@ -23,11 +23,10 @@ import ctypes
 import os
 import platform
 import struct
-import sys
 
 import numpy as np
 
-from files.about import FROZEN, HERE, PARTS
+from files.about import PARTS
 from files.native_wraps import NEEDS, Wraps
 from files.system import MAC, WINDOWS, WINE
 
@@ -223,12 +222,11 @@ def try_levels(first, run=None):
     import subprocess
     import time
     if run is None:
-        start = [sys.executable] if FROZEN else [sys.executable,
-                                                                         os.path.join(HERE, "spiderweb.py")]
+        from files.about import run_of_its_own
 
         def run(tried, wait):
             env = dict(os.environ, SPIDERWEB_LOOPS_CHECK="1", SPIDERWEB_NATIVE_LEVEL=str(tried))
-            return subprocess.run(start + ["--loops-check"], env=env, timeout=wait, stdin=subprocess.DEVNULL,
+            return subprocess.run(run_of_its_own("--loops-check"), env=env, timeout=wait, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
     began = time.monotonic()
     timed_out = False

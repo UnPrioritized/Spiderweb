@@ -52,6 +52,10 @@ class KestrelSetup:
                 return out
             if out is not None:  # (the soundfonts / settings changed meanwhile: started again with them)
                 out.close()
+        if kestrel.start_blocked():  # (stuck in the drivers: opening here would wait on the card queue for good.
+            # Only Play says it in a box; an Hz note's sound = the status line, never a box a note, hunt 2026-11-29)
+            self.status.config(text=tr("ks.blocked_status"))
+            raise SynthError("ks.blocked_status")
         loaded = kestrel.kept_for(fonts, self.kestrel_opts["card"])
         if loaded is None:  # (it would read for seconds: never on the window's thread, e.g. an Hz window key; hunt
             # 2026-10-29: it froze the window and read beside a start already on its way)
@@ -117,9 +121,8 @@ class KestrelSetup:
         if job is not None:  # (Play again while it starts = its X: no play, the start given up)
             job["close"]()
             return
-        if kestrel.start_blocked():  # (an earlier start stuck in the drivers: waiting can't help, user 2026-11-29)
-            self.kestrel_failed(SynthError("playback.kestrel_failed", err=kestrel.BLOCKED_ERR), play=play,
-                                keep=keep)
+        if kestrel.start_blocked():  # (stuck in the drivers: waiting can't help, user 2026-11-29)
+            self.kestrel_blocked(play, keep)
             return
         fonts = font_list(self.hz_preview)
         opts = dict(self.kestrel_opts)
@@ -198,11 +201,10 @@ class KestrelSetup:
         def done():
             waited = time.perf_counter() - job["began"]
             if thread.is_alive() and not job["gone"]:
-                if kestrel.start_blocked():  # (waiting behind an earlier start stuck in the drivers)
+                if kestrel.start_blocked():  # (this start or an earlier one stuck in the drivers)
                     play_was = job["play"]
                     closed()
-                    self.kestrel_failed(SynthError("playback.kestrel_failed", err=kestrel.BLOCKED_ERR),
-                                        play=play_was, keep=keep)
+                    self.kestrel_blocked(play_was, keep)
                     self.after(500, done)  # (its synth closed if it ever comes)
                     return
                 if waited > SLOW_START_S and not job.get("slow") and win.winfo_exists():
@@ -262,6 +264,16 @@ class KestrelSetup:
             elif job["err"] is None:  # (no play: opened as after one, the next Play starts at once)
                 self.out.open(KESTREL)
         self.after(30, done)
+
+    def kestrel_blocked(self, play, keep):
+        """Kestrel stuck in the graphics drivers (kestrel.start_blocked): a Play = the "restart Spiderweb" box with
+        its ways on; an open without a Play (an Hz window note) = the status line only (hunt 2026-11-29: a box at
+        every note)."""
+        from files import kestrel
+        if play:
+            self.kestrel_failed(SynthError("playback.kestrel_failed", err=kestrel.BLOCKED_ERR), play=True, keep=keep)
+        else:
+            self.status.config(text=tr("ks.blocked_status"))
 
     def kestrel_failed(self, err, play=False, keep=False, during=False):
         """Kestrel couldn't start / stopped while playing (hunt 2026-10-28, user: old graphics cards and drivers are

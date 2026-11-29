@@ -656,7 +656,7 @@ class Playback:
                 why = "stuck"
             if why is not None:  # (silence with "Overloaded" flickering, every later Play too: stopped, said)
                 self.stop_play()
-                self.out.close()
+                self.out.close_apart()  # (never waits: a stuck driver held the window, hunt 2026-11-29)
                 self.kestrel_failed(SynthError("playback.kestrel_failed", err=why), during=True)
                 return
         if self.out.name == MAESTRO and self.out.handle is not None:  # (turned off / its engine stopped meanwhile:

@@ -4511,10 +4511,21 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         if not self.close_autosave():
             return
         self.finish_copy()  # (a Ctrl+C's text still being made: on the clipboard before Spiderweb closes)
+        from files import kestrel
+        if kestrel.start_blocked():  # (Kestrel stuck in the graphics drivers: closing it / ending normally could
+            # wait for it for good and keep the "one Spiderweb" lock, so a restart opened nothing; hunt 2026-11-29)
+            self.end_hard()
         self.stop_play()
         self.close_ringing()  # (a stopped loaded MIDI's releases: cut now, before BASS goes)
         self.out.close()
         self.destroy()
+
+    def end_hard(self):
+        """(on_close, everything saved) Spiderweb ends at once, skipping the closing of BASS / Kestrel / the
+        window: the crash log's closing line written first (a normal end)."""
+        from files import errors
+        errors.closing_line()
+        os._exit(0)
 
 
 # the notes shapes_changed makes: read while they're still made in the background = finished first (notes_wait.py)

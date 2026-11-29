@@ -239,6 +239,11 @@ def ready():
     note("ready", START_MARK or "yes")
 
 
+def closing_line():
+    """The closing line now (App.end_hard: ending without Python's own end)."""
+    _closed()
+
+
 def _closed():
     """(at a normal end) The closing line: the next start tells a crash from a dump a DLL caught itself."""
     try:

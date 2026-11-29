@@ -18,7 +18,7 @@ import time
 
 import numpy as np
 
-from files.about import FROZEN, HERE, PARTS
+from files.about import HERE, PARTS
 from files.synth import RATE, SynthError, _ATTRIB_BUFFER, _SAMPLE_FLOAT, _STREAMPROC
 from files.system import WINDOWS
 
@@ -112,14 +112,23 @@ def _ask_cards():
         dll = load()
     except SynthError:
         return None
-    lk = _OPENING.acquire(cards=True)  # (never beside a start: asking the cards opens their drivers too)
+    # (never beside a start: asking the cards opens their drivers too. Its turn waited for CARD_STUCK_S at most: a
+    # start stuck in the drivers holds the queue for good = "can't say", asked again next time; hunt 2026-11-29)
+    lk = _OPENING.acquire(cards=True, timeout=CARD_STUCK_S)
+    if lk is None:
+        return None
     try:
         if _cards_broken:
             return None
         text = _cards_apart() if CARDS_APART else dll.kb_cards()
+    except CardsHung:  # (the run of its own hung: asking again would hold the card queue CARD_STUCK_S at every
+        # Settings → Sound, the window waiting on it; hunt 2026-11-29): never asked again this run
+        _cards_broken = True
+        _cards_seen = []
+        return None
     except OSError:
-        if CARDS_APART:  # (the run of its own crashed / hung, nothing here harmed: "can't say" now, asked again
-            # the next time Settings → Sound is built, user 2026-11-29)
+        if CARDS_APART:  # (the run of its own crashed, nothing here harmed: "can't say" now, asked again the next
+            # time Settings → Sound is built, user 2026-11-29)
             return None
         # (user 2026-11-13 + 11-14: an access violation inside the graphics drivers' listing; never asked again:
         # a crash stopped mid-way may leave the drivers' locks held, a second ask could hang. "Can't say" =
@@ -140,18 +149,22 @@ def _ask_cards():
     return out
 
 
+class CardsHung(OSError):
+    """The card check's run of its own got stuck (killed)."""
+
+
 def _cards_apart():
     """The connector's card list (bytes) asked by a run of its own (spiderweb.py --cards-check), None when it can't
-    say; OSError when that run crashed or got stuck (killed after CARD_STUCK_S, never waited for again)."""
+    say; OSError when that run crashed, CardsHung when it got stuck (killed after CARD_STUCK_S)."""
     import subprocess
+    from files.about import run_of_its_own
     fd, path = tempfile.mkstemp(".txt", "spiderweb-cards-")
     os.close(fd)
-    start = [sys.executable] if FROZEN else [sys.executable, os.path.join(HERE, "spiderweb.py")]
     try:
         try:
-            p = subprocess.Popen(start + ["--cards-check"], env=dict(os.environ, **{CARDS_OUT: path}), cwd=HERE,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            p = subprocess.Popen(run_of_its_own("--cards-check"), env=dict(os.environ, **{CARDS_OUT: path}),
+                                 cwd=HERE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError):  # (couldn't start: Automatic only)
             return None
         try:
@@ -161,7 +174,7 @@ def _cards_apart():
                 p.kill()
             except OSError:
                 pass
-            raise OSError("the card check got stuck in the graphics drivers") from None
+            raise CardsHung("the card check got stuck in the graphics drivers") from None
         if code == 0:
             with open(path, "rb") as f:
                 return f.read()
@@ -240,10 +253,14 @@ class _OpenLock:
         self._owner, self._depth = None, 0  # (the thread holding _lock, how many times it took it)
         self._mine = threading.local()  # (each thread's taken locks, newest last)
         self.cards_since = None  # (time.monotonic() the card check got the lock; None = no check in)
+        # (a SHORT driver call holding it: time.monotonic() it got the lock, None = none / a piece / the card check)
+        self.call_since = None
 
-    def acquire(self, cards=False):
-        """Wait for its turn; returns the lock taken (hand it to release, from any thread)."""
+    def acquire(self, cards=False, piece=False, timeout=None):
+        """Wait for its turn; returns the lock taken (hand it to release, from any thread), None after timeout s.
+        piece = held for a Rendered ahead piece's whole life (never counted as a stuck call)."""
         me = threading.get_ident()
+        end = None if timeout is None else time.monotonic() + timeout
         while True:
             with self._swap:
                 lk = self._lock
@@ -256,10 +273,14 @@ class _OpenLock:
                         self._owner, self._depth = me, 1
                         if cards:
                             self.cards_since = time.monotonic()
+                        elif not piece:
+                            self.call_since = time.monotonic()
                         return lk
                 lk.release()  # (a let-go check's old lock, freed late: take the current one)
                 continue
             self.drop_stuck()
+            if end is not None and time.monotonic() >= end:
+                return None
 
     def release(self, lk):
         with self._swap:
@@ -267,12 +288,18 @@ class _OpenLock:
                 self._depth -= 1
                 if self._depth > 0:
                     return
-                self._owner, self.cards_since = None, None
+                self._owner, self.cards_since, self.call_since = None, None, None
         lk.release()
 
     def busy(self):
         """Something is on the card queue now (a piece being made, a start, the card check)."""
         return self._lock.locked()
+
+    def stuck_call(self):
+        """A short driver call (soundfonts onto the card, a Kestrel opened / closed, Max voices' top) holding the
+        queue BLOCKED_S or more: stuck inside the graphics drivers for good (see start_blocked)."""
+        since = self.call_since
+        return since is not None and time.monotonic() - since >= BLOCKED_S
 
     def drop_stuck(self):
         """A card check holding the lock past CARD_STUCK_S = let go (see the class)."""
@@ -485,7 +512,7 @@ def plain_reason(err):
     text = str(getattr(err, "values", {}).get("err", err)).lower()
     if text == "stuck":  # (App.kestrel_stuck: no new sound while playing, no error from it)
         return "ks.why_stuck"
-    if text == BLOCKED_ERR:  # (an earlier, given-up start still stuck in the drivers: start_blocked)
+    if text == BLOCKED_ERR.lower():  # (stuck in the drivers: start_blocked)
         return "ks.why_blocked"
     if getattr(err, "path", None):  # (reading that soundfont failed: no graphics card was asked yet)
         return "ks.why_memory" if any(w in text for w in ("out of memory", "allocat")) else "ks.why_font"
@@ -523,24 +550,24 @@ def _given_up(era):
         raise err
 
 
-_given_up_at = None  # (time.monotonic() the start running now was given up; None = none given up)
-BLOCKED_S = 10.0  # (a given-up start still going this long after = stuck in the drivers: start_blocked)
-BLOCKED_ERR = "an earlier start is still stuck in the graphics driver"  # (errors.log; plain_reason: ks.why_blocked)
+# (a short driver call on the card queue this long = stuck: start_blocked. Measured 2026-11-29: a 1.7 GB soundfont
+# onto the card 0.3-0.4 s (reading the FILE 6-8 s, never counted: off the queue, it always ends); ~25x room)
+BLOCKED_S = 10.0
+BLOCKED_ERR = "Kestrel is stuck in the graphics driver"  # (errors.log; plain_reason: ks.why_blocked)
 
 
 def stop_starts():
     """Starts on their way give up (another MIDI out, the soundfont list changed)."""
-    global _era, _given_up_at
+    global _era
     _era += 1
-    if _STARTING.locked() and _given_up_at is None:
-        _given_up_at = time.monotonic()
 
 
 def start_blocked():
-    """(user 2026-11-29) An earlier start, given up, is still going BLOCKED_S after: stuck inside the graphics
-    drivers for good, so every new start would wait behind it forever. Only a restart of Spiderweb helps."""
-    at = _given_up_at
-    return at is not None and _STARTING.locked() and time.monotonic() - at >= BLOCKED_S
+    """(user 2026-11-29) A short call into the graphics drivers (soundfonts onto the card, a Kestrel opened /
+    closed) has held the card queue BLOCKED_S or more: stuck for good, every new start would wait behind it. Only a
+    restart of Spiderweb helps. Reading soundfont files never counts (hunt 2026-11-29: a big one read for seconds
+    after being given up was taken for stuck); neither do Rendered ahead pieces or the card check."""
+    return _OPENING.stuck_call()
 
 
 def starting():
@@ -657,15 +684,11 @@ def loaded_for(fonts, card="", filter=True):
     """(any thread) The kept Loaded when it is for these soundfonts (+ card, Filter: Settings → Sound's), else a new
     one (the old one closed FIRST: one copy on the graphics card; only soundfonts not kept read; banks no longer
     listed freed)."""
-    global _begun, _given_up_at
+    global _begun
     era = _era
     _begun += 1  # (tidy's stale jobs: a start after them = theirs skipped)
     with _STARTING:  # (one start at a time: a later one finds the earlier one's kept)
-        _given_up_at = None  # (the one before has ended; one given up while it waited stops at once)
-        try:
-            return _loaded_for(era, fonts, card, filter)
-        finally:
-            _given_up_at = None
+        return _loaded_for(era, fonts, card, filter)
 
 
 def _loaded_for(era, fonts, card, filter):
@@ -758,7 +781,6 @@ def _tidy(fn, stale_ok=True):
 
 def _tidy_run():
     global _tidy_on
-    import traceback
     while True:
         with _STARTING:  # (a start on its way finishes first; a stuck one: this thread waits, nobody else)
             with _tidy_lock:
@@ -769,8 +791,9 @@ def _tidy_run():
             if begun is None or begun == _begun:
                 try:
                     fn()
-                except Exception:  # noqa: BLE001 (logged; the next jobs still run)
-                    traceback.print_exc()
+                except Exception:  # noqa: BLE001 (into errors.log, no console in the exe; the next jobs still run)
+                    from files import errors
+                    errors.write_log(*sys.exc_info(), "(Kestrel: freeing in the background)")
 
 
 def tidy_waiting():
@@ -850,7 +873,7 @@ class Piece:
                 f.write(midi)
             self.midi, self.delete_midi, midi = path, True, path
         # (the card queue held until close(): Merlin opens its own device on the card for the piece)
-        self._queue = _OPENING.acquire()
+        self._queue = _OPENING.acquire(piece=True)
         try:
             if not loaded.handle:  # (let go while it waited its turn)
                 raise SynthError("playback.kestrel_failed", err="no soundfonts loaded")
