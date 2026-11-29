@@ -112,12 +112,16 @@ class BuiltinPanel(ttk.Frame):
 
     def builtin_limiter_rows(self, r):
         """Built-in BASSMIDI's Limiter list + Ceiling (user 2026-11-30: Kestrel's list, + OmniMIDI; heard at once).
-        The Ceiling box is greyed for OmniMIDI / Off (OmniMIDI's works at full volume, as the driver's)."""
+        All three on = Kestrel's stage (OmniMIDI = its Omni, with the ceiling); the Ceiling box greyed for Off, and
+        wherever our own OmniMIDI plays instead (no stage / older connector: full volume)."""
         from files.kestrel import DECIMALS
         from files.synth import LIMIT_BALANCED, LIMIT_BRICKWALL, LIMITER_ORDER, stage_ready
         app, box = self.app, self
         tip = tr("bs.limiter_tip")
+        from files.kestrel import omni_here
+        from files.synth import LIMIT_OMNI
         ready = stage_ready()
+        omni_ok = ready and omni_here()  # (an older connector: OmniMIDI = our own, no ceiling)
         if not ready:
             tip += tr("bs.limiter_fallback")
         if speed.without_loops():
@@ -152,7 +156,8 @@ class BuiltinPanel(ttk.Frame):
             if not cb.winfo_exists():
                 return
             cb.current(order.index(app.play_limiter.get()))
-            on = ready and app.play_limiter.get() in (LIMIT_BALANCED, LIMIT_BRICKWALL)
+            mode = app.play_limiter.get()
+            on = ready and (mode in (LIMIT_BALANCED, LIMIT_BRICKWALL) or (mode == LIMIT_OMNI and omni_ok))
             e.state(["!disabled"] if on else ["disabled"])
 
         def picked(ev=None):

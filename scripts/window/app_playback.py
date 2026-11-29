@@ -1564,12 +1564,13 @@ class Playback:
                                              f"{self.limiter_heard()} (ceiling {self.play_ceiling_db:g} dB)")
 
     def limiter_heard(self):
-        """Built-in's limiter as it plays (Balanced / Brickwall without Kestrel's stage = OmniMIDI)."""
-        from files.synth import LIMIT_BALANCED, LIMIT_BRICKWALL, stage_ready
+        """Built-in's limiter as it plays (without Kestrel's stage = our own OmniMIDI-style one)."""
+        from files.kestrel import omni_here
+        from files.synth import LIMIT_OFF, LIMIT_OMNI, stage_ready
         mode = self.play_limiter.get()
         name = ("off", "brickwall", "balanced", "omnimidi")[mode]
-        if mode in (LIMIT_BALANCED, LIMIT_BRICKWALL) and not stage_ready():
-            return f"omnimidi ({name} unavailable)"
+        if mode != LIMIT_OFF and (not stage_ready() or (mode == LIMIT_OMNI and not omni_here())):
+            return "omnimidi (own)" if mode == LIMIT_OMNI else f"omnimidi (own; {name} unavailable)"
         return name
 
     def set_playhead(self, beat):

@@ -531,6 +531,15 @@ def version():
         return None
 
 
+def omni_here():
+    """The connector knows Kestrel's Omni (0.10.3 on); an older one plays the OmniMIDI pick as Brickwall."""
+    v = version()
+    try:
+        return v is not None and tuple(int(n) for n in v.split(";")[0].strip().split(".")) >= (0, 10, 3)
+    except ValueError:
+        return False
+
+
 def _error(d, h=None):
     text = d.kb_error(h)
     return text.decode("utf-8", "replace") if text else "?"
