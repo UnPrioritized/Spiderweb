@@ -214,6 +214,29 @@ def output_path(typed):
     return path if path.lower().endswith((".mid", ".midi")) else path + ".mid"
 
 
+DEFAULT_OUT_NAMES = ("spiderweb.mid", "spiderweb")
+
+
+def named_output(typed, project):
+    """The Output file box named after the project file (user 2026-11-30): only while the box is untouched (empty,
+    a folder ending in a slash, or the default spiderweb.mid); its folder and form kept. None = leave it as it is.
+    Never touches the disk (a dropped network folder would hold the window)."""
+    if not project:
+        return None
+    stem = os.path.splitext(os.path.basename(project))[0]
+    if not stem or stem.lower() in DEFAULT_OUT_NAMES:
+        return None
+    t = typed.strip()
+    if not t:
+        return os.path.join(OUTPUT_DIR, stem + ".mid")
+    if t.endswith(("/", "\\")):
+        return t + stem + ".mid"
+    name = os.path.basename(t.replace("\\", "/"))
+    if name.lower() not in DEFAULT_OUT_NAMES:
+        return None
+    return t[:len(t) - len(name)] + stem + ".mid"
+
+
 def short_num(x):
     """A float as it is saved: a whole one as an int (4.0 -> 4), any other EXACT (json writes the shortest form that
     reads back the same). Trimming to 12 digits (as until 2026-11-26) moved a dragged point by ~1e-12 beats, enough
@@ -1373,6 +1396,7 @@ class ProjectFiles:
             self._project_gen = getattr(self, "_project_gen", 0) + 1  # (a save still being written leaves it be)
             if self.project_file:
                 recent.add("projects", path)
+                self.name_output_after(self.project_file)  # (an older project: counted as saved, no *)
             self.mark_saved()
             if backup:
                 self._saved_shapes = None  # (no file of its own yet: Open / New ask to save it first)
@@ -1504,6 +1528,7 @@ class ProjectFiles:
         self.project_file = name if isinstance(name, str) and name and not self.own_file(name) else None
         self._saved_shapes = None if unsaved is not False or not self.project_file else self.saved_key()
         self._saved_mark = None
+        self.name_output_after(self.project_file)
         if unsaved is False and self.project_file:
             self.mark_saved()
         self.sync_window_title()
@@ -1612,6 +1637,7 @@ class ProjectFiles:
             return self.save_in_background(path)
         if not self.own_file(path):  # (the old file kept in user\backups\project first, QoL E)
             recent.back_up(path, self.backup_count.get(), self.backup_gb.get())
+        self.name_output_after(path)  # (before the bytes: the file holds the new name)
         try:
             self.write_json(path)
         except OSError as e:
@@ -1619,6 +1645,14 @@ class ProjectFiles:
             return False
         self.saved_as(path, self.saved_key(), self.saved_mark_now())
         return True
+
+    def name_output_after(self, path):
+        """An untouched Output file box takes the project file's name (named_output; never for the autosave)."""
+        if not path or self.own_file(path):
+            return
+        new = named_output(self.pvar["output"].get(), path)
+        if new is not None:
+            self.pvar["output"].set(new)
 
     def saved_mark_now(self):
         return (self.undo_stack[-1] if self.undo_stack else None, self.file_key())
@@ -1638,6 +1672,7 @@ class ProjectFiles:
         and written by a helper thread (a dropped network drive holds a write for 20+ seconds). It counts as saved
         only once written. True = started."""
         own, keep, gb = self.own_file(path), self.backup_count.get(), self.backup_gb.get()
+        self.name_output_after(path)  # (before the bytes: the file holds the new name)
         data = self.make_json(path)
         key, mark, gen = self.saved_key(), self.saved_mark_now(), getattr(self, "_project_gen", 0)
         # (while it writes, this path counts as the project's file: a Ctrl+S / "save first? Yes" then goes to it, never
