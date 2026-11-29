@@ -1,5 +1,25 @@
 What changed in each version, newest first. This page opens by itself the first time a new version starts.
 
+## Version 1.8.3
+
+What's new:
+
+• Fixed: Spiderweb could stop responding for good in rare moments and had to be closed by hand. The window no longer waits for anything that can get stuck outside Spiderweb (graphics or sound drivers, a MIDI device, Maestro, another program holding the clipboard, a network drive), and Spiderweb's own background work can no longer end up waiting for the window.
+
+• When Kestrel gets stuck in the graphics driver, switching to another MIDI out, changing soundfonts or closing Spiderweb no longer freezes: Play says Kestrel is stuck and to restart Spiderweb before using it again.
+
+• With another program (a spreadsheet, Remote Desktop) holding the clipboard and not answering, the right-click menu, double-click and paste no longer freeze: "The clipboard isn't answering." instead.
+
+• Stop always comes back at once: on a huge project right after Play, on a dense loaded MIDI, and when a MIDI device stops answering (it's closed with a message and opened again at the next Play).
+
+• Maestro opens in the background with "Opening Maestro…" instead of freezing the window while it loads its soundfonts. Built-in BASSMIDI does the same when previews are still loading instruments.
+
+• Saving, autosave and Export MIDI / Export to Domino write the file in the background ("Saving…"), so a slow or disconnected drive no longer freezes the window.
+
+• Tempo changes while Kestrel plays no longer hold the window up.
+
+• If the window ever stops answering for 10 seconds, spiderweb-crash.log now records where Spiderweb was stuck (and when it answered again), so it can be found and fixed. Nothing is shown about it.
+
 ## Version 1.8.2
 ^^ 2026/11/29 05:13:27 UTC+07:00 · 5d0e6386
 
