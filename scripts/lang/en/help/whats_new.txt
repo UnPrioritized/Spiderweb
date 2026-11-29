@@ -20,6 +20,8 @@ What's new:
 
 • If the window ever stops answering for 10 seconds, spiderweb-crash.log now records where Spiderweb was stuck (and when it answered again), so it can be found and fixed. Nothing is shown about it.
 
+• Repair checks your program files first and only downloads when something is really damaged: a repair that finds every file fine no longer downloads the whole version. The repair window and Spiderweb's messages now show Spiderweb's icon.
+
 ## Version 1.8.2
 ^^ 2026/11/29 05:13:27 UTC+07:00 · 5d0e6386
 

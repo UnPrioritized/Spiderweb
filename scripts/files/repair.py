@@ -37,10 +37,11 @@ ENGLISH = {  # (used when the language files themselves are damaged)
                   "stay as they are.\n\nNo = Spiderweb stays closed.",
     "repair.title": "Repairing Spiderweb {version}",
     "repair.checking": "Checking the program files…",
+    "repair.checking_n": "Checking the program files… {n} of {all}",
     "repair.downloading": "Downloading Spiderweb {version}… {done} of {size} MB",
     "repair.done": "{n} program files were repaired. Spiderweb starts now.",
     "repair.done_one": "1 program file was repaired. Spiderweb starts now.",
-    "repair.none": "All program files were fine: nothing was changed. Spiderweb starts now.",
+    "repair.none": "All program files are fine: nothing was downloaded or changed. Spiderweb starts now.",
     "repair.failed": "Spiderweb couldn't repair its program files.\n\n{why}\n\nOpen the download page to get Spiderweb "
                      "again? Unpack the download over this Spiderweb folder: your settings, autosave and exports (the "
                      "user and output folders) stay as they are.\n\nYou can also try the repair again later.",
@@ -237,9 +238,17 @@ def _put(path, data):
 
 
 def repair(progress=None, cancel=None, putting_back=None):
-    """Downloads, checks and puts back what differs. progress(done, size) while downloading, progress(n, all, True)
-    while checking / putting back files (cancel is no longer looked at then: putting_back() is called first).
+    """Checks the files here first (progress(n, all, "check")): all fine = nothing downloaded, 0 (user 2026-11-29: it
+    downloaded the whole version just to find nothing wrong). Otherwise downloads, checks and puts back what differs.
+    progress(done, size) while downloading, progress(n, all, True) while checking / putting back files (cancel is
+    no longer looked at then: putting_back() is called first).
     Returns how many files were put back; raises Refused / NoConnection / OSError (disk)."""
+    bad = damaged(progress=progress and (lambda n, size: progress(n, size, "check")), cancel=cancel)
+    if cancel is not None and cancel.is_set():
+        raise folder_zip.Refused("cancelled")
+    if bad == []:  # (None = the list itself missing or damaged: downloaded like a damaged file)
+        _remember_put_back([])
+        return 0
     if not signing.have_nacl():
         raise folder_zip.Refused("no_check")
     listed = _fetch(FROM + signing.LIST_NAME, 64 * 1024, cancel=cancel)
@@ -407,7 +416,10 @@ def run(args=()):
             done, size, files = progress
             if late.is_set():
                 button.state(["disabled"])
-            if files:
+            if files == "check":
+                bar.configure(value=done * 1000 // size if size else 0)
+                say.configure(text=t("repair.checking_n", n=done, all=size))
+            elif files:
                 bar.configure(value=done * 1000 // size if size else 0)
                 say.configure(text=t("repair.files", n=done, all=size))
             elif done:
