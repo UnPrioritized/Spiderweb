@@ -182,6 +182,9 @@ def keep_aside(path, name, move=False):
     return kept
 
 
+CLOSE_WAIT_S = 10  # closing waits this long for a file still being written (bg_write), then asks
+
+
 def couldnt_save(e):
     """Why a file couldn't be saved: in plain words when the reason is a common one, then Windows' own message."""
     win = getattr(e, "winerror", None)
@@ -348,6 +351,8 @@ def project_json(data):
 
 class ProjectFiles:
     """Mixed into App."""
+
+    writes_inline = False  # (the tests set it: bg_write then writes on the calling thread)
 
     def project_data(self):
         link = self.loaded.link() if self.loaded is not None else self.midi_link
@@ -703,6 +708,11 @@ class ProjectFiles:
 
     def write_json(self, path, window=False, midi=None, data=None):
         """data: the project as project_data() gave it earlier (Save a Copy for Sharing: as it was when picked)."""
+        write_bytes(path, self.make_json(path, window, midi, data))
+
+    def make_json(self, path, window=False, midi=None, data=None):
+        """write_json's file as bytes (on the window's thread: it reads the window); the writing is another step so
+        it can run on a helper thread (bg_write)."""
         data = self.project_data() if data is None else data
         if window:  # only the autosave remembers the window
             data["window"] = {"geometry": self._normal_geometry or self.wm_geometry(),
@@ -773,9 +783,8 @@ class ProjectFiles:
         text = project_json(data)
         if is_packed_name(path):
             import gzip
-            write_bytes(path, gzip.compress(text.encode("utf-8"), compresslevel=1, mtime=0))
-        else:
-            write_text(path, text)
+            return gzip.compress(text.encode("utf-8"), compresslevel=1, mtime=0)
+        return text.encode("utf-8")  # (what write_text writes)
 
     def fits_memory(self, shapes, ppq):
         """Open project: asked only when its notes won't fit in the free memory (user 2026-10-20: never just for
@@ -1105,24 +1114,100 @@ class ProjectFiles:
         if wait:
             self._autosave_job = self.after(wait, self.autosave_timed)
             return
-        self.autosave()
+        self.autosave(later=True)
 
-    def autosave(self):
+    def autosave(self, later=False):
+        """later: the timer's way, the file written by a helper thread (a slow drive never holds the window)."""
         self._autosave_job = None
         if getattr(self, "companion", None) is not None:  # (drawing on Domino: the project's PPQ is Domino's for now;
             return                                         # saved once back, window/domino_companion.py, hunt 11-06)
         if getattr(self, "fold_window", None):  # (Fold tracks' preview isn't the project yet: saved once it closes)
-            self._autosave_job = self.after(1500, self.autosave)
+            self._autosave_job = self.after(1500, self.autosave, later)
+            return
+        if later and self.writing("autosave"):  # (the last one is still being written: asked again a bit later)
+            self._autosave_job = self.after(1500, self.autosave_timed)
+            return
+        if later:
+            try:
+                data = self.make_json(self.autosave_path, window=True)
+            except Exception as e:
+                self.autosave_failed(e)
+                return
+            path = self.autosave_path
+            self.bg_write(lambda: write_bytes(path, data), lambda e: self.autosave_done(e), None, "autosave")
             return
         try:
             self.write_json(self.autosave_path, window=True)
             self._autosave_failed = False
         except Exception as e:  # (not only the disk: any failure is told the same way)
-            if not isinstance(e, OSError):
-                write_log(*sys.exc_info(), "(autosave)")
-            if not self._autosave_failed:  # (told once, again only if it worked in between)
-                self._autosave_failed = True
-                self.after_idle(lambda e=e: self.tell_autosave_failed(e))
+            self.autosave_failed(e)
+
+    def autosave_done(self, e):
+        if e is None:
+            self._autosave_failed = False
+        else:
+            self.autosave_failed(e, e.__traceback__)
+
+    def autosave_failed(self, e, tb=None):
+        if not isinstance(e, OSError):
+            write_log(type(e), e, tb or e.__traceback__, "(autosave)")
+        if not self._autosave_failed:  # (told once, again only if it worked in between)
+            self._autosave_failed = True
+            self.after_idle(lambda e=e: self.tell_autosave_failed(e))
+
+    # ---- files written by a helper thread (a dropped network drive can hold a write for 20+ seconds) ----
+    def bg_write(self, job, done, text=None, kind="save"):
+        """job() writes the file on a helper thread; done(error) runs on the window's thread after (error = what
+        job raised, or None). text = the status line while it runs. Only job may touch a file: it must not touch
+        the window."""
+        rec = {"error": None, "finished": False, "kind": kind}
+        if getattr(self, "writes_inline", False):  # (the tests: written at once, the result there after the call)
+            try:
+                job()
+                error = None
+            except BaseException as e:
+                error = e
+            done(error)
+            return rec
+        jobs = self.__dict__.setdefault("_bg_jobs", [])
+        jobs.append(rec)
+        if text:
+            self.status.config(text=text)
+
+        def run():
+            try:
+                job()
+            except BaseException as e:  # (said by done, on the window's thread)
+                rec["error"] = e
+            rec["finished"] = True
+
+        def poll():
+            if not rec["finished"]:
+                rec["n"] = rec.get("n", 0) + 1
+                if text and rec["n"] % 50 == 0:  # (a message fades after 3 s: said again while it goes on)
+                    self.status.config(text=text)
+                self.after(40, poll)
+                return
+            jobs.remove(rec)
+            if text and not jobs:
+                self.update_status()
+                self.status.release()
+            done(rec["error"])
+        threading.Thread(target=run, daemon=True, name="bg-write").start()
+        self.after(40, poll)
+        return rec
+
+    def writing(self, kind=None):
+        """A file is being written by bg_write (of that kind)."""
+        return any(kind is None or r["kind"] == kind for r in getattr(self, "_bg_jobs", ()))
+
+    def wait_writes(self, seconds=10, kind=None):
+        """Waits (the window still answering) for the files being written; False = still writing after seconds."""
+        until = time.perf_counter() + seconds
+        while self.writing(kind) and time.perf_counter() < until:
+            self.update()
+            time.sleep(0.02)
+        return not self.writing(kind)
 
     def autosave_wait(self):
         """ms the autosave should wait yet: 0 = save now. Waits while the main playback, Rendered ahead or the Hz
@@ -1150,6 +1235,12 @@ class ProjectFiles:
         if self._autosave_job:
             self.after_cancel(self._autosave_job)
             self._autosave_job = None
+        if not self.wait_writes(CLOSE_WAIT_S):  # (a slow drive: asked, never closing in the middle of a write blind)
+            if not messagebox.askyesno(tr("project.spiderweb"), tr("project.close_still_saving"), icon="warning",
+                                       default="no", parent=self):
+                return False
+            if self.writing("autosave"):  # (its temp file is in use: a second write to it would clash)
+                return True
         try:
             self.write_json(self.autosave_path, window=True)
             return True
@@ -1269,6 +1360,7 @@ class ProjectFiles:
             stem = recent.backed_up_name(path) if backup else None  # (Save then suggests the original name: hunt
             self.save_name = stem + PROJECT_EXT if stem else None  # 2026-11-23, user took my pick)
             self.written_files.clear()  # (another project: exporting over a file the last one wrote asks again)
+            self._project_gen = getattr(self, "_project_gen", 0) + 1  # (a save still being written leaves it be)
             if self.project_file:
                 recent.add("projects", path)
             self.mark_saved()
@@ -1475,7 +1567,7 @@ class ProjectFiles:
                                            icon="warning", default="yes", parent=self)
         return answer is False or answer is True and self.save_project()
 
-    def save_project(self, ask=False):
+    def save_project(self, ask=False, later=False):
         """Into the project file opened / saved last; none yet (or ask: Save as…) = asks where. True if saved."""
         c = getattr(self, "companion", None)
         if c is not None:  # (drawing on Domino: the project's PPQ is Domino's for now, like autosave; hunt 11-18)
@@ -1493,6 +1585,15 @@ class ProjectFiles:
                                                 defaultextension=PROJECT_EXT, filetypes=save_types())
         if not path:
             return False
+        if self.writing("save"):
+            if later:  # (one at a time: this one, the newest, is written right after the running one)
+                self._save_next = path
+                return False
+            if not self.wait_writes(30, "save"):  # (a save from before still going: this one needs its answer)
+                self.status.config(text=tr("project.still_saving"))
+                return False
+        if later:
+            return self.save_in_background(path)
         if not self.own_file(path):  # (the old file kept in user\backups\project first, QoL E)
             recent.back_up(path, self.backup_count.get(), self.backup_gb.get())
         try:
@@ -1500,13 +1601,55 @@ class ProjectFiles:
         except OSError as e:
             messagebox.showerror(tr("project.spiderweb"), couldnt_save(e))
             return False
-        self._saved_shapes = self.saved_key()
+        self.saved_as(path, self.saved_key(), self.saved_mark_now())
+        return True
+
+    def saved_mark_now(self):
+        return (self.undo_stack[-1] if self.undo_stack else None, self.file_key())
+
+    def saved_as(self, path, key, mark):
+        """The project counts as saved in path: as it was (key, mark) when it was put together."""
+        self._saved_shapes = key
         self.project_file = None if self.own_file(path) else os.path.normpath(path)
         if self.project_file:
             recent.add("projects", path)
-        self.mark_saved()
+        self._saved_mark = mark
+        self.sync_window_title()
         self.schedule_autosave()  # (it remembers the file and that it's saved)
+
+    def save_in_background(self, path):
+        """Save's way from Ctrl+S / the File menu: the file is put together here, exactly as the window shows it now,
+        and written by a helper thread (a dropped network drive holds a write for 20+ seconds). It counts as saved
+        only once written. True = started."""
+        own, keep, gb = self.own_file(path), self.backup_count.get(), self.backup_gb.get()
+        data = self.make_json(path)
+        key, mark, gen = self.saved_key(), self.saved_mark_now(), getattr(self, "_project_gen", 0)
+
+        def job():
+            if not own:  # (the old file kept in user\backups\project first, QoL E)
+                recent.back_up(path, keep, gb)
+            write_bytes(path, data)
+
+        def done(e):
+            if e is not None:
+                if not isinstance(e, OSError):
+                    raise e
+                messagebox.showerror(tr("project.spiderweb"), couldnt_save(e))
+            elif gen == getattr(self, "_project_gen", 0):  # (not when another project came in meanwhile)
+                self.saved_as(path, key, mark)
+            nxt, self._save_next = getattr(self, "_save_next", None), None
+            if nxt:
+                self.save_in_background(nxt)
+        self.bg_write(job, done, tr("project.saving_file", name=os.path.basename(path)), "save")
         return True
+
+    def save_project_later(self):
+        """Ctrl+S / File → Save."""
+        return self.save_project(later=True)
+
+    def save_project_as_later(self):
+        """Ctrl+Shift+S / File → Save as."""
+        return self.save_project(ask=True, later=True)
 
     def save_project_as(self):
         return self.save_project(ask=True)
@@ -1900,26 +2043,35 @@ class ProjectFiles:
         if long_silences(notes, plan["tick_map"]) and not messagebox.askokcancel(
                 tr("project.spiderweb"), tr("project.long_silences", ppq=ppq, beats=MAX_DELTA // ppq), icon="warning"):
             return
-        if not self.write_out(path, "project.saving_midi",  # (millions of notes take a few seconds)
-                              lambda: write_midi(path, ppq, bpm, beats, notes, self.picture_use10,
-                                                 self.pad_tracks(), cc, plan["events"], plan["sigs"], plan["keys"],
-                                                 own=self.with_file_tracks(), least=self.least_tracks(),
-                                                 filled=self.filled_slots(notes), tick_map=plan["tick_map"])):
+        if self.writing("export"):
+            self.status.config(text=tr("project.still_saving"))
             return
-        self.wrote_file(path)
-        channels = tracks  # (the tracks written, in every mode: pastes / your tracks make several in Single too)
-        note = (tr("project.ppq_many_midi_programs_can_t", ppq=ppq, PPQ_WARN=PPQ_WARN)
-                if ppq >= PPQ_WARN else "")
-        if (out[:, 2] > 127).any():
-            note += tr("project.it_has_keys_above_127_256")
-        if slot_ports(auto_count(out[:, 4]), cc, self.picture_use10):  # (as write_midi decides)
-            note += tr("project.ports_midi_edo" if engine.edo_lanes else "project.ports_midi")
-        mixed = self.track_list.mixed_note()  # (tracks holding several channels: no longer one each, PLAN #11 E1)
-        note += mixed + self.tempo_notes(plan) + self.cc_note(cc, True)
-        self.say_saved(quiet, path, tr("project.saved_notes_mixed" if mixed else "project.saved_notes_on_track_s_one",
-                                       notes=trn("n.notes", len(notes), n=len(notes)),  # (as written)
-                                       tracks=trn("n.tracks", channels, n=channels), path=path, note=note),
-                       warn=bool(note))
+        # (everything read from the window now; the file itself is written by a helper thread)
+        use10, pad, own = self.picture_use10, self.pad_tracks(), self.with_file_tracks()
+        least, filled = self.least_tracks(), self.filled_slots(notes)
+        gen = getattr(self, "_project_gen", 0)
+
+        def finish():
+            if gen == getattr(self, "_project_gen", 0):  # (another project came in meanwhile: not remembered)
+                self.wrote_file(path)
+            channels = tracks  # (the tracks written, in every mode: pastes / your tracks make several in Single too)
+            note = (tr("project.ppq_many_midi_programs_can_t", ppq=ppq, PPQ_WARN=PPQ_WARN)
+                    if ppq >= PPQ_WARN else "")
+            if (out[:, 2] > 127).any():
+                note += tr("project.it_has_keys_above_127_256")
+            if slot_ports(auto_count(out[:, 4]), cc, use10):  # (as write_midi decides)
+                note += tr("project.ports_midi_edo" if engine.edo_lanes else "project.ports_midi")
+            mixed = self.track_list.mixed_note()  # (tracks holding several channels: no longer one each, PLAN #11 E1)
+            note += mixed + self.tempo_notes(plan) + self.cc_note(cc, True)
+            self.say_saved(quiet, path, tr("project.saved_notes_mixed" if mixed
+                                           else "project.saved_notes_on_track_s_one",
+                                           notes=trn("n.notes", len(notes), n=len(notes)),  # (as written)
+                                           tracks=trn("n.tracks", channels, n=channels), path=path, note=note),
+                           warn=bool(note))
+        self.write_out_later(path, "project.saving_midi",  # (millions of notes take a few seconds)
+                             lambda: write_midi(path, ppq, bpm, beats, notes, use10, pad, cc, plan["events"],
+                                                plan["sigs"], plan["keys"], own=own, least=least, filled=filled,
+                                                tick_map=plan["tick_map"]), finish)
 
     def tempo_notes(self, plan):
         """The export message's lines about the Tempo pane (file_plan's warnings)."""
@@ -2154,6 +2306,25 @@ class ProjectFiles:
             self.busy(None)
         return True
 
+    def write_out_later(self, path, busy, write, done):
+        """write_out on a helper thread: write() must only put the file together and write it (no window reading;
+        say what it needs first). The busy text shows on the status line, the window stays usable. done() runs on
+        the window's thread once it worked; a failure is said in plain words like write_out's."""
+        def job():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            write()
+
+        def finished(e):
+            if e is None:
+                done()
+            elif isinstance(e, OSError):
+                messagebox.showerror(tr("project.spiderweb"), couldnt_save(e))
+            elif isinstance(e, MemoryError):
+                messagebox.showerror(tr("project.spiderweb"), tr("big_ask.out_of_memory"))
+            else:
+                raise e
+        self.bg_write(job, finished, tr(busy), "export")
+
     def export_dms(self):
         """Export to Domino: every note in a .dms file (Domino's own song file, PPQ up to 65535) next to the MIDI
         file the Output file box names, with the same name. Asked before replacing, like Export MIDI."""
@@ -2196,29 +2367,36 @@ class ProjectFiles:
         tempo = rows_where(plan["events"], upto=last) if has_tempo(self.tempo) else None  # (tables stay tables:
         sigs = rows_where(plan["sigs"], upto=last)  # tempo_items thins them as arrays, hunt 2026-11-26)
         keys = [k for k in plan["keys"] if k[0] <= last]
-        if not self.write_out(path, "project.saving_dms", lambda: write_bytes(
-                path, dms_data(notes, ppq, bpm, beats, self.picture_use10, drums=not self.all16(),
-                               pad=self.pad_tracks(), cc=cc, tempo=tempo, sigs=sigs, keys=keys,
-                               own=self.with_file_tracks(), least=self.least_tracks(),
-                               typed=plan.get("typed"), filled=self.filled_slots(notes)))):
+        if self.writing("export"):
+            self.status.config(text=tr("project.still_saving"))
             return
-        self.wrote_file(path)
-        tracks = len(track_slots(notes, self.pad_tracks(), self.least_tracks())) + len(self.with_file_tracks())
-        ports = slot_ports(auto_count(notes[:, 4]), cc, self.picture_use10)  # (as dms_data decides)
-        text = (tr("project.saved_dms", notes=trn("n.notes", len(notes), n=len(notes)),
-                   tracks=trn("n.tracks", tracks, n=tracks), path=path)
-                + (tr("project.dms_keys_256") if mod else
-                   trn("project.notes_above_key_127_left_out", high, high=high) if high else "")
-                + (trn("project.dms_long_gates", long, long=long, most=GATE_MAX) if long else "")
-                + (tr("project.ports_dms_edo" if engine.edo_lanes else "project.ports_dms") if ports else "") + self.track_list.mixed_note(domino=True)
-                + self.loaded_left_out())
-        _, slow, thin = tempo_items(tempo) if tempo else (b"", 0, False)
-        warn = (self.tempo_notes(plan) + (tr("project.dms_tempo_slow") if slow else "")
-                + (tr("project.dms_tempo_thinned") if thin else "") + self.cc_note(cc))
-        bad = bool(long or ports or warn)
-        self.say_saved(quiet, path, text + warn, warn=bad or high or mod or self.loaded is not None
-                       or bool(self.track_list.mixed_note(domino=True)),
-                       show=messagebox.showwarning if bad else None)
+        # (everything read from the window now; the file itself is written by a helper thread)
+        use10, pad, own, drums = self.picture_use10, self.pad_tracks(), self.with_file_tracks(), not self.all16()
+        least, filled = self.least_tracks(), self.filled_slots(notes)
+        gen = getattr(self, "_project_gen", 0)
+
+        def finish():
+            if gen == getattr(self, "_project_gen", 0):  # (another project came in meanwhile: not remembered)
+                self.wrote_file(path)
+            tracks = len(track_slots(notes, pad, least)) + len(own)
+            ports = slot_ports(auto_count(notes[:, 4]), cc, use10)  # (as dms_data decides)
+            text = (tr("project.saved_dms", notes=trn("n.notes", len(notes), n=len(notes)),
+                       tracks=trn("n.tracks", tracks, n=tracks), path=path)
+                    + (tr("project.dms_keys_256") if mod else
+                       trn("project.notes_above_key_127_left_out", high, high=high) if high else "")
+                    + (trn("project.dms_long_gates", long, long=long, most=GATE_MAX) if long else "")
+                    + (tr("project.ports_dms_edo" if engine.edo_lanes else "project.ports_dms") if ports else "")
+                    + self.track_list.mixed_note(domino=True) + self.loaded_left_out())
+            _, slow, thin = tempo_items(tempo) if tempo else (b"", 0, False)
+            warn = (self.tempo_notes(plan) + (tr("project.dms_tempo_slow") if slow else "")
+                    + (tr("project.dms_tempo_thinned") if thin else "") + self.cc_note(cc))
+            bad = bool(long or ports or warn)
+            self.say_saved(quiet, path, text + warn, warn=bad or high or mod or self.loaded is not None
+                           or bool(self.track_list.mixed_note(domino=True)),
+                           show=messagebox.showwarning if bad else None)
+        self.write_out_later(path, "project.saving_dms", lambda: write_bytes(
+            path, dms_data(notes, ppq, bpm, beats, use10, drums=drums, pad=pad, cc=cc, tempo=tempo, sigs=sigs,
+                           keys=keys, own=own, least=least, typed=plan.get("typed"), filled=filled)), finish)
 
     def loaded_left_out(self, short=False):
         """The Domino messages' line when a MIDI is loaded: its notes never go into a Domino copy / .dms (plan step

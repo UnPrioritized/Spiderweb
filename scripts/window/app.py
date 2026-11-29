@@ -727,8 +727,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.bind_all("<ButtonPress>", self.press_anywhere, add="+")
         self.bind_all("<ButtonRelease>", lambda e: setattr(self, "view_held", False), add="+")
         for keys, fn in ((UNDO_KEYS, lambda e: self.key_undo(e)), (REDO_KEYS, lambda e: self.key_undo(e, True)),
-                         (("<Control-s>",), lambda e: self.save_project()),
-                         (("<Control-Shift-s>", "<Control-Shift-S>"), lambda e: self.save_project_as())):
+                         (("<Control-s>",), lambda e: self.save_project_later()),
+                         (("<Control-Shift-s>", "<Control-Shift-S>"), lambda e: self.save_project_as_later())):
             for key in keys:
                 self.bind_all(key, lambda e, fn=fn: None if self.in_drawer(e) else fn(e))
         self.bind_all("<space>", self.hotkey(self.toggle_play, main_only=True, while_held=True))  # (pop-ups: not the main playback)
@@ -3791,6 +3791,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.project_file = None  # (Save asks for a name again)
         self.save_name = None  # (no name to suggest: Open a Backup's goes)
         self.written_files.clear()  # (another project: exporting over the old one's MIDI asks again; hunt 11-23)
+        self._project_gen = getattr(self, "_project_gen", 0) + 1  # (a save still being written leaves it be)
         self.tempo = empty_tempo()
         self.own_tracks, self.own_next = [], 0
         self.start_track = True  # (one empty Track 1, nothing highlighted: user 2026-10-26)

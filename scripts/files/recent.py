@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import time
 
 from files.about import USER
@@ -96,7 +97,20 @@ def clear(kind):
 def folder(kind, fallback):
     """Where the Open / Load MIDI picker starts: the last folder used for that kind while it's still there."""
     there = _load()["folders"].get(kind)
-    return there if there and os.path.isdir(there) else fallback
+    return there if there and quick_isdir(there) else fallback
+
+
+def quick_isdir(path, wait=0.4):
+    """os.path.isdir, but a folder on a dropped network drive (Windows can take 20+ seconds to say no) counts as
+    not there after wait seconds, so the file picker still opens."""
+    found = []
+
+    def look():
+        found.append(os.path.isdir(path))
+    thread = threading.Thread(target=look, daemon=True, name="isdir")
+    thread.start()
+    thread.join(wait)
+    return bool(found and found[0])
 
 
 def backed_up_name(path):
