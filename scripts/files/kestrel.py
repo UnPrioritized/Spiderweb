@@ -118,6 +118,9 @@ def _ask_cards():
             return None
         text = _cards_apart() if CARDS_APART else dll.kb_cards()
     except OSError:
+        if CARDS_APART:  # (the run of its own crashed / hung, nothing here harmed: "can't say" now, asked again
+            # the next time Settings → Sound is built, user 2026-11-29)
+            return None
         # (user 2026-11-13 + 11-14: an access violation inside the graphics drivers' listing; never asked again:
         # a crash stopped mid-way may leave the drivers' locks held, a second ask could hang. "Can't say" =
         # Automatic only, never a stuck dropdown)
@@ -280,8 +283,9 @@ class _OpenLock:
                 return
             self._lock = threading.Lock()
             self._owner, self._depth, self.cards_since = None, 0, None
-            _cards_broken = True
-            _cards_seen = []
+            if not CARDS_APART:  # (a run of its own is ended by _cards_apart itself: asked again next time)
+                _cards_broken = True
+                _cards_seen = []
 
     def __enter__(self):
         held = getattr(self._mine, "held", None)
@@ -481,6 +485,8 @@ def plain_reason(err):
     text = str(getattr(err, "values", {}).get("err", err)).lower()
     if text == "stuck":  # (App.kestrel_stuck: no new sound while playing, no error from it)
         return "ks.why_stuck"
+    if text == BLOCKED_ERR:  # (an earlier, given-up start still stuck in the drivers: start_blocked)
+        return "ks.why_blocked"
     if getattr(err, "path", None):  # (reading that soundfont failed: no graphics card was asked yet)
         return "ks.why_memory" if any(w in text for w in ("out of memory", "allocat")) else "ks.why_font"
     for words, why in ((("out of memory", "outofmemory", "allocat"), "ks.why_memory"),
@@ -517,10 +523,24 @@ def _given_up(era):
         raise err
 
 
+_given_up_at = None  # (time.monotonic() the start running now was given up; None = none given up)
+BLOCKED_S = 10.0  # (a given-up start still going this long after = stuck in the drivers: start_blocked)
+BLOCKED_ERR = "an earlier start is still stuck in the graphics driver"  # (errors.log; plain_reason: ks.why_blocked)
+
+
 def stop_starts():
     """Starts on their way give up (another MIDI out, the soundfont list changed)."""
-    global _era
+    global _era, _given_up_at
     _era += 1
+    if _STARTING.locked() and _given_up_at is None:
+        _given_up_at = time.monotonic()
+
+
+def start_blocked():
+    """(user 2026-11-29) An earlier start, given up, is still going BLOCKED_S after: stuck inside the graphics
+    drivers for good, so every new start would wait behind it forever. Only a restart of Spiderweb helps."""
+    at = _given_up_at
+    return at is not None and _STARTING.locked() and time.monotonic() - at >= BLOCKED_S
 
 
 def starting():
@@ -637,36 +657,46 @@ def loaded_for(fonts, card="", filter=True):
     """(any thread) The kept Loaded when it is for these soundfonts (+ card, Filter: Settings → Sound's), else a new
     one (the old one closed FIRST: one copy on the graphics card; only soundfonts not kept read; banks no longer
     listed freed)."""
-    global _kept, _begun
+    global _begun, _given_up_at
     era = _era
     _begun += 1  # (tidy's stale jobs: a start after them = theirs skipped)
     with _STARTING:  # (one start at a time: a later one finds the earlier one's kept)
-        _given_up(era)
-        wanted, card = card, card_in_use(card)
-        kept = _kept
-        if kept is not None and kept.fits(fonts, card, filter):
-            return kept
-        drop_loaded()
-        forget(keep=fonts)
+        _given_up_at = None  # (the one before has ended; one given up while it waited stops at once)
         try:
-            new = Loaded(fonts, era, card, filter)
-        except SynthError as e:
-            # (the picked card isn't on this PC now, or it can't start (hunt 2026-10-29: "update the driver" at
-            # every Play): Kestrel's own pick; the caller sees .card "" and .card_why)
-            if not card or getattr(e, "cancelled", False):
-                raise
-            why = str(e.values.get("err", ""))
-            missing = "no gpu adapter matched" in why
-            if not missing:
-                _bad_cards[card] = why
-            new = Loaded(fonts, era, "", filter)
-            new.card_why = "missing" if missing else "failed"
-        new.card_wanted = wanted
-        if era != _era:  # (given up while it was sent to the graphics card: nothing kept)
-            new.close()
-            _given_up(era)
-        _kept = new
-        return new
+            return _loaded_for(era, fonts, card, filter)
+        finally:
+            _given_up_at = None
+
+
+def _loaded_for(era, fonts, card, filter):
+    """loaded_for's work, holding _STARTING."""
+    global _kept
+    _given_up(era)
+    wanted, card = card, card_in_use(card)
+    kept = _kept
+    if kept is not None and kept.fits(fonts, card, filter):
+        return kept
+    drop_loaded()
+    forget(keep=fonts)
+    try:
+        new = Loaded(fonts, era, card, filter)
+    except SynthError as e:
+        # (the picked card isn't on this PC now, or it can't start (hunt 2026-10-29: "update the driver" at
+        # every Play): Kestrel's own pick; the caller sees .card "" and .card_why)
+        if not card or getattr(e, "cancelled", False):
+            raise
+        why = str(e.values.get("err", ""))
+        missing = "no gpu adapter matched" in why
+        if not missing:
+            _bad_cards[card] = why
+        new = Loaded(fonts, era, "", filter)
+        new.card_why = "missing" if missing else "failed"
+    new.card_wanted = wanted
+    if era != _era:  # (given up while it was sent to the graphics card: nothing kept)
+        new.close()
+        _given_up(era)
+    _kept = new
+    return new
 
 
 def kept_for(fonts, card="", filter=True):

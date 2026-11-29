@@ -1258,6 +1258,7 @@
  "ks.why_font": "A soundfont couldn't be read by Kestrel.",
  "ks.why_connector": "Kestrel's connector file in this copy of Spiderweb is damaged or from another version. Downloading Spiderweb again should fix it.",
  "ks.why_slow": "Kestrel didn't start in time (the graphics driver may be stuck).",
+ "ks.why_blocked": "An earlier Kestrel start is stuck in the graphics driver, so Kestrel can't start again. Restart Spiderweb to use Kestrel again.",
  "ks.why_stuck": "Kestrel stopped answering: it made no sound for a few seconds (the graphics driver may be stuck). Playing again may work; if it keeps happening, updating the graphics driver may help.",
  "ks.why_other": "Something went wrong inside Kestrel.",
  "ks.fail_details": "Details (also in errors.log): {err}",

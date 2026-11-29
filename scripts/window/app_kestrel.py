@@ -117,6 +117,10 @@ class KestrelSetup:
         if job is not None:  # (Play again while it starts = its X: no play, the start given up)
             job["close"]()
             return
+        if kestrel.start_blocked():  # (an earlier start stuck in the drivers: waiting can't help, user 2026-11-29)
+            self.kestrel_failed(SynthError("playback.kestrel_failed", err=kestrel.BLOCKED_ERR), play=play,
+                                keep=keep)
+            return
         fonts = font_list(self.hz_preview)
         opts = dict(self.kestrel_opts)
         try:
@@ -194,6 +198,13 @@ class KestrelSetup:
         def done():
             waited = time.perf_counter() - job["began"]
             if thread.is_alive() and not job["gone"]:
+                if kestrel.start_blocked():  # (waiting behind an earlier start stuck in the drivers)
+                    play_was = job["play"]
+                    closed()
+                    self.kestrel_failed(SynthError("playback.kestrel_failed", err=kestrel.BLOCKED_ERR),
+                                        play=play_was, keep=keep)
+                    self.after(500, done)  # (its synth closed if it ever comes)
+                    return
                 if waited > SLOW_START_S and not job.get("slow") and win.winfo_exists():
                     job["slow"] = True
                     slow.pack(fill="x")
