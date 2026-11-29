@@ -54,6 +54,7 @@ const WATCH_MS: u64 = 150;
 const WINE_TRIES: u32 = 3;
 /// Handed to a start tried again ("2", "3"; spiderweb.py notes it in crash-now.log).
 const TRY_ENV: &str = "SPIDERWEB_START_TRY";
+const STARTED_ENV: &str = "SPIDERWEB_STARTER_T";  // (Wine: when the starter began, seconds since 1970)
 /// Handed to Spiderweb when an older version's folder is still there and whole (files/repair.py offer: its own
 /// "repair?" question is left to this starter then, which can offer that version too).
 const PREVIOUS_ENV: &str = "SPIDERWEB_PREVIOUS";
@@ -270,7 +271,12 @@ fn run(dll: &Path, exe: &Path, data: &Path, repair: bool) -> Option<c_int> {
 }
 
 fn main() {
+    let started_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64()).unwrap_or(0.0);
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("Spiderweb.exe"));
+    if win::wine() {
+        win::warm_up_window();  // (first thing: see warm_up_window)
+    }
     if std::env::args_os().nth(1).is_some_and(|a| a == CHILD_ARG) {
         child_main(&exe);
     }
@@ -375,6 +381,9 @@ fn main() {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
         let mut cmd = std::process::Command::new(&exe);
         cmd.arg(CHILD_ARG).env(MARK_ENV, &mark);
+        if wine {  // (files/errors.py "start times": the starter's own share of a slow phone's start)
+            cmd.env(STARTED_ENV, format!("{:.3}", started_at));
+        }
         if let Some(p) = &prev {
             cmd.env(PREVIOUS_ENV, p);
         }

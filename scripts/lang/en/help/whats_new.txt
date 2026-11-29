@@ -22,6 +22,8 @@ What's new:
 
 • Repair checks your program files first and only downloads when something is really damaged: a repair that finds every file fine no longer downloads the whole version. The repair window and Spiderweb's messages now show Spiderweb's icon.
 
+• Fixed: on some phones running Windows programs through an emulator, Spiderweb crashed at almost every start while making its menus. Signs those emulators can't draw (arrows and the like) now show as plain text instead of empty boxes.
+
 ## Version 1.8.2
 ^^ 2026/11/29 05:13:27 UTC+07:00 · 5d0e6386
 

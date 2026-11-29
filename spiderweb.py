@@ -719,6 +719,7 @@ if __name__ == "__main__":
     not_moved = move_old_files()
     errors.move_old_logs()
     errors.watch_crashes()
+    errors.mark("Python up")
     if c_filled:
         errors.note("C runtime", f"{len(c_filled)} complex functions filled in")
     if os.environ.get("SPIDERWEB_START_TRY"):  # (the starter started it again: the last try crashed while starting)
@@ -727,6 +728,7 @@ if __name__ == "__main__":
     signs_said = signs.install()  # (signs the fonts here can't draw: plain stand-ins; Wine only, before any window)
     if signs_said:
         errors.note("signs", signs_said)
+    errors.mark("signs")
     if not check_numpy():
         sys.exit(1)
     try:
@@ -735,7 +737,9 @@ if __name__ == "__main__":
         log_quietly("(starting up: package offer)")
     try:
         from window.app import App
+        errors.mark("program loaded")
         app = App()
+        errors.mark("window made")
         label_window(app)
         try:  # (the folder version's older versions: deleted once this one is up, never on a failed start)
             from files.self_update import clean_after_start
@@ -743,6 +747,7 @@ if __name__ == "__main__":
         except Exception:
             log_quietly("(starting up: older versions' folders)")
         open_files.start(app, given)
+        errors.mark("last session opened")
         app.after_idle(lambda: app.after(50, errors.ready))  # (start-up over, first drawn: native/starter leaves)
         if errors.last_crash is not None:  # (the run before crashed: said once)
             app.after(400, lambda: errors.say_crash(app))

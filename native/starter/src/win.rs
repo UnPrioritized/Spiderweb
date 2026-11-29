@@ -17,6 +17,42 @@ pub fn no_crash_box() {
     unsafe { SetErrorMode(0x0001 | 0x0002 | 0x8000) };  // (FAILCRITICALERRORS | NOGPFAULTERRORBOX | NOOPENFILEERRORBOX)
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: c_int, y: c_int, w: c_int,
+                       h: c_int, parent: *mut c_void, menu: *mut c_void, inst: *mut c_void, param: *mut c_void)
+                       -> *mut c_void;
+    fn DestroyWindow(hwnd: *mut c_void) -> c_int;
+    fn PeekMessageW(msg: *mut [u8; 48], hwnd: *mut c_void, min: u32, max: u32, remove: u32) -> c_int;
+    fn TranslateMessage(msg: *const [u8; 48]) -> c_int;
+    fn DispatchMessageW(msg: *const [u8; 48]) -> isize;
+}
+
+/// (Wine only; starter AND child, first thing) A Winlator phone refused every window made late in a start (error
+/// 1400: Tk's hidden menu window -> Tcl_Panic "Failed to create the menu window" = the 0x80000003 crash, 1.8.1 too),
+/// but a start whose starter had shown a message box first opened fine. A hidden window made, its messages handled
+/// and closed at the very start does the same quietly: every first start opened on that phone (2026-11-29).
+pub fn warm_up_window() {
+    let class = wide(OsStr::new("STATIC"));
+    let title = wide(OsStr::new("Spiderweb"));
+    unsafe {
+        let w = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), 0x80000000, 0, 0, 10, 10,  // WS_POPUP, hidden
+                                std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+        let mut msg = [0u8; 48];
+        while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, 1) != 0 {  // PM_REMOVE
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if !w.is_null() {
+            DestroyWindow(w);
+        }
+        while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, 1) != 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
 /// Whether this Windows is really a Windows-compatible layer (Wine adds wine_get_version to ntdll; files/system.py
 /// asks the same way).
 pub fn wine() -> bool {

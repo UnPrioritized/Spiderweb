@@ -267,6 +267,74 @@ def watch_crashes():
         note("PC", pc_text())
     except Exception:  # (only a log line: never stops Spiderweb from starting)
         pass
+    if WINE and _crash_file is not None:
+        catch_tk_panic(_crash_file)
+
+
+TK_PANIC = "Tcl/Tk stopped: "
+_panic_proc = None  # (kept: Tcl holds only its address)
+
+
+def catch_tk_panic(f):
+    """(Wine only for now: Winlator phones crash with 0x80000003 making the first Tk menu, 2026-11-29) That code is
+    Tcl / Tk giving up on purpose (Tcl_Panic ends in a breakpoint); its reason went nowhere (Tcl 9 writes it to no
+    output we can catch). Our own panic handler writes the reason into the crash log, then Tcl stops as before."""
+    global _panic_proc
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        import _tkinter  # noqa: F401  (loads the Tcl DLL)
+        tcl = None
+        for name in ("tcl90.dll", "tcl86t.dll", "tcl86.dll"):
+            if ctypes.windll.kernel32.GetModuleHandleW(name):
+                tcl = ctypes.CDLL(name)
+                break
+        if tcl is None:
+            return
+        P = ctypes.c_void_p
+        kind = ctypes.CFUNCTYPE(None, ctypes.c_char_p, P, P, P, P, P)  # (64-bit Windows: extra args read as words)
+
+        def panic(fmt, *args):
+            try:
+                f.write("\n" + TK_PANIC + _panic_text(fmt or b"", args) + "\n")
+                f.flush()
+            except Exception:
+                pass
+        _panic_proc = kind(panic)
+        tcl.Tcl_SetPanicProc.argtypes = [kind]
+        tcl.Tcl_SetPanicProc(_panic_proc)
+    except Exception:  # (only for finding a crash's reason: never stops Spiderweb from starting)
+        pass
+
+
+def _panic_text(fmt, args):
+    """Tcl_Panic's printf-style format filled with its first words (%s read as text, numbers as numbers)."""
+    import ctypes
+    out, args, i, fmt = [], list(args), 0, fmt.decode("utf-8", "replace")
+    while i < len(fmt):
+        c = fmt[i]
+        if c != "%" or i + 1 >= len(fmt):
+            out.append(c)
+            i += 1
+            continue
+        j = i + 1
+        while j < len(fmt) and fmt[j] in "-+ #0123456789.lhzjtI":
+            j += 1
+        conv = fmt[j] if j < len(fmt) else ""
+        i = j + 1
+        if conv == "%":
+            out.append("%")
+            continue
+        word = (args.pop(0) if args else None) or 0
+        if conv == "s":
+            out.append(ctypes.string_at(word, 300).split(b"\0")[0].decode("utf-8", "replace") if word else "(null)")
+        elif conv in "dic":
+            v = word & 0xFFFFFFFF
+            out.append(chr(v & 0xFF) if conv == "c" else str(v - (1 << 32) if v >= 1 << 31 else v))
+        else:
+            out.append(hex(word) if conv in "xXp" else str(word))
+    return "".join(out)
 
 
 def ready():
@@ -274,7 +342,27 @@ def ready():
     leaves, and a crash after this is no longer a crash while starting. The freeze recorder starts here (a slow
     start-up isn't a freeze, and the starter has stopped reading the log by then)."""
     note("ready", START_MARK or "yes")
+    if WINE:  # (seconds since the double-click: the starter's start, else this process's)
+        mark("ready")
+        lead = 0.0
+        try:
+            from files.system import process_age_s
+            lead = max(0.0, time.time() - float(os.environ["SPIDERWEB_STARTER_T"]) - process_age_s())
+        except (KeyError, ValueError):
+            pass
+        steps = ([("this copy started", lead)] if lead else []) + [(k, v + lead) for k, v in _marks]
+        note("start times", " | ".join(f"{k} {v:.1f} s" for k, v in steps))
     watch_freezes()
+
+
+_marks = []  # (step, seconds since the process started) for the "start times" note (Wine only: slow phones)
+
+
+def mark(step):
+    """(Wine only) Remembers when a start-up step ended, in seconds since the process (Spiderweb.exe) started."""
+    if WINE:
+        from files.system import process_age_s
+        _marks.append((step, process_age_s()))
 
 
 # FREEZE RECORDER (user 2026-11-29, PLAN.md stage D): the window's thread ticks a heartbeat; a watch thread finding

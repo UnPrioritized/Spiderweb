@@ -589,6 +589,24 @@ def message_box(text, title, kind):
             u.UnhookWindowsHookEx(hook)
 
 
+def process_age_s():
+    """Seconds since this process started (Windows; 0.0 elsewhere or when it can't tell)."""
+    if sys.platform != "win32":
+        return 0.0
+    try:
+        k = ctypes.WinDLL("kernel32")
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_uint64)] * 4
+        k.GetSystemTimeAsFileTime.argtypes = [ctypes.POINTER(ctypes.c_uint64)]
+        made, a, b, c, now = (ctypes.c_uint64() for _ in range(5))
+        if not k.GetProcessTimes(k.GetCurrentProcess(), made, a, b, c):
+            return 0.0
+        k.GetSystemTimeAsFileTime(now)
+        return (now.value - made.value) / 1e7  # (100 ns steps)
+    except (AttributeError, OSError, ValueError):
+        return 0.0
+
+
 FILE_KIND = "Spiderweb.Project"  # (the name Windows files .spwb under)
 
 
