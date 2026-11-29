@@ -4534,8 +4534,9 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.stop_play()
         self.close_ringing()  # (a stopped loaded MIDI's releases: cut now, before BASS goes)
         self.out.close()  # (a Kestrel not making sound / a busy card queue: closed on a thread, never waited for)
-        kestrel.apart_closed(1.0)  # (a close sent apart: a healthy one ends in a moment, only a stuck one is left)
-        if kestrel.start_blocked():  # (a close still running after seconds, or a piece is stuck: same as above)
+        # (a close sent apart: a healthy one ends in a moment; one still running after the wait, or a stuck piece =
+        # ending normally could hang on it: same as above)
+        if not kestrel.apart_closed(1.0) or kestrel.start_blocked():
             self.end_hard()
         from files.playback import maestro_closed
         self.maestro_open_end(2.0)  # (a Maestro opening for Play: closed once it arrives)
