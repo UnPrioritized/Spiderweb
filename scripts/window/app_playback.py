@@ -245,6 +245,12 @@ class Playback:
         self.player.ready = None
         self.player.head = 0.0  # (start_loaded sets it for Built-in BASSMIDI's synths)
         self.player.stop()
+        if self.player.device_stuck:  # (a send never came back: the device was let go, opened anew for this Play)
+            self.device_not_answering()
+            err = self.out.open(dev)
+            if err:
+                messagebox.showerror(tr("app.spiderweb_2"), err)
+                return
         self.player._clock = None  # (the loaded MIDI's feeder waits for the new line, never the last play's)
         self.player.map = None  # (its reader waits for this play's tempo: Player.start sets it)
         self.piano_back()
@@ -468,12 +474,22 @@ class Playback:
             self._instruments_job = None
             self.busy(None)
         if self.loaded_play is not None:
-            self.loaded_play.stop()  # (its "all notes off": the notes play their release, like the shapes' note-offs)
-            self.loaded_play = None
+            lp, self.loaded_play = self.loaded_play, None
+            lp.stop()  # (its "all notes off": the notes play their release, like the shapes' note-offs)
+            if lp.stuck:
+                self.device_not_answering()
         if self.loaded_group is not None:
             # (user 2026-11-29: closing it at once faded the releases out in 60 ms; it rings on, closed once quiet)
             self.ring_out(self.loaded_group)
             self.loaded_group = None
+
+    def device_not_answering(self):
+        """(Stop found a send to the MIDI device that never came back, Player.stop / LoadedPlayer.stop) the device is
+        let go on a thread of its own and never sent to again from here; the next Play opens it anew. Says so."""
+        self.player.device_stuck = False
+        if self.out.handle is not None:
+            self.out.close_apart()
+        self.status.config(text=tr("app.midi_device_stopped_answering"))
 
     RING_POLL_MS = 100
     RING_MOST_S = 30.0  # (a release longer than this is cut, like the Hz preview's TAIL)
@@ -805,6 +821,8 @@ class Playback:
         if self.player.running or self.player.thread is not None:
             self.playhead = self.player.position()
             self.player.stop()
+            if self.player.device_stuck:
+                self.device_not_answering()
             self.roll.show_playhead()
             self.stopped_at = time.monotonic()  # (the autosave waits a few quiet seconds after Stop: project.autosave)
             self.schedule_autosave()

@@ -31,6 +31,7 @@ from files.midi_scan import (C_BANK, C_BEND, C_BTICK, C_CC, C_CHANNELS, C_OFF, C
                              C_PROG, C_PTICK, C_PVAL)
 from files.midi_index import CC_KINDS, K_BEND, K_POLY, K_PRESSURE, K_PROGRAM, SlotTicks
 
+STOP_WAIT_S = 0.25  # Stop waits this long for the reader + feeder at most (they end by themselves)
 STEP_S = 0.003  # the feeder's beat
 AHEAD_S = 1.0  # read this far ahead of the play line at most
 LATE_S = 0.12  # a note-on this late is left out
@@ -222,6 +223,8 @@ class LoadedPlayer:
         moved = lm.rechannel  # (Track Properties' channels, per track: -1 = as written)
         self.chans = None if moved is None else np.asarray(moved, np.int64).copy()
         self._stop = threading.Event()
+        self.sending = False  # (a thread of this play is inside a send to the device: Stop's check, device kinds)
+        self.stuck = False  # (Stop found it so: the device isn't answering)
         self._lock = threading.Lock()
         self._queue = deque()  # [ticks, messages, tracks, place reached, skips to add, arrays] windows read, in order
         self._pool = []  # (arrays of windows played: used again, never made anew each window)
@@ -334,6 +337,8 @@ class LoadedPlayer:
             pend = [(slots[lo:lo + 4096], size[lo:lo + 4096], end[lo:lo + 4096])
                     for lo in range(0, len(slots), 4096)][::-1]  # (popped from the end: the first batch last)
             while pend:
+                if self._stop.is_set():  # (Stop: this play is thrown away, whatever was read so far goes with it)
+                    return sc.t[:0], sc.m[:0], sc.k[:0]
                 ss, zz, ends = pend.pop()
                 cap = BATCH // 8 if counting else BATCH  # (about BATCH bytes a call; counting: the room kept for
                 # what it may hold stays small)
@@ -1018,7 +1023,11 @@ class LoadedPlayer:
             b = out[0, :lens[0]].astype(np.int64).reshape(-1, 3)
             send = self.out.send
             for m in (b[:, 0] | b[:, 1] << 8 | b[:, 2] << 16).tolist():
+                if self._stop.is_set():  # (Stop: nothing more of this play goes to the device)
+                    break
+                self.sending = True
                 send(m)
+                self.sending = False
         lens[:] = 0
 
     def silence(self, reset=False):
@@ -1051,9 +1060,11 @@ class LoadedPlayer:
             at = kout.frame_at(time.perf_counter())
             kout.k.push([at] * len(ms), ms, [0] * len(ms))
         else:
+            self.sending = True
             for ch in range(16):
                 for m in msgs:
                     self.out.send(m[0] | ch | m[1] << 8 | (m[2] if len(m) > 2 else 0) << 16)
+            self.sending = False
 
     def _kestrel_silence(self, msgs=((0xB0, 64, 0), (0xB0, 123, 0))):
         """silence's messages for Kestrel: on every port the file uses (its port in the top byte)."""
@@ -1520,9 +1531,14 @@ class LoadedPlayer:
             th.start()
 
     def stop(self):
+        """Signals the threads and waits STOP_WAIT_S for them at most: a long read or a device that doesn't answer
+        never holds the window. They end by themselves (this object is used for one play only: Play makes a new
+        one). stuck = a device kind's thread is still inside a send."""
         self._stop.set()
+        end = time.monotonic() + STOP_WAIT_S
         for th in self.threads:
-            th.join()
+            th.join(max(0.0, end - time.monotonic()))
+        self.stuck = self.sending and self.kind in ("device", "kdmapi") and any(th.is_alive() for th in self.threads)
         self.threads = []
         with self._lock:
             self._queue.clear()

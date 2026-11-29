@@ -17,6 +17,8 @@ from window.font_list import FontList
 from window.hz_preview import VOICES
 from window.widgets import Scrub, Tooltip, keep_width, traced
 
+STOP_WAIT_S = 0.1 # (Overload.stop waits this long for its thread at most)
+
 # fn called when var changes, for as long as widget lives (Settings opened again = a new row: the old one's watch goes
 # with it, hunt 2026-10-29: they piled up)
 follow = traced
@@ -562,8 +564,8 @@ class Overload:
         self._sent = limit  # (a stopped synth is always at the user's limit)
         self._new_limit = False
         self.load, self.over = None, False
-        self._stop.clear()
-        self.thread = threading.Thread(target=self._run, daemon=True)
+        self._stop = threading.Event()  # (its own: a thread Stop didn't wait for can't wake up again)
+        self.thread = threading.Thread(target=self._run, args=(self._stop,), daemon=True)
         self.thread.start()
 
     def set_limit(self, limit):
@@ -578,7 +580,7 @@ class Overload:
     def stop(self):
         if self.thread is not None:
             self._stop.set()
-            self.thread.join()
+            self.thread.join(STOP_WAIT_S)  # (asking BASS can wait: the window never waits long for it)
             self.thread = None
             lowered = self.guard and self.now_limit < self.limit
             self.kept = (self.live, self.limit, self.now_limit) if lowered else None
@@ -586,7 +588,7 @@ class Overload:
                 self.live.set_voices(self.limit)
         self.text_args = None
 
-    def _run(self):
+    def _run(self, stop):
         live, clock = self.live, time.perf_counter
         t0, p0 = clock(), live.position()
         began = t0
@@ -594,7 +596,7 @@ class Overload:
         busy = collections.deque()  # (time, voices sounding)
         last_drop = last_climb = last_over = t0
         since_drop = 0.0  # seconds missing since the last drop
-        while not self._stop.wait(self.EVERY):
+        while not stop.wait(self.EVERY):
             t, p = clock(), live.position()
             gone = (t - t0) - (p - p0) / 8 / RATE
             if t - began < self.WARM:
@@ -631,7 +633,7 @@ class Overload:
             elif t - last_over >= self.SLOW_QUIET and t - max(last_climb, last_drop) >= 1:
                 self.now_limit = min(limit, int(self.now_limit * self.RISE) + 1)
                 last_climb = t
-            if self.now_limit != self._sent:
+            if self.now_limit != self._sent and not stop.is_set():
                 live.set_voices(self.now_limit)
                 self._sent = self.now_limit
             if not self.guard:

@@ -1282,6 +1282,7 @@
  "app.opening_maestro": "Opening Maestro…",
  "app.opening_kestrel":"Starting Kestrel (GPU, Experimental) with the soundfonts…",
  "app.loading_instruments": "Loading the MIDI's instruments…",
+ "app.midi_device_stopped_answering": "The MIDI device stopped answering, so it was closed. Play opens it again.",
  "app.working_ramp": "Working out the tempo ramp…",
  "app.working_catch": "Working out the catch-up…",
  "app.domino_start": "Domino start",

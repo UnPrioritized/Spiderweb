@@ -38,7 +38,8 @@ MAPPER = 0xFFFFFFFF
 # number in its top byte (synth.Live.send). Channels 16-95 = ports 2-6's (a Hz bass's own channel per note:
 # synth.LIVE_PORTS), so 31-EDO's come after them; channel 10 as piano = 3 more from EDO_FIRST + 16.
 PACE_EVERY = 2048  # (Kestrel alone: messages in a burst between looks at "fell behind" / a new speed, Player._run)
-STACKED = 512  # notes still sounding on one channel at Stop past which it gets one "all notes off" (Player.stop)
+STOP_WAIT_S = 0.25  # (Stop waits this long for the playing thread, then the window goes on without it)
+STACKED = 512 # notes still sounding on one channel at Stop past which it gets one "all notes off" (Player.stop)
 EDO = 31
 EDO_FIRST = 96  # (synth.LIVE_PORTS x 16)
 # (key above C, lane in the group) of each step of an octave: Kestrel's edo31.rs STEPS, the 31-EDO template's
@@ -461,26 +462,36 @@ class MidiOut:
         elif pitch <= 127:
             self.send(0x90 | ch | pitch << 8 | vel << 16)
 
+    @staticmethod
+    def _let_go(h, name):
+        if name == MAESTRO:  # (waits for Maestro's settings thread: closed on a thread of its own)
+            close_maestro_apart(h)
+        elif name in (BUILTIN, KESTREL, AHEAD):
+            h.close()
+        elif name == KDMAPI:
+            h.ResetKDMAPIStream()
+            h.TerminateKDMAPIStream()
+        else:
+            _winmm.midiOutReset(h)
+            _winmm.midiOutClose(h)
+
     def close(self):
         if self.handle:
-            if self.name == MAESTRO:  # (waits for Maestro's settings thread: closed on a thread of its own)
-                close_maestro_apart(self.handle)
-            elif self.name in (BUILTIN, KESTREL, AHEAD):
-                self.handle.close()
-            elif self.name == KDMAPI:
-                self.handle.ResetKDMAPIStream()
-                self.handle.TerminateKDMAPIStream()
-            else:
-                _winmm.midiOutReset(self.handle)
-                _winmm.midiOutClose(self.handle)
+            self._let_go(self.handle, self.name)
         self.handle = self.name = None
 
     def close_apart(self):
-        """(Kestrel stopped / stuck while playing) close() without waiting: the handle let go on a thread of its own
-        (closing a Kestrel stuck in the graphics drivers waits for it for good: the window froze, hunt 2026-11-29)."""
-        h, self.handle, self.name = self.handle, None, None
-        if h:  # (a Kestrel closes itself apart and counts as stuck: kestrel.start_blocked)
-            threading.Thread(target=getattr(h, "close_apart", h.close), daemon=True, name="out-close").start()
+        """(Kestrel stopped / stuck while playing, or a device not answering) close() without waiting: the handle
+        let go on a thread of its own (closing a Kestrel stuck in the graphics drivers waits for it for good: the
+        window froze, hunt 2026-11-29; a winmm device / OmniMIDI that never answers a send does the same)."""
+        h, name = self.handle, self.name
+        self.handle = self.name = None
+        if h is None:
+            return
+        if hasattr(h, "close_apart"):  # (a Kestrel closes itself apart and counts as stuck: kestrel.start_blocked)
+            h.close_apart()
+        else:
+            threading.Thread(target=self._let_go, args=(h, name), daemon=True, name="out-close").start()
 
 
 class _Ons:
@@ -783,7 +794,9 @@ class Player:
         self.map = None  # the tempo as a TimeMap (start; None until the first start), slowed down by speed
         self.speed = 1.0  # (13f: under 1 = the song plays that much slower, every tempo's beat longer; set_speed)
         self._speed_wanted = None  # (Kestrel alone: a speed the playing thread takes up, _take_speed)
-        self._tempo = (120, None)  # (bpm, tempo) as handed over, before the speed
+        self._tempo_wanted = None  # (Kestrel alone: a tempo (bpm, tempo) the playing thread takes up, _take_tempo)
+        self.device_stuck = False  # (Stop found the playing thread stuck in a send: the out was let go, see stop)
+        self._tempo =(120, None)  # (bpm, tempo) as handed over, before the speed
         self._swap = None  # new notes ready for the playing thread (_Ons)
         self._wanted = None  # new notes waiting to be put in order (notes, use10)
         self._sorting = False  # a thread is putting them in order (cleared by it under _lock as it ends)
@@ -816,14 +829,15 @@ class Player:
         self.tune = self.out.tuned  # (31-EDO: kept until the next start, so note-offs match their note-ons)
         self.edo_first = getattr(self.out, "edo_first", EDO_FIRST)  # (outs without 31-EDO: the usual)
         self.edo_drums = getattr(self.out, "drum_code", None) if self.tune else None
-        self.speed, self._speed_wanted = 1.0, None
+        self.speed, self._speed_wanted, self._tempo_wanted = 1.0, None, None
         self.map = self._time_map(bpm, tempo)
         self._clock = None  # (the line waits at the start while the notes are put in order)
         self._gen += 1
         self._swap = self._wanted = None
-        self._stop.clear()
+        self._stop = stop = threading.Event()  # (its own: a thread Stop didn't wait for never wakes up again)
+        stop.sending = False  # (the thread is inside a send to the device: Stop's check for a device not answering)
         sys.setswitchinterval(0.001)  # hand the thread the processor quickly while the window redraws
-        self.thread = threading.Thread(target=self._run, args=(notes, use10, self._edo_cc(cc)), daemon=True)
+        self.thread = threading.Thread(target=self._run, args=(notes, use10, self._edo_cc(cc), stop), daemon=True)
         self.thread.start()
         from files import errors
         errors.note("playing", "yes")  # (the next start's crash message: was it playing?)
@@ -911,6 +925,21 @@ class Player:
         """Only the tempo changed while playing: on at the new speed from the same spot, the notes untouched."""
         if not self.running:
             return
+        alone = getattr(self.out, "name", None) == KESTREL and not self.along
+        if alone and threading.current_thread() is not self.thread:
+            # (Kestrel alone: its take-back can wait up to a second, so the playing thread does it, like a speed)
+            self._tempo = (bpm, tempo)
+            self._tempo_wanted = (bpm, tempo)
+            return
+        self._apply_tempo(bpm, tempo)
+
+    def _take_tempo(self):
+        """(the playing thread) A tempo asked for by set_tempo, now."""
+        w, self._tempo_wanted = self._tempo_wanted, None
+        if w is not None:
+            self._apply_tempo(*w)
+
+    def _apply_tempo(self, bpm, tempo):
         new = self._time_map(bpm, tempo)
         with self._clock_lock:
             clock = self._clock
@@ -975,18 +1004,33 @@ class Player:
         t, sec, tmap = clock
         return min(self.stop_beat, tmap.tick(sec + max(0.0, time.perf_counter() - t)) / self.ppq)
 
-    def _run(self, notes, use10, ccs=()):
-        clock, sleep, stop = time.perf_counter, time.sleep, self._stop
+    def _run(self, notes, use10, ccs=(), stop=None):
+        clock, sleep = time.perf_counter, time.sleep
+        stop = stop or self._stop  # (this run's own: Stop may not have waited for it)
         out = self.out
         send = out.send
         # (Kestrel: each message sent `lead` seconds early, stamped with when it sounds: exact times, whole blocks)
         lead = getattr(out, "lead", 0)
-        if lead:
-            emit, flush = out.send_at, out.flush
-        else:
-            def emit(m, when, length=None):
-                send(m)
+        send_at = out.send_at if lead else None
 
+        # (nothing goes to the device once Stop was pressed, whatever this thread is doing: Stop may have gone on
+        # without it, sent its own note-offs and let a new Play start; stop.sending = "inside a send", for Stop)
+        def emit(m, when, length=None):
+            stop.sending = True
+            if stop.is_set():
+                stop.sending = False
+                return
+            try:
+                if lead:
+                    send_at(m, when, length)
+                else:
+                    send(m)
+            finally:
+                stop.sending = False
+
+        if lead:
+            flush = out.flush
+        else:
             def flush():
                 pass
         t0 = self.start_beat * self.ppq
@@ -997,6 +1041,8 @@ class Player:
         self.one_sound = shared  # (Stop: one note-off ends a key, hunt 2026-11-07)
         ons = _Ons(notes, t0, self.stop_beat * self.ppq, use10, tune, self.ports, self.edo_first, self.edo_drums)
         del notes
+        if stop.is_set():  # (Stop right after Play: the sort was all it waited for before; now it never does)
+            return
         ready = self.ready  # (a loaded MIDI playing along: the line waits until its first notes are read)
         while ready is not None and not ready.wait(0.01):
             if stop.is_set():
@@ -1011,6 +1057,8 @@ class Player:
         # controllers in 31-EDO took ~1 s here and the first notes came too late to play, hunt 2026-11-13)
         first = cc_before(ccs, t0)
         j = bisect.bisect_left(ccs, (t0,)) if ccs else 0
+        if stop.is_set():
+            return
         # (Kestrel: the line starts `lead` from now, so the first notes are sent ahead too)
         self._clock = (clock() + lead + self.head, self.map.sec(t0), self.map)
         held = self.held = {}
@@ -1024,8 +1072,10 @@ class Player:
         done = t0 - 1  # the last tick played
         ons_at = [done, 0]  # (the tick of the last note-on handled, how many on it so far)
         def pace():
-            """Kestrel alone: the line waits where it fell behind (13e); a speed asked for is taken up (13f)."""
+            """Kestrel alone: the line waits where it fell behind (13e); a tempo / speed asked for is taken up (13f)."""
             self.kestrel_wait(behind)
+            if self._tempo_wanted is not None:
+                self._take_tempo()
             if self._speed_wanted is not None:
                 self._take_speed()
         # (asked when about to sleep, and every PACE_EVERY messages in a burst that never sleeps: asked at every
@@ -1145,9 +1195,23 @@ class Player:
 
     def stop(self):
         if self.thread is not None:
-            self._stop.set()
-            self.thread.join()
+            stop, th = self._stop, self.thread
+            stop.set()
+            th.join(STOP_WAIT_S)  # (never longer: it may sit in a send the device never answers, or a long sort)
             self.thread = None
+            if th.is_alive() and getattr(stop, "sending", False) and \
+                    getattr(self.out, "name", None) not in (BUILTIN, AHEAD):
+                # (stuck inside a send: the device isn't answering. Nothing more goes to it from here; it's let go on
+                # a thread of its own, and the next Play opens it anew. What it sounds can't be put right: it's
+                # closed. The thread sends nothing after it wakes up: stop is set)
+                self.device_stuck = True
+                self.held, self.cc_sent = {}, set()
+                self._swap = self._wanted = None
+                sys.setswitchinterval(self._switch)
+                self.out.close_apart()
+                from files import errors
+                errors.note("playing", "no")
+                return
             getattr(self.out, "cancel", lambda: None)()  # (Kestrel: what was sent ahead goes)
             # ordinary note-offs for what's still sounding, so the synth plays its release (a reset cuts it off);
             # one for each note on a key (overlapping notes there each got a note-on). A channel with very many
