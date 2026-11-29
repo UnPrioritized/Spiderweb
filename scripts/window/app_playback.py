@@ -974,11 +974,12 @@ class Playback:
         self.stop_play()
         self.out.close()
         self.close_unused_made()
+        from files import kestrel
         if self._device_was != AHEAD:  # (Rendered ahead's made sound: let go, memory)
             self.ahead_play.drop()
+            kestrel.merlin_let_go()  # (+ Merlin's kept card devices, ~500 MB: user 2026-11-29)
         if self._device_was != KESTREL:  # (only Kestrel uses it)
             self.drop_read_ahead()
-            from files import kestrel
             if self._kestrel_job is not None:  # (a start on its way: its window closes at once, it gives up)
                 self._kestrel_job["close"]()
             if self._device_was != AHEAD:  # (Rendered ahead's pieces use the same soundfonts on the card)

@@ -606,6 +606,8 @@ class ProjectFiles:
                 messagebox.showerror(tr("project.spiderweb"), tr("big_ask.out_of_memory"))
             return False
         self.show_colour_limit()  # (its "Use channel 10" in the open drawer / Image window)
+        if hasattr(self, "free_closed_project"):  # (the old project's memory given back: Merlin's devices, its MIDI)
+            self.free_closed_project(was_loaded is not None)
         return True
 
     def put_working_setup(self, data, defaults, hz_keys, custom, funnel, tx, pg, get):

@@ -457,7 +457,9 @@ def load():
                             ("kb_stage_new", [ctypes.POINTER(_Options)], p), ("kb_stage_latency", [p], u32),
                             ("kb_stage_process", [p, p, u32], None), ("kb_stage_free", [p], None),
                             # (31-EDO's channel tunings, connector 0.10.0 on: KestrelOut.tune)
-                            ("kb_tune", [p, u32, u32, ctypes.c_int32], None)):
+                            ("kb_tune", [p, u32, u32, ctypes.c_int32], None),
+                            # (Merlin's kept card devices let go, connector 0.10.2 on: merlin_let_go)
+                            ("kb_merlin_let_go", [], ctypes.c_int32)):
         fn = getattr(d, name, None)
         if fn is not None:
             fn.argtypes, fn.restype = args, res
@@ -894,6 +896,29 @@ def let_go():
     waits: freed on the helper thread (after a start still on its way lets go, unless Kestrel started again)."""
     stop_starts()
     _tidy(_let_go_now)
+
+
+MERLIN_LET_GO_WAIT_S = 10.0  # (its turn on the card queue waited at most: a stuck piece = left for the next time)
+
+
+def merlin_let_go():
+    """(window's thread) Rendered ahead's song closed (New, Open, another MIDI out): the graphics card devices Merlin
+    keeps between pieces let go, with the driver memory they hold (user 2026-11-29: ~500 MB stayed after New;
+    connector 0.10.2 on). Their soundfonts stay (kept on purpose, user). On the helper thread, on the card queue after
+    the pieces still being made (closing a device beside them = the card clash); never loads the connector."""
+    def job():
+        d = _dll
+        fn = getattr(d, "kb_merlin_let_go", None) if d is not None else None
+        if fn is None:
+            return
+        lk = _OPENING.acquire(timeout=MERLIN_LET_GO_WAIT_S)
+        if lk is None:
+            return
+        try:
+            fn()
+        finally:
+            _OPENING.release(lk)
+    _tidy(job)
 
 
 def drop_loaded_soon():

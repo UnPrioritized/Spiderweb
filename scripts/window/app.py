@@ -3770,6 +3770,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                                                icon="warning", default="yes", parent=self)
             if answer is None or answer and not self.save_project():
                 return
+        had_midi = self.loaded is not None
         if self.midi_link is not None:  # (a loaded MIDI goes too)
             self.midi_link = None
             self.drop_finding()
@@ -3815,6 +3816,23 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.sync_ppq_lock()  # (no loaded MIDI any more: PPQ can be changed again)
         self.sync_history()
         self.sync_window_title()
+        self.free_closed_project(had_midi)
+
+    def free_closed_project(self, had_midi):
+        """The project was swapped (New, Open, Load MIDI), user 2026-11-29: 1.5 GB+ stayed after New
+        (dev/scratch/new_mem.py). Merlin's kept graphics card devices let go (~500 MB after a dense song; the next
+        pieces open them again, ~0.25 s each for the first few); had_midi = a loaded MIDI went too: Python's clean-up
+        pass run once the window has settled (its reading parts hold each other in loops, freed only by that pass,
+        which Python runs rarely by itself: 140-700 MB). Kestrel's soundfonts stay loaded (user)."""
+        from files import kestrel
+        if hasattr(self, "ahead_play"):  # (Rendered ahead's maker + its pieces stopped first: ~130 MB of its own parts)
+            self.ahead_play.drop()
+        kestrel.merlin_let_go()
+        if had_midi:
+            def collect():
+                import gc
+                gc.collect()
+            self.after_idle(collect)
 
     def duplicate(self):
         if not self.sels:
