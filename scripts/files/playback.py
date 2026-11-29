@@ -39,7 +39,7 @@ MAPPER = 0xFFFFFFFF
 # synth.LIVE_PORTS), so 31-EDO's come after them; channel 10 as piano = 3 more from EDO_FIRST + 16.
 PACE_EVERY = 2048  # (Kestrel alone: messages in a burst between looks at "fell behind" / a new speed, Player._run)
 STOP_WAIT_S = 0.25  # (Stop waits this long for the playing thread, then the window goes on without it)
-STACKED = 512 # notes still sounding on one channel at Stop past which it gets one "all notes off" (Player.stop)
+STACKED = 512  # notes still sounding on one channel at Stop past which it gets one "all notes off" (Player.stop)
 EDO = 31
 EDO_FIRST = 96  # (synth.LIVE_PORTS x 16)
 # (key above C, lane in the group) of each step of an octave: Kestrel's edo31.rs STEPS, the 31-EDO template's
@@ -796,7 +796,7 @@ class Player:
         self._speed_wanted = None  # (Kestrel alone: a speed the playing thread takes up, _take_speed)
         self._tempo_wanted = None  # (Kestrel alone: a tempo (bpm, tempo) the playing thread takes up, _take_tempo)
         self.device_stuck = False  # (Stop found the playing thread stuck in a send: the out was let go, see stop)
-        self._tempo =(120, None)  # (bpm, tempo) as handed over, before the speed
+        self._tempo = (120, None)  # (bpm, tempo) as handed over, before the speed
         self._swap = None  # new notes ready for the playing thread (_Ons)
         self._wanted = None  # new notes waiting to be put in order (notes, use10)
         self._sorting = False  # a thread is putting them in order (cleared by it under _lock as it ends)
@@ -1217,8 +1217,9 @@ class Player:
             # one for each note on a key (overlapping notes there each got a note-on). A channel with very many
             # (Sustain's stacked notes: sustain.py) gets one "all notes off" instead, also a release: one by one, a
             # million held notes kept Stop waiting
+            held = dict(self.held)  # (a copy: a thread Stop didn't wait for may still be ending its last step)
             per = {}
-            for key, n in self.held.items():
+            for key, n in held.items():
                 ch = key & ~0xFFFF00  # (the channel, with its group in the top byte)
                 per[ch] = per.get(ch, 0) + n
             # (channels past 16 take note on / off only: synth.Live.send)
@@ -1226,7 +1227,7 @@ class Player:
             # (one sound a key (31-EDO rows, keep colours sharing): one note-off ends it; one per stacked note kept
             # Stop busy ~1 s at a million held on channels past 16, which take no "all notes off": hunt 2026-11-07)
             one = getattr(self, "one_sound", False)
-            for key, n in self.held.items():
+            for key, n in held.items():
                 if key & ~0xFFFF00 not in many and n > 0:
                     for _ in range(1 if one else n):
                         self.out.send(0x80 | key)

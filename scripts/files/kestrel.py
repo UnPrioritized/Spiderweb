@@ -751,6 +751,7 @@ def _loaded_for(era, fonts, card, filter):
     """loaded_for's work, holding _STARTING."""
     global _kept
     _given_up(era)
+    _tidy_due()  # (a soundfont list change still queued on the helper: done before this start looks at the kept)
     wanted, card = card, card_in_use(card)
     kept = _kept
     if kept is not None and kept.fits(fonts, card, filter):
@@ -847,6 +848,20 @@ def _tidy_run():
                 except Exception:  # noqa: BLE001 (into errors.log, no console in the exe; the next jobs still run)
                     from files import errors
                     errors.write_log(*sys.exc_info(), "(Kestrel: freeing in the background)")
+
+
+def _tidy_due():
+    """(holding _STARTING) The queued jobs that must always run (fonts_changed: stale_ok=False) run now, in order;
+    the others are left to the helper (a start begun after them makes them stale: skipped there)."""
+    with _tidy_lock:
+        due = [fn for begun, fn in _tidy_jobs if begun is None]
+        _tidy_jobs[:] = [(b, fn) for b, fn in _tidy_jobs if b is not None]
+    for fn in due:
+        try:
+            fn()
+        except Exception:  # noqa: BLE001 (into errors.log, as on the helper)
+            from files import errors
+            errors.write_log(*sys.exc_info(), "(Kestrel: freeing before a start)")
 
 
 def tidy_waiting():
