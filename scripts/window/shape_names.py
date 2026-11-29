@@ -8,7 +8,7 @@ from tkinter import ttk
 from files.lang import tr
 from files.system import double_click_ms
 from notes.engine import clean_own_name
-from window.widgets import TYPING, menu_click, popup_menu
+from window.widgets import REDO_KEYS, TYPING, UNDO_KEYS, menu_click, popup_menu
 
 SLOW_CLICK_MS = double_click_ms()  # (a second click later than a double-click on the picked row = rename)
 
@@ -57,13 +57,22 @@ class ShapeListNames:
         self.app = app
         self.box = None  # (the rename box while typing)
         self._slow = None  # (the timer of a slow second click)
+        self._armed = None  # ((row, shape) pressed while it was the only one picked: the wait starts at its let go)
         lb = app.listbox
         lb.bind("<ButtonPress-1>", self.press, add="+")
+        lb.bind("<ButtonRelease-1>", self.release, add="+")
         lb.bind("<ButtonPress-3>", self.menu)
+        # (any other press or key anywhere calls a waiting slow-click rename off: the box never pops up late and
+        # takes the keyboard; the list's own press runs first and starts nothing; hunt 2026-11-30)
+        app.bind_all("<ButtonPress>", self.stop_slow, add="+")
+        app.bind_all("<KeyPress>", self.stop_slow, add="+")
         # (F2 anywhere in the main window but a text box: the picked shape's row; the toplevel's own bind tag)
         app.bind("<F2>", self.f2, add="+")
         lb.bind("<Configure>", lambda e: self.end(True), add="+")  # (the list resized / redrawn: the box goes)
         lb.bind("<MouseWheel>", lambda e: self.end(True), add="+")
+        # (the list scrolled any way (scrollbar, keys, Linux wheel): the box goes too, name kept; hunt 2026-11-30)
+        sb = lb.cget("yscrollcommand")
+        lb.config(yscrollcommand=lambda a, b: (self.view_moved(), lb.tk.call(*lb.tk.splitlist(sb), a, b)))
 
     def row_at(self, y):
         """The list row at height y, or None (below the rows)."""
@@ -76,11 +85,35 @@ class ShapeListNames:
         """A click on the row that is already the only one picked: renamed after the double-click time unless a
         second click comes (then it's a double-click: jump to the shape)."""
         self.stop_slow()
+        self._armed = None
         if menu_click(e):
             return
         r = self.row_at(e.y)
         if r is not None and not e.state & 0x5 and self.app.listbox.curselection() == (r,):
-            self._slow = self.app.after(SLOW_CLICK_MS, lambda: self.start(r))
+            self._armed = (r, self.row_shape(r))
+
+    def release(self, e):
+        """The let go of that press, on the same row: the wait for a second click starts (holding the button longer
+        than a double-click no longer opens the box under the held mouse)."""
+        armed, self._armed = self._armed, None
+        if armed and self.row_at(e.y) == armed[0]:
+            self._slow = self.app.after(SLOW_CLICK_MS, lambda: self.slow_rename(*armed))
+
+    def row_shape(self, r):
+        rows = self.app.shape_rows()
+        i = rows[r][0] if 0 <= r < len(rows) else None
+        return self.app.shapes[i] if i is not None and i < len(self.app.shapes) else None
+
+    def slow_rename(self, r, sh):
+        """The slow click's rename, only if that row still holds that shape and is still the only one picked."""
+        self._slow = None
+        if sh is not None and self.row_shape(r) is sh and self.app.listbox.curselection() == (r,):
+            self.start(r)
+
+    def view_moved(self):
+        box = self.box
+        if box is not None and self.app.listbox.yview()[0] != box.top:
+            self.end(True)
 
     def f2(self, e):
         """F2: rename the selected shape (its row; the list's first picked row when the list has the keyboard)."""
@@ -153,7 +186,10 @@ class ShapeListNames:
         box.select_range(0, "end")
         box.icursor("end")
         box.place(x=0, y=y - 3, relwidth=1, height=h + 6)
+        box.top = lb.yview()[0]  # (where the list was scrolled: moved = the box goes, view_moved)
         box.focus_set()
+        for seq in UNDO_KEYS + REDO_KEYS:  # (Ctrl+Z / Y while typing: nothing to the project, the name kept; hunt)
+            box.bind(seq, lambda e: "break")
         box.bind("<Return>", lambda e: (self.end(True), app.roll.focus_set(), "break")[2])
         box.bind("<Escape>", lambda e: (self.end(False), app.roll.focus_set(), "break")[2])
         box.bind("<FocusOut>", lambda e: self.end(True))

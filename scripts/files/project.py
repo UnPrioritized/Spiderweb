@@ -217,24 +217,62 @@ def output_path(typed):
 DEFAULT_OUT_NAMES = ("spiderweb.mid", "spiderweb")
 
 
-def named_output(typed, project):
+def project_stem(project):
+    """A project file's name without .spwb / .json ("" for none)."""
+    return os.path.splitext(os.path.basename(project or ""))[0]
+
+
+def own_out_names(old_project=None):
+    """The Output file names counted as untouched: spiderweb.mid / spiderweb, and the name Spiderweb gave it after
+    the project saved before (old_project: Save as under a new name follows it; hunt 2026-11-30, user took A)."""
+    names = set(DEFAULT_OUT_NAMES)
+    stem = project_stem(old_project).lower()
+    if stem:
+        names.update((stem + ".mid", stem + MIDI_SAME))
+    return names
+
+
+MIDI_SAME = " (spiderweb).mid"  # (the export named after the project would be the loaded MIDI itself: this added)
+
+
+def named_output(typed, project, old_project=None, loaded=None):
     """The Output file box named after the project file (user 2026-11-30): only while the box is untouched (empty,
-    a folder ending in a slash, or the default spiderweb.mid); its folder and form kept. None = leave it as it is.
-    Never touches the disk (a dropped network folder would hold the window)."""
-    if not project:
-        return None
-    stem = os.path.splitext(os.path.basename(project))[0]
+    a folder ending in a slash, spiderweb.mid, or the old project's own name: own_out_names); its folder and form
+    kept (empty = the name alone: it counts from the output folder; a full path would carry this PC's folders into
+    a shared project, hunt). The loaded MIDI's own file is never the target: " (Spiderweb)" added (hunt). None =
+    leave it as it is. Never touches the disk (a dropped network folder would hold the window)."""
+    stem = project_stem(project)
     if not stem or stem.lower() in DEFAULT_OUT_NAMES:
         return None
     t = typed.strip()
-    if not t:
-        return os.path.join(OUTPUT_DIR, stem + ".mid")
-    if t.endswith(("/", "\\")):
-        return t + stem + ".mid"
+    if not t or t.endswith(("/", "\\")):
+        base = t
+    else:
+        name = os.path.basename(t.replace("\\", "/"))
+        if name.lower() not in own_out_names(old_project):
+            return None
+        base = t[:len(t) - len(name)]
+    out = base + stem + ".mid"
+    if loaded and same_file(out, loaded):
+        out = base + stem + " (Spiderweb).mid"
+    return None if out == t else out
+
+
+def same_file(typed, path):
+    """The Output file box text means the file path (worked out like output_path, without asking the disk)."""
+    full = typed if os.path.isabs(typed) else os.path.join(OUTPUT_DIR, typed)
+    return os.path.normcase(os.path.normpath(full)) == os.path.normcase(os.path.normpath(path))
+
+
+def unnamed_output(typed, project):
+    """The box with an export named after project put back to spiderweb.mid in the same folder (Settings → New
+    projects "Use the open project's settings": new projects get their own names again; hunt 2026-11-30)."""
+    t = typed.strip()
     name = os.path.basename(t.replace("\\", "/"))
-    if name.lower() not in DEFAULT_OUT_NAMES:
-        return None
-    return t[:len(t) - len(name)] + stem + ".mid"
+    stem = project_stem(project).lower()
+    if stem and name.lower() in (stem + ".mid", stem + MIDI_SAME):
+        return t[:len(t) - len(name)] + "spiderweb.mid"
+    return typed
 
 
 def short_num(x):
@@ -1342,6 +1380,8 @@ class ProjectFiles:
         project runs it (the box may hold "960*2")."""
         data = self.project_data()
         data["ppq"] = str(self.ppq)
+        # (an export named after this project goes back to spiderweb.mid: new projects get their own names; hunt)
+        data["output"] = unnamed_output(data.get("output", ""), self.project_file)
         return data
 
     def start_new_defaults(self, opened):
@@ -1637,22 +1677,35 @@ class ProjectFiles:
             return self.save_in_background(path)
         if not self.own_file(path):  # (the old file kept in user\backups\project first, QoL E)
             recent.back_up(path, self.backup_count.get(), self.backup_gb.get())
-        self.name_output_after(path)  # (before the bytes: the file holds the new name)
+        renamed = self.name_output_after(path, self.project_file)  # (before the bytes: the file holds the new name)
         try:
             self.write_json(path)
         except OSError as e:
+            self.output_back(renamed)
             messagebox.showerror(tr("project.spiderweb"), couldnt_save(e))
             return False
         self.saved_as(path, self.saved_key(), self.saved_mark_now())
         return True
 
-    def name_output_after(self, path):
-        """An untouched Output file box takes the project file's name (named_output; never for the autosave)."""
+    def name_output_after(self, path, old=None):
+        """An untouched Output file box takes the project file's name (named_output; never for the autosave). old:
+        the project file before (Save as: its name counts as untouched too). Returns (text before, text now) when
+        it changed (a failed save puts it back: output_back; hunt 2026-11-30), else None."""
         if not path or self.own_file(path):
-            return
-        new = named_output(self.pvar["output"].get(), path)
-        if new is not None:
-            self.pvar["output"].set(new)
+            return None
+        lm = getattr(self, "loaded", None)
+        before = self.pvar["output"].get()
+        new = named_output(before, path, old, getattr(lm, "path", None))
+        if new is None:
+            return None
+        self.pvar["output"].set(new)
+        return before, new
+
+    def output_back(self, renamed):
+        """A save that failed: the Output file box as it was before it (name_output_after's answer), unless it was
+        changed since."""
+        if renamed is not None and self.pvar["output"].get() == renamed[1]:
+            self.pvar["output"].set(renamed[0])
 
     def saved_mark_now(self):
         return (self.undo_stack[-1] if self.undo_stack else None, self.file_key())
@@ -1672,7 +1725,7 @@ class ProjectFiles:
         and written by a helper thread (a dropped network drive holds a write for 20+ seconds). It counts as saved
         only once written. True = started."""
         own, keep, gb = self.own_file(path), self.backup_count.get(), self.backup_gb.get()
-        self.name_output_after(path)  # (before the bytes: the file holds the new name)
+        renamed = self.name_output_after(path, self.project_file)  # (before the bytes: the file holds the new name)
         data = self.make_json(path)
         key, mark, gen = self.saved_key(), self.saved_mark_now(), getattr(self, "_project_gen", 0)
         # (while it writes, this path counts as the project's file: a Ctrl+S / "save first? Yes" then goes to it, never
@@ -1698,6 +1751,8 @@ class ProjectFiles:
                 if same and mine and self.project_file == mine:
                     self.project_file = before
                     self.sync_window_title()
+                if same:
+                    self.output_back(renamed)  # (the Output file box as before the failed save: hunt 2026-11-30)
                 messagebox.showerror(tr("project.spiderweb"), couldnt_save(e))
             elif same:
                 self.saved_as(path, key, None if rec["spoiled"] else rec["mark"])

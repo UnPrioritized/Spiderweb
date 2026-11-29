@@ -348,7 +348,11 @@ class TrimWindow(ToolWindow):
                                            True), use10)
                 new["made"] = "plain"
                 new["made_by"] = ["wrap", app.shape_label(sh)]
-                new["name"] = tr("trim.slice_name", shape=app.shape_label(sh), n=int(tag[x[0]]) + 1)
+                # (automatic part without the user's own name; the own name comes along: "Wing (Line slice 3)"; hunt
+                # 2026-11-30)
+                new["name"] = tr("trim.slice_name", shape=app.shape_label(sh, named=False), n=int(tag[x[0]]) + 1)
+                if sh.get("own_name"):
+                    new["own_name"] = sh["own_name"]
                 if into:
                     for key in ("own_slots", "slots10"):
                         new.pop(key, None)

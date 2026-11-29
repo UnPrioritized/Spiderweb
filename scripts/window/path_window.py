@@ -410,7 +410,11 @@ class PathWindow(ToolWindow):
                 # like Turn into plain notes: hunt)
                 new = without10(app.copied(rows, False, True), use10)
                 new["made"] = "path"
-                new["name"] = tr("path.plain_name", name=app.shape_label(sh), n=len(news) + 2)
+                # (automatic part without the user's own name; the own name comes along: "Wing (Line copy 2)"; hunt
+                # 2026-11-30)
+                new["name"] = tr("path.plain_name", name=app.shape_label(sh, named=False), n=len(news) + 2)
+                if sh.get("own_name"):
+                    new["own_name"] = sh["own_name"]
                 if into:
                     for key in ("own_slots", "slots10"):
                         new.pop(key, None)
@@ -418,7 +422,9 @@ class PathWindow(ToolWindow):
                     if "slots10" in sh:  # (its automatic tracks' channel rule)
                         new["slots10"] = sh["slots10"]
                 if tag[x[0]] == 0:  # (the shape itself, as shown: keeps its name, takes its place)
-                    new["name"] = app.shape_label(sh)
+                    new["name"] = app.shape_label(sh, named=False)
+                    if sh.get("own_name"):
+                        new["own_name"] = sh["own_name"]
                     firsts[i] = new
                     continue
                 news.append(new)

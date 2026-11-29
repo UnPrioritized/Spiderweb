@@ -283,7 +283,10 @@ class JoinLines:
             from notes.engine import keeps_laps
             if keeps_laps(sh):  # (a Domino paste's overlaps kept as they were, Multi too: overlap hunt 2026-11-08)
                 new[i]["paste_laps"] = True
-            new[i]["name"] = tr("join_split.plain_name", name=self.shape_label(sh))
+            # (the automatic part without the user's own name; that one comes along as the own name: hunt 2026-11-30)
+            new[i]["name"] = tr("join_split.plain_name", name=self.shape_label(sh, named=False))
+            if sh.get("own_name"):
+                new[i]["own_name"] = sh["own_name"]
             if self.in_own_track(sh):
                 new[i].pop("own_slots", None)
                 new[i]["into"] = into_ids(sh)

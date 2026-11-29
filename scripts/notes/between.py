@@ -666,13 +666,17 @@ def _mix_graphs(ga, gb, f):
 def blend(a, b, f, rev=False):
     """The shape f of the way from shape a to shape b (0 = a, 1 = b; the points of b paired the other way round when
     rev). A plain shape (no "between"), cleaned like one read from a file."""
-    return Pair(a, b, rev).at(f)
+    out = Pair(a, b, rev).at(f)
+    out.pop("own_name", None)
+    return out
 
 
 # ---------------------------------------------------------------- groups
 
 def _plain(sh):
-    return {k: v for k, v in sh.items() if k != "between"}
+    """A step as compared for hand edits: without its group mark and its own name (a name changes no note: a
+    renamed step stays a step; hunt 2026-11-30)."""
+    return {k: v for k, v in sh.items() if k not in ("between", "own_name")}
 
 
 def fingerprint(sh):
@@ -1009,6 +1013,7 @@ def made(key, f):
         if len(_made) > 4000:
             _made.clear()
         step = pair.at(f)
+        step.pop("own_name", None)  # (steps never take an end's own name: the group's name is its first shape's)
         got = _made[k] = (step, fingerprint(step))
     return got
 
@@ -1093,8 +1098,11 @@ def sync_groups(shapes):
                 sig = fingerprint(new)
             if b.get("sig") == sig and old == sig:
                 continue
+            own = sh.get("own_name")  # (a step's own name stays when it's remade)
             sh.clear()
             sh.update(json.loads(json.dumps(new)))
+            if own:
+                sh["own_name"] = own
             sh["between"] = dict({"id": gid, "role": "step", "at": b["at"], "sig": sig},
                                  **({"vel": b["vel"]} if b.get("vel") else {}),
                                  **{m: b[m] for m in OWN_MARKS if m in b})
