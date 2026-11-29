@@ -901,12 +901,20 @@ def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chai
                 return
             merge(tab, marks, ttab, tmarks, tnx, tfilled, GHOST_BASE * 32)
         made[i] = (tab, marks)
+
+    def safe(i):  # (a helper's error is handed back: the joining thread raises it, nothing is lost on a thread)
+        try:
+            work(i)
+        except Exception as e:  # noqa: BLE001
+            failed.append(e)
+            bad.append(True)
+    failed = []
     try:
-        threads = [threading.Thread(target=work, args=(i,), daemon=True, name="loaded notes")
+        threads = [threading.Thread(target=safe, args=(i,), daemon=True, name="loaded notes")
                    for i in range(1, len(blocks))]
         for th in threads:
             th.start()
-        work(0)
+        safe(0)
         for th in threads:
             th.join()
     finally:
@@ -914,6 +922,8 @@ def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chai
             rd.close()
             if took is not None:
                 took[0] += rd.took
+    if failed:
+        raise failed[0]
     if bad:
         return None, None
     tab, marks = made[0]
@@ -952,18 +962,28 @@ def read_covered(lm, covered, first, tab, marks, stop):
                                      first.only, first.bd)
                          for _ in range(n_threads - 1)]
     owns = [marks] + [np.zeros_like(marks) for _ in range(n_threads - 1)]
-    threads = [threading.Thread(target=work, args=(rd, own), daemon=True, name="loaded notes")
+    failed = []
+
+    def safe(rd, own):  # (a helper's error is handed back: the joining thread raises it)
+        try:
+            work(rd, own)
+        except Exception as e:  # noqa: BLE001
+            failed.append(e)
+            bad.append(True)
+    threads = [threading.Thread(target=safe, args=(rd, own), daemon=True, name="loaded notes")
                for rd, own in zip(readers[1:], owns[1:])]
     try:
         for th in threads:
             th.start()
-        work(readers[0], owns[0])
+        safe(readers[0], owns[0])
         for th in threads:
             th.join()
     finally:
         for rd in readers[1:]:
             rd.close()
             first.took += rd.took
+    if failed:
+        raise failed[0]
     if bad:
         return False
     for own in owns[1:]:

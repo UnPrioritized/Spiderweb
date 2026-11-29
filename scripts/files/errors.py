@@ -3,6 +3,7 @@ goes to spiderweb-crash.log. Both sit right next to spiderweb.py / Spiderweb.exe
 them easily), or in user/ when that folder can't be written to. The .exe and pythonw have no console, so without
 this an error would just be invisible."""
 
+import collections
 import os
 import platform
 import re
@@ -27,6 +28,8 @@ _app = None
 _crash_file = None  # (kept open the whole run: faulthandler writes into it)  # the window, once there is one
 _told = False
 _told_memory = False  # (out of memory said once too, apart from other errors)
+_pending = collections.deque()  # (saved, memory) notes from other threads, shown by the window's thread (_poll)
+POLL_MS = 250
 _seen = {}  # error text -> times it happened this session (an error on every mouse move would flood the log)
 # What this PC and session use (PC, screen, MIDI out, soundfont, Hz preview...): topic -> text. Each change is a
 # line in the crash log at once (a crash can't write anything more), and the error log's next entry gets the lines
@@ -190,12 +193,30 @@ def report(exc_type, exc, tb, where="", fatal=False):
     saved = write_log(exc_type, exc, tb, where)
     memory = isinstance(exc_type, type) and issubclass(exc_type, MemoryError)
     if threading.current_thread() is not threading.main_thread() and _app is not None:
-        try:
-            _app.after(0, lambda: tell_user(saved, memory=memory))  # Tk windows belong to the main thread
-        except Exception:
-            pass
+        # Never call Tk from another thread (it waits for Tk's thread, which may be joining this one):
+        # the window's own poll shows the note.
+        _pending.append((saved, memory))
         return
     tell_user(saved, fatal, memory)
+
+
+def drain():
+    """(window's thread) Shows the notes other threads left in _pending."""
+    while True:
+        try:
+            saved, memory = _pending.popleft()
+        except IndexError:
+            return
+        tell_user(saved, memory=memory)
+
+
+def _poll():
+    """(window's thread) Looks for notes from other threads every POLL_MS, as long as the window lives."""
+    try:
+        drain()
+        _app.after(POLL_MS, _poll)
+    except Exception:  # noqa: BLE001 (window closed)
+        pass
 
 
 def watch_crashes():
@@ -297,3 +318,4 @@ def install(app):
     app.report_callback_exception = lambda t, e, tb: report(t, e, tb, "(in the window)")
     threading.excepthook = lambda a: report(a.exc_type, a.exc_value, a.exc_traceback,
                                            f"(in thread {a.thread.name if a.thread else '?'})")
+    app.after(POLL_MS, _poll)
