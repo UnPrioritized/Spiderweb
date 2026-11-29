@@ -430,6 +430,15 @@ def clipper(dll):
         return None
 
 
+def stager(dll):
+    """The library's bridge from BASS to Kestrel's output stage (sw_stage_dsp: Built-in BASSMIDI's Balanced /
+    Brickwall), None = not there (an older library: synth.py falls back to the OmniMIDI-style limiter)."""
+    try:
+        return CFunc(ctypes.cast(dll.sw_stage_dsp, ctypes.c_void_p).value) if dll is not None else None
+    except (AttributeError, OSError, TypeError, ctypes.ArgumentError):
+        return None
+
+
 _BYTES = np.dtype(np.uint8)
 
 
@@ -494,6 +503,7 @@ class Loops(Wraps):
         # (Built-in BASSMIDI's limiter: BASS's sound thread calls the library's C function; None = synth.py's own)
         self.__dict__["limit_dsp"] = limiter(dll)
         self.__dict__["clip_dsp"] = clipper(dll)  # (... and its cut at full volume after it: synth._Limited._clip_on)
+        self.__dict__["stage_dsp"] = stager(dll)  # (... and Kestrel's Balanced / Brickwall on it: synth._Limited)
 
     @property
     def base(self):

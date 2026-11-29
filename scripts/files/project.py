@@ -792,7 +792,8 @@ class ProjectFiles:
                               "rebar_dense": getattr(self.tempo_pane, "rebar_dense", True),
                               "rebar_between": getattr(self.tempo_pane, "rebar_between", False),
                               "midi_device": self.midi_device.get(), "play_voices": self.play_voices,
-                              "play_voice_guard": self.play_guard.get(), "play_limiter": self.play_limiter.get(),
+                              "play_voice_guard": self.play_guard.get(), "play_limiter_mode": self.play_limiter.get(),
+                              "play_ceiling_db": self.play_ceiling_db,
                               "edo10_piano": self.edo10_piano.get(), "stop_mode": self.stop_mode.get(),
                               "backup_count": self.backup_count.get(), "backup_gb": self.backup_gb.get(),
                               "edo31_pin_a": self.edo_pin_a.get(), "edo31_a_hz": self.edo_a,
@@ -1063,7 +1064,19 @@ class ProjectFiles:
                 self.play_voices = v
                 self.voices_var.set(str(v))
             self.play_guard.set(win.get("play_voice_guard") is True)
-            self.play_limiter.set(win.get("play_limiter") is True)
+            # (user 2026-11-30: a Limiter list; the old OmniMIDI-style tick keeps its sound: on = OmniMIDI, off = Off)
+            from files.kestrel import DECIMALS
+            from files.synth import LIMIT_BALANCED, LIMIT_OFF, LIMIT_OMNI, LIMITER_ORDER
+            v = win.get("play_limiter_mode")
+            if not (isinstance(v, int) and not isinstance(v, bool) and v in LIMITER_ORDER):
+                old = win.get("play_limiter")
+                v = LIMIT_OMNI if old is True else LIMIT_OFF if old is False else LIMIT_BALANCED
+            self.play_limiter.set(v)
+            v = win.get("play_ceiling_db")
+            lo, hi = DECIMALS["ceiling_db"]
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
+            self.play_ceiling_db = round(float(v), 1) + 0.0 if ok else 0.0
+            self.play_ceiling.set(f"{self.play_ceiling_db:g}")
             self.edo10_piano.set(win.get("edo10_piano") is True)
             self.out.edo_drums = not self.edo10_piano.get()
             from window.app_playback import STOP_MODES

@@ -4,7 +4,7 @@ Cutoff (CC 74): darker, like a synth's filter (64 = as it is; most players only 
 
 Expression (CC 11) and Channel volume (CC 7): louder or quieter, without changing the notes' velocity.
 
-A limiter (in a player, or "Use OmniMIDI Limiter") keeps the sound under its ceiling, so a fade only starts to be heard once the sound drops below it: a loud Hz bass can stay flat for a while, then go. Lower the notes' velocity or the line's start to hear the whole fade. How loud is too loud depends on the soundfont.
+A limiter (in a player, or the Limiter in Settings → Sound) keeps the sound under its ceiling, so a fade only starts to be heard once the sound drops below it: a loud Hz bass can stay flat for a while, then go. Lower the notes' velocity or the line's start to hear the whole fade. How loud is too loud depends on the soundfont.
 
 Pan (CC 10): left or right.
 

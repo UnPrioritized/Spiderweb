@@ -89,11 +89,7 @@ class BuiltinPanel(ttk.Frame):
         Tooltip(c, tr("bs.slow_down_tip"))
         r += 1
 
-        c = ttk.Checkbutton(box, text=tr("bs.limiter"), variable=app.play_limiter, command=app.on_play_limiter,
-                            takefocus=False)
-        c.grid(row=r, column=1, columnspan=2, sticky="w", pady=3)
-        Tooltip(c, tr("bs.limiter_tip") + (tr("bs.limiter_slow") if speed.without_loops() else ""))
-        r += 1
+        r = self.builtin_limiter_rows(r)
         self.bass_rows = [w for w in box.grid_slaves() if w not in first]
         r = self.kestrel_rows(r)
         r = self.ahead_rows(r)
@@ -102,6 +98,55 @@ class BuiltinPanel(ttk.Frame):
         self.state.grid(row=r, column=1, columnspan=2, sticky="w", pady=(3, 0))
 
         self.refresh()
+
+    def builtin_limiter_rows(self, r):
+        """Built-in BASSMIDI's Limiter list + Ceiling (user 2026-11-30: Kestrel's list, + OmniMIDI; heard at once).
+        The Ceiling box is greyed for OmniMIDI / Off (OmniMIDI's works at full volume, as the driver's)."""
+        from files.kestrel import DECIMALS
+        from files.synth import LIMIT_BALANCED, LIMIT_BRICKWALL, LIMITER_ORDER, stage_ready
+        app, box = self.app, self
+        tip = tr("bs.limiter_tip")
+        if not stage_ready():
+            tip += tr("bs.limiter_fallback")
+        if speed.without_loops():
+            tip += tr("bs.limiter_slow")
+        lb = ttk.Label(box, text=tr("ks.limiter"))
+        lb.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=3)
+        order = list(LIMITER_ORDER)
+        cb = ttk.Combobox(box, values=[tr(f"ks.limiter_{i}") for i in order], state="readonly", width=18)
+        cb.grid(row=r, column=1, sticky="w", pady=3)
+        Tooltip(cb, tip)
+        Tooltip(lb, tip)
+        r += 1
+
+        lb2 = ttk.Label(box, text=tr("ks.ceiling"))
+        lb2.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=3)
+        row = ttk.Frame(box)
+        row.grid(row=r, column=1, columnspan=2, sticky="w", pady=3)
+        e = app.play_ceiling_entry = ttk.Entry(row, textvariable=app.play_ceiling, width=8)
+        e.pack(side="left")
+        e.bind("<Return>", lambda ev: (app.on_play_ceiling(), "break")[1])
+        e.bind("<FocusOut>", lambda ev: app.on_play_ceiling())
+        Scrub(app, [(e, app.play_ceiling, app.on_play_ceiling)], (0.5, 3, 0.1), *DECIMALS["ceiling_db"], label=lb2,
+              no_undo=True)
+        ttk.Label(row, text=tr("ks.ceiling_unit")).pack(side="left", padx=(4, 0))
+        Tooltip(e, tr("bs.ceiling_tip"))
+        Tooltip(lb2, tr("bs.ceiling_tip"))
+        r += 1
+
+        def show(*_):
+            if not cb.winfo_exists():
+                return
+            cb.current(order.index(app.play_limiter.get()))
+            e.state(["!disabled"] if app.play_limiter.get() in (LIMIT_BALANCED, LIMIT_BRICKWALL) else ["disabled"])
+
+        def picked(ev=None):
+            app.play_limiter.set(order[cb.current()])  # (by place: translated names)
+            app.on_play_limiter()
+        cb.bind("<<ComboboxSelected>>", picked)
+        follow(cb, app.play_limiter, show)
+        show()
+        return r
 
     def edo_tuning_row(self, r):
         """31-EDO tuning (user 2026-11-12; every MIDI out that plays 31-EDO): "C pinned" (default, today's sound) or
@@ -499,6 +544,7 @@ class BuiltinPanel(ttk.Frame):
         if app.synths_var.get() != str(app.loaded_synths):
             app.synths_var.set(str(app.loaded_synths))
         app.on_edo_tuning()  # (31-EDO's A typed without Enter)
+        app.on_play_ceiling()  # (Built-in's Ceiling the same way)
         app.on_ahead_seconds()
         if app.ahead_var.get() != str(app.ahead_seconds):
             app.ahead_var.set(str(app.ahead_seconds))

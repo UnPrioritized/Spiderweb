@@ -121,7 +121,10 @@ APP_KEYS = {
     "midi_device": ("sound", "midi_out", str),
     "play_voices": ("sound", "voice_limit", int),
     "play_voice_guard": ("sound", "lower_by_itself", bool),
-    "play_limiter": ("sound", "omnimidi_limiter", bool),
+    "play_limiter": ("sound", "omnimidi_limiter", bool),  # (the old tick: read only, project.py turns it into...)
+    # (user 2026-11-30: ... Built-in's Limiter list, synth.LIMIT_*: 0 off / 1 brickwall / 2 balanced / 3 omnimidi)
+    "play_limiter_mode": ("sound", "builtin_limiter_mode", int),
+    "play_ceiling_db": ("sound", "builtin_limiter_ceiling_db", float),
     "edo10_piano": ("sound", "edo31_channel_10_as_piano", bool),
     "stop_mode": ("sound", "when_playback_stops", str),  # (app_playback.STOP_MODES, user 2026-11-23)
     "backup_count": ("files", "backups_per_project", int),  # (files/recent.BACKUP_COUNT, user 2026-11-23)

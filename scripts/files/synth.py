@@ -928,6 +928,40 @@ def live_limit(st, x, loud, slot):
         i += k
 
 
+# Built-in BASSMIDI's Limiter list (user 2026-11-30: the same list as Kestrel's + Rendered ahead's, each its own pick):
+# the connector's numbers 0 Off / 1 Brickwall / 2 Balanced, then 3 = the OmniMIDI-style one above (LIM_*)
+LIMIT_OFF, LIMIT_BRICKWALL, LIMIT_BALANCED, LIMIT_OMNI = 0, 1, 2, 3
+LIMITER_ORDER = (2, 1, 3, 0)  # (shown Balanced, Brickwall, OmniMIDI, Off)
+STAGE_SWAP_S = 0.01  # (Balanced / Brickwall put on or taken off while playing: the sound dipped this long, no click)
+
+
+def stage_ready():
+    """Built-in BASSMIDI can use Balanced / Brickwall here (the own loops' bridge + a connector with Kestrel's stage);
+    False = they fall back to the OmniMIDI-style limiter (Settings' tip says so)."""
+    from files import speed
+    fast = speed.loops()
+    if getattr(fast, "stage_dsp", None) is None or struct.calcsize("P") != 8:
+        return False
+    from files import kestrel
+    try:
+        return getattr(kestrel.load(), "kb_stage_new", None) is not None
+    except SynthError:
+        return False
+
+
+def _make_stage(mode, ceiling_db):
+    """Kestrel's own output stage for a BASS stream: (kestrel.Stage, the own loops' sw_stage_dsp), or None without
+    the connector (0.7.0) or the own loops (64-bit): the caller falls back to the OmniMIDI-style limiter."""
+    from files import speed
+    fast = speed.loops()
+    dsp = getattr(fast, "stage_dsp", None) if fast is not None else None
+    if dsp is None or struct.calcsize("P") != 8:
+        return None
+    from files import kestrel
+    st = kestrel.Stage.make(mode, ceiling_db, False)
+    return (st, dsp) if st is not None else None
+
+
 class _Limited:
     """The driver's optional limiter on a playing stream (a Live, or a LiveGroup's mixer): synth, handle and _lock are
     the owner's; set_limiter puts it on or takes it off."""
@@ -936,6 +970,77 @@ class _Limited:
     _lock: threading.Lock
     dsp, st, _proc, slot = 0, None, None, None
     _clip_proc = None
+    # (Balanced / Brickwall: Kestrel's stage, its DSP, the two numbers BASS hands it, which mode + ceiling)
+    stage, stage_dsp, _stage_proc, _stage_user, stage_key, _stage_gen = None, 0, None, None, None, 0
+
+    def set_limiter(self, mode, ceiling_db=0.0):
+        """mode = LIMIT_* (True = the OmniMIDI-style one, False / None = off: older callers); ceiling_db = Balanced /
+        Brickwall's ceiling (the OmniMIDI-style one keeps its own: full volume, as the driver's). Balanced /
+        Brickwall without the connector or the own loops = the OmniMIDI-style one."""
+        mode = LIMIT_OMNI if mode is True else LIMIT_OFF if mode is False or mode is None else int(mode)
+        key, made = None, None
+        if mode in (LIMIT_BRICKWALL, LIMIT_BALANCED):
+            key = (mode, round(float(ceiling_db), 1))
+            if key != self.stage_key:
+                made = _make_stage(*key)
+                if made is None:
+                    mode, key = LIMIT_OMNI, None
+        self._set_omni(mode == LIMIT_OMNI)
+        if key != self.stage_key:
+            self._swap_stage(made, key)
+
+    def _swap_stage(self, made, key):
+        """Kestrel's stage put on (made) / taken off (None). While playing the sound dips for STAGE_SWAP_S around it
+        (its sound is late by the stage's look-ahead: a straight swap clicks); the old stage freed once BASS can't
+        call it any more."""
+        with self._lock:
+            if not self.handle:
+                if made is not None:
+                    made[0].close()
+                return
+            self._stage_gen += 1
+            gen, h, bass = self._stage_gen, self.handle, self.synth.bass
+            self.stage_key = key
+            vol = ctypes.c_float(1.0)
+            playing = bass.BASS_ChannelIsActive(h) == 1 and bass.BASS_ChannelGetAttribute(h, _ATTRIB_VOL,
+                                                                                          ctypes.byref(vol))
+            if playing:
+                bass.BASS_ChannelSlideAttribute(h, _ATTRIB_VOL, 0.0, round(STAGE_SWAP_S * 1000))
+
+        def put():
+            old = None
+            with self._lock:
+                if gen != self._stage_gen or not self.handle:  # (a later change / closed meanwhile)
+                    if made is not None:
+                        made[0].close()
+                    return
+                if self.stage_dsp:
+                    bass.BASS_ChannelRemoveDSP(h, self.stage_dsp)
+                    old = self.stage
+                self.stage, self.stage_dsp = None, 0
+                if made is not None:
+                    st, dsp = made
+                    user = (ctypes.c_uint64 * 2)(ctypes.cast(st.d.kb_stage_process, ctypes.c_void_p).value, st.handle)
+                    proc = _DSPPROC(dsp.address)
+                    d = bass.BASS_ChannelSetDSP(h, proc, ctypes.addressof(user), 0)
+                    if d:  # (kept: BASS calls the proc with the numbers)
+                        self.stage, self.stage_dsp, self._stage_proc, self._stage_user = st, d, proc, user
+                    else:
+                        st.close()
+                        self.stage_key = None
+                if playing:
+                    bass.BASS_ChannelSlideAttribute(h, _ATTRIB_VOL, vol.value, round(STAGE_SWAP_S * 1000))
+            if old is not None:  # (BASS may be inside its DSP right now: freed a moment later)
+                timer = threading.Timer(0.5, old.close)
+                timer.daemon = True
+                timer.start()
+
+        if playing:
+            timer = threading.Timer(STAGE_SWAP_S + 0.01, put)
+            timer.daemon = True
+            timer.start()
+        else:
+            put()
 
     def _clip_on(self):
         """Every sample past full volume cut to it, after the limiter (on or off), the rest as made: a dense wall went
@@ -953,8 +1058,9 @@ class _Limited:
     def _no_limiter(self):
         self.dsp, self.st, self._proc, self.slot = 0, None, None, None  # (_proc kept: BASS holds on to it)
 
-    def set_limiter(self, on):
-        """Heard at once (faded over LIM_FADE). Turned off, it leaves the stream once faded out."""
+    def _set_omni(self, on):
+        """The OmniMIDI-style limiter: heard at once (faded over LIM_FADE). Turned off, it leaves the stream once
+        faded out."""
         with self._lock:
             if not self.handle:
                 return
@@ -1013,6 +1119,7 @@ class _Limited:
         with self._lock:
             h, self.handle = self.handle, 0
             slot, self.slot = self.slot, None
+            stage, self.stage, self.stage_key = self.stage, None, None
         if not h:
             return
         bass = self.synth.bass
@@ -1021,6 +1128,8 @@ class _Limited:
             free(h)
             if slot is not None:
                 lim_give(slot)
+            if stage is not None:  # (its stream freed: BASS calls its DSP no more)
+                stage.close()
 
         if bass.BASS_ChannelIsActive(h) and bass.BASS_ChannelSlideAttribute(h, _ATTRIB_VOL, -1.0, FADE_MS):
             timer = threading.Timer(FADE_MS / 1000 + 0.1, lambda: (done(), self))
@@ -1071,8 +1180,8 @@ class Live(_Limited):
         self.set_voices(voices)
         self._no_limiter()
         self._lock = threading.Lock()
-        if limiter and not plain:
-            self.set_limiter(True)
+        if limiter and not plain:  # ((mode, ceiling dB), or True = the OmniMIDI-style one)
+            self.set_limiter(*(limiter if isinstance(limiter, tuple) else (limiter,)))
         # channel 10 plays the piano like the others (user, 2026-10-11: "Use channel 10" is for its colour; nothing
         # in Spiderweb is meant as drums)
         for port in range(1 if plain else LIVE_PORTS):  # (every port's channel 10)
@@ -1234,8 +1343,8 @@ class LiveGroup(_Limited):
                 if not synth.mix.BASS_Mixer_StreamAddChannel(h, live.handle, 0):
                     raise SynthError("synth.failed", err=bass.BASS_ErrorGetCode())
                 live.mixer = h
-            if limiter:
-                self.set_limiter(True)
+            if limiter:  # ((mode, ceiling dB), or True = the OmniMIDI-style one)
+                self.set_limiter(*(limiter if isinstance(limiter, tuple) else (limiter,)))
             self._clip_on()
             if not bass.BASS_ChannelPlay(h, 0):
                 raise SynthError("synth.failed", err=bass.BASS_ErrorGetCode())

@@ -457,7 +457,7 @@ class Playback:
         if self.out.name == BUILTIN and self.synth is not None:
             try:
                 self.loaded_group = LiveGroup(self.synth, self.loaded_synths, self.play_voices,
-                                              limiter=self.play_limiter.get())
+                                              limiter=self.builtin_limiter())
                 sinks, kind = self.loaded_group.lives, "group"
                 from files.synth import GROUP_BUFFER
                 self.player.head = GROUP_BUFFER  # (the feeder sends that far ahead: the first notes too)
@@ -1100,7 +1100,7 @@ class Playback:
         if made is not None:  # (opened apart by live_apart)
             if made[1] == fonts:
                 made[0].set_voices(self.play_voices)  # (opened apart: Settings may have changed meanwhile)
-                made[0].set_limiter(self.play_limiter.get())
+                made[0].set_limiter(*self.builtin_limiter())
                 self.note_builtin()
                 self.ring_check()
                 return made[0]
@@ -1121,7 +1121,7 @@ class Playback:
                 except SynthError as e:
                     self.font_failed = e.path or fonts[0]
                     raise
-            live = Live(self.synth, self.play_voices, limiter=self.play_limiter.get())
+            live = Live(self.synth, self.play_voices, limiter=self.builtin_limiter())
             self.note_builtin()
             self.ring_check()  # (Auto's CC run-on: measured from it now if it isn't known)
             return live
@@ -1216,7 +1216,7 @@ class Playback:
         """Built-in BASSMIDI's synth opened on a thread (make_live found the soundfonts / samples busy): the status
         line says so; a Play waiting for it (start_play sets job["play"]) goes on once it's ready, else the next
         open takes it (_live_made)."""
-        synth, voices, limiter = self.synth, self.play_voices, self.play_limiter.get()
+        synth, voices, limiter = self.synth, self.play_voices, self.builtin_limiter()
         job = self._live_job = {"play": None, "live": None, "err": None}
         self.busy(tr("app.opening_soundfont"))
 
@@ -1466,12 +1466,30 @@ class Playback:
         tick (15 ms)."""
         self._ov_last = self._ov_changed = float("-inf")
 
+    def builtin_limiter(self):
+        """Built-in BASSMIDI's Limiter (synth.LIMIT_*) + Ceiling (dB), as its streams take them."""
+        return self.play_limiter.get(), self.play_ceiling_db
+
+    def on_play_ceiling(self):
+        """The Ceiling box (typed, Enter / leaving it / scrubbed): a wrong number goes back to the one in use."""
+        from files.kestrel import DECIMALS
+        lo, hi = DECIMALS["ceiling_db"]
+        try:
+            v = round(float(self.play_ceiling.get().strip()), 1) + 0.0
+        except ValueError:
+            v = None
+        if v is not None and lo <= v <= hi and v != self.play_ceiling_db:
+            self.play_ceiling_db = v
+            self.on_play_limiter()
+        if self.play_ceiling.get() != f"{self.play_ceiling_db:g}":
+            self.play_ceiling.set(f"{self.play_ceiling_db:g}")  # ("-1", not "-1.0")
+
     def on_play_limiter(self):
         """Heard at once while Built-in BASSMIDI is open."""
         if self.out.name == BUILTIN and self.out.handle:
-            self.out.handle.set_limiter(self.play_limiter.get())
+            self.out.handle.set_limiter(*self.builtin_limiter())
         if self.loaded_group is not None:
-            self.loaded_group.set_limiter(self.play_limiter.get())
+            self.loaded_group.set_limiter(*self.builtin_limiter())
         self.note_builtin()
         self.schedule_autosave()
 
@@ -1528,7 +1546,8 @@ class Playback:
         if self.synth is not None:
             errors.note("Built-in BASSMIDI", f"voice limit {self.play_voices}, lower it by itself "
                                              f"{'on' if self.play_guard.get() else 'off'}, limiter "
-                                             f"{'on' if self.play_limiter.get() else 'off'}")
+                                             f"{('off', 'brickwall', 'balanced', 'omnimidi')[self.play_limiter.get()]}"
+                                             f" (ceiling {self.play_ceiling_db:g} dB)")
 
     def set_playhead(self, beat):
         self.playhead = self.play_from = max(0.0, beat)

@@ -148,6 +148,23 @@ pub unsafe extern "system" fn sw_clip_dsp(_dsp: u32, _channel: u32, buf: *mut f3
     }
 }
 
+/// BASS's DSPPROC for Built-in BASSMIDI's Balanced / Brickwall (synth._Limited, user 2026-11-30: the same limiter
+/// list as Kestrel's): hands each piece to Kestrel's own output stage in the Kestrel connector. user = two numbers
+/// kept by synth.py: [the connector's kb_stage_process, the stage]; either 0 = the piece left as made.
+#[no_mangle]
+pub unsafe extern "system" fn sw_stage_dsp(_dsp: u32, _channel: u32, buf: *mut f32, length: u32, user: *mut u64) {
+    if user.is_null() || buf.is_null() || length < 8 {
+        return;
+    }
+    let (f, h) = (*user, *user.add(1));
+    if f == 0 || h == 0 {
+        return;
+    }
+    // (kb_stage_process(stage, interleaved stereo floats, frames): in place, its own panics caught inside it)
+    let process: unsafe extern "C" fn(*mut std::ffi::c_void, *mut f32, u32) = std::mem::transmute(f as usize);
+    process(h as usize as *mut std::ffi::c_void, buf, length / 8);
+}
+
 /// BASS's DSPPROC (fastloops.limit_dsp): the stream's slot found by its handle (none = the sound left as made),
 /// user = synth._LIM_ALL (ALL numbers), buf = the piece's floats, length its bytes.
 #[no_mangle]
