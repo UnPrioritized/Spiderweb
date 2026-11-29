@@ -590,6 +590,9 @@ class HistoryPanel:
         mark = getattr(self, "_saved_mark", None)
         if mark is not None and mark[0] is step:
             self._saved_mark = (moved, mark[1])
+        rec = self.__dict__.get("_saving")  # (a save still writing: its mark follows too, no false *)
+        if rec is not None and rec["mark"][0] is step:
+            rec["mark"] = (moved, rec["mark"][1])
 
     def _restore(self, src, dst, count=1):
         """count steps from src to dst (a History jump: the steps on the way only move, the shapes are made once)."""

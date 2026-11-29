@@ -4496,6 +4496,15 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             self._normal_geometry = self.wm_geometry()
 
     def on_close(self):
+        if getattr(self, "_closing", False):  # (a second X while closing waits for a file: ignored)
+            return
+        self._closing = True
+        try:
+            self.close_steps()
+        finally:
+            self._closing = False
+
+    def close_steps(self):
         if self.drawer and self.drawer.winfo_exists() and not self.drawer.may_quit():
             return
         if getattr(self, "fold_window", None):  # (Fold tracks' preview never kept: as its Cancel, hunt 11-07)
