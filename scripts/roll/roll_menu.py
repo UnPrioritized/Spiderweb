@@ -479,7 +479,7 @@ class ShapeMenu:
         item(tr("roll_menu.copy", shapes=shapes), tr("roll_menu.ctrl_c"), lambda: app.copy_selected(whole=True),
              keys=curve_keys and whole)
         item(tr("roll_menu.paste_at_the_play_line"), tr("roll_menu.ctrl_v"), lambda: app.paste(whole=True),
-             bool(app.clipboard) or app.shared_clip() is not None or app.domino_newer(),
+             bool(app.clipboard) or app.shared_clip(quick=True) is not None or app.domino_newer(),
              keys=curve_keys and app.clip_kind != "stroke")
         m.add_separator()
         # Flip ▸ and Turn ▸ (user 2026-11-24: the flips had grown to four or five lines)

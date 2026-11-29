@@ -8,6 +8,8 @@ sent in one piece). What Spiderweb copied goes when it closes, unless the deskto
 
 import ctypes
 import re
+import threading
+import time
 
 from files.lang import tr
 from files.system import MAC, WINDOWS, wintypes
@@ -80,12 +82,58 @@ def put(fmt, raw):
     return fmt in put_many([(fmt, raw)])
 
 
+# Windows: the program that owned the clipboard before may not answer (a hung spreadsheet, Remote Desktop, a VM):
+# EmptyClipboard then waits ~5 s and a delayed-render read (GetClipboardData) waits for as long as it hangs, with the
+# clipboard held open. So both run on a helper thread the window waits for only a moment. Never two at once: while
+# one is still stuck inside Windows, the next call gives up at once (nothing new is opened beside it).
+GET_LIMIT_S = 0.7
+PUT_LIMIT_S = 0.7
+_job = [None]  # (the helper thread of the last call: alive = still stuck)
+_stuck = [False]
+
+
+def stuck():
+    """True when the last read / copy gave up because the program holding the clipboard isn't answering."""
+    return _stuck[0]
+
+
+def _helper(fn, limit):
+    """fn() on a helper thread, waited for `limit` s: (True, its result), or (False, None) when it didn't finish
+    (or an earlier call is still stuck). An error in fn is raised here."""
+    last = _job[0]
+    if last is not None and last.is_alive():
+        _stuck[0] = True
+        return False, None
+    box = []
+
+    def run():
+        try:
+            box.append(fn())
+        except BaseException as e:  # (raised again on the caller's side)
+            box.append(e)
+
+    t = threading.Thread(target=run, daemon=True)
+    _job[0] = t
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        _stuck[0] = True
+        return False, None
+    _stuck[0] = False
+    if isinstance(box[0], BaseException):
+        raise box[0]
+    return True, box[0]
+
+
 def put_many(items):
     """[(format, raw bytes)] -> the clipboard, all at once (replaces what's there; a program pasting picks the format
-    it knows). Returns the formats that went on ([] if the clipboard was busy). MemoryError when one doesn't fit
-    (nothing put)."""
+    it knows). Returns the formats that went on ([] if the clipboard was busy or not answering: stuck()). MemoryError
+    when one doesn't fit (nothing put)."""
     if X11:
         return _x_put(items)[1]
+    if _job[0] is not None and _job[0].is_alive():  # (an earlier call is still stuck: nothing allocated)
+        _stuck[0] = True
+        return []
     user32, kernel32 = _api()
     held = []
     for fmt, raw in items:
@@ -97,27 +145,44 @@ def put_many(items):
         ctypes.memmove(kernel32.GlobalLock(h), raw, len(raw))
         kernel32.GlobalUnlock(h)
         held.append((fmt, h))
-    if not _open(user32, kernel32):
-        for _, h in held:
-            kernel32.GlobalFree(h)
-        return []
-    put_on = []
-    try:
-        user32.EmptyClipboard()
-        for fmt, h in held:
-            if user32.SetClipboardData(fmt, h):  # on success the clipboard owns h
-                put_on.append(fmt)
-            else:
+    given_up = threading.Event()
+
+    def put_now():  # (owns `held` from here: frees what isn't put)
+        if not _open(user32, kernel32):
+            for _, h in held:
                 kernel32.GlobalFree(h)
-    finally:
-        user32.CloseClipboard()
+            return []
+        put_on = []
+        try:
+            user32.EmptyClipboard()
+            for fmt, h in held:  # (given up while waiting: nothing lands late)
+                if not given_up.is_set() and user32.SetClipboardData(fmt, h):  # on success the clipboard owns h
+                    put_on.append(fmt)
+                else:
+                    kernel32.GlobalFree(h)
+        finally:
+            user32.CloseClipboard()
+        return put_on
+
+    done, put_on = _helper(put_now, PUT_LIMIT_S)
+    if not done:
+        given_up.set()
+        return []
     return put_on
 
 
 def get(fmt):
-    """The clipboard's bytes in format fmt, b"" if it has none, or None if the clipboard was busy."""
+    """The clipboard's bytes in format fmt, b"" if it has none, or None if the clipboard was busy or isn't answering
+    (stuck(); the answer is given up after GET_LIMIT_S)."""
     if X11:
         return _x_get(fmt)
+    if not has(fmt):  # (asked without opening the clipboard: never waits)
+        return b""
+    done, got = _helper(lambda: _get_now(fmt), GET_LIMIT_S)
+    return got if done else None
+
+
+def _get_now(fmt):
     user32, kernel32 = _api()
     if not _open(user32, kernel32):
         return None
@@ -182,11 +247,16 @@ def get_text():
         root = _tk()
         if root is None:
             return None
+        if _x_quiet():
+            return ""
+        t = time.monotonic()
         try:
             return root.clipboard_get()
         except tkinter.TclError:  # (empty, or no text in it)
             return ""
-    raw = get(TEXT)
+        finally:
+            _x_timed(t)
+    raw = get(TEXT)  # (None: busy, or not answering: stuck())
     if raw is None:
         return None
     text = raw.decode("utf-16-le", errors="ignore")
@@ -218,15 +288,34 @@ def _x_owned():
     return _x_clip_owner() == _x_owner[0]
 
 
+_x_slow_until = [0.0]
+X_SLOW_S, X_QUIET_S = 1.0, 10.0  # (a Tk clipboard question that took this long: not asked again for this long)
+
+
+def _x_quiet():
+    """True for a few seconds after the owner took too long to answer: asking again would wait again (each Tk question
+    waits ~5 s), so the answer is "nothing new" meanwhile."""
+    return time.monotonic() < _x_slow_until[0]
+
+
+def _x_timed(started):
+    if time.monotonic() - started > X_SLOW_S:
+        _x_slow_until[0] = time.monotonic() + X_QUIET_S
+    _stuck[0] = _x_quiet()
+
+
 def _x_targets():
     """The formats the clipboard offers now, by name ([] if none / can't tell)."""
     root = _tk()
-    if root is None:
+    if root is None or _x_quiet():
         return []
+    t = time.monotonic()
     try:
         got = root.selection_get(selection="CLIPBOARD", type="TARGETS")
     except Exception:
         return []
+    finally:
+        _x_timed(t)
     try:  # (a Tcl list: "Spiderweb Notes" comes braced, one name)
         return [str(t) for t in root.tk.splitlist(got)]
     except Exception:

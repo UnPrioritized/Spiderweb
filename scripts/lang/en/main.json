@@ -1426,6 +1426,8 @@
  "app.shared_left_out_short": " ({n} couldn't be read, left out)",
  "app.shared_made_short": " (made by Spiderweb {version}: may look a little different)",
  "app.clipboard_busy": "Couldn't paste: another program has the clipboard open. Try again.",
+ "app.clipboard_not_answering": "The clipboard isn't answering.",
+ "app.couldn_t_share_stuck": " (the clipboard isn't answering)",
  "app.copying_clip": "Copying notes to the clipboard…",
  "app.copying_title": "Copying",
  "share.made_older": "This was made by an older Spiderweb ({version}). Some things may have changed since, so it may look a little different than it did there.",

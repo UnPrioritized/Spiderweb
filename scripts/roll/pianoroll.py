@@ -1735,7 +1735,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         return (app.tool.get() == "select" and not self.draft
                 and e.x >= self.kb_w and e.y >= self.ruler_h and self.shape_at(e.x, e.y) is None
                 and not self.custom_hit(e.x, e.y) and not self.on_kept_box(self.kept_box(), e)
-                and (app.clipboard and app.clip_kind != "stroke" or app.shared_clip(shapes_only=True) is not None
+                and (app.clipboard and app.clip_kind != "stroke" or app.shared_clip(shapes_only=True, quick=True) is not None
                      or app.domino_newer()))
 
     def tempo_hover(self, e):

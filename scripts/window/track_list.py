@@ -1435,7 +1435,7 @@ class TrackList(tk.Canvas):
         clip = getattr(app, "tempo_clip", None)
         # (a copy made in Domino / a shared line copied since Spiderweb's last copy comes in first, also with the
         # Conductor row lit: the ONE PASTE rule, hunt 2026-11-05)
-        own = app.shared_clip() is None and not app.domino_newer()
+        own = app.shared_clip(quick=True) is None and not app.domino_newer()
         if own and (self.conductor_on or conductor or clip is not None and
                     clip.get("n", 0) > getattr(app, "shapes_stamp", 0)):
             return self.paste_tempo(clip)  # (the Conductor row lit, or the tempo copied last)

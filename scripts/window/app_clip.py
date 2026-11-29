@@ -98,7 +98,7 @@ class AppClip:
             if len(line) > LONG_LINE:
                 msg += tr("app.too_long", chars=len(line))
         else:
-            msg += tr("app.couldn_t_share")
+            msg += tr("app.couldn_t_share_stuck" if clipboard.stuck() else "app.couldn_t_share")
         if isinstance(domino, tuple) and extra:
             self.own_domino_copy = self.seen_clip  # (pasted straight back: its tempo isn't asked about)
             msg += tr("app.copied_for_domino_too")
@@ -164,16 +164,30 @@ class AppClip:
         if RAW and (self.copy_domino.get() or self.copy_notes.get()) and copy_count() == self.seen_clip:
             clipboard.put_many([])  # (through the module: the tests' pretend clipboard replaces it there)
 
-    def shared_clip(self, shapes_only=False):
+    def shared_clip(self, shapes_only=False, quick=False):
         """The Windows clipboard's text if it holds a shared line put there after Spiderweb's last copy (so it's
         what was copied last; Windows' copy count tells, so the same line copied again counts too), "" if the
-        clipboard is busy (another program has it open), else None. shapes_only: only if it's shapes that can
-        be pasted."""
-        if copy_count() == self.seen_clip:
+        clipboard is busy (another program has it open) or isn't answering (clipboard.stuck()), else None.
+        shapes_only: only if it's shapes that can be pasted. quick (a menu / double-click only deciding whether a
+        paste is possible): the answer for this copy count is remembered, a stuck clipboard isn't asked again;
+        the paste itself asks again (a copy is waited for ~0.7 s at most)."""
+        now = copy_count()
+        if now == self.seen_clip:
             return None
+        key = (now, shapes_only)
+        memo = getattr(self, "_clip_memo", None)
+        if quick and memo is not None and memo[0] == key:
+            return memo[1]
         text = get_text()
         if text is None:
+            self._clip_memo = (key, "") if clipboard.stuck() else None  # (busy = another program: not remembered)
             return ""
+        got = self._shared_answer(text, shapes_only)
+        self._clip_memo = (key, got)
+        return got
+
+    def _shared_answer(self, text, shapes_only):
+        """shared_clip's text: the line itself, or None when it isn't a (pasteable) shared line."""
         if not FIND.search(text):
             return None
         if shapes_only:
@@ -268,8 +282,9 @@ class AppClip:
             return
         text = self.shared_clip()
         if text == "":  # (busy: what's on it can't be told, so nothing older is pasted in its place)
-            self.status.config(text=tr("app.clipboard_busy"))
+            self.status.config(text=tr("app.clipboard_not_answering" if clipboard.stuck() else "app.clipboard_busy"))
             return
+        self._clip_memo = None  # (the line is used now: not kept twice)
         if text is not None:
             return self.paste_shared(text, at)
         if self.domino_newer():
