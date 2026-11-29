@@ -2,6 +2,8 @@ Kestrel (GPU, Experimental) is a MIDI out that makes the sound on your graphics 
 
 It needs 64-bit Windows or Linux and a fairly recent graphics card with an up-to-date driver. The first Play starts Kestrel, which takes a few seconds while it reads your soundfonts (a small "Starting Kestrel…" window). After that the soundfonts stay loaded while Kestrel is your MIDI out: changing its settings is quick, and changing the soundfont list reads only the soundfonts you added. Picking another MIDI out lets them go. If Kestrel can't start, or stops while playing, a window says why and offers Built-in BASSMIDI instead.
 
+Rarely, Kestrel gets stuck inside the graphics driver. Spiderweb keeps working (switching to another MIDI out and closing don't wait for it), but Play says Kestrel is stuck: restart Spiderweb to use Kestrel again.
+
 With a loaded MIDI, Kestrel reads its busiest parts ahead in the background, so walls of notes don't stutter. For a very big MIDI this can take a minute and a few GB of memory the first time. When it's done, Spiderweb asks whether to keep the read-ahead next to the MIDI's saved index: kept, the next load is ready in a moment.
 
 Settings (File menu) → Sound, while Kestrel is picked:

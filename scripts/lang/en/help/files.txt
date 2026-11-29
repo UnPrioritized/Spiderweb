@@ -2,6 +2,8 @@ Everything is saved on its own (autosave.json in the user folder next to Spiderw
 
 The File menu (top left) holds New (Ctrl+N), Open… (Ctrl+O), Save (Ctrl+S) and Save as… (Ctrl+Shift+S) for project files (.spwb). Save writes into the file you opened or saved last; the first time, it asks for a name. The title bar shows the file's name, with a * while there are changes it doesn't have yet (zooming and scrolling don't count).
 
+Saving, autosave and exports write the file in the background ("Saving…"), so a slow or unplugged drive never holds the window up. Closing Spiderweb while a save is stuck asks first; the file on the drive stays as it was if the save doesn't finish.
+
 File → Open Recent lists the last 16 projects and the last 16 MIDI files you loaded, newest first. A file that has been moved or deleted is taken off the list when you pick it. Clear List empties one list. Open… and Load MIDI… each start in the folder you used last for them.
 
 Each time Save writes over a project file, the old file is kept as a backup first, in the user folder's backups\project folder (one folder per project). Settings → General → Backups sets how many are kept per project (5 at first, 0 = none) and how big all of them together may get (1 GB at first); the oldest go first. File → Open a Backup… opens one as a project with no file of its own, so Save asks where to keep it.

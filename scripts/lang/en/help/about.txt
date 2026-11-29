@@ -22,7 +22,9 @@ Spiderweb's folder holds the MIDI files you export (output) and the user folder:
 
 Spiderweb.exe is small: the program itself sits in the data folder beside it (one folder per version), ready to use, so nothing is unpacked or written when it starts. Keep Spiderweb.exe and the data folder together.
 
-At every start Spiderweb.exe checks that its program files are all there and the right size. When some are missing or damaged, or when the last start crashed, it offers a repair: it first checks every program file against its fingerprint, and only when something is damaged does it download the same version again, check its signature and put back only the files that differ. Your own files stay as they are. A repair that fails or is cancelled leaves Spiderweb closed; the next start asks again. When files a repair put back go missing again, Spiderweb names them: a security program (virus scanner) is probably removing them, so add Spiderweb's folder as an exception there.
+At every start Spiderweb.exe checks that its program files are all there and the right size. When some are missing or damaged, or when the last start crashed, it offers a repair: it first checks every program file against its fingerprint, and only when something is damaged does it download the same version again, check its signature and put back only the files that differ. Your own files stay as they are.
+
+A repair that fails or is cancelled leaves Spiderweb closed; the next start asks again. When files a repair put back go missing again, Spiderweb names them: a security program (virus scanner) is probably removing them, so add Spiderweb's folder as an exception there.
 
 When Spiderweb closes unexpectedly while starting, it says so at once. Besides the repair, you can start without your last session: it is set aside in the user folder (never deleted) and Spiderweb tells you its name, so you can open it later with File → Open.
 
