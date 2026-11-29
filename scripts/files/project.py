@@ -1066,11 +1066,11 @@ class ProjectFiles:
             self.play_guard.set(win.get("play_voice_guard") is True)
             # (user 2026-11-30: a Limiter list; the old OmniMIDI-style tick keeps its sound: on = OmniMIDI, off = Off)
             from files.kestrel import DECIMALS
-            from files.synth import LIMIT_BALANCED, LIMIT_OFF, LIMIT_OMNI, LIMITER_ORDER
+            from files.synth import LIMIT_OFF, LIMIT_OMNI, LIMITER_ORDER
             v = win.get("play_limiter_mode")
             if not (isinstance(v, int) and not isinstance(v, bool) and v in LIMITER_ORDER):
                 old = win.get("play_limiter")
-                v = LIMIT_OMNI if old is True else LIMIT_OFF if old is False else LIMIT_BALANCED
+                v = LIMIT_OFF if old is False else LIMIT_OMNI  # (missing: OmniMIDI to start)
             self.play_limiter.set(v)
             v = win.get("play_ceiling_db")
             lo, hi = DECIMALS["ceiling_db"]

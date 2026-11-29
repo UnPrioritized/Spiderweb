@@ -116,7 +116,8 @@ class BuiltinPanel(ttk.Frame):
         from files.synth import LIMIT_BALANCED, LIMIT_BRICKWALL, LIMITER_ORDER, stage_ready
         app, box = self.app, self
         tip = tr("bs.limiter_tip")
-        if not stage_ready():
+        ready = stage_ready()
+        if not ready:
             tip += tr("bs.limiter_fallback")
         if speed.without_loops():
             tip += tr("bs.limiter_slow")
@@ -140,15 +141,18 @@ class BuiltinPanel(ttk.Frame):
         Scrub(app, [(e, app.play_ceiling, app.on_play_ceiling)], (0.5, 3, 0.1), *DECIMALS["ceiling_db"], label=lb2,
               no_undo=True)
         ttk.Label(row, text=tr("ks.ceiling_unit")).pack(side="left", padx=(4, 0))
-        Tooltip(e, tr("bs.ceiling_tip"))
-        Tooltip(lb2, tr("bs.ceiling_tip"))
+        # (Balanced / Brickwall can't run here = OmniMIDI plays: the box greyed with the reason, hunt 2026-11-30)
+        ctip = tr("bs.ceiling_tip") + ("" if ready else tr("bs.limiter_fallback"))
+        Tooltip(e, ctip)
+        Tooltip(lb2, ctip)
         r += 1
 
         def show(*_):
             if not cb.winfo_exists():
                 return
             cb.current(order.index(app.play_limiter.get()))
-            e.state(["!disabled"] if app.play_limiter.get() in (LIMIT_BALANCED, LIMIT_BRICKWALL) else ["disabled"])
+            on = ready and app.play_limiter.get() in (LIMIT_BALANCED, LIMIT_BRICKWALL)
+            e.state(["!disabled"] if on else ["disabled"])
 
         def picked(ev=None):
             app.play_limiter.set(order[cb.current()])  # (by place: translated names)

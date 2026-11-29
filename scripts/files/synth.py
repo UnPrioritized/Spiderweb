@@ -972,6 +972,7 @@ class _Limited:
     _clip_proc = None
     # (Balanced / Brickwall: Kestrel's stage, its DSP, the two numbers BASS hands it, which mode + ceiling)
     stage, stage_dsp, _stage_proc, _stage_user, stage_key, _stage_gen = None, 0, None, None, None, 0
+    _dipped, _full_vol = False, 1.0  # (a swap's volume dip under way; the stream's own volume, Live sets it)
 
     def set_limiter(self, mode, ceiling_db=0.0):
         """mode = LIMIT_* (True = the OmniMIDI-style one, False / None = off: older callers); ceiling_db = Balanced /
@@ -1001,10 +1002,11 @@ class _Limited:
             self._stage_gen += 1
             gen, h, bass = self._stage_gen, self.handle, self.synth.bass
             self.stage_key = key
-            vol = ctypes.c_float(1.0)
-            playing = bass.BASS_ChannelIsActive(h) == 1 and bass.BASS_ChannelGetAttribute(h, _ATTRIB_VOL,
-                                                                                          ctypes.byref(vol))
+            # (back up to the stream's own volume, never one read mid-dip, and only by the NEWEST change: quick
+            # changes once left it at half / silent for good, hunt 2026-11-30)
+            playing = self._dipped or bass.BASS_ChannelIsActive(h) == 1
             if playing:
+                self._dipped = True
                 bass.BASS_ChannelSlideAttribute(h, _ATTRIB_VOL, 0.0, round(STAGE_SWAP_S * 1000))
 
         def put():
@@ -1028,8 +1030,9 @@ class _Limited:
                     else:
                         st.close()
                         self.stage_key = None
-                if playing:
-                    bass.BASS_ChannelSlideAttribute(h, _ATTRIB_VOL, vol.value, round(STAGE_SWAP_S * 1000))
+                if self._dipped:
+                    self._dipped = False
+                    bass.BASS_ChannelSlideAttribute(h, _ATTRIB_VOL, self._full_vol, round(STAGE_SWAP_S * 1000))
             if old is not None:  # (BASS may be inside its DSP right now: freed a moment later)
                 timer = threading.Timer(0.5, old.close)
                 timer.daemon = True
@@ -1196,6 +1199,7 @@ class Live(_Limited):
                 (_ATTRIB_MIDI_SRC, 0), (_ATTRIB_MIDI_KILL, 1), (_ATTRIB_MIDI_CPU, self.CPU),
                 (_ATTRIB_MIDI_QUEUE_ASYNC, GROUP_QUEUE if plain else self.QUEUE), (_ATTRIB_VOL, volume)):
             at(h, attr, float(value))
+        self._full_vol = float(volume)  # (a limiter swap's dip comes back to it)
         self.set_voices(voices)
         self._no_limiter()
         self._lock = threading.Lock()

@@ -331,9 +331,10 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.ahead_play = AheadPlay(self)  # (Rendered ahead's sound: files/ahead_play.py)
         self.play_voices = 1000  # Built-in BASSMIDI's voice limit (user; with the window settings)
         self.play_guard = tk.BooleanVar(self, value=False)  # lowered by itself while overloaded (user: off to start)
-        # (user 2026-11-30: Kestrel's Limiter list + Ceiling, Balanced to start; was an OmniMIDI-style tick, off)
-        from files.synth import LIMIT_BALANCED
-        self.play_limiter = tk.IntVar(self, value=LIMIT_BALANCED)
+        # (user 2026-11-30: Kestrel's Limiter list + Ceiling, OmniMIDI to start (user changed it from Balanced the
+        # same day); was an OmniMIDI-style tick, off)
+        from files.synth import LIMIT_OMNI
+        self.play_limiter = tk.IntVar(self, value=LIMIT_OMNI)
         self.play_ceiling_db = 0.0
         self.play_ceiling = tk.StringVar(self, value="0")
         # 31-EDO: channel 10 as tuned rows in a piano sound (user 2026-11-10; off = drums, the template's way)

@@ -1480,9 +1480,24 @@ class Playback:
             v = None
         if v is not None and lo <= v <= hi and v != self.play_ceiling_db:
             self.play_ceiling_db = v
-            self.on_play_limiter()
-        if self.play_ceiling.get() != f"{self.play_ceiling_db:g}":
+            self.ceiling_later()
+        if self.play_ceiling.get() != f"{self.play_ceiling_db:g}" and not self.scrubbing_now():
             self.play_ceiling.set(f"{self.play_ceiling_db:g}")  # ("-1", not "-1.0")
+
+    def scrubbing_now(self):
+        return getattr(self, "scrubbing", False) or getattr(self, "held_scrub", None) is not None
+
+    def ceiling_later(self):
+        """A Ceiling change heard: a label drag only once let go, like Kestrel's rows (hunt 2026-11-30: every step
+        swapped the limiter, the sound stuttered)."""
+        job = getattr(self, "_ceiling_job", None)
+        if job is not None:
+            self.after_cancel(job)
+        self._ceiling_job = None
+        if self.scrubbing_now():
+            self._ceiling_job = self.after(150, self.ceiling_later)
+            return
+        self.on_play_limiter()
 
     def on_play_limiter(self):
         """Heard at once while Built-in BASSMIDI is open."""
@@ -1546,8 +1561,16 @@ class Playback:
         if self.synth is not None:
             errors.note("Built-in BASSMIDI", f"voice limit {self.play_voices}, lower it by itself "
                                              f"{'on' if self.play_guard.get() else 'off'}, limiter "
-                                             f"{('off', 'brickwall', 'balanced', 'omnimidi')[self.play_limiter.get()]}"
-                                             f" (ceiling {self.play_ceiling_db:g} dB)")
+                                             f"{self.limiter_heard()} (ceiling {self.play_ceiling_db:g} dB)")
+
+    def limiter_heard(self):
+        """Built-in's limiter as it plays (Balanced / Brickwall without Kestrel's stage = OmniMIDI)."""
+        from files.synth import LIMIT_BALANCED, LIMIT_BRICKWALL, stage_ready
+        mode = self.play_limiter.get()
+        name = ("off", "brickwall", "balanced", "omnimidi")[mode]
+        if mode in (LIMIT_BALANCED, LIMIT_BRICKWALL) and not stage_ready():
+            return f"omnimidi ({name} unavailable)"
+        return name
 
     def set_playhead(self, beat):
         self.playhead = self.play_from = max(0.0, beat)
