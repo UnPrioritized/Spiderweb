@@ -8,6 +8,7 @@ a message for a frame already made sounds at the start of the next block.
 
 64-bit Windows only for now (Linux = a quiet fix later; no Mac, no 32-bit): available() says why not."""
 
+import contextlib
 import ctypes
 import os
 import struct
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 
 import numpy as np
 
@@ -328,6 +330,30 @@ class _OpenLock:
 
 _OPENING = _OpenLock()
 
+# THE WINDOW'S TURN ON THE QUEUE (freeze hunt 2026-11-29): the window's thread (the main one) waits for the card queue
+# WINDOW_WAIT_S at most; QueueBusy = not its turn yet, the caller goes on a thread (a close) or a background start.
+WINDOW_WAIT_S = 0.25
+
+
+class QueueBusy(Exception):
+    """The card queue stayed busy (a card check, a piece, a stuck call) for the window's thread."""
+
+
+def _on_window():
+    return threading.current_thread() is threading.main_thread()
+
+
+@contextlib.contextmanager
+def _card_queue():
+    """`with _OPENING:` but the window's thread waits WINDOW_WAIT_S at most (QueueBusy); other threads as before."""
+    lk = _OPENING.acquire(timeout=WINDOW_WAIT_S) if _on_window() else _OPENING.acquire()
+    if lk is None:
+        raise QueueBusy()
+    try:
+        yield
+    finally:
+        _OPENING.release(lk)
+
 
 class _Options(ctypes.Structure):
     _fields_ = [("size", ctypes.c_uint32), ("sample_rate", ctypes.c_uint32), ("block_frames", ctypes.c_uint32),
@@ -556,6 +582,34 @@ BLOCKED_S = 10.0
 BLOCKED_ERR = "Kestrel is stuck in the graphics driver"  # (errors.log; plain_reason: ks.why_blocked)
 
 
+PIECE_STUCK_S = 5.0  # (a piece still there this long after it was cancelled / asked to free = stuck)
+_dead_closes = 0  # (Kestrels found dead whose close is still on its thread: Kestrel.close_apart(dead=True))
+_count_lock = threading.Lock()
+_FREEING = {}  # (id of a Piece in kb_piece_free: time.monotonic() it began)
+_ASKED = weakref.WeakSet()  # (pieces cancelled and not closed yet)
+
+
+def pieces_stuck():
+    """A piece stuck in the connector: one in kb_piece_free, or one cancelled that still runs, PIECE_STUCK_S on."""
+    now = time.monotonic()
+    if any(now - t >= PIECE_STUCK_S for t in list(_FREEING.values())):
+        return True
+    for p in list(_ASKED):
+        if p.asked_at and now - p.asked_at >= PIECE_STUCK_S and p.handle:
+            # (its lock is held while a call into the connector runs, wait() ~50 ms at a time: a short look only,
+            # the window asks this; a lock still held after it = not told, asked again next time)
+            if p._lock.acquire(timeout=0.1):
+                try:
+                    st = _PieceStatus(ctypes.sizeof(_PieceStatus))
+                    if p.handle:
+                        p.dll.kb_piece_status(p.handle, ctypes.byref(st))
+                        if st.state == RUNNING:
+                            return True
+                finally:
+                    p._lock.release()
+    return False
+
+
 def stop_starts():
     """Starts on their way give up (another MIDI out, the soundfont list changed)."""
     global _era
@@ -566,8 +620,10 @@ def start_blocked():
     """(user 2026-11-29) A short call into the graphics drivers (soundfonts onto the card, a Kestrel opened /
     closed) has held the card queue BLOCKED_S or more: stuck for good, every new start would wait behind it. Only a
     restart of Spiderweb helps. Reading soundfont files never counts (hunt 2026-11-29: a big one read for seconds
-    after being given up was taken for stuck); neither do Rendered ahead pieces or the card check."""
-    return _OPENING.stuck_call()
+    after being given up was taken for stuck); neither does the card check. Also stuck: a Kestrel found not making
+    sound whose close is still on its thread (close_apart), a piece that doesn't end PIECE_STUCK_S after it was
+    cancelled / asked to free (freeze hunt 2026-11-29)."""
+    return _OPENING.stuck_call() or _dead_closes > 0 or pieces_stuck()
 
 
 def starting():
@@ -655,7 +711,7 @@ class Loaded:
         if self.handle is None:
             return None
         opts = _options(block=block, ahead=3, voices=1, lower=False)
-        with _OPENING:
+        with _card_queue():  # (the window's thread: QueueBusy after WINDOW_WAIT_S, see make_kestrel)
             top = self.dll.kb_voices_top(self.handle, ctypes.byref(opts)) if self.handle else 0
         return top or None
 
@@ -667,7 +723,7 @@ class Loaded:
             got = -1.0
             if fn is not None and self.handle:
                 opts = _options(block=BLOCK, ahead=3, voices=1, lower=False)
-                with _OPENING:
+                with _card_queue():
                     got = fn(self.handle, ctypes.byref(opts)) if self.handle else -1.0
             self._release = got if got >= 0 else None
         return self._release
@@ -766,17 +822,14 @@ _begun = 0  # (starts begun so far: loaded_for)
 
 
 def _tidy(fn, stale_ok=True):
-    """fn() now when nothing Kestrel holds is busy, else on the helper thread (never waited for here)."""
+    """fn() on the helper thread (never waited for here, never a driver call on the window's thread: freeze hunt
+    2026-11-29; the jobs are queued under _tidy_lock, so no job can slip in between a check and a run)."""
     global _tidy_on
     with _tidy_lock:
-        busy = _tidy_jobs or _STARTING.locked() or _BANKS.locked() or _OPENING.busy()
-        if busy:
-            _tidy_jobs.append((_begun if stale_ok else None, fn))
-            if not _tidy_on:
-                _tidy_on = True
-                threading.Thread(target=_tidy_run, daemon=True, name="kestrel-tidy").start()
-    if not busy:
-        fn()
+        _tidy_jobs.append((_begun if stale_ok else None, fn))
+        if not _tidy_on:
+            _tidy_on = True
+            threading.Thread(target=_tidy_run, daemon=True, name="kestrel-tidy").start()
 
 
 def _tidy_run():
@@ -808,7 +861,7 @@ def _let_go_now():
 
 def let_go():
     """(window's thread) Everything Kestrel kept freed (another MIDI out picked); starts on their way give up. Never
-    waits: a start still on its way = freed once it lets go (unless Kestrel started again meanwhile)."""
+    waits: freed on the helper thread (after a start still on its way lets go, unless Kestrel started again)."""
     stop_starts()
     _tidy(_let_go_now)
 
@@ -854,6 +907,8 @@ class Piece:
     notes already ringing sound right), most = frames kept after them (0 = to the end, ring-out included); opts =
     _options keywords (limiter Off by default: Spiderweb's own runs over the joined pieces). SynthError when it
     can't start. close() waits for the connector's thread (Merlin stops within ~0.3 s): not on the window's thread."""
+
+    asked_at = 0.0  # (time.monotonic() cancel() was first asked; 0 = not)
 
     def __init__(self, loaded, midi, engine="merlin", skip=0, most=0, delete_midi=False, **opts):
         d = self.dll = load()
@@ -924,6 +979,9 @@ class Piece:
         """Ask it to stop (it turns CANCELLED soon)."""
         with self._lock:
             if self.handle:
+                if not self.asked_at:
+                    self.asked_at = time.monotonic()  # (pieces_stuck: still running PIECE_STUCK_S later = stuck)
+                    _ASKED.add(self)
                 self.dll.kb_piece_cancel(self.handle)
 
     def audio(self):
@@ -949,8 +1007,13 @@ class Piece:
         """Stop it if running, free it and its audio (waits for its thread), remove the MIDI if asked."""
         with self._lock:
             h, self.handle = self.handle, None
+        _ASKED.discard(self)
         if h:
-            self.dll.kb_piece_free(h)
+            _FREEING[id(self)] = time.monotonic()  # (pieces_stuck: in here PIECE_STUCK_S = stuck for good)
+            try:
+                self.dll.kb_piece_free(h)
+            finally:
+                _FREEING.pop(id(self), None)
         if getattr(self, "_queue", None) is not None:  # (its turn on the card ends once its thread has ended)
             self._let_queue_go()
         if self.delete_midi:
@@ -983,7 +1046,7 @@ class Kestrel:
         self.ahead = ahead
         opts = _options(block=block, ahead=ahead, **sound)
         names = (ctypes.c_char_p * max(1, len(fonts)))(*[os.fsdecode(f).encode("utf-8") for f in fonts])
-        with _OPENING:
+        with _card_queue():  # (the window's thread: QueueBusy, see make_kestrel)
             if loaded is None:
                 h = d.kb_open(names, len(fonts), ctypes.byref(opts))
             elif loaded.handle:
@@ -1097,16 +1160,61 @@ class Kestrel:
                 return best
             time.sleep(0.001)
 
+    def alive(self, wait=0.3):
+        """It is still making sound: its rendered-frames counter moves within `wait` seconds (it keeps making silence
+        while nothing plays; one block is ~11-43 ms). A stuck render thread never moves it."""
+        first = self.stats()["rendered"]
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            time.sleep(0.01)
+            if self.stats()["rendered"] != first:
+                return True
+        return False
+
     def close(self):
-        """Stream freed first (it calls into the connector), then the connector."""
+        """Stream freed first (it calls into the connector), then the connector. On the window's thread (freeze hunt
+        2026-11-29: the connector's close joins the render thread, a stuck one never answers) a Kestrel not making
+        sound, or the card queue not free in WINDOW_WAIT_S, is closed on a thread of its own (close_apart)."""
+        if _on_window() and self.handle and not self.alive():
+            self.close_apart(dead=True)
+            return
+        self._close()
+
+    def _close(self):
         if self.stream:
             self.bass.BASS_StreamFree(self.stream)
             self.stream = 0
         if self.handle:
-            with _OPENING:  # (its part of the card freed in turn, never beside a start)
-                if self.handle:
-                    self.dll.kb_close(self.handle)
-                    self.handle = None
+            try:
+                with _card_queue():  # (its part of the card freed in turn, never beside a start)
+                    if self.handle:
+                        self.dll.kb_close(self.handle)
+                        self.handle = None
+            except QueueBusy:
+                self.close_apart()
+
+    def close_apart(self, dead=False):
+        """close() on a thread of its own, never waiting here. dead = it isn't making sound: start_blocked() is True
+        until that close has ended (maybe never)."""
+        global _dead_closes
+        if not self.handle and not self.stream:
+            return
+        if dead:
+            with _count_lock:
+                _dead_closes += 1
+
+        def run():
+            global _dead_closes
+            try:
+                self._close()
+            except Exception:  # noqa: BLE001 (nobody to tell: errors.log)
+                from files import errors
+                errors.write_log(*sys.exc_info(), "(Kestrel: closing in the background)")
+            finally:
+                if dead:
+                    with _count_lock:
+                        _dead_closes -= 1
+        threading.Thread(target=run, daemon=True, name="kestrel-close").start()
 
 
 LEAD = 0.2  # seconds the player sends ahead of the sound (more than the blocks made ahead: AHEAD x BLOCK = 64 ms)
@@ -1238,3 +1346,7 @@ class KestrelOut:
 
     def close(self):
         self.k.close()
+
+    def close_apart(self):
+        """(playback.MidiOut.close_apart: stopped / stuck while playing) closed on a thread, counted as stuck."""
+        self.k.close_apart(dead=True)

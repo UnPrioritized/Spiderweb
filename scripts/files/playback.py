@@ -447,8 +447,8 @@ class MidiOut:
         """(Kestrel stopped / stuck while playing) close() without waiting: the handle let go on a thread of its own
         (closing a Kestrel stuck in the graphics drivers waits for it for good: the window froze, hunt 2026-11-29)."""
         h, self.handle, self.name = self.handle, None, None
-        if h:
-            threading.Thread(target=h.close, daemon=True, name="out-close").start()
+        if h:  # (a Kestrel closes itself apart and counts as stuck: kestrel.start_blocked)
+            threading.Thread(target=getattr(h, "close_apart", h.close), daemon=True, name="out-close").start()
 
 
 class _Ons:

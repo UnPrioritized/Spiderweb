@@ -80,6 +80,11 @@ class KestrelSetup:
             errors.note("Kestrel (GPU)", f"{len(fonts)} soundfont(s)")
             self.kestrel_ok = True  # (it works on this PC: its read-ahead may start)
             return out
+        except kestrel.QueueBusy:  # (a card check / piece holds the card queue: opened on a thread, never waited for
+            # here; freeze hunt 2026-11-29)
+            if self._kestrel_job is None:
+                self.kestrel_first(False, play=False)
+            raise SynthError("ks.still_starting") from None
         finally:
             self.busy(None)
 
