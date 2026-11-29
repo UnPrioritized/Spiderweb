@@ -267,6 +267,8 @@ def keep_saved(name):
 
 
 _maestro_closing = []  # (threads closing a Maestro: the next open waits for them, one engine at a time)
+_kdmapi_closing = []  # (threads closing OmniMIDI that didn't answer: a reopen waits, else its late Terminate kills it)
+KDMAPI_CLOSE_WAIT_S = 1.5  # (a reopen waits this long for them, then says "still closing")
 
 
 def close_maestro_apart(handle):
@@ -393,6 +395,12 @@ class MidiOut:
                 load_dlls()  # (ours first, as for the Windows devices below)
             except SynthError:
                 pass
+            end = time.monotonic() + KDMAPI_CLOSE_WAIT_S
+            for t in list(_kdmapi_closing):
+                t.join(max(0.0, end - time.monotonic()))
+            if any(t.is_alive() for t in _kdmapi_closing):
+                return tr("playback.kdmapi_closing")
+            _kdmapi_closing.clear()
             try:
                 lib = _load_kdmapi()
                 ok = lib.IsKDMAPIAvailable() and lib.InitializeKDMAPIStream()
@@ -494,7 +502,10 @@ class MidiOut:
         if hasattr(h, "close_apart"):  # (a Kestrel closes itself apart and counts as stuck: kestrel.start_blocked)
             h.close_apart()
         else:
-            threading.Thread(target=self._let_go, args=(h, name), daemon=True, name="out-close").start()
+            t = threading.Thread(target=self._let_go, args=(h, name), daemon=True, name="out-close")
+            if name == KDMAPI:
+                _kdmapi_closing[:] = [x for x in _kdmapi_closing if x.is_alive()] + [t]
+            t.start()
 
 
 class _Ons:
@@ -917,12 +928,15 @@ class Player:
         if self.running:
             self.set_tempo(*self._tempo)
 
-    def _take_speed(self):
-        """(the playing thread) A speed asked for by set_speed, now."""
+    def _take_speed(self, stop=None):
+        """(the playing thread) A speed asked for by set_speed, now. stop = this run's own Event: a thread Stop
+        didn't wait for leaves what was asked for to the next play and writes nothing of its own."""
+        if stop is not None and stop.is_set():
+            return
         v, self._speed_wanted = self._speed_wanted, None
         if v is not None and v != self.speed:
             self.speed = v
-            self.set_tempo(*self._tempo)
+            self._apply_tempo(*self._tempo, stop=stop)
 
     def set_tempo(self, bpm, tempo=None):
         """Only the tempo changed while playing: on at the new speed from the same spot, the notes untouched."""
@@ -936,13 +950,17 @@ class Player:
             return
         self._apply_tempo(bpm, tempo)
 
-    def _take_tempo(self):
-        """(the playing thread) A tempo asked for by set_tempo, now."""
+    def _take_tempo(self, stop=None):
+        """(the playing thread) A tempo asked for by set_tempo, now (stop: see _take_speed)."""
+        if stop is not None and stop.is_set():
+            return
         w, self._tempo_wanted = self._tempo_wanted, None
         if w is not None:
-            self._apply_tempo(*w)
+            self._apply_tempo(*w, stop=stop)
 
-    def _apply_tempo(self, bpm, tempo):
+    def _apply_tempo(self, bpm, tempo, stop=None):
+        """stop = the run's own Event when the playing thread does this: Kestrel's take-back is slow, and a Stop +
+        new Play may have come meanwhile: then nothing is written (the clock and map are the new play's)."""
         new = self._time_map(bpm, tempo)
         with self._clock_lock:
             clock = self._clock
@@ -951,8 +969,16 @@ class Player:
                 t, sec, old = clock
                 k = self.out.handle if getattr(self.out, "name", None) == KESTREL and not self.along else None
                 # (alone: the loaded MIDI's feeder does this when one plays along, play_loaded._retime)
-                if k is None or not self._kestrel_retime(k, clock, new):
+                if k is None:
                     self._clock = (now, new.sec(old.tick(sec + now - t)), new)
+                else:
+                    done = self._kestrel_retime(k, clock, new, stop)
+                    if done is None:
+                        return  # (Stop came meanwhile)
+                    if not done:
+                        self._clock = (now, new.sec(old.tick(sec + now - t)), new)
+        if stop is not None and stop.is_set():
+            return
         self.map = new
 
     def follow(self, sec):
@@ -971,13 +997,15 @@ class Player:
             if d and clock is not None:
                 self._clock = (clock[0] + d, clock[1], clock[2])
 
-    def _kestrel_retime(self, k, clock, new):
+    def _kestrel_retime(self, k, clock, new, stop=None):
         """Kestrel (own shapes alone): what was sent ahead at the old tempo taken back from a couple of blocks on
         and sent again at the new one; the new tempo starts exactly where the sound made at the old one ends, the
         clock set to match (as play_loaded._retime; hunt 2026-10-28: ~0.2 s at the old speed, a note rang on)."""
         from files.kestrel import RATE
         B = k.k.block
         at = k.k.cut((k.k.stats()["rendered"] // B + 2) * B)
+        if stop is not None and stop.is_set():
+            return None  # (stopped while it waited: the new play's clock is not ours to move)
         if at is None:  # (no answer: on as before, the clock alone)
             return False
         t, sec, old = clock
@@ -1018,11 +1046,12 @@ class Player:
 
         # (nothing goes to the device once Stop was pressed, whatever this thread is doing: Stop may have gone on
         # without it, sent its own note-offs and let a new Play start; stop.sending = "inside a send", for Stop)
+        # (True when it went out: a skipped note-off leaves the note in `held`, so Stop's own note-offs cover it)
         def emit(m, when, length=None):
             stop.sending = True
             if stop.is_set():
                 stop.sending = False
-                return
+                return False
             try:
                 if lead:
                     send_at(m, when, length)
@@ -1030,12 +1059,22 @@ class Player:
                     send(m)
             finally:
                 stop.sending = False
+            return True
 
         if lead:
             flush = out.flush
         else:
             def flush():
                 pass
+        if lead:
+            raw_flush = flush
+
+            def flush():  # (a hung Kestrel inside flush counts as "inside a send" for Stop too)
+                stop.sending = True
+                try:
+                    raw_flush()
+                finally:
+                    stop.sending = False
         t0 = self.start_beat * self.ppq
         tune = self.tune
         # (Kestrel ends one note per note-off, oldest first: every note gets its own, else the later one rang on, hunt
@@ -1067,8 +1106,9 @@ class Player:
         held = self.held = {}
         sent = self.cc_sent = set()
         for m in first:
-            emit(m, self._clock[0])
-            sent.add(_cc_kind(m))
+            sent.add(_cc_kind(m))  # (before the send: Stop puts it back even when the send was cut short)
+            if not emit(m, self._clock[0]):
+                return
         del first
         offs = []  # (end tick, channel | key << 8) of the notes sounding
         batch, k, i = [], 0, 0
@@ -1078,9 +1118,9 @@ class Player:
             """Kestrel alone: the line waits where it fell behind (13e); a tempo / speed asked for is taken up (13f)."""
             self.kestrel_wait(behind)
             if self._tempo_wanted is not None:
-                self._take_tempo()
+                self._take_tempo(stop)
             if self._speed_wanted is not None:
-                self._take_speed()
+                self._take_speed(stop)
         # (asked when about to sleep, and every PACE_EVERY messages in a burst that never sleeps: asked at every
         # message it cost dense own shapes most of their notes, hunt 2026-10-29)
         busy = 0
@@ -1113,7 +1153,8 @@ class Player:
                         gone = n - len(ends)
                         if gone and (not shared or not ends):
                             for _ in range(1 if shared else gone):
-                                emit(0x80 | key, when)
+                                if not emit(0x80 | key, when):
+                                    return  # (Stop: this note stays in `held`, Stop lets it go)
                         if ends:
                             held[key] = len(ends)
                             offs.extend((e, key) for e in ends)
@@ -1131,11 +1172,13 @@ class Player:
                 t_now, sec_now, tmap = self._clock
                 when = t_now + tmap.sec(done) - sec_now
                 for m in cc_reset({kind for kind in sent - kinds if kind[1] is not None}):
-                    emit(m, when)
+                    if not emit(m, when):
+                        return  # (`sent` unchanged: Stop puts them all back)
                 sent &= kinds
                 for m in now:
-                    emit(m, when)
                     sent.add(_cc_kind(m))
+                    if not emit(m, when):
+                        return
             if k == len(batch) and i < len(ons):
                 batch, k = ons.batch(i), 0
                 i += len(batch)
@@ -1166,8 +1209,9 @@ class Player:
                 continue  # (stopped, new notes or a new tempo meanwhile: looked at again)
             done = tick
             if other:
-                emit(c[1], when)
                 sent.add(_cc_kind(c[1]))
+                if not emit(c[1], when):
+                    return
                 j += 1
                 continue
             if off:
@@ -1175,8 +1219,8 @@ class Player:
                 n = held.get(key, 0) - 1
                 # (31-EDO: every colour's notes on a row share its one channel, so the row sounds until its last
                 # note ends, like the colours' own channels do in 12-tone; shapes keeping their colours the same)
-                if n <= 0 or not shared:
-                    emit(0x80 | key, when)
+                if (n <= 0 or not shared) and not emit(0x80 | key, when):
+                    return  # (Stop: the note stays in `held`, Stop lets it go)
                 if n > 0:
                     held[key] = n
                 else:
@@ -1190,11 +1234,14 @@ class Player:
             if shared and held.get(key):
                 # (the key sounding already: let go first, ONE sound a key. Every on stacked a voice while the off
                 # waited for the last note: rows never quiet piled ~49 k voices and playback froze, 2026-10-31)
-                emit(0x80 | key, when)
+                if not emit(0x80 | key, when):
+                    return
             # (its length: Kestrel's note budget keeps the longest start of a key, a held note beside spam)
-            emit(0x90 | key | vel << 16, when, tmap.sec(e) - tmap.sec(s) if lead else None)
+            # (counted before the send: Stop's note-off covers it even when the send is cut short)
             held[key] = held.get(key, 0) + 1
             heapq.heappush(offs, (e, key))
+            if not emit(0x90 | key | vel << 16, when, tmap.sec(e) - tmap.sec(s) if lead else None):
+                return
 
     def stop(self):
         if self.thread is not None:

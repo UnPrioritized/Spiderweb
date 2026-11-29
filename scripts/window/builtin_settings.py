@@ -584,8 +584,10 @@ class Overload:
             self.thread = None
             lowered = self.guard and self.now_limit < self.limit
             self.kept = (self.live, self.limit, self.now_limit) if lowered else None
-            if self._sent != self.limit:
-                self.live.set_voices(self.limit)
+            # (always: the watcher may be inside a slow set_voices that Stop didn't wait for, "_sent" can't be
+            # trusted; and that call putting the lowered limit in after this one is answered in _run)
+            self.live.set_voices(self.limit)
+            self._sent = self.limit
         self.text_args = None
 
     def _run(self, stop):
@@ -635,6 +637,10 @@ class Overload:
                 last_climb = t
             if self.now_limit != self._sent and not stop.is_set():
                 live.set_voices(self.now_limit)
+                if stop.is_set():  # (a Stop that didn't wait for this call: the user's limit goes back after it)
+                    if self._stop is stop:
+                        live.set_voices(self.limit)
+                    return
                 self._sent = self.now_limit
             if not self.guard:
                 self.text_args = ("overloaded",) if over else None

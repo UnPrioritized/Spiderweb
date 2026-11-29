@@ -225,6 +225,7 @@ class LoadedPlayer:
         self._stop = threading.Event()
         self.sending = False  # (a thread of this play is inside a send to the device: Stop's check, device kinds)
         self.stuck = False  # (Stop found it so: the device isn't answering)
+        self.abandoned = False  # (Stop didn't wait for a thread: Stop and the next play did the cleaning, not it)
         self._lock = threading.Lock()
         self._queue = deque()  # [ticks, messages, tracks, place reached, skips to add, arrays] windows read, in order
         self._pool = []  # (arrays of windows played: used again, never made anew each window)
@@ -1164,7 +1165,7 @@ class LoadedPlayer:
             t_late = int(tmap.tick(s_now - LATE_S))
             with self._lock:
                 if self._gen != gen:  # (read again from a new place: what was sounding stopped)
-                    if gen >= 0:
+                    if gen >= 0 and not self._stop.is_set():
                         self.silence(reset=True)
                     gen, cur = self._gen, None
                     line.reset()
@@ -1204,7 +1205,7 @@ class LoadedPlayer:
                             thr[r], room[r] = v, budget - int(above[r, v])
                     ons = int(h.sum())
                     line.room(midi_play.ons_in(ms, i, i1))
-                    while i < i1:
+                    while i < i1 and not self._stop.is_set():
                         stop_at, when = i1, None
                         if maestro:  # (a slice of SLICE_S of the song at a time, stamped with its first one's time)
                             s_i = tmap.sec(int(ts[i]))
@@ -1231,7 +1232,8 @@ class LoadedPlayer:
                             self._took(cur, line)
                     continue
                 break
-        self.silence()
+        if not self.abandoned:  # (else Stop and the new play already did this: never over the new play's notes)
+            self.silence()
 
     def _feeder_kestrel(self):
         """Kestrel (GPU)'s feeder: no budget here (Kestrel's own chooses, fair by channel + port, midi_play.stamp), the
@@ -1300,10 +1302,10 @@ class LoadedPlayer:
             least = float(kout.k.stats()["rendered"] + BLOCK)
             with self._lock:
                 if self._gen != gen:  # (read again from a new place: what was sent ahead goes, sound stopped)
-                    if gen >= 0:
+                    if gen >= 0 and not self._stop.is_set():
                         kout.cancel()
                         self.silence(reset=True)
-                    gen, cur, held = self._gen, None, None
+                    gen, cur, held =self._gen, None, None
                     line.reset()
                     wall["t"], wall["floor"] = None, 0.0
                     ahead.clear()
@@ -1330,6 +1332,8 @@ class LoadedPlayer:
                                                               clock[2])
                                 t_c = clock[0]
                 tm_of, tm = tmap, new
+            if self._stop.is_set():  # (the take-back was slow: Stop came meanwhile, nothing more is pushed)
+                break
             if cur is None:
                 self.prof[3] += 1
                 if horizon is not None:
@@ -1407,7 +1411,7 @@ class LoadedPlayer:
             # (in pieces of PIECE_BLOCKS, earliest first: one push of 0.4 s of a dense part took so long to rank
             # that its first blocks were made before it came, all of it then in one block)
             a = 0
-            while a < cut:
+            while a < cut and not self._stop.is_set():
                 b = min(cut, int(np.searchsorted(fr, (int(fr[a]) // BLOCK + PIECE_BLOCKS) * BLOCK)))
                 t_p = time.perf_counter()
                 kout.k.push_copies(fr[a:b], m[a:b], tr[a:b], cp[a:b])
@@ -1415,6 +1419,8 @@ class LoadedPlayer:
                 self.prof[1] += time.perf_counter() - t_p
                 self.prof[2] += 1
                 a = b
+        if self.abandoned:  # (Stop didn't wait: it and the new play did this; here it would cut the new play's queue)
+            return
         kout.cancel()
         kout.k.set_song(0.0, 0)  # (own shapes alone next: no place in a song)
         self.silence()
@@ -1538,7 +1544,9 @@ class LoadedPlayer:
         end = time.monotonic() + STOP_WAIT_S
         for th in self.threads:
             th.join(max(0.0, end - time.monotonic()))
-        self.stuck = self.sending and self.kind in ("device", "kdmapi") and any(th.is_alive() for th in self.threads)
+        alive = any(th.is_alive() for th in self.threads)
+        self.abandoned = alive  # (what such a thread does after waking up never touches the device again)
+        self.stuck = self.sending and self.kind in ("device", "kdmapi") and alive
         self.threads = []
         with self._lock:
             self._queue.clear()

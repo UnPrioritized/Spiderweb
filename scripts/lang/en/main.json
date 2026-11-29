@@ -2683,6 +2683,7 @@
  "panel_tumour.keys_one": "{dict}, 1 key",
  "panel_tumour.with_graphs": ", with graphs",
  "playback.device": "Device {i}",
+ "playback.kdmapi_closing": "OmniMIDI (KDMAPI) is still closing after it stopped answering. Wait a moment, then press Play again.",
  "playback.kdmapi_failed": "Couldn't start OmniMIDI (KDMAPI). Check that OmniMIDI is installed and works, or pick another MIDI out in Settings (File menu) → Sound.",
  "playback.maestro_still_opening": "Maestro is still opening. Try again in a moment.",
  "playback.maestro_failed": "Couldn't start Maestro. Check that Maestro is installed and works, or pick another MIDI out in Settings (File menu) → Sound.",
