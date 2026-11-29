@@ -62,6 +62,32 @@ pub fn first_mover(top: &std::path::Path) -> bool {
 #[link(name = "user32")]
 extern "system" {
     fn MessageBoxW(hwnd: H, text: *const u16, caption: *const u16, kind: u32) -> c_int;
+    fn LoadImageW(inst: H, name: *const u16, kind: u32, cx: c_int, cy: c_int, flags: u32) -> H;
+    fn GetSystemMetrics(index: c_int) -> c_int;
+    fn SendMessageW(hwnd: H, msg: u32, w: usize, l: isize) -> isize;
+    fn SetWindowsHookExW(id: c_int, proc: extern "system" fn(c_int, usize, isize) -> isize, inst: H, thread: u32) -> H;
+    fn CallNextHookEx(hook: H, code: c_int, w: usize, l: isize) -> isize;
+    fn UnhookWindowsHookEx(hook: H) -> c_int;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> H;
+    fn GetCurrentThreadId() -> u32;
+}
+
+/// As a message box opens: Spiderweb's icon (this exe's resource 1) on its title bar and taskbar button.
+extern "system" fn box_opening(code: c_int, w: usize, l: isize) -> isize {
+    if code == 5 {  // (HCBT_ACTIVATE: w = the box)
+        let me = unsafe { GetModuleHandleW(std::ptr::null()) };
+        for (kind, metric) in [(0usize, 49), (1, 11)] {  // (WM_SETICON small / big; SM_CXSMICON / SM_CXICON)
+            let size = unsafe { GetSystemMetrics(metric) };
+            let icon = unsafe { LoadImageW(me, 1 as *const u16, 1, size, size, 0) };
+            if !icon.is_null() {
+                unsafe { SendMessageW(w as H, 0x80, kind, icon as isize) };
+            }
+        }
+    }
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, w, l) }
 }
 #[link(name = "shell32")]
 extern "system" {
@@ -223,7 +249,12 @@ fn boxed(text: &str, kind: u32) -> c_int {
     sharp();
     let t = wide(text);
     let c = wide(&crate::texts::get("mover.title", &[("version", crate::VERSION)]));
-    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), kind | 0x1_0000) }
+    let hook = unsafe { SetWindowsHookExW(5, box_opening, std::ptr::null_mut(), GetCurrentThreadId()) };  // (WH_CBT)
+    let got = unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), kind | 0x1_0000) };
+    if !hook.is_null() {
+        unsafe { UnhookWindowsHookEx(hook) };
+    }
+    got
 }
 
 /// Yes / No (warning sign): true = Yes.

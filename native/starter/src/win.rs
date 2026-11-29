@@ -50,12 +50,57 @@ pub fn lock_taken(name: &str) -> bool {
     true
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn LoadImageW(inst: *mut c_void, name: *const u16, kind: u32, cx: c_int, cy: c_int, flags: u32) -> *mut c_void;
+    fn GetSystemMetrics(index: c_int) -> c_int;
+    fn SendMessageW(hwnd: *mut c_void, msg: u32, w: usize, l: isize) -> isize;
+    fn SetWindowsHookExW(id: c_int, proc: extern "system" fn(c_int, usize, isize) -> isize, inst: *mut c_void,
+                         thread: u32) -> *mut c_void;
+    fn CallNextHookEx(hook: *mut c_void, code: c_int, w: usize, l: isize) -> isize;
+    fn UnhookWindowsHookEx(hook: *mut c_void) -> c_int;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentThreadId() -> u32;
+}
+
+/// Spiderweb's icon (this exe's own, resource 1) on the window's title bar (small) and taskbar button (big): a
+/// message box / task dialog gets the system's otherwise (user 2026-11-29).
+fn own_icon(hwnd: *mut c_void) {
+    let me = unsafe { GetModuleHandleW(std::ptr::null()) };
+    for (kind, metric) in [(0usize, 49), (1, 11)] {  // (WM_SETICON small / big; SM_CXSMICON / SM_CXICON)
+        let size = unsafe { GetSystemMetrics(metric) };
+        let icon = unsafe { LoadImageW(me, 1 as *const u16, 1, size, size, 0) };  // (IMAGE_ICON)
+        if !icon.is_null() {
+            unsafe { SendMessageW(hwnd, 0x80, kind, icon as isize) };
+        }
+    }
+}
+
+extern "system" fn box_opening(code: c_int, w: usize, l: isize) -> isize {
+    if code == 5 {  // (HCBT_ACTIVATE: w = the box)
+        own_icon(w as *mut c_void);
+    }
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, w, l) }
+}
+
+/// MessageBoxW (no parent) with Spiderweb's icon: a hook on this thread puts it on as the box opens.
+fn message_box(text: &str, kind: u32) -> c_int {
+    let t = wide(OsStr::new(text));
+    let c = wide(OsStr::new("Spiderweb"));
+    let hook = unsafe { SetWindowsHookExW(5, box_opening, std::ptr::null_mut(), GetCurrentThreadId()) };  // (WH_CBT)
+    let got = unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), kind) };
+    if !hook.is_null() {
+        unsafe { UnhookWindowsHookEx(hook) };
+    }
+    got
+}
+
 /// A message with OK.
 pub fn tell(text: &str) {
     sharp();
-    let t = wide(OsStr::new(text));
-    let c = wide(OsStr::new("Spiderweb"));
-    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x40 | MB_SETFOREGROUND) };
+    message_box(text, 0x40 | MB_SETFOREGROUND);
 }
 
 /// Lets the process `pid` (Spiderweb, started by this starter) bring its window to the front: Windows only lets a
@@ -108,9 +153,7 @@ fn sharp() {
 /// A question with Yes / No: true for Yes.
 pub fn ask(text: &str) -> bool {
     sharp();
-    let t = wide(OsStr::new(text));
-    let c = wide(OsStr::new("Spiderweb"));
-    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES }
+    message_box(text, MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES
 }
 
 // Windows' task dialog (comctl32 6, which starter.manifest asks for): a message with buttons that say what they do.
@@ -164,6 +207,7 @@ extern "system" {
 
 extern "system" fn task_events(hwnd: *mut c_void, note: u32, _w: usize, _l: isize, _data: isize) -> i32 {
     if note == TDN_CREATED {
+        own_icon(hwnd);
         unsafe { SetForegroundWindow(hwnd) };  // (as the Yes / No boxes' MB_SETFOREGROUND)
     }
     0
@@ -229,10 +273,8 @@ pub fn choose(text: &str, choices: &[String]) -> usize {
     for (i, c) in shown.iter().enumerate() {
         full += &format!("\n{} = {}", words[i], c.lines().next().unwrap_or(""));
     }
-    let t = wide(OsStr::new(&full));
-    let c = wide(OsStr::new("Spiderweb"));
     let kind = if choices.len() >= 3 { MB_YESNOCANCEL } else { MB_YESNO };
-    let got = unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), kind | MB_ICONWARNING | MB_SETFOREGROUND) };
+    let got = message_box(&full, kind | MB_ICONWARNING | MB_SETFOREGROUND);
     match got {
         IDYES => 0,
         IDNO if choices.len() >= 3 => 1,

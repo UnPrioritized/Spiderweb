@@ -531,21 +531,62 @@ def small_title_icon(window, path, big_path):
     if not WINDOWS:
         return
     try:
-        u = ctypes.windll.user32
-        if not _small_icon:
-            u.LoadImageW.restype = ctypes.c_void_p
-            u.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int,
-                                     ctypes.c_uint]
-            for p, metric in ((path, 49), (big_path, 11)):  # SM_CXSMICON / SM_CXICON (scaled: we scale ourselves)
-                size = u.GetSystemMetrics(metric)
-                _small_icon.append(u.LoadImageW(None, p, 1, size, size, 0x10))  # IMAGE_ICON, LR_LOADFROMFILE
-        u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
-        hwnd = ctypes.c_void_p(int(window.wm_frame(), 16))
-        for kind, icon in enumerate(_small_icon):  # (WM_SETICON: 0 = small, 1 = big)
-            if icon:
-                u.SendMessageW(hwnd, 0x80, kind, icon)
+        _put_icons(ctypes.c_void_p(int(window.wm_frame(), 16)), path, big_path)
     except (AttributeError, OSError, ValueError):
         pass
+
+
+def _put_icons(hwnd, path, big_path):
+    """WM_SETICON small + big on the window hwnd, loaded once from the two .ico files (small_title_icon)."""
+    u = ctypes.windll.user32
+    if not _small_icon:
+        u.LoadImageW.restype = ctypes.c_void_p
+        u.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int,
+                                 ctypes.c_uint]
+        for p, metric in ((path, 49), (big_path, 11)):  # SM_CXSMICON / SM_CXICON (scaled: we scale ourselves)
+            size = u.GetSystemMetrics(metric)
+            _small_icon.append(u.LoadImageW(None, p, 1, size, size, 0x10))  # IMAGE_ICON, LR_LOADFROMFILE
+    u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+    for kind, icon in enumerate(_small_icon):  # (WM_SETICON: 0 = small, 1 = big)
+        if icon:
+            u.SendMessageW(hwnd, 0x80, kind, icon)
+
+
+def message_box(text, title, kind):
+    """Windows' own message box (MessageBoxW, no parent) with Spiderweb's icon on its title bar / taskbar button
+    (a plain one gets the system's: user 2026-11-29): a hook on this thread sets it as the box opens. Returns
+    MessageBoxW's answer; 0 when it couldn't show."""
+    import os
+    from files.about import ICONS
+    u = ctypes.WinDLL("user32")  # (own copy: its argtypes leave the shared windll's alone)
+    hook_proc = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t)
+    u.SetWindowsHookExW.restype = ctypes.c_void_p
+    u.SetWindowsHookExW.argtypes = [ctypes.c_int, hook_proc, ctypes.c_void_p, ctypes.c_uint32]
+    u.CallNextHookEx.restype = ctypes.c_ssize_t
+    u.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t]
+    u.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+    u.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+
+    def opened(code, w, l):
+        if code == 5:  # (HCBT_ACTIVATE: w = the box)
+            try:
+                _put_icons(ctypes.c_void_p(w), os.path.join(ICONS, "icon-small.ico"), os.path.join(ICONS, "icon.ico"))
+            except (AttributeError, OSError, ValueError):
+                pass
+        return u.CallNextHookEx(None, code, w, l)
+    proc = hook_proc(opened)
+    hook = None
+    try:
+        hook = u.SetWindowsHookExW(5, proc, None, ctypes.windll.kernel32.GetCurrentThreadId())  # (WH_CBT)
+    except (AttributeError, OSError):
+        pass
+    try:
+        return u.MessageBoxW(None, text, title, kind)
+    except (AttributeError, OSError):
+        return 0
+    finally:
+        if hook:
+            u.UnhookWindowsHookEx(hook)
 
 
 FILE_KIND = "Spiderweb.Project"  # (the name Windows files .spwb under)
@@ -683,10 +724,7 @@ def unpacked_in_use(folder):
 def error_box(title, msg):
     """An error message that works without a Spiderweb window (e.g. it couldn't start). Nothing if it can't show."""
     if WINDOWS:
-        try:
-            ctypes.windll.user32.MessageBoxW(None, msg, title, 0x10)
-        except (AttributeError, OSError):
-            pass
+        message_box(msg, title, 0x10)
         return
     try:  # elsewhere: a Tk window of its own, hidden behind the message
         import tkinter as tk

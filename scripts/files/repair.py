@@ -86,7 +86,22 @@ def _box(text, kind):
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except (AttributeError, OSError):
         pass
-    return ctypes.windll.user32.MessageBoxW(None, text, t("repair.title", version=VERSION), kind | 0x10000)
+    from files.system import message_box
+    return message_box(text, t("repair.title", version=VERSION), kind | 0x10000)
+
+
+def _own_icon(root):
+    """Spiderweb's icon on the repair window (Tk's own otherwise), like the main window's; missing icons = Tk's."""
+    import tkinter as tk
+    from files.about import ICONS
+    from files.system import small_title_icon
+    try:
+        root._icons = [tk.PhotoImage(master=root, file=os.path.join(ICONS, f"icon-{n}.png")) for n in (16, 32, 48, 256)]
+        root.iconphoto(True, *root._icons)
+    except tk.TclError:
+        return
+    small, big = os.path.join(ICONS, "icon-small.ico"), os.path.join(ICONS, "icon.ico")
+    root.bind("<Map>", lambda e: e.widget is root and small_title_icon(root, small, big), add="+")
 
 
 def ask(text):
@@ -371,6 +386,7 @@ def run(args=()):
         from tkinter import ttk
         root = tk.Tk()
         root.title(t("repair.title", version=VERSION))
+        _own_icon(root)
         root.resizable(False, False)
         frame = ttk.Frame(root, padding=16)
         frame.pack()
