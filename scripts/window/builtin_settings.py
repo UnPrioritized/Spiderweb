@@ -118,7 +118,7 @@ class BuiltinPanel(ttk.Frame):
         from files.synth import LIMIT_BALANCED, LIMIT_BRICKWALL, LIMITER_ORDER, stage_ready
         app, box = self.app, self
         tip = tr("bs.limiter_tip")
-        from files.kestrel import omni_here
+        from files.kestrel import linked_here, omni_here
         from files.synth import LIMIT_OMNI
         ready = stage_ready()
         omni_ok = ready and omni_here()  # (an older connector: OmniMIDI = our own, no ceiling)
@@ -153,7 +153,7 @@ class BuiltinPanel(ttk.Frame):
         r += 1
         # (our own OmniMIDI, without Kestrel's: both sides together always, no tick)
         r = self.linked_tick(r, "builtin", app.play_omni_linked, app.on_play_limiter, app.play_limiter,
-                             lambda: omni_ok)
+                             lambda: omni_ok and linked_here(), "bs.omni_linked_tip")
 
         def show(*_):
             if not cb.winfo_exists():
@@ -277,7 +277,7 @@ class BuiltinPanel(ttk.Frame):
                             steps=(0.5, 3, 0.1))
         self.grey_ceiling(vars_["limiter"], app.kestrel_entries["ceiling_db"])
         r = self.linked_tick(r, "kestrel", vars_["omni_linked"], lambda: app.on_kestrel_opt("omni_linked"),
-                             vars_["limiter"])
+                             vars_["limiter"], kestrel.linked_here, "ks.omni_linked_tip")
         c = ttk.Checkbutton(box, text=tr("ks.dc"), variable=vars_["dc_blocker"],
                             command=lambda: app.on_kestrel_opt("dc_blocker"), takefocus=False)
         c.grid(row=r, column=1, columnspan=2, sticky="w", pady=3)
@@ -376,7 +376,7 @@ class BuiltinPanel(ttk.Frame):
         r += 1
 
         # R1b: the engine's own rows (render_ahead.ROWS: only the picked engine's show)
-        from files.kestrel import LIMITER_ORDER, VOICES_RANGE
+        from files.kestrel import LIMITER_ORDER, VOICES_RANGE, linked_here
         from window.hz_preview import VOICES as BASS_RANGE
         keyed("card", lambda r: self.card_row(r, tip="ra.card_tip"))
         keyed("voices", lambda r: self.number_row(r, "voices", "ks.voices", VOICES_RANGE, steps=(65536, 1048576, 1024),
@@ -403,7 +403,8 @@ class BuiltinPanel(ttk.Frame):
         self.grey_ceiling(app.ahead_vars["limiter"], app.ahead_entries["ceiling_db"])
         keyed("omni_linked", lambda r: self.linked_tick(r, "ahead", app.ahead_vars["omni_linked"],
                                                         lambda: app.on_ahead_opt("omni_linked"),
-                                                        app.ahead_vars["limiter"]))
+                                                        app.ahead_vars["limiter"], linked_here,
+                                                        "ra.omni_linked_tip"))
 
         def dc_row(r):  # (user 2026-11-04: beside its limiter, as Kestrel's own)
             c = ttk.Checkbutton(box, text=tr("ks.dc"), variable=app.ahead_vars["dc_blocker"],
@@ -552,13 +553,14 @@ class BuiltinPanel(ttk.Frame):
             self.sync_fonts_note()
         self.sync_linked()
 
-    def linked_tick(self, r, group, var, command, limiter_var, ok=lambda: True):
+    def linked_tick(self, r, group, var, command, limiter_var, ok, tip):
         """"Link left and right" (user 2026-11-30): OmniMIDI's two sides turned down together, off by
         default (the original turns each down on its own: a busy mix drifts left and right). Shown only while
-        OmniMIDI is picked in its group's Limiter list (and ok(): Kestrel's OmniMIDI is the one playing)."""
+        OmniMIDI is picked in its group's Limiter list and ok(): Kestrel's OmniMIDI is the one playing (our own
+        keeps both sides together always). tip = that place's text, saying when a change is heard (hunt 11-30)."""
         c = ttk.Checkbutton(self, text=tr("ks.omni_linked"), variable=var, command=command, takefocus=False)
         c.grid(row=r, column=1, columnspan=2, sticky="w", pady=3)
-        Tooltip(c, tr("ks.omni_linked_tip"))
+        Tooltip(c, tr(tip))
         if not hasattr(self, "linked"):
             self.linked = []
         self.linked.append((c, group, limiter_var, ok))

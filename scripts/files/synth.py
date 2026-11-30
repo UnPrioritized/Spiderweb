@@ -1160,27 +1160,30 @@ class Live(_Limited):
     window is busy and the sound breaks up then (hunt 2026-10-08: editing while playing, 150 ms of 6 s missing)."""
     CPU = 95  # % of the time it may spend making sound before voices are dropped (the driver's default)
     QUEUE = 65536 * 4  # bytes of messages waiting for the sound thread (the driver's default)
-    plain, mixer = False, 0  # (mixer: a group's synth, its group's mix once added)
+    plain, decode, mixer = False, False, 0  # (mixer: a group's synth, its group's mix once added)
 
-    def __init__(self, synth, voices, volume=1.0, nofx=False, limiter=False, plain=False, drums=False):
+    def __init__(self, synth, voices, volume=1.0, nofx=False, limiter=False, plain=False, drums=False, decode=False):
         """plain = one of a LiveGroup's synths: 16 channels, no 31-EDO channels, messages sent raw (send_raw), its
         sound pulled by the group's mixer (which plays it, limiter there: no limiter or playing here).
-        drums = channel 10 plays drums (a loaded MIDI's, like players; its samples loaded here, never mid-play)."""
+        drums = channel 10 plays drums (a loaded MIDI's, like players; its samples loaded here, never mid-play).
+        decode = a group's synth for the OWN SHAPES (LiveGroup own=True): every channel of the main one, but pulled by
+        the group's mixer like plain ones (one limiter on the whole mix, hunt 2026-11-30)."""
         if not synth.font:
             raise SynthError("synth.no_font")
         if not synth.can_play:
             raise SynthError("synth.no_device")
         bass, midi = synth.bass, synth.midi
         self.synth, self.font_path, self.font_paths, self.plain = synth, synth.font_path, synth.font_paths, plain
+        self.decode = decode = decode or plain
         self.handle = midi.BASS_MIDI_StreamCreate(16 if plain else LIVE_CHANNELS,
                                                   _SAMPLE_FLOAT | _MIDI_ASYNC | (_MIDI_NOFX if nofx else 0)
-                                                  | (_STREAM_DECODE if plain else 0), RATE)
+                                                  | (_STREAM_DECODE if decode else 0), RATE)
         if not self.handle:
             raise SynthError("synth.failed", err=bass.BASS_ErrorGetCode())
         self.font = synth._take()
         synth.set_stream_fonts(self.handle, self.font)
         h, at = self.handle, bass.BASS_ChannelSetAttribute
-        for attr, value in (((_ATTRIB_BUFFER, 0),) if not plain else ()) + (
+        for attr, value in (((_ATTRIB_BUFFER, 0),) if not decode else ()) + (
                 (_ATTRIB_MIDI_SRC, 0), (_ATTRIB_MIDI_KILL, 1), (_ATTRIB_MIDI_CPU, self.CPU),
                 (_ATTRIB_MIDI_QUEUE_ASYNC, GROUP_QUEUE if plain else self.QUEUE), (_ATTRIB_VOL, volume)):
             at(h, attr, float(value))
@@ -1188,7 +1191,7 @@ class Live(_Limited):
         self.set_voices(voices)
         self._no_limiter()
         self._lock = threading.Lock()
-        if limiter and not plain:  # ((mode, ceiling dB), or True = the OmniMIDI-style one)
+        if limiter and not decode:  # ((mode, ceiling dB), or True = the OmniMIDI-style one)
             self.set_limiter(*(limiter if isinstance(limiter, tuple) else (limiter,)))
         # channel 10 plays the piano like the others (user, 2026-10-11: "Use channel 10" is for its colour; nothing
         # in Spiderweb is meant as drums)
@@ -1201,9 +1204,9 @@ class Live(_Limited):
         if not plain:  # (31-EDO's own channels, used by nothing else: tuned whether it's on or not)
             from files.playback import edo_tuning
             self.tune(edo_tuning())
-        if not plain:
+        if not decode:
             self._clip_on()
-        if not plain and not bass.BASS_ChannelPlay(h, 0):
+        if not decode and not bass.BASS_ChannelPlay(h, 0):
             err = bass.BASS_ErrorGetCode()
             self.close()
             raise SynthError("synth.failed", err=err)
@@ -1306,7 +1309,7 @@ class Live(_Limited):
             self.synth.bass.BASS_StreamFree(h)
             self.synth._give(self.font)
 
-        if not self.plain:
+        if not self.decode:
             self._fade_free(free)
             return
         with self._lock:
@@ -1328,9 +1331,13 @@ class LiveGroup(_Limited):
     slows down with its voice count: measured 2026-10-24 (dev/scratch/play_measure*.py), one stream kept up with
     ~1 M notes a second at 1,000 voices, 16 side by side with 10 M at 2,000 voices in all (each ~10 % busy). Voices
     each: group_voices. Which synth a note goes to: files/play_loaded.py (all of a channel's notes on one key always
-    the same one). The limiter works on the mix (see LIM_BLOCK)."""
+    the same one). The limiter works on the mix (see LIM_BLOCK).
+    own = one more synth in the mix for the OWN SHAPES while it plays (MidiOut.route; hunt 2026-11-30: the main
+    synth beside the group had a limiter of its own, and both held at the ceiling went ~+4-6 dB over together):
+    every limiter sees the whole sound. Never in lives (the loaded MIDI's routing)."""
+    own = None
 
-    def __init__(self, synth, count, voices, volume=1.0, nofx=False, limiter=False, drums=True):
+    def __init__(self, synth, count, voices, volume=1.0, nofx=False, limiter=False, drums=True, own=False):
         bass = synth.bass
         self.synth, self.lives, self._lock = synth, [], threading.Lock()
         self._no_limiter()
@@ -1351,6 +1358,11 @@ class LiveGroup(_Limited):
                 if not synth.mix.BASS_Mixer_StreamAddChannel(h, live.handle, 0):
                     raise SynthError("synth.failed", err=bass.BASS_ErrorGetCode())
                 live.mixer = h
+            if own:  # (the main synth's voice limit: not a share)
+                self.own = Live(synth, voices, volume, nofx, decode=True)
+                if not synth.mix.BASS_Mixer_StreamAddChannel(h, self.own.handle, 0):
+                    raise SynthError("synth.failed", err=bass.BASS_ErrorGetCode())
+                self.own.mixer = h
             if limiter:  # ((mode, ceiling dB), or True = the OmniMIDI-style one)
                 self.set_limiter(*(limiter if isinstance(limiter, tuple) else (limiter,)))
             self._clip_on()
@@ -1366,17 +1378,22 @@ class LiveGroup(_Limited):
     def set_voices(self, voices):
         for live in self.lives:
             live.set_voices(group_voices(voices, len(self.lives)))
+        if self.own is not None:
+            self.own.set_voices(voices)
+
+    def _all(self):
+        return self.lives + ([self.own] if self.own is not None else [])
 
     def cpu(self):
         """The busiest synth's % (BASS_ATTRIB_CPU)."""
-        return max((live.cpu() for live in self.lives), default=0.0)
+        return max((live.cpu() for live in self._all()), default=0.0)
 
     def voices_playing(self):
-        return sum(live.voices_playing() for live in self.lives)
+        return sum(live.voices_playing() for live in self._all())
 
     def close(self):
         """The mix faded out, then it and its synths freed."""
-        lives, self.lives = self.lives, []
+        lives, self.lives = self._all(), []
 
         def free(h):
             for live in lives:

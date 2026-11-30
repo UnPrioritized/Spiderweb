@@ -308,6 +308,9 @@ class MidiOut:
         self.edo_drums = True  # (31-EDO: channel 10 = drums, keys as written; False = rows too, Settings → Sound)
         self.maestro_opening = None  # () -> True while a Maestro opens apart (App.maestro_first)
         self.take_maestro = None  #() -> a MaestroOut (or its error) opened apart, None = none (App.take_maestro)
+        # (Built-in BASSMIDI with a loaded MIDI playing: the group's own-shapes synth (LiveGroup.own) gets what send()
+        # sends, so one limiter hears the whole mix; None = the main synth. App.route_to / drop_route)
+        self.route = None
 
     @property
     def drum_code(self):
@@ -458,7 +461,9 @@ class MidiOut:
     def send(self, msg):
         h = self.handle
         if h:
-            if self.name in (BUILTIN, KESTREL, MAESTRO, AHEAD):
+            if self.route is not None and self.name == BUILTIN:
+                self.route.send(msg)
+            elif self.name in (BUILTIN, KESTREL, MAESTRO, AHEAD):
                 h.send(msg)
             elif self.name == KDMAPI:
                 h.SendDirectData(msg)
@@ -489,14 +494,14 @@ class MidiOut:
     def close(self):
         if self.handle:
             self._let_go(self.handle, self.name)
-        self.handle = self.name = None
+        self.handle = self.name = self.route = None
 
     def close_apart(self):
         """(Kestrel stopped / stuck while playing, or a device not answering) close() without waiting: the handle
         let go on a thread of its own (closing a Kestrel stuck in the graphics drivers waits for it for good: the
         window froze, hunt 2026-11-29; a winmm device / OmniMIDI that never answers a send does the same)."""
         h, name = self.handle, self.name
-        self.handle = self.name = None
+        self.handle = self.name = self.route = None
         if h is None:
             return
         if hasattr(h, "close_apart"):  # (a Kestrel closes itself apart and counts as stuck: kestrel.start_blocked)
@@ -822,6 +827,9 @@ class Player:
         # note synth.GROUP_BUFFER ahead, so the notes right at the start get that head start too; they came ~30 ms
         # late, the next note sounded too soon: user 2026-11-18, measured by recording both starts)
         self.head = 0.0
+        # (seconds early each message goes out, no stamp: the own shapes in the loaded MIDI's group (MidiOut.route)
+        # are heard GROUP_BUFFER later, as the feeder's notes, so they're sent that far ahead like those; hunt 11-30)
+        self.early = 0.0
         self.notes_ver = 0  # (+1 each time other notes are handed over: Kestrel's remembered note limits start over)
         self._notes_of = None
         self._fanned = None  # (31-EDO: (the cc list handed over, its channels, it fanned to the groups), _edo_cc)
@@ -1103,6 +1111,7 @@ class Player:
             return
         # (Kestrel: the line starts `lead` from now, so the first notes are sent ahead too)
         self._clock = (clock() + lead + self.head, self.map.sec(t0), self.map)
+        ahead = lead or self.early  # (read after the wait: the loaded MIDI's group is made before its gate opens)
         held = self.held = {}
         sent = self.cc_sent = set()
         for m in first:
@@ -1201,11 +1210,11 @@ class Player:
                 continue
             when = t_now + tmap.sec(tick) - sec_now
             wait = when - clock()
-            if wait > lead:
+            if wait > ahead:
                 flush()
                 if behind is not None:
                     pace()
-                sleep(min(wait - lead, 0.01))
+                sleep(min(wait - ahead, 0.01))
                 continue  # (stopped, new notes or a new tempo meanwhile: looked at again)
             done = tick
             if other:

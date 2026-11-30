@@ -260,7 +260,7 @@ class AheadPlay:
         from window.hz_preview import font_list
         app = self.app
         opts = {k: v for k, v in app.ahead_opts.items() if k not in ("lower", "limiter", "ceiling_db", "while_stopped",
-                                                                   "dc_blocker")}
+                                                                   "dc_blocker", "omni_linked")}
         from files import playback  # (31-EDO's tuning: in the pieces' bends, so a change = all made again)
         return (engine, tuple(sorted(opts.items())), tuple(font_list(app.hz_preview)), app.kestrel_opts.get("card", ""),
                 playback.edo_shift if app.out.edo else 0.0)

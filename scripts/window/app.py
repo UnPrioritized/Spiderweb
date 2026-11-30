@@ -610,6 +610,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.midi_link = None  # the project's MIDI file (notes.loaded.clean_link): kept while it isn't loaded too
         self.loaded_play = None  # the loaded MIDI playing along (files.play_loaded.LoadedPlayer)
         self.loaded_group = None  # ... its synths on Built-in BASSMIDI (files.synth.LiveGroup)
+        self.route_group = None  # ... the group the own shapes play in meanwhile (MidiOut.route, App.route_to)
         self._ringing = []  # ... stopped ones still playing their releases (app_playback.ring_out)
         self._instruments_job = None  # ... its instruments loading before it plays (start_loaded)
         self._kestrel_job = None  # Kestrel (GPU) starting on a thread for a play (kestrel_first)

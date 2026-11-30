@@ -260,6 +260,7 @@ class Playback:
         self.player.ready = None
         self.player.head = 0.0  # (start_loaded sets it for Built-in BASSMIDI's synths)
         self.player.stop()
+        self.drop_route()  # (after the Stop's note-offs went to the last play's group)
         if self.player.device_stuck:  # (a send never came back: the device was let go, opened anew for this Play)
             self.device_not_answering()
             err = self.out.open(dev)
@@ -289,7 +290,7 @@ class Playback:
             self.player.ready = self.ahead_play.gate  # (the line waits there until the first batch is made)
         self.player.start(rendered, ppq, bpm, self.playhead, end, self.picture_use10, ccs, ports, tempo)
         if self.out.name == BUILTIN:
-            self.overload.start(self.out.handle, self.play_voices, self.play_guard.get(), keep)
+            self.overload.start(self.out.route or self.out.handle, self.play_voices, self.play_guard.get(), keep)
         elif self.out.edo and not self.out.tuned:
             self.status.config(text=tr("app.edo31_audio_builtin_only"))
         if self.edo_loaded():  # (its controllers too many to keep: what the tuned play leaves out, said; user)
@@ -457,10 +458,11 @@ class Playback:
         if self.out.name == BUILTIN and self.synth is not None:
             try:
                 self.loaded_group = LiveGroup(self.synth, self.loaded_synths, self.play_voices,
-                                              limiter=self.builtin_limiter())
+                                              limiter=self.builtin_limiter(), own=True)
                 sinks, kind = self.loaded_group.lives, "group"
                 from files.synth import GROUP_BUFFER
                 self.player.head = GROUP_BUFFER  # (the feeder sends that far ahead: the first notes too)
+                self.route_to(self.loaded_group)
             except SynthError as e:  # (its own shapes still play: told on the status line)
                 self.status.config(text=str(e))
                 if gate is not None:
@@ -494,9 +496,37 @@ class Playback:
             if lp.stuck:
                 self.device_not_answering()
         if self.loaded_group is not None:
+            g, self.loaded_group = self.loaded_group, None
+            if g is self.route_group and self.player.running:
+                return  # (the MIDI stopped, the shapes play on in its group's own synth: let go at their Stop)
             # (user 2026-11-29: closing it at once faded the releases out in 60 ms; it rings on, closed once quiet)
-            self.ring_out(self.loaded_group)
-            self.loaded_group = None
+            if g is self.route_group:
+                self.drop_route()
+            else:
+                self.ring_out(g)
+
+    def route_to(self, group):
+        """Built-in BASSMIDI: the own shapes go to the loaded MIDI's group (its own synth, LiveGroup.own) while it
+        plays, sent GROUP_BUFFER early like the MIDI's notes (Player.early): ONE limiter on everything heard (hunt
+        2026-11-30: the main synth's own limiter beside the group's let both together go ~+4-6 dB over)."""
+        from files.synth import GROUP_BUFFER
+        self.drop_route()
+        if getattr(group, "own", None) is None:  # (no own synth: the shapes stay on the main one, as before)
+            return
+        self.route_group = group
+        self.out.route = group.own
+        self.player.early = GROUP_BUFFER
+        if self.overload.running:  # ("Lower it by itself" watches the synth the shapes play on)
+            self.overload.start(group.own, self.play_voices, self.play_guard.get(), True)
+
+    def drop_route(self):
+        """The own shapes back on the main synth (after the Player's Stop sent its note-offs to the group); the group
+        rings out unless the loaded MIDI still plays in it."""
+        g, self.route_group = self.route_group, None
+        self.out.route = None
+        self.player.early = 0.0
+        if g is not None and g is not self.loaded_group:
+            self.ring_out(g)
 
     def device_not_answering(self):
         """(Stop found a send to the MIDI device that never came back, Player.stop / LoadedPlayer.stop) the device is
@@ -842,6 +872,7 @@ class Playback:
             self.roll.show_playhead()
             self.stopped_at = time.monotonic()  # (the autosave waits a few quiet seconds after Stop: project.autosave)
             self.schedule_autosave()
+        self.drop_route()  # (after the Stop's note-offs went to the group: the group rings out with them)
         self.ahead_play.stop()  # (fades out; what's made is kept for the next Play)
         self.ahead_play.forget_closed()  # (... unless its MIDI was closed: New closes it first, hunt 2026-11-03)
         self.ahead_play.draw_grey()  # (its grey goes; making while stopped shows its own, M2)
@@ -1566,12 +1597,14 @@ class Playback:
 
     def limiter_heard(self):
         """Built-in's limiter as it plays (without Kestrel's stage = our own OmniMIDI-style one)."""
-        from files.kestrel import omni_here
+        from files.kestrel import linked_here, omni_here
         from files.synth import LIMIT_OFF, LIMIT_OMNI, stage_ready
         mode = self.play_limiter.get()
         name = ("off", "brickwall", "balanced", "omnimidi")[mode]
         if mode != LIMIT_OFF and (not stage_ready() or (mode == LIMIT_OMNI and not omni_here())):
             return "omnimidi (own)" if mode == LIMIT_OMNI else f"omnimidi (own; {name} unavailable)"
+        if mode == LIMIT_OMNI and linked_here():
+            name += ", left and right linked" if self.play_omni_linked.get() else ", left and right apart"
         return name
 
     def set_playhead(self, beat):

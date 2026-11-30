@@ -534,13 +534,23 @@ def version():
         return None
 
 
-def omni_here():
-    """The connector knows Kestrel's Omni (0.10.3 on); an older one plays the OmniMIDI pick as Brickwall."""
+def _at_least(want):
     v = version()
     try:
-        return v is not None and tuple(int(n) for n in v.split(";")[0].strip().split(".")) >= (0, 10, 3)
+        return v is not None and tuple(int(n) for n in v.split(";")[0].strip().split(".")) >= want
     except ValueError:
         return False
+
+
+def omni_here():
+    """The connector knows Kestrel's Omni (0.10.3 on); an older one plays the OmniMIDI pick as Brickwall."""
+    return _at_least((0, 10, 3))
+
+
+def linked_here():
+    """The connector can link Omni's two sides (0.10.4 on): where it can't (no connector = our own OmniMIDI, always
+    linked; an older one) the "Link left and right" tick is hidden (hunt 2026-11-30)."""
+    return _at_least((0, 10, 4))
 
 
 def _error(d, h=None):
