@@ -34,6 +34,14 @@ What's new:
 
 • Fixed: changing the limiter or the Ceiling quickly while playing could leave Built-in BASSMIDI quiet or silent.
 
+• New and Open now give back the memory of the closed project's loaded MIDI, and New, Open and changing the MIDI out free what Rendered ahead kept on the graphics card. Before, it stayed in use until Spiderweb was closed.
+
+• Tips that list several choices (the Limiter, Fill, the synth window's Mode and others) now show one choice per line.
+
+• Fixed: on some PCs Spiderweb could crash while starting and stay stuck behind Windows' crash window. A failed start is now quietly tried again first.
+• Fixed: Draw on Domino could hold Spiderweb up while handing the keyboard back to a busy Domino.
+• Fixed: the Recycle Bin's delete box could open behind Spiderweb.
+
 ## Version 1.8.2
 ^^ 2026/11/29 05:13:27 UTC+07:00 · 5d0e6386
 
