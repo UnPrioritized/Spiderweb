@@ -209,13 +209,16 @@ class Tips:
 
     def state(self):
         """For the autosave's window settings."""
-        return {"tips_seen": sorted(self.seen), "tips_on": self.on.get()}
+        from window import widgets_tips
+        return {"tips_seen": sorted(self.seen), "tips_on": self.on.get(), "hover_tips": widgets_tips.hover}
 
     def restore(self, win):
         seen = win.get("tips_seen")
         if isinstance(seen, list):
             self.seen = {str(s) for s in seen}
         self.on.set(win.get("tips_on") is not False)
+        from window import widgets_tips
+        widgets_tips.set_hover(win.get("hover_tips"))
 
 
 class TipPopup(tk.Toplevel):

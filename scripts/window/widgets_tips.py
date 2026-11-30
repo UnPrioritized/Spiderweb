@@ -8,6 +8,23 @@ from window.widgets_place import on_screen
 
 TIP_WIDTH = 560  # tooltips wrap longer lines at this width (at 100 % scaling), so a text needs no line breaks
 TALL = 120  # px: a widget taller than this gets its tooltip under the mouse instead of under itself
+# Settings → Tips → Hover tips (user 2026-11-30): how long the mouse rests before a tooltip shows, or off.
+# Saved by help.Tips (settings.ini [tips] hover_tips); every hover tip (ListTip, tool_picker's RestTip) reads it here.
+HOVER_CHOICES = {"0.4": 400, "1": 1000, "2": 2000, "off": None}
+HOVER_DEFAULT = "0.4"
+hover = HOVER_DEFAULT
+
+
+def set_hover(choice):
+    """Sets the Hover tips choice (an unknown one = the default) and returns it."""
+    global hover
+    hover = choice if choice in HOVER_CHOICES else HOVER_DEFAULT
+    return hover
+
+
+def hover_ms():
+    """How long a tooltip waits before it shows, in ms; None = Hover tips are off."""
+    return HOVER_CHOICES[hover]
 
 
 
@@ -52,7 +69,9 @@ class Tooltip:
 
     def schedule(self):
         self.hide()
-        self.job = self.later(400, self.show)
+        ms = hover_ms()
+        if ms is not None:  # (Hover tips: Off = none)
+            self.job = self.later(ms, self.show)
 
     def later(self, ms, func):
         """after() on the main window, not the widget: a widget closed before it runs would leave Tk calling a

@@ -409,6 +409,18 @@ class SettingsWindow(tk.Toplevel):
         tips = self.app.tips
         f.head(tr("settings.head_tips"))
         f.row(None, self.tick(f.page, "help.show_a_tip_the_first_time", tips.on, self.app.schedule_autosave))
+        # Hover tips (user 2026-11-30): how long the mouse rests before a tooltip shows, or Off. Read by place.
+        from window import widgets_tips
+        choices = list(widgets_tips.HOVER_CHOICES)
+        names = [tr("settings.hover_off") if c == "off" else tr("settings.hover_after", s=c) for c in choices]
+        box = self.hover_box = f.row(tr("settings.hover_tips"), ttk.Combobox(
+            f.page, values=names, state="readonly", width=16), tip=tr("settings.hover_tips_tip"))
+        box.current(choices.index(widgets_tips.hover))
+
+        def hover_picked(e):
+            widgets_tips.set_hover(choices[max(0, box.current())])
+            self.app.schedule_autosave()
+        box.bind("<<ComboboxSelected>>", hover_picked)
         row = f.row(None, ttk.Frame(f.page))
         note = self.tips_note = ttk.Label(row, text="", foreground=look.GOOD)
 

@@ -38,6 +38,8 @@ What's new:
 
 • Tips that list several choices (the Limiter, Fill, the synth window's Mode and others) now show one choice per line.
 
+• Settings → General → Hover tips: choose how long the mouse rests on something before its tip shows (0.4 s as before, 1 s or 2 s), or turn hover tips off. See [page:settings|Settings].
+
 • Fixed: on some PCs Spiderweb could crash while starting and stay stuck behind Windows' crash window. A failed start is now quietly tried again first.
 • Fixed: Draw on Domino could hold Spiderweb up while handing the keyboard back to a busy Domino.
 • Fixed: the Recycle Bin's delete box could open behind Spiderweb.

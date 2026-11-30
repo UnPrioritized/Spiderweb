@@ -178,6 +178,7 @@ APP_KEYS = {
     "seen_build": ("updates", "seen_build", str),  # (its build's commit + day: the settings backup's folder name)
     "tips_on": ("tips", "show_tips", bool),
     "tips_seen": ("tips", "seen", list),
+    "hover_tips": ("tips", "hover_tips", str),  # (widgets_tips.HOVER_CHOICES: "0.4" / "1" / "2" / "off", user 2026-11-30)
     "domino_256": ("domino", "keys_256", bool),
     "domino_remember": ("domino", "remember_shapes", bool),
     "domino_onion": ("domino", "take_onion_skin_notes", bool),
