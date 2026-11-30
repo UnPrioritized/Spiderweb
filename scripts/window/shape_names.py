@@ -8,6 +8,7 @@ from tkinter import ttk
 from files.lang import tr
 from files.system import double_click_ms
 from notes.engine import clean_own_name
+from window.notes_wait import never_waits
 from window.widgets import REDO_KEYS, TYPING, UNDO_KEYS, menu_click, popup_menu
 
 SLOW_CLICK_MS = double_click_ms()  # (a second click later than a double-click on the picked row = rename)
@@ -64,8 +65,9 @@ class ShapeListNames:
         lb.bind("<ButtonPress-3>", self.menu)
         # (any other press or key anywhere calls a waiting slow-click rename off: the box never pops up late and
         # takes the keyboard; the list's own press runs first and starts nothing; hunt 2026-11-30)
-        app.bind_all("<ButtonPress>", self.stop_slow, add="+")
-        app.bind_all("<KeyPress>", self.stop_slow, add="+")
+        # (never_waits: reads no notes, so a key on a big project never waits for them; release check 2026-11-30)
+        app.bind_all("<ButtonPress>", never_waits(self.stop_slow), add="+")
+        app.bind_all("<KeyPress>", never_waits(self.stop_slow), add="+")
         # (F2 anywhere in the main window but a text box: the picked shape's row; the toplevel's own bind tag)
         app.bind("<F2>", self.f2, add="+")
         lb.bind("<Configure>", lambda e: self.end(True), add="+")  # (the list resized / redrawn: the box goes)

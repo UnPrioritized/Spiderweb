@@ -1064,9 +1064,11 @@ class Playback:
             def release(e):
                 self._input_at = time.perf_counter()
                 self._buttons_down = max(0, getattr(self, "_buttons_down", 0) - 1)
-            self.bind_all("<ButtonPress>", press, add="+")
-            self.bind_all("<ButtonRelease>", release, add="+")
-            self.bind_all("<KeyPress>", lambda e: setattr(self, "_input_at", time.perf_counter()), add="+")
+            from window.notes_wait import never_waits  # (these read no notes: never held up by them)
+            self.bind_all("<ButtonPress>", never_waits(press), add="+")
+            self.bind_all("<ButtonRelease>", never_waits(release), add="+")
+            self.bind_all("<KeyPress>", never_waits(lambda e: setattr(self, "_input_at", time.perf_counter())),
+                          add="+")
             return False
         return (not self.player.running and self._kestrel_job is None and self._kestrel_made is None
                 and not self._buttons_down and time.perf_counter() - self._input_at >= QUIET_S)

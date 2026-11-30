@@ -160,6 +160,9 @@ def _call_sorted(self, *args):
             last_event = event_key(args[0])
         elif not _depth and not timer and app._bg_notes:
             how = sort_command(app, self)
+        if how == WAIT and getattr(func, "never_waits", False):
+            how = PASS  # (a watcher reading no notes, e.g. a bind_all key watch: it runs even after a tool window's
+            # Enter closed that window, when the event no longer says it came from there)
         if how == WAIT:
             if waits is not None:
                 waits.append(("input", repr(args[0]) if self.subst and args else repr(func)))
@@ -189,6 +192,13 @@ def _call_sorted(self, *args):
         raise
     except:  # noqa: E722 (as tkinter's own)
         self.widget._report_exception()
+
+
+def never_waits(func):
+    """Marks a Tk callback that reads no notes: it's never held up waiting for them (sorted PASS, not WAIT)."""
+    target = getattr(func, "__func__", func)
+    target.never_waits = True
+    return func
 
 
 def _key(e):
