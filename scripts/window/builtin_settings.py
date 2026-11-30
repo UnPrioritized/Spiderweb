@@ -151,6 +151,9 @@ class BuiltinPanel(ttk.Frame):
         Tooltip(e, ctip)
         Tooltip(lb2, ctip)
         r += 1
+        # (our own OmniMIDI, without Kestrel's: both sides together always, no tick)
+        r = self.linked_tick(r, "builtin", app.play_omni_linked, app.on_play_limiter, app.play_limiter,
+                             lambda: omni_ok)
 
         def show(*_):
             if not cb.winfo_exists():
@@ -273,6 +276,8 @@ class BuiltinPanel(ttk.Frame):
         r = self.number_row(r, "ceiling_db", "ks.ceiling", kestrel.DECIMALS["ceiling_db"], unit=tr("ks.ceiling_unit"),
                             steps=(0.5, 3, 0.1))
         self.grey_ceiling(vars_["limiter"], app.kestrel_entries["ceiling_db"])
+        r = self.linked_tick(r, "kestrel", vars_["omni_linked"], lambda: app.on_kestrel_opt("omni_linked"),
+                             vars_["limiter"])
         c = ttk.Checkbutton(box, text=tr("ks.dc"), variable=vars_["dc_blocker"],
                             command=lambda: app.on_kestrel_opt("dc_blocker"), takefocus=False)
         c.grid(row=r, column=1, columnspan=2, sticky="w", pady=3)
@@ -396,6 +401,9 @@ class BuiltinPanel(ttk.Frame):
                                                       unit=tr("ks.ceiling_unit"), steps=(0.5, 3, 0.1), ahead=True,
                                                       tip="ks.ceiling_tip"))
         self.grey_ceiling(app.ahead_vars["limiter"], app.ahead_entries["ceiling_db"])
+        keyed("omni_linked", lambda r: self.linked_tick(r, "ahead", app.ahead_vars["omni_linked"],
+                                                        lambda: app.on_ahead_opt("omni_linked"),
+                                                        app.ahead_vars["limiter"]))
 
         def dc_row(r):  # (user 2026-11-04: beside its limiter, as Kestrel's own)
             c = ttk.Checkbutton(box, text=tr("ks.dc"), variable=app.ahead_vars["dc_blocker"],
@@ -531,6 +539,7 @@ class BuiltinPanel(ttk.Frame):
         """The rows of "builtin", "kestrel" or "ahead" (Rendered ahead); True / False = Kestrel's / Built-in's. The
         soundfont list stays."""
         which = {True: "kestrel", False: "builtin"}.get(which, which)
+        self.which = which
         for rows, mine in ((self.bass_rows, "builtin"), (self.k_rows, "kestrel"), (self.a_rows, "ahead")):
             for w in rows:
                 w.grid() if which == mine else w.grid_remove()
@@ -541,6 +550,27 @@ class BuiltinPanel(ttk.Frame):
                 for w in rows:
                     w.grid() if key in shown else w.grid_remove()
             self.sync_fonts_note()
+        self.sync_linked()
+
+    def linked_tick(self, r, group, var, command, limiter_var, ok=lambda: True):
+        """"Link left and right" (user 2026-11-30): OmniMIDI's two sides turned down together, off by
+        default (the original turns each down on its own: a busy mix drifts left and right). Shown only while
+        OmniMIDI is picked in its group's Limiter list (and ok(): Kestrel's OmniMIDI is the one playing)."""
+        c = ttk.Checkbutton(self, text=tr("ks.omni_linked"), variable=var, command=command, takefocus=False)
+        c.grid(row=r, column=1, columnspan=2, sticky="w", pady=3)
+        Tooltip(c, tr("ks.omni_linked_tip"))
+        if not hasattr(self, "linked"):
+            self.linked = []
+        self.linked.append((c, group, limiter_var, ok))
+        follow(c, limiter_var, lambda *a: self.sync_linked())
+        return r + 1
+
+    def sync_linked(self):
+        from files.synth import LIMIT_OMNI
+        for c, group, var, ok in getattr(self, "linked", ()):
+            if c.winfo_exists():
+                c.grid() if getattr(self, "which", None) == group and var.get() == LIMIT_OMNI and ok() \
+                    else c.grid_remove()
 
     def sync_fonts_note(self):
         """The "several soundfonts: Kestrel makes it" line under Merlin's tick: shown only while it's true."""

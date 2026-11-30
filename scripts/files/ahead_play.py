@@ -127,7 +127,7 @@ class AheadLimiter:
 
     omni = None
 
-    def __init__(self, mode=2, ceiling_db=0.0, dc=True):
+    def __init__(self, mode=2, ceiling_db=0.0, dc=True, linked=False):
         self.mode = mode
         # (DC blocker ahead of it, user 2026-11-04: Shinki's wall end is nearly all DC (117 dB of 117.5 dB), the
         # limiter pulled everything down with it: a dark dip before the end, a noisy tail after)
@@ -136,7 +136,7 @@ class AheadLimiter:
         # (user 2026-11-04: KESTREL'S OWN output stage when the connector has it (0.7.0): DC blocker + its Balanced /
         # Brickwall (+ Omni, 0.10.3), exactly as official renders sound; ours below = the fallback (BASSMIDI-only
         # setups))
-        self.kestrel = kestrel.Stage.make(mode, ceiling_db, dc)
+        self.kestrel = kestrel.Stage.make(mode, ceiling_db, dc, linked)  # (linked: OmniMIDI's two sides together)
         if self.kestrel is not None:
             self.DELAY = self.kestrel.latency
             return
@@ -433,7 +433,7 @@ class AheadPlay:
         o = take_opts(self.app.ahead_opts)
         try:
             self.audio = Player(self.app.synth, self.pull, 1.0, limiter=AheadLimiter(o["limiter"], o["ceiling_db"],
-                                                                                    o["dc_blocker"]))
+                                                                                    o["dc_blocker"], o["omni_linked"]))
         except SynthError as e:
             self.audio = None
             return str(e)

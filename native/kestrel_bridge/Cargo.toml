@@ -1,6 +1,6 @@
 [package]
 name = "kestrel_bridge"
-version = "0.10.3"
+version = "0.10.4"
 edition = "2021"
 publish = false
 description = "Spiderweb's live connection to the Kestrel GPU synth: a C ABI over Kestrel's live render"
@@ -16,10 +16,10 @@ anyhow = "1"
 
 # (Windows: DirectX 12 through its shader compiler, as Kestrel's own builds; Linux: Vulkan)
 [target.'cfg(windows)'.dependencies]
-kestrel = { git = "https://github.com/UnPrioritized/kestrel-midi", rev = "7ea45133569f455c339eee19726fa0b7049ce91b", default-features = false, features = ["dx12-dxc"] }
+kestrel = { git = "https://github.com/UnPrioritized/kestrel-midi", rev = "74e1b13169244c5cfafb5d2ad6095cc56fe5727e", default-features = false, features = ["dx12-dxc"] }
 
 [target.'cfg(not(windows))'.dependencies]
-kestrel = { git = "https://github.com/UnPrioritized/kestrel-midi", rev = "7ea45133569f455c339eee19726fa0b7049ce91b", default-features = false }
+kestrel = { git = "https://github.com/UnPrioritized/kestrel-midi", rev = "74e1b13169244c5cfafb5d2ad6095cc56fe5727e", default-features = false }
 
 [dev-dependencies]
 log = "0.4"

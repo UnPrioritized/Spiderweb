@@ -949,7 +949,7 @@ def stage_ready():
         return False
 
 
-def _make_stage(mode, ceiling_db):
+def _make_stage(mode, ceiling_db, linked=False):
     """Kestrel's own output stage for a BASS stream: (kestrel.Stage, the own loops' sw_stage_dsp), or None without
     the connector (0.7.0) or the own loops (64-bit): the caller falls back to the OmniMIDI-style limiter."""
     from files import speed
@@ -960,7 +960,7 @@ def _make_stage(mode, ceiling_db):
     from files import kestrel
     if mode == LIMIT_OMNI and not kestrel.omni_here():
         return None
-    st = kestrel.Stage.make(mode, ceiling_db, False)
+    st = kestrel.Stage.make(mode, ceiling_db, False, linked)
     return (st, dsp) if st is not None else None
 
 
@@ -976,7 +976,7 @@ class _Limited:
     stage, stage_dsp, _stage_proc, _stage_user, stage_key, _stage_gen = None, 0, None, None, None, 0
     _dipped, _full_vol = False, 1.0  # (a swap's volume dip under way; the stream's own volume, Live sets it)
 
-    def set_limiter(self, mode, ceiling_db=0.0):
+    def set_limiter(self, mode, ceiling_db=0.0, linked=False):
         """mode = LIMIT_*; ceiling_db = the stage's ceiling. Balanced / Brickwall / OmniMIDI = Kestrel's own stage
         (OmniMIDI = its Omni, user 2026-11-30: the same as Kestrel live's, ceiling used); without the connector or the
         own loops = our own OmniMIDI-style one below (full volume, no ceiling). True = that own one always (older
@@ -985,7 +985,7 @@ class _Limited:
         mode = LIMIT_OMNI if mode is True else LIMIT_OFF if mode is False or mode is None else int(mode)
         key, made = None, None
         if mode != LIMIT_OFF and not own_only:
-            key = (mode, round(float(ceiling_db), 1))
+            key = (mode, round(float(ceiling_db), 1), bool(linked) and mode == LIMIT_OMNI)
             if key != self.stage_key:
                 made = _make_stage(*key)
                 if made is None:

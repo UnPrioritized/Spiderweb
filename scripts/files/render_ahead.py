@@ -34,15 +34,16 @@ DEFAULTS = {"voices": 1 << 20,  # (Kestrel's own default: making ahead can affor
             "exact": False,
             # (M2, user 2026-11-03, ON at first: stopped, the play line rested REST_S = made from there, so a heavy
             # song can be waited out before Play)
-            "while_stopped": True}
-BOOLS = ("lower", "exact", "while_stopped", "dc_blocker")  # (ticks: True / False)
+            "while_stopped": True,
+            "omni_linked": False}  # (user 2026-11-30: OmniMIDI's two sides together; off = as the original)
+BOOLS = ("lower", "exact", "while_stopped", "dc_blocker", "omni_linked")  # (ticks: True / False)
 REST_S = 0.5  # seconds the play line / notes rest before making starts while stopped
 # rows shown for each engine ("card" = the shared one; Merlin reads neither Max voices nor Interpolation, and
 # can't skip quiet notes yet: those pieces would go to Kestrel)
-ROWS = {"merlin": ("exact", "card", "block", "limiter", "ceiling_db", "dc_blocker"),
+ROWS = {"merlin": ("exact", "card", "block", "limiter", "ceiling_db", "omni_linked", "dc_blocker"),
         "kestrel": ("card", "voices", "lower", "block", "interpolation", "min_velocity", "limiter", "ceiling_db",
-                    "dc_blocker"),
-        "bassmidi": ("bass_voices", "lower", "limiter", "ceiling_db", "dc_blocker")}
+                    "omni_linked", "dc_blocker"),
+        "bassmidi": ("bass_voices", "lower", "limiter", "ceiling_db", "omni_linked", "dc_blocker")}
 
 
 def check_opt(key, value):

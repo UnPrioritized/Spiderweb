@@ -69,6 +69,9 @@ pub struct KbOptions {
     /// (0.9.0) A piece's tempo clock starts with this many ticks carried over (Kestrel's Config::tempo_seed): where
     /// a clock that ran from the song's start has it, so the piece's notes fall on a whole render's frames. 0 = none.
     pub clock_seed: f64,
+    /// (0.10.4) Omni (limiter 3) turns both sides down together (Kestrel's Config::omni_linked, our fork); 0 = each
+    /// side on its own, as OmniConverter's (a busy mix drifts left and right).
+    pub omni_linked: u32,
 }
 
 impl Default for KbOptions {
@@ -96,6 +99,7 @@ impl Default for KbOptions {
             lfo: 1,
             mod_env: 1,
             clock_seed: 0.0,
+            omni_linked: 0,
         }
     }
 }
@@ -429,6 +433,7 @@ fn config(opts: &KbOptions) -> Result<Config> {
             3 => LimiterMode::Omni,
             _ => LimiterMode::Brickwall,
         },
+        omni_linked: opts.omni_linked != 0,
         dc_blocker: opts.dc_blocker != 0,
         dc_blocker_hz: if opts.dc_blocker_hz.is_finite() && opts.dc_blocker_hz > 0.0 {
             (opts.dc_blocker_hz as f64).clamp(1.0, 200.0)
@@ -1134,7 +1139,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.10.3; Kestrel 1.4.0 (mbms0/kestrel-midi 844b002 moved onto 1.4.0 + Spiderweb's changes UnPrioritized/kestrel-midi 1e9549c)";
+    static V: &CStr = c"0.10.4; Kestrel 1.4.0 (mbms0/kestrel-midi 844b002 moved onto 1.4.0 + Spiderweb's changes UnPrioritized/kestrel-midi 1e9549c)";
     V.as_ptr()
 }
 

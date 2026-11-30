@@ -1467,8 +1467,9 @@ class Playback:
         self._ov_last = self._ov_changed = float("-inf")
 
     def builtin_limiter(self):
-        """Built-in BASSMIDI's Limiter (synth.LIMIT_*) + Ceiling (dB), as its streams take them."""
-        return self.play_limiter.get(), self.play_ceiling_db
+        """Built-in BASSMIDI's Limiter (synth.LIMIT_*) + Ceiling (dB) + OmniMIDI's two sides together, as its streams
+        take them."""
+        return self.play_limiter.get(), self.play_ceiling_db, self.play_omni_linked.get()
 
     def on_play_ceiling(self):
         """The Ceiling box (typed, Enter / leaving it / scrubbed): a wrong number goes back to the one in use."""

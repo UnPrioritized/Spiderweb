@@ -793,7 +793,7 @@ class ProjectFiles:
                               "rebar_between": getattr(self.tempo_pane, "rebar_between", False),
                               "midi_device": self.midi_device.get(), "play_voices": self.play_voices,
                               "play_voice_guard": self.play_guard.get(), "play_limiter_mode": self.play_limiter.get(),
-                              "play_ceiling_db": self.play_ceiling_db,
+                              "play_ceiling_db": self.play_ceiling_db, "play_omni_linked": self.play_omni_linked.get(),
                               "edo10_piano": self.edo10_piano.get(), "stop_mode": self.stop_mode.get(),
                               "backup_count": self.backup_count.get(), "backup_gb": self.backup_gb.get(),
                               "edo31_pin_a": self.edo_pin_a.get(), "edo31_a_hz": self.edo_a,
@@ -1077,6 +1077,7 @@ class ProjectFiles:
             ok = isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
             self.play_ceiling_db = round(float(v), 1) + 0.0 if ok else 0.0
             self.play_ceiling.set(f"{self.play_ceiling_db:g}")
+            self.play_omni_linked.set(win.get("play_omni_linked") is True)
             self.edo10_piano.set(win.get("edo10_piano") is True)
             self.out.edo_drums = not self.edo10_piano.get()
             from window.app_playback import STOP_MODES

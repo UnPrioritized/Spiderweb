@@ -337,6 +337,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.play_limiter = tk.IntVar(self, value=LIMIT_OMNI)
         self.play_ceiling_db = 0.0
         self.play_ceiling = tk.StringVar(self, value="0")
+        self.play_omni_linked = tk.BooleanVar(self, value=False)  # (OmniMIDI's two sides together: off = as the original)
         # 31-EDO: channel 10 as tuned rows in a piano sound (user 2026-11-10; off = drums, the template's way)
         self.edo10_piano = tk.BooleanVar(self, value=False)
         self.stop_mode = tk.StringVar(self, value="stay")  # (Settings → Sound "When playback stops": STOP_MODES)
@@ -406,7 +407,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         # when it opens (a change = opened again at the next Play: fresh_builtin)
         self.kestrel_opts = dict(KESTREL_DEFAULTS)
         self.kestrel_vars = {"voices": tk.StringVar(self, value=f"{KESTREL_DEFAULTS['voices']}"),
-                             **{k: tk.BooleanVar(self, value=KESTREL_DEFAULTS[k]) for k in ("lower", "dc_blocker")},
+                             **{k: tk.BooleanVar(self, value=KESTREL_DEFAULTS[k]) for k in ("lower", "dc_blocker",
+                                                                                           "omni_linked")},
                              # (user 2026-11-02: a list (by the connector's number) + a dB box)
                              "limiter": tk.IntVar(self, value=KESTREL_DEFAULTS["limiter"]),
                              "ceiling_db": tk.StringVar(self, value=f"{KESTREL_DEFAULTS['ceiling_db']:g}"),

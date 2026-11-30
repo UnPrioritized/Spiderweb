@@ -125,6 +125,7 @@ APP_KEYS = {
     # (user 2026-11-30: ... Built-in's Limiter list, synth.LIMIT_*: 0 off / 1 brickwall / 2 balanced / 3 omnimidi)
     "play_limiter_mode": ("sound", "builtin_limiter_mode", int),
     "play_ceiling_db": ("sound", "builtin_limiter_ceiling_db", float),
+    "play_omni_linked": ("sound", "builtin_omnimidi_both_sides_together", bool),  # (user 2026-11-30)
     "edo10_piano": ("sound", "edo31_channel_10_as_piano", bool),
     "stop_mode": ("sound", "when_playback_stops", str),  # (app_playback.STOP_MODES, user 2026-11-23)
     "backup_count": ("files", "backups_per_project", int),  # (files/recent.BACKUP_COUNT, user 2026-11-23)
@@ -140,6 +141,7 @@ APP_KEYS = {
     "kestrel_limiter": ("sound", "kestrel_limiter_mode", int),
     "kestrel_ceiling_db": ("sound", "kestrel_limiter_ceiling_db", float),
     "kestrel_dc_blocker": ("sound", "kestrel_dc_blocker", bool),
+    "kestrel_omni_linked": ("sound", "kestrel_omnimidi_both_sides_together", bool),  # (user 2026-11-30)
     "kestrel_card": ("sound", "kestrel_graphics_card", str),  # (13g: "backend:name", empty = Kestrel's pick)
     "kestrel_interpolation": ("sound", "kestrel_interpolation", int),
     "kestrel_min_velocity": ("sound", "kestrel_velocity_threshold", int),
@@ -159,6 +161,7 @@ APP_KEYS = {
     "ahead_exact": ("sound", "rendered_ahead_kestrel_where_merlin_not_exact", bool),
     "ahead_while_stopped": ("sound", "rendered_ahead_make_while_stopped", bool),
     "ahead_dc_blocker": ("sound", "rendered_ahead_dc_blocker", bool),
+    "ahead_omni_linked": ("sound", "rendered_ahead_omnimidi_both_sides_together", bool),  # (user 2026-11-30)
     "soundfont": ("sound", "soundfont", str),  # (the Hz bass preview's "font": shared with Built-in BASSMIDI)
     "more_soundfonts": ("sound", "more_soundfonts", PATHS),  # (the ones under it in the list, user 2026-10-25)
     "hz_on": ("hz_preview", "on", bool),
