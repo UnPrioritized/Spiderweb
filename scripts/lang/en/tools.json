@@ -1077,7 +1077,7 @@
  "between.preview_hint_drawn_dark": "Blue = the first shape, white = the last. Each piece turns into the nearest piece of the other shape; a piece with none shrinks to a dot (or grows from one). Click a shape's line to push it with the pad (yellow = the one pushed).",
  "between.push_on": "Push: {name}",
  "between.key_n": "Key {n}",
- "between.push_tip": "Drag from the middle: the steps leave the picked shape this way, and the further out, the harder. Middle = no push (straight). The middle pulls the stick in; hold Shift to place it anywhere. Ctrl = 8 ways only. Double-click or middle-click = no push.",
+ "between.push_tip": "Drag from the middle: the steps leave the picked shape this way, and the further out, the harder.\n• Middle = no push (straight). The middle pulls the stick in; hold Shift to place it anywhere.\n• Ctrl = 8 ways only.\n• Double-click or middle-click = no push.",
  "between.push_none": "No push",
  "between.push_amount": "{n} %, {a}°",
  "between.smooth": "Smooth through keys",
