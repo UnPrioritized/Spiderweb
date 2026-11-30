@@ -24,6 +24,16 @@ What's new:
 
 • Fixed: on some phones running Windows programs through an emulator, Spiderweb crashed at almost every start while making its menus. Signs those emulators can't draw (arrows and the like) now show as plain text instead of empty boxes.
 
+• Shapes can have their own names. Rename a shape in the Shapes list (right-click → Rename, F2, or click the picked row again slowly), or type it in the Name box in Properties. The list shows your name first and the kind of shape after it. Right-click → Clear the name goes back to the automatic name.
+
+• Export MIDI is now named after your project. While Output file is left as it was (empty, or spiderweb.mid), saving the project as "song.spwb" makes the export "song.mid" in the same folder. A name you typed yourself is never changed.
+
+• Built-in BASSMIDI's Limiter tick is now a Limiter list with a Ceiling in dB, the same list as Kestrel (GPU) and Rendered ahead: Balanced, Brickwall, OmniMIDI or Off. Built-in BASSMIDI starts on OmniMIDI (your old tick carries over: on = OmniMIDI, off = Off). Each MIDI out keeps its own pick.
+
+• OmniMIDI is now in Kestrel (GPU)'s and Rendered ahead's Limiter lists too. With OmniMIDI picked on any of the three, a "Link left and right" tick turns both sides down together, so busy stereo stays in the middle instead of drifting left or right. It's off by default, like OmniMIDI itself.
+
+• Fixed: changing the limiter or the Ceiling quickly while playing could leave Built-in BASSMIDI quiet or silent.
+
 ## Version 1.8.2
 ^^ 2026/11/29 05:13:27 UTC+07:00 · 5d0e6386
 

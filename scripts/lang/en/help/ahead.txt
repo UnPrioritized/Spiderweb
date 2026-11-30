@@ -48,7 +48,7 @@ Settings (File menu) → Sound, while Rendered ahead is picked:
 
 • Block size, Interpolation, Velocity threshold: as in Kestrel (GPU) playback.
 
-• Limiter: keeps very loud parts from clipping, over the whole sound (no jumps where pieces meet). Balanced first evens out long loud parts a little, then catches the peaks; Brickwall only catches the peaks; Off lets them clip. Ceiling = the loudest it lets through, in dB. It's Kestrel's own limiter, so the sound matches Kestrel's renders.
+• Limiter: keeps very loud parts from clipping, over the whole sound (no jumps where pieces meet). Balanced first evens out long loud parts a little, then catches the peaks; Brickwall only catches the peaks; OmniMIDI turns down at once and comes back up slowly (busy parts can swing in loudness); Off lets them clip. Ceiling = the loudest it lets through, in dB. It's Kestrel's own limiter, so the sound matches Kestrel's renders. With OmniMIDI, "Link left and right" turns both sides down together, so busy stereo doesn't drift left and right (off at first, like OmniMIDI itself).
 
 • DC blocker (on at first): takes out the slow drift away from the middle that millions of stacked notes add up to, before the limiter. Without it the limiter turns the music down along with that drift: a dense wall's end then sounds dull, with a noisy tail after it.
 
