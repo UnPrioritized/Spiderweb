@@ -205,7 +205,7 @@ signature for you.
 Tested with Python 3.14.7, NumPy 2.5.5, Pillow 13.0.0, uharfbuzz 0.57.0, python-bidi 0.6.12 and Numba 0.68.1. If
 something misbehaves with other versions, these are known to work:
 ```
-pip install numpy==2.5.4 pillow==13.0.0 uharfbuzz==0.57.0 python-bidi==0.6.12
+pip install numpy==2.5.5 pillow==13.0.0 uharfbuzz==0.57.0 python-bidi==0.6.12
 ```
 
 **Playback** goes to the MIDI out picked in Settings → Sound: Windows' MIDI output, Built-in BASSMIDI (Spiderweb's own
