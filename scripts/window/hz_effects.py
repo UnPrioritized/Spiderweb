@@ -621,6 +621,8 @@ class FxPane:
         return x, self.y_of(float(v))
 
     def say(self, text):
+        from window.widgets import one_line
+        text = one_line(text)  # (a status line: one-choice-per-line tips on one line, never taller)
         if text != self.says:
             self.says = text
             self.win.show_status()

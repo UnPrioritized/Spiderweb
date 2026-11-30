@@ -152,6 +152,8 @@ def _call_sorted(self, *args):
         func, app = self.func, _app
         if app is None or threading.current_thread() is not _main:
             return func(*args)
+        if self.subst and args and _watchers:
+            _watch(args[0])  # (input watchers: once per key / button event, whichever binding runs)
         timer = _timer(func)
         how = PASS
         if self.subst and args and not _depth:
@@ -192,6 +194,39 @@ def _call_sorted(self, *args):
         raise
     except:  # noqa: E722 (as tkinter's own)
         self.widget._report_exception()
+
+
+_watchers = {}  # event kind ("KeyPress" / "ButtonPress" / "ButtonRelease") -> [func(e)] (watch_input)
+_watched = None  # (event_key of the last event handed to them: once per event)
+
+
+def watch_input(app, kind, func):
+    """func(e) runs once for EVERY kind event anywhere in Spiderweb, read no notes, never waits. A plain
+    bind_all("<KeyPress>") misses keys with a shortcut of their own (Tk runs only the most specific binding of
+    a tag: Home, Space, Ctrl+Z... never reached it; hunt 2026-11-30), so the watchers run here, from every
+    callback of the event (_call_sorted); one catch-all binding per kind makes sure every event has one."""
+    if kind not in _watchers:
+        _watchers[kind] = []
+        app.bind_all(f"<{kind}>", never_waits(_nothing), add="+")
+    _watchers[kind].append(func)
+
+
+def _nothing(e=None):
+    pass
+
+
+def _watch(e):
+    global _watched
+    kind = getattr(getattr(e, "type", None), "name", None) or str(getattr(e, "type", ""))
+    funcs = _watchers.get(kind)
+    if not funcs:
+        return
+    k = event_key(e)
+    if k == _watched:
+        return
+    _watched = k
+    for func in list(funcs):
+        func(e)
 
 
 def never_waits(func):
@@ -235,6 +270,17 @@ def pass_window(w):
     return False
 
 
+def gone(app, w):
+    """w (an event's widget) no longer exists: tkinter hands a closed widget's events over as its path text. Tk's own
+    widgets (a dropdown's list) are path texts too, but still exist."""
+    if not isinstance(w, str) or not w:
+        return False
+    try:
+        return not int(app.tk.call("winfo", "exists", w))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def event_key(e):
     """What tells one event from another (every binding of the same event sees the same)."""
     return tuple(getattr(e, k, None) for k in ("serial", "type", "time", "x_root", "y_root", "num", "keysym", "state"))
@@ -258,6 +304,10 @@ def _sort_event(app, e):
         return PASS
     if pass_window(getattr(e, "widget", None)):
         return VIEW if kind == "Motion" and not state & BUTTONS else PASS
+    if gone(app, getattr(e, "widget", None)):
+        return PASS  # (the event's own widget closed while it was handled, e.g. a tool window's OK / Enter: its
+        # action already ran; the rest of it (bind_all watchers) runs at once, and whatever reads notes still waits
+        # for them by itself (late_attr). Hunt 2026-11-30: a mouse OK in Chop froze 1.4 s on a big project)
     if kind == "Motion":
         return VIEW if not state & BUTTONS or view_widget(app, e.widget) and not app.roll.drag else WAIT
     if kind == "MouseWheel" or kind in ("ButtonPress", "ButtonRelease") and getattr(e, "num", 0) in (4, 5):

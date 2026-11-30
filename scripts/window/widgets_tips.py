@@ -18,7 +18,12 @@ hover = HOVER_DEFAULT
 def set_hover(choice):
     """Sets the Hover tips choice (an unknown one = the default) and returns it."""
     global hover
-    hover = choice if choice in HOVER_CHOICES else HOVER_DEFAULT
+    text = str(choice if choice is not None else "").split("#")[0].strip().lower().removesuffix("s").strip()
+    try:  # (typed by hand in settings.ini: "1.0", "2 s", "OFF"...)
+        text = next(k for k in HOVER_CHOICES if k != "off" and float(k) == float(text))
+    except (ValueError, StopIteration):
+        pass
+    hover = text if text in HOVER_CHOICES else HOVER_DEFAULT
     return hover
 
 
@@ -67,9 +72,20 @@ class Tooltip:
         self.used = True
         self.hide()
 
+    readable = False  # (True: the tip only holds text that can't be read otherwise: a cut-off name / status line)
+
+    def off_text(self):
+        """What still shows with Hover tips Off (user 2026-11-30, hunt pick B): a cut-off text in full, or why the
+        widget is greyed. "" = nothing."""
+        if self.readable:
+            return self.text
+        return greyed_reason(self) if self.why is not None else ""
+
     def schedule(self):
         self.hide()
         ms = hover_ms()
+        if ms is None and self.off_text():
+            ms = HOVER_CHOICES[HOVER_DEFAULT]  # (Off: only what can't be read any other way, at the usual wait)
         if ms is not None:  # (Hover tips: Off = none)
             self.job = self.later(ms, self.show)
 
@@ -85,7 +101,10 @@ class Tooltip:
             return False
 
     def shown_text(self):
-        """The text the box shows: while the widget is greyed, the reason first (QoL H, user 2026-11-23)."""
+        """The text the box shows: while the widget is greyed, the reason first (QoL H, user 2026-11-23). Hover tips
+        Off: only off_text."""
+        if hover_ms() is None:
+            return self.off_text()
         why = greyed_reason(self) if self.why is not None else ""
         if not why:
             return self.text
@@ -178,6 +197,7 @@ def greyed_why(widget, why, owner=None):
 class ListTip(Tooltip):
     """A list's row whose text is cut off at the list's right edge shows its whole text while the mouse rests on
     it, under that row."""
+    readable = True  # (a cut-off row in full: still shows with Hover tips Off)
 
     WATCH_MS = 250  # while the mouse rests on a row: how often the row is checked for a refill / scroll under it
 

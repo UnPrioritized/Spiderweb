@@ -772,9 +772,20 @@ class PointGraph:
         popup_menu(m, e.widget, e)
 
 
+def one_line(text):
+    """A tip written one choice per line ("intro:\\n• A = ...\\n• B = ...\\nmore") as one line for a status line:
+    the lines joined with " · ", the "•" signs left out (hunt 2026-11-30: a 5-line status made the Hz window jump)."""
+    if not text or "\n" not in text:
+        return text
+    parts = [p.strip() for p in text.split("\n")]
+    parts = [p[1:].strip() if p.startswith("•") else p for p in parts]
+    return " · ".join(p for p in parts if p)
+
+
 def shortened(label, text, reserve=0):
     """text as a one-line ttk label shows it: whole when it fits in the label's width (less its padding and
-    reserve px), else its longest start that fits followed by "…"."""
+    reserve px), else its longest start that fits followed by "…". Line breaks become " · " (one_line)."""
+    text = one_line(text)
     if not text or label.winfo_width() <= 1:
         return text
     pad = [str(p) for p in label.tk.splitlist(label.cget("padding"))]  # (left [top right bottom])
@@ -804,6 +815,7 @@ class ShortLabel(ttk.Label):
         super().__init__(master, width=least, **kw)
         self._full = ""
         self.tip = Tooltip(self, "")
+        self.tip.readable = True  # (only the cut-off text: still shows with Hover tips Off)
         self.bind("<Configure>", lambda e: self._put(self._full), add="+")
         self._put(text)
 
@@ -844,6 +856,7 @@ class StatusLine(ttk.Label):
         self.red, self.red_piece = None, ""
         # (text longer than the line ends in "…", the whole of it in a tip; user 2026-10-19: no texts cut off)
         self.tip = Tooltip(self, "")
+        self.tip.readable = True  # (only the cut-off text: still shows with Hover tips Off)
         self.bind("<Configure>", lambda e: self._put(self._full), add="+")
 
     def set_red(self, label, piece):

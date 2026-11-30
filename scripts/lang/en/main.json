@@ -2376,7 +2376,7 @@
  "settings.hover_tips": "Hover tips:",
  "settings.hover_after": "After {s} s",
  "settings.hover_off": "Off",
- "settings.hover_tips_tip": "How long the mouse rests on a button, box or list row before its tip shows. Off = no hover tips at all (F1 still opens Help).",
+ "settings.hover_tips_tip": "How long the mouse rests on a button, box or list row before its tip shows. Off = no hover tips; only a name or line cut off with \"…\" still shows in full, and a greyed control still says why (F1 still opens Help).",
  "settings.head_files": "Project files",
  "settings.head_backups": "Backups",
  "settings.why_keep": "\"Keep notes made there\" is off. Tick it first.",
