@@ -919,10 +919,13 @@ class ProjectFiles:
             if self.load_notes:
                 self.after(300, lambda: self.tell_load_notes(tr("project.opening_your_last_session"), kept))
             return True
-        try:
-            kept = tr("project.it_was_kept_as", broken=keep_aside(path, "autosave-broken", move=True))
-        except OSError:
-            kept = ""
+        kept = ""
+        for move in (True, False):  # (held by another program: a copy, else the next autosave writes over it)
+            try:
+                kept = tr("project.it_was_kept_as", broken=keep_aside(path, "autosave-broken", move=move))
+                break
+            except OSError:
+                pass
         opened = os.path.exists(backup) and opens(backup)
         if opened:
             self.find_loaded_later()
