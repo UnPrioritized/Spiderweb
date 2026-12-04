@@ -207,6 +207,18 @@ class MidiFile:
         the file has it). True = found."""
         if not self.tracks:
             return False
+        found = False
+        while self._resync_one(f, top):  # (a loop, not a call per track: thousands of cut tracks in a row)
+            found = True
+            n = self.tracks[-1]
+            if n.size >= n.declared:
+                return True
+        if found:  # (the last track found runs past the end too)
+            self.marks.add(M_CUT)
+        return found
+
+    def _resync_one(self, f, top):
+        """The next "MTrk" after the last track's own start taken as the next track; True = found."""
         t = self.tracks[-1]
         at = t.start
         tail = b""
@@ -231,8 +243,6 @@ class MidiFile:
                     n = Track(len(self.tracks), x, x + 8, have, size)
                     self.tracks.append(n)
                     self.pieces.append(("track", n))
-                    if have < size and not self._resync(f, top):
-                        self.marks.add(M_CUT)
                     return True
                 i = hay.find(b"MTrk", i + 1)
             tail = hay[-3:]
