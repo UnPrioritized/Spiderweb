@@ -340,7 +340,7 @@ class _Work:
             ins_b = np.concatenate([np.frombuffer(ev, np.uint8), np.asarray(ins_b, np.uint8)])
         skip =np.ascontiguousarray(self.hidden(t.number), np.int64)
         buf = self.buf
-        out = self.out_for(min(len(buf), t.size))
+        out = self.out_for(min(len(buf), t.size) + len(ins_b))  # (a new name / tempo put in must fit whole)
         st = np.zeros(midi_scan.RW_SIZE, np.int64)
         reader = self.mf.pieces_of(f, t.start, t.size, buf, self.watch)
         filled, final = next(reader)
