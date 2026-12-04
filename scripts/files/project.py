@@ -1443,9 +1443,15 @@ class ProjectFiles:
             return
         if self.load_file(path, mine=False):
             self._saved_shapes = self.saved_key()
-            self.project_file = None if self.own_file(path) or backup else os.path.normpath(path)
+            # (something left out: Save asks for a name, the file as it was is never written over by Ctrl+S)
+            lost = self.load_lost and not backup and not self.own_file(path)
+            self.project_file = None if self.own_file(path) or backup or lost else os.path.normpath(path)
             stem = recent.backed_up_name(path) if backup else None  # (Save then suggests the original name: hunt
             self.save_name = stem + PROJECT_EXT if stem else None  # 2026-11-23, user took my pick)
+            if lost:
+                recent.add("projects", path)
+                self.save_name = os.path.basename(path)
+                self.load_notes.append(tr("project.save_asks_name"))
             self.written_files.clear()  # (another project: exporting over a file the last one wrote asks again)
             self._project_gen = getattr(self, "_project_gen", 0) + 1  # (a save still being written leaves it be)
             if self.project_file:

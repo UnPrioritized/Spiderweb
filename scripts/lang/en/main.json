@@ -2910,6 +2910,7 @@
  "open.left_out": "Spiderweb opens one file at a time: {n} other files were left out.",
  "open.left_out_one": "Spiderweb opens one file at a time: 1 other file was left out.",
  "project.shapes_left_out": "{n} shapes in it couldn't be read, so they were left out (the file is damaged, or it was made by a newer Spiderweb).",
+ "project.save_asks_name": "So the file isn't replaced by this smaller copy, Save will ask for a name.",
  "project.shapes_left_out_one": "1 shape in it couldn't be read, so it was left out (the file is damaged, or it was made by a newer Spiderweb).",
  "project.opening_your_last_session": "Your last session (the autosave):\n\n",
  "project.the_autosave_as_it_was_is_kept": "\n\nThe autosave as it was is kept as:\n{kept}",
