@@ -14,7 +14,8 @@ import numpy as np
 from files import midi_scan, safefile, speed
 from files.midi_bytes import vlq
 from files.midi_out import name_event
-from files.midi_read import BIGGEST_EVENT, PIECE, SCAN_WORKERS, Cancelled, FileChanged, MidiError, TrackHash
+from files.midi_read import (BIGGEST_EVENT, M_RMID, PIECE, SCAN_WORKERS, Cancelled, FileChanged, MidiError,
+                             TrackHash)
 from files.own_tracks import PART, key_track
 
 NAME = 0x03  # a track name's meta event type (Track Properties' new name goes in its place)
@@ -66,6 +67,8 @@ def copy_through(mf, dst, walk=False, progress=None, cancel=None, retime=None, a
     if free < need:
         raise MidiError("midi.no_room", need=-(-need // 2 ** 20), free=free // 2 ** 20)
     work = _Work(mf, walk, progress, cancel, retime, added, hidden, order, props)
+    if M_RMID in mf.marks and work.changes():  # (its RIFF sizes and header place aren't rewritten: copied only)
+        raise MidiError("midi.rmi_changed")
     try:
         safefile.write_bytes(dst, work.pieces())
     except OSError as e:
@@ -98,6 +101,11 @@ class _Work:
         self.done, self.written = 0, 0
         self.buf = bytearray(PIECE)
         self.out = None
+
+    def changes(self):
+        """True = it comes out different from the file (a track written again, moved, left out, or tracks added)."""
+        return (self.retime is not None or self.added is not None or self.order is not None or bool(self.props)
+                or any(len(self.hidden(t.number)) for t in self.mf.tracks))
 
     def step(self, n):
         if self.cancel and self.cancel():

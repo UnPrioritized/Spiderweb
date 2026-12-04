@@ -3411,6 +3411,7 @@
  "midi.no_tracks": "This MIDI file has no tracks.",
  "midi.changed": "The MIDI file was changed or moved while Spiderweb was reading it. Nothing was saved.",
  "midi.same_file": "Spiderweb can't save over the MIDI file it's reading. Pick another name.",
+ "midi.rmi_changed": "This MIDI is a RIFF MIDI (.rmi), so Spiderweb can only export it unchanged. Undo the changes to its tracks and tempo, or save it as a plain .mid file first, then load that.",
  "midi.cant_write": "Couldn't save the MIDI file: {why}",
  "midi.no_room": "Not enough free disk space: {need} MB needed, {free} MB free.",
  "midi.check_failed": "Track {track} didn't come out exactly as it should, so nothing was saved.",
