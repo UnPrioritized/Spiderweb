@@ -32,14 +32,13 @@ def write_bytes(path, data):
             if attempt == 19:
                 break
             time.sleep(0.05)
-    # still locked: write it directly (like before) rather than not at all
+    # still locked: write it directly (like before) rather than not at all; a copy failing halfway keeps the
+    # whole temp file (the only full copy then)
+    shutil.copyfile(tmp, path)
     try:
-        shutil.copyfile(tmp, path)
-    finally:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
+        os.remove(tmp)
+    except OSError:
+        pass
 
 
 def write_text(path, text):
