@@ -1081,6 +1081,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 if not self.show_tempo.get():  # Domino's Conductor track; turned on when hidden, user 11-05)
                     self.show_tempo.set(True)
                     self.toggle_tempo()
+                    self.tempo_by_row = True  # (picking a track hides it again: set_conductor, user 2026-12-05)
                 self.key_pane = self.tempo_pane  # (Delete / Ctrl+C / V: the tempo's, as after clicking the pane)
             elif getattr(self, "key_pane", None) is self.tempo_pane:  # (from a track: that track's piano roll keys)
                 self.key_pane = None
@@ -4409,6 +4410,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         return self._tempo_height
 
     def toggle_tempo(self, tip=True):
+        self.tempo_by_row = False  # (shown / hidden by hand: it stays as the user left it)
         shown = list(map(str, self.panes.panes()))
         if self.show_tempo.get():
             if str(self.tempo_box) not in shown:

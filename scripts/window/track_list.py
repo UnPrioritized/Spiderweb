@@ -1668,6 +1668,9 @@ class TrackList(tk.Canvas):
         app = self.app
         if not on and getattr(app, "key_pane", None) is getattr(app, "tempo_pane", None) is not None:
             app.key_pane = None
+        if not on and getattr(app, "tempo_by_row", False) and app.show_tempo.get():  # (pane opened by the
+            app.show_tempo.set(False)  # Conductor row's Tab: gone again with another track, user 2026-12-05)
+            app.toggle_tempo()
         if self.conductor_on != on:
             self.conductor_on = on
             self.request_redraw()
