@@ -4242,6 +4242,11 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         start(self)
 
     def snap_beats(self):
+        # Drawing on Domino: Domino's quantize box decides (user 2026-12-05); unreadable = our own snap
+        # shortcut: steps counted from beat 0, Domino restarts them each bar (only odd units in odd bars differ)
+        unit = self.companion.quantize() if self.companion is not None else None
+        if unit is not None:
+            return float(self.beats) if unit == "bar" else float(unit)
         return snap_beats(self.snap.get(), self.beats)
 
     def snap_ticks(self):

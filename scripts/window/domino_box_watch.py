@@ -156,9 +156,7 @@ class BoxWatch:
         if dv.select_tool(d) is False:
             self.last = (None, "not select tool")
             return self.boxes.clear("not the Select tool")
-        unit = dv.quantize_item(d)
-        grid = dbx.Grid(ppq, dbx.UNITS[unit] if unit is not None and unit < len(dbx.UNITS) else None,
-                        dv.song_sigs(d) or ())
+        grid = dbx.Grid(ppq, dv.quantize_unit(d), dv.song_sigs(d) or ())
         t1 = v1.beat_of(let[1]) * ppq
         k1 = min(keys - 1, max(0, v1.key_of(let[2])))
         b = dbx.box(grid, t0, t1, k0, k1, keys)
@@ -209,8 +207,7 @@ class BoxWatch:
         sel = notes[notes[:, 4] != 0]
         if not len(sel):
             return [], ""
-        unit = dv.quantize_item(d)
-        step = dbx.UNITS[unit] if unit is not None and unit < len(dbx.UNITS) else None
+        step = dv.quantize_unit(d)
         gap = int(ppq * (step if isinstance(step, (int, float)) else 1))
         return dbx.groups(sel, gap), "groups"
 

@@ -69,6 +69,7 @@ class Build:
     onion_at: int = 0   # a track + this -> its onion skin object (+ ptr: u32, byte 0 = on, byte 1 = mode; + 3 ptr ->
     #                     picked track numbers (u16 each), + 4 ptr = how many); 0 = not known
     colour_at: int = 0  # a track + this: its onion skin colour byte (0-6 Red..Purple, 0xFF Automatic)
+    custom_q: int = 0   # fixed spot of the Custom quantize bytes (custom_place); 0 = found by its marker
 
 
 # sha256 of Domino.exe -> Build, checked by hand. Other Domino versions: found by name (files/domino_builds.py,
@@ -79,7 +80,7 @@ BUILDS = {
         beat_px=0x1D0, h_slot=0x5B4C8C, h_vtable=0x567F4C, left=0x234,
         c_slot=0x5B49F4, c_vtable=0x55D60C, cursor=0x190, song=0x184, ppq_at=0xC,
         tracks_at=0x14, track_now=0x24, track_ch=0x8, events_at=0x18, note_vt=0x55AB28, undo_at=0x188, path_at=0xA8,
-        doc_path_at=0x18C, ts_vt=0x55B750, onion_at=0x34, colour_at=0x48),
+        doc_path_at=0x18C, ts_vt=0x55B750, onion_at=0x34, colour_at=0x48, custom_q=0x5B4AB0),
 }
 # (shown when a Domino can't be read)
 KNOWN_VERSIONS = "Domino 1.41b, 1.42, 1.43, 1.44, and the 1.45 test builds, 32-bit and 64-bit (the 256 keys mod too)"
@@ -418,6 +419,7 @@ class Domino:
     forced: bool = False  # read anyway, the user's "Try anyway" (no checks)
     rows_off: int = 0    # (reads in a row whose key rows didn't match the grid's height)
     hid_at: float = 0.0  # (when its known grid window last stopped looking shown; 0 = shown)
+    cq_at: object = None  # (custom_place: None = not looked yet, 0 = not found)
 
     def handle(self):
         if not self._handle:
@@ -933,6 +935,55 @@ def quantize_item(d):
         d._quantize = h
     got = _send(h, 0x147) if h else None  # CB_GETCURSEL
     return got if got is not None and got >= 0 else None
+
+
+# The Custom quantize window's last OK'd values = 4 bytes: kind (0 one note, 1 count notes, 2 dotted, 3 double
+# dotted), count, note, divided by (dev/scratch/cq_scan.py, 2026-12-05). 1.45 (32 / 64-bit, nightlies, 256 keys
+# mod) and the 64-bit 1.43 mod keep them in the program's data right after these three numbers; 1.43 32-bit has
+# no such marker (Build.custom_q).
+CUSTOM_MARK = struct.pack("<3I", 1005, 1006, 1007)
+
+
+def custom_place(d):
+    """Where this Domino keeps its Custom quantize bytes, or 0 (looked for once per Domino)."""
+    if d.cq_at is None:
+        d.cq_at = 0
+        b, ph = d.build, d.handle()
+        if b is not None and b.custom_q:
+            d.cq_at = b.custom_q
+        elif ph and system.WINDOWS:
+            base = _module_base(ph)
+            head = _read(ph, base, 0x400) if base else b""
+            pe = struct.unpack_from("<I", head, 0x3C)[0] if len(head) >= 0x40 else 0
+            size = struct.unpack_from("<I", head, pe + 0x50)[0] if pe and len(head) >= pe + 0x54 else 0
+            raw = b"".join(_read(ph, base + o, min(0x10000, size - o)) or bytes(min(0x10000, size - o))
+                           for o in range(0, min(size, 64 << 20), 0x10000))  # (an unreadable page = zeros)
+            at = raw.find(CUSTOM_MARK)
+            if at >= 0 and raw.find(CUSTOM_MARK, at + 1) < 0:  # (exactly one, else unknown)
+                d.cq_at = base + at + len(CUSTOM_MARK)
+    return d.cq_at
+
+
+def custom_quantize(d):
+    """Domino's Custom quantize step in beats (quarter notes), or None when unknown."""
+    at = custom_place(d)
+    got = _read(d.handle(), at, 4) if at else b""
+    if len(got) < 4:
+        return None
+    kind, count, note, div = got
+    many = {0: 1, 1: count, 2: 1.5, 3: 1.75}.get(kind)
+    if not many or not note or not div:
+        return None
+    return 4 * many / note / div
+
+
+def quantize_unit(d):
+    """Domino's quantize step now: beats (quarter notes) or "bar"; None = unknown (unreadable)."""
+    from files.domino_boxes import UNITS
+    i = quantize_item(d) if d is not None else None
+    if i == len(UNITS) - 1:  # ("Custom...")
+        return custom_quantize(d)
+    return UNITS[i] if i is not None and i < len(UNITS) else None
 
 
 def select_tool(d):

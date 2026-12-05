@@ -17,7 +17,7 @@ import numpy as np
 
 # The quantize box's items, the same order in every Domino measured (English 1.43: Bar, Whole, 3/4, 1/2, 1/3, 3/8, 1/4,
 # 1/6, 3/16, 1/8, 1/12, 3/32, 1/16, 1/24, 3/64, 1/32, 1/48, Custom...): the unit in beats (quarter notes). "bar" =
-# a whole bar of the time signature there; None = "Custom..." (unknown here).
+# a whole bar of the time signature there; None = "Custom..." (its step: files/domino_view.custom_quantize).
 UNITS = ["bar", 4, 3, 2, 4 / 3, 1.5, 1, 2 / 3, 0.75, 0.5, 1 / 3, 0.375, 0.25, 1 / 6, 0.1875, 0.125, 1 / 12, None]
 
 

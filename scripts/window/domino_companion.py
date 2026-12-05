@@ -259,6 +259,9 @@ class Companion(DominoBar, DominoSettings):
         got = dv.song_place(d) if d is not None else None
         return got[1] if got else None
 
+    def quantize(self):
+        return dv.quantize_unit(self.overlay.domino)
+
     def match_ppq(self):
         """The project's PPQ = Domino's song PPQ (notes are made in its ticks; MY PICK: the old one back when this
         ends). True when they match now."""
