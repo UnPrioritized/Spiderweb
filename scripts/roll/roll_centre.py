@@ -13,10 +13,10 @@ from files.lang import tr
 from notes.engine import free_box, pages_coloured
 from notes.fx import pages
 from notes.steps import colour_input
-from notes.recolour import (DRAWN, KEEP, PAGE, pages_before, LEAST_REACH, SPOT_LEAST, SPOT_MOST, LEAST_STRETCH, MOST_REACH, MOST_SKEW, MOST_STRETCH, area_corners,
-                            area_dist, area_from_box, area_global, area_local, area_outlines, area_scales, centre_at,
-                            fit_reach, most_reach,
-                            centre_spot, clean_recolour, drawn_gauge, without_recolour)
+from notes.recolour import (DRAWN, KEEP, PAGE, pages_before, LEAST_REACH, SPOT_LEAST, SPOT_MOST, LEAST_STRETCH,
+                            MOST_SKEW, MOST_STRETCH, area_corners, area_dist, area_from_box, area_global, area_local,
+                            area_outlines, area_scales, centre_at, fit_reach, most_reach, centre_spot, clean_recolour,
+                            drawn_gauge, without_recolour)
 from roll.roll_shared import CTRL
 from roll.roll_gliss import clip_polyline
 from roll.roll_shared import SHIFT

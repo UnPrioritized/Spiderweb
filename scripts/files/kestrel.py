@@ -1277,6 +1277,8 @@ class Kestrel:
         """Stream freed first (it calls into the connector), then the connector. On the window's thread (freeze hunt
         2026-11-29: the connector's close joins the render thread, a stuck one never answers) a Kestrel not making
         sound, or the card queue not free in WINDOW_WAIT_S, is closed on a thread of its own (close_apart)."""
+        # shortcut: a device taking no sound costs health()'s 0.3 s wait here before closing apart, skip it when
+        #   KestrelOut already counts the device stalled if that pause is ever noticed
         if _on_window() and self.handle and self.health() != "alive":
             self.close_apart(dead=True)  # (the device taking no sound: apart too, stuck only if it lasts)
             return

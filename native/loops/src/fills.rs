@@ -283,6 +283,8 @@ impl Grid<'_> {
         let j0 = j / block * block;
         let j1 = (j0 + block).min(ny);
         let py = ys[j];
+        // shortcut: edges scanned per grid row inside each block (the twin once a block; ~0.03 s at 80k edges), hoist
+        //   the scan if fill gates get slow
         for i0 in (0..nx).step_by(block) {
             let i1 = (i0 + block).min(nx);
             let mut k = 0usize;

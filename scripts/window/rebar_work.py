@@ -103,7 +103,6 @@ def forecast(app, pl):
         if becomes_plain(app.shapes[i]):
             out[r] = out.get(r, 0) + 1
     ppq, r = app.ppq, app.rendered  # (notes the change brings under a tick apart: "dense", counted apart)
-    a_t, b_t = round(pl["a"] * ppq), round(pl["b"] * ppq)
     ticks, own, s, e = dense_ticks(app, pl)
     groups = R.dense_spots(pl, ticks, ppq)
     total = len(own) + len(s)  # (notes, a chord's each one: hunt 2026-11-14, a loaded MIDI's counted by ticks)

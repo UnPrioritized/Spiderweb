@@ -506,8 +506,6 @@ def solved(base, ppq, centre, view):
     cx, cy, w = place(o, centre, view)
     s = solve(o, cx, cy, w)
     s.o = o
-    h = o.h
-    longer = max(o.nodes[-1] - o.nodes[0], h * o.N)
     # (the hot disc's heat: value 1 from there in; never reaching more than halfway to the nearest wall, hunt
     # 2026-11-16: in a thin shape or a narrow tip the usual disc took in the cold parts by the walls and its level
     # came out so low that most of the shape counted as the middle; in a shape only a few keys tall one row is

@@ -25,30 +25,22 @@ wobbles over two beats, which keys are loud over time, the keys' notes over four
 
 import math
 import tkinter as tk
-from tkinter import font as tkfont, ttk
+from tkinter import ttk
 
 import numpy as np
 
-from files import colours
-from files.lang import english_width, tr, trnum
-from files.mathexpr import calc, fmt
-from notes.hzbass import (ARP, ARP_PATTERNS, BLEND, CHORDS, CRUSH, DETUNE, FAST, GLIDE_CURVE, GROUPS, GROWL, LFO, LOOP,
-                          MODES, OFF_BOXES, OFF_PITCH, OSC2, PITCH, RACK, RATE_TOP, SCALES, SOFT, START_COUNT,
-                          START_STEPS, MOD_BOXES, MOD_NEED_LINE, STEPS, SUB, TIMINGS, TREMOLO, TREMOLO_DEPTH, VIBRATO_RATE,
-                          VOICES, WAH, WAVES, FILTER_START, adsr_line, filter_line,
-                          arpeggiated,
-                          blend_gains, glide_left, clean_arp, clean_extra, clean_mode, clean_steps, clean_voice, copies,
-                          group_count, line_at, osc2_shift, wave_hits, HEIGHT_FROM, HEIGHT_MOST, height_times,
-                          height_value)
+from files.lang import english_width, tr
+from files.mathexpr import fmt
+from notes.hzbass import (ARP, ARP_PATTERNS, BLEND, CHORDS, FAST, GLIDE_CURVE, GROUPS, LOOP, MODES, OFF_BOXES, OSC2,
+                          PITCH, RACK, SCALES, START_COUNT, START_STEPS, MOD_BOXES, MOD_NEED_LINE, STEPS, TIMINGS,
+                          TREMOLO, TREMOLO_DEPTH, VIBRATO_RATE, WAVES, FILTER_START, adsr_line, filter_line,
+                          clean_extra, clean_steps, group_count, line_at, HEIGHT_FROM, height_times, height_value)
 from roll.roll_shared import NOTE_NAMES
-from window.hz_dials import (COUNTS, KINDS, KNOB_BODY, KNOB_FOCUS, KNOB_RIM, KNOB_TRACK, PERCENTS, TIME_KNOB,
-                             TIME_MOST, UPDOWN, Dial, Ringed, UpDown, knob_of, paint_knob, shown,
-                             value_of)  # (moved)
+from window.hz_dials import COUNTS, KINDS, PERCENTS, UPDOWN, Dial, UpDown, knob_of, shown, value_of  # (moved)
 from window.hz_effects import AMOUNT, FX_COLOR
 from window.hz_steps import StepEditor
-from window.synth_look import (DIM, EDGE, ENTRY, GRID, MID, PANEL, PIC, TEXT, Box, bright, dark_list, mix)
-from window.tool_window import Knob
-from window.widgets import Scrub, Tooltip, grid_shown, read_number, unit_word, wheel_ready
+from window.synth_look import DIM, EDGE, ENTRY, MID, PIC, Box, bright, dark_list, mix
+from window.widgets import Scrub, Tooltip, grid_shown, read_number, unit_word
 
 PLURAL_UNITS = ("hz.synth_beats", "hz.synth_keys", "hz.synth_cents")  # (their "_one" key: for 1)
 # the LFO boxes' Rate knobs that can move by note lengths (Timing dropdown; hzbass.TIMINGS), and how a timing's rates

@@ -7,23 +7,22 @@ import math
 import os
 import threading
 import time
-from tkinter import filedialog, messagebox
+from tkinter import messagebox
 
 import numpy as np
 
 from files import errors
 from files.lang import tr, trn
-from files.mathexpr import calc
 from files.ahead_play import FOLLOW_S
 from files.playback import AHEAD, BUILTIN, EDO_LANE, KDMAPI, KESTREL, MAESTRO, cc_list
-from files.synth import FONT_TYPES, LIVE_DRUMS_CODE, LIVE_PORTS, Live, Synth, SynthError, silent_list
-from notes.engine import channels_of, slot_track_channel
-from notes.hz_cc import cc_apart, set_auto_ring, typed_ring
-from notes.hzbass import RING_MOST, has_cc
+from files.synth import LIVE_DRUMS_CODE, LIVE_PORTS, Live, Synth, SynthError
+from notes.engine import channels_of
+from notes.hz_cc import cc_apart
+from notes.hzbass import has_cc
 from notes import loaded_map
 from notes.tempo_file import heard_tempo
 from window.hz_preview import VOICES, font_list
-from window.widgets import bad, centre_over, good, read_number
+from window.widgets import bad, good, read_number
 
 STUCK_PLAY_S = 5.0  # Kestrel made no new sound this long while playing: stopped and said (its driver stuck)
 QUIET_S = 3.0  # (a question nobody asked for waits this long after the last key / click: quiet_now)

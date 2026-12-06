@@ -38,13 +38,13 @@ import numpy as np
 
 from files.colours import WHITE, mix
 from files.lang import tr, trn
-from files.mathexpr import calc, calc_int
+from files.mathexpr import calc_int
 from files.snap import SNAPS, snap_beats, snap_text
 from notes.hzbass import (BEND, BOOST_FX, CC_FX, ENVELOPES, FROM_MODES, FX, FX_START, HEIGHT_FROM, LOOP_SHAPES, NOTE_FX, OFF_PITCH,
                           PITCH, TREMOLO, VIBRATO, WHEEL_KEYS, bend_of, bent_part, cc_db, cc_midi, chains, clean_extra,
                           group_count, height_times, legato_links, line_at, loop_off, loop_on, loop_shape, sound_span,
                           sustained, tones_span)
-from roll.roll_shared import BOX_STILL, CTRL, MAX_SX, MIN_SX, SELECT_CURSOR, SHIFT
+from roll.roll_shared import BOX_STILL, CTRL, SELECT_CURSOR, SHIFT
 from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
 from window import look
 from window.canvas_keep import KeptItems

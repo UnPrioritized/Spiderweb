@@ -1407,7 +1407,6 @@ def cut_in_two(sh, halves, at, scale, mark, u=None):
         if knives:
             h["cut"]["knife"] = json.loads(json.dumps(knives))
         if got and cut.get("mould"):  # (cut with a shape before: both halves keep that, mould.py)
-            from notes.mould import moved_mould
             h["cut"]["mould"] = json.loads(json.dumps(cut["mould"]))
         if own:
             h["cut"]["own_vel"] = True

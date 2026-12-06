@@ -10,7 +10,7 @@ from files.midi_bytes import vlq
 from files.safefile import write_bytes
 from files.own_tracks import among_file, plan
 from files.speed import loops
-from notes.engine import OWN0, auto_count, own_id, own_slot, slot_port, slot_ports, slot_track_channel
+from notes.engine import OWN0, auto_count, own_slot, slot_port, slot_ports, slot_track_channel
 
 PPQ_WARN = 32767  # a PPQ this high or higher: many MIDI programs can't open the file; still written
 MAX_DELTA = (1 << 28) - 1  # the longest wait between two events a MIDI file can hold (4 bytes)
@@ -193,10 +193,6 @@ def long_silences(notes, tick_map=None):
         if tick[0] > MAX_DELTA or np.diff(tick).max(initial=0) > MAX_DELTA:
             return True
     return False
-
-
-def _chunk(data):
-    return b"MTrk" + struct.pack(">I", len(data)) + bytes(data)
 
 
 

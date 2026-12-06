@@ -27,7 +27,7 @@ from notes.loaded import (clean_link, conductor_line, extract_groups, extract_po
 from notes.merge import has_colours
 from notes.hz_cc import slot_events
 from notes.hz_fine import fine_owners, finer_notes, swapped
-from notes.passengers import STAY, USUAL, event_kind, midi_messages, pack_cc, placed, strip_parts, unpack_cc
+from notes.passengers import STAY, USUAL, midi_messages, pack_cc, placed, strip_parts, unpack_cc
 from notes.mask import as_used, picture_like, slot_rule
 from notes.mask import MASK_DEFAULTS, THICKNESS, clean_mask
 from notes.nested import clean_nested
@@ -61,7 +61,7 @@ from files.about import BUILD, HERE, USER, VERSION
 from files.errors import write_log
 from files.midi_copy import Added, Retime
 from files.midi_read import M_CUT, M_RMID, Cancelled, FileChanged, MidiError
-from files.safefile import write_bytes, write_text
+from files.safefile import write_bytes
 from files import recent
 from files.recent import file_stamp
 from files.settings import SPACE_BARS, SPACE_KEYS, save_app_settings, with_app_settings

@@ -9,7 +9,7 @@ from files.lang import tr, trn
 from files.mathexpr import fmt
 from notes.custom import notes_shape
 from notes.engine import OWN0, SHAPE_DEFAULTS, clean_shape, keeps_laps, own_id
-from notes.sustain import is_sustained, sustain_on
+from notes.sustain import sustain_on
 from notes.passengers import carried, track_map
 from notes.mask import (GROUP_KEYS, MASK_DEFAULTS, MODES, MOST_SIZE, SHOWS, THICKNESS, can_mask, free_colour, is_mask,
                         is_solid, loops_of, mask_units, new_group_id, slot_pal, slot_rule, tidy_groups, unit_of,

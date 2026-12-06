@@ -25,8 +25,7 @@ from files import speed
 from files.midi_scan import MOST_TICK
 from notes.meter import EPS as METER_EPS, bar_at as meter_bar_at, bar_start as meter_bar_start, \
     parts as meter_parts, sigs_of, where as meter_where
-from notes.tempo import (CATCH_STEPS_MOST, CATCH_TICKS_MOST, EVERY, _put_all, _put_many, base_us, beat_tick,
-                         typed_bpms, step_of,
+from notes.tempo import (CATCH_STEPS_MOST, CATCH_TICKS_MOST, EVERY, _put_many, base_us, beat_tick, typed_bpms, step_of,
                          file_segments, has_tempo, keep_heard, known_key, layout, segs_end, tempo_key)
 from notes.tempo_ramp import Ramp, fixed_ramp
 from notes.tempo_safe import (PAIR_REACH, SAFE_REACH, _fit_blocks, _fit_exact, _flat_pair, _runs, domino_safe,

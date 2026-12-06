@@ -24,8 +24,8 @@ from notes.hzbass import (NOTE_BEND_MOST, ON_POINT, SLIDE_BEND, WOBBLE_RATE, WOB
                           split_bez, with_handles, WAVE_DRAWN)
 from roll.roll_shared import ALT, CTRL, SHIFT, note_name
 from window import look
-from window.widgets import delete_menu, long_line, popup_menu
-from window.hz_bend import BEND, LINE_NEAR, NEAR, drop_point, follow_wobble, set_curve, tidy_bend
+from window.widgets import long_line, popup_menu
+from window.hz_bend import BEND, LINE_NEAR, NEAR, follow_wobble, set_curve, tidy_bend
 
 SKETCH_WIDE = 0.6  # the line's thickness: this part of a key's row (between SKETCH_THIN and SKETCH_THICK px)
 SKETCH_THIN, SKETCH_THICK = 3, 9

@@ -365,7 +365,6 @@ class RebarMarks:
 
     def rebar_ghost_moved(self, d):
         """The ghost + the piano roll's tint at d["to"], the status line saying where."""
-        from window import rebar_edit
         sigs, (f, l) = d["sigs"], d["to"]
         roll = self.app.roll
         roll.rebar_span = (bar_start(sigs, f), bar_start(sigs, l + 1))

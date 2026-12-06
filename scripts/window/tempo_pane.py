@@ -35,8 +35,8 @@ from notes.tempo import (BEND, CATCH_BEND, CURVES, EVERY, FORMULA, MAX_BPM, MIN_
                          catch_get, catch_set, heard_before, heard_line, heard_of, keep_off, keep_points, keep_runs, keeps, on_beat,
                          layout, plans, set_bend, shift_heard, shown_bpm, split_at, step_edges, stretches,
                          swap_part, tempo_key, tempo_text)
-from notes.tempo import changed as tempo_edited, keep_heard, FAR, far_beat, hold as hold_tempo, version as tempo_version
-from notes.tempo import catch_step, copy_step, own_step, set_heard, set_step, stamp_steps, step_of
+from notes.tempo import changed as tempo_edited, keep_heard, far_beat, hold as hold_tempo, version as tempo_version
+from notes.tempo import catch_step, own_step, set_heard, set_step, stamp_steps, step_of
 from notes.loaded import file_tempos
 from notes.loaded_shown import anchors_shown, map_key
 from notes import loaded_map

@@ -1,19 +1,16 @@
 """Small Tk helpers shared by the windows."""
 
-import re
-import sys
 import time
 import tkinter as tk
 from tkinter import font as tkfont, ttk
 
-from files.lang import size as lang_size, tr
+from files.lang import tr
 from files.mathexpr import calc, fmt
 from window import look
-from window.widgets_place import (on_screen, placed, fit_screen, _fit_screen, set_least, PLACE, remember_place,  # (moved)
-                                  centre_over)
-from window.widgets_wheel import (set_glide, _last, took, wheel_widget, can_change, wheel_ready, wheel_turns,  # (moved)
-                                  _does_something, click_first, linux_wheel, mac_buttons, wheel_unit)
-from window.widgets_tips import TIP_WIDTH, TALL, Tooltip, ListTip, greyed_why, is_greyed  # (moved)
+from window.widgets_place import placed, fit_screen, set_least, PLACE, remember_place, centre_over  # (moved)
+from window.widgets_wheel import (set_glide, took, wheel_widget, can_change, wheel_ready, wheel_turns, click_first,
+                                  mac_buttons, wheel_unit)  # (moved)
+from window.widgets_tips import Tooltip, ListTip, greyed_why  # (moved)
 
 SHIFT, CTRL = 0x1, 0x4
 DRAG_PX = 4  # pixels of label dragging per step

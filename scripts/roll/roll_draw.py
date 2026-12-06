@@ -26,7 +26,7 @@ from notes.funnel import funnel_curves, funnel_handle_lines, funnel_lines, funne
 from notes.loaded_shown import chain_of, map_key, shown
 from notes.paths import KEYS
 from notes.sliced import clip_strokes, moved_by, moved_mark, on_side, piece_knives
-from notes.sustain import is_sustained, sustain_on
+from notes.sustain import sustain_on
 from notes.meter import bar_lines, beat_lines, key_name, sig_text, sigs_of
 from notes.tempo import bpm_text, heard_marks, kept_bpms, ruler_cols, ruler_marks, short_bpm, tempo_key
 from roll.roll_shared import (BLACK, DRAFT_COLOR, EDO, EDO_BLACK, EDO_PIANO, EDO_WHITE, PIANO_88, PREVIEW_LIMIT,
@@ -2283,7 +2283,6 @@ class RollDrawing:
         picture (user 2026-11-17: "rough (almost accurate) notes while it's still worked on"). Made again only when
         the view or the shapes change."""
         app = self.app
-        kb, top = int(self.kb_w), int(self.ruler_h)
         orig = self.carry_from()
         boxes = app.rendered_boxes
         maps = {j: (boxes[self.carry_ref(j)], pts_box(app.shapes[j])) for j in orig
@@ -2365,7 +2364,6 @@ class RollDrawing:
         slid picture would show some notes in the wrong place, user)."""
         app = self.app
         kb, top = int(self.kb_w), int(self.ruler_h)
-        iw, ih = w - kb, h - top
         key = (fixed, self.view_t, self.view_top, tuple(rows), tuple(cols))
         c = self._carry
         if c is None or c["rendered"] is not app.drawn or c["key"] != key:
@@ -2565,7 +2563,6 @@ class RollDrawing:
         """The pixels of note_rects' notes inside region = (x0, y0, x1, y1): (where, colours), where = row * the
         region's width + column."""
         kb, top, w, h = region
-        iw, ih = w - kb, h - top
         fast, shade = loops(), self.hidden_shade()
         if fast:
             (top_px, half), idx = self.top_pixels(fast, rects, region, shade), np.arange(len(rects[0]))
@@ -2980,7 +2977,6 @@ class RollDrawing:
 
     def draw_ruler(self, w):
         kb, top = self.kb_w, self.ruler_h
-        beats = self.app.beats
         self.create_rectangle(0, 0, w, top, fill=look.RULER_BG, outline="", tags=("frame", "ruler"))
         self.create_line(0, top, w, top, fill=look.ROLL_EDGE, tags=("frame", "ruler"))
         for x, label in self.ruler_marks(w):

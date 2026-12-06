@@ -1789,7 +1789,7 @@ def shape_tabs_done(sh, ppq, keys, get):
         for b in benders[1:]:
             ok = ok | b.within(t, k)
         return ok
-    from notes.shape_bend import AS_NOTES, Folded, StirBend, note_boxes_bent
+    from notes.shape_bend import AS_NOTES, Folded, note_boxes_bent
     from notes.shape_bend import always_cut
     # (pasted notes and kinds whose lines can't be bent (funnel, Glissando, joined curves, per-dot polylines): always
     # bent note by note, measured the cut way, whatever the tick says: hunt 2026-11-17 #5)

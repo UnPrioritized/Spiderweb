@@ -4,7 +4,6 @@ maths is in notes/joined.py."""
 
 import copy
 import math
-import os
 import uuid
 from tkinter import messagebox, ttk
 from types import SimpleNamespace
@@ -17,26 +16,20 @@ from notes.between import group_of, turns as between_turns
 from notes.convert import (CAN_TURN, has_edge_strum, losses, originals, shared_settings, to_live, velocity_changed,
                            without_edge_strums)
 from notes.bezier import nearest, nearest_exact, split
-from notes.custom import notes_shape, pack_notes, unpack_notes
+from notes.custom import pack_notes, unpack_notes
 from notes.even_steps import even_joined
 from notes.fillgaps import fill_gaps as filled, needs_fill
-from notes.lines import flipped_lines, lined_up, note_lines, overlap_losers
-from notes.passengers import has_cc, pack_cc, split_cc, unpack_cc
-from files.own_tracks import COUNT_MOST, FILE0, clean_name, from_rows, full_plan, into_ids, new_id, with_port
-from notes.engine import (PORTS, SHAPE_DEFAULTS, as_made, cached_arrays, channels_of, clean_shape, shape_notes_tracks,
-                          whole_notes_tracks,
-                          shape_path)
-from notes.gateflip import lifted, put_back, turn_velocities
+from notes.passengers import pack_cc, unpack_cc
+from files.own_tracks import COUNT_MOST
+from notes.engine import as_made, cached_arrays, shape_notes_tracks, whole_notes_tracks, shape_path
+from notes.gateflip import put_back, turn_velocities
 from notes.loaded import clean_extract, extract_groups, held_extract
-from notes.mask import SKIP10, is_mask, same_mask
-from notes.sustain import alike
+from notes.mask import SKIP10, is_mask
 from notes.engine import free_box, past_edges
 from notes.paths import rows_up_to
 from notes.custom import ROUND
-from notes.recolour import box_of, can_recolour, carried, clean_recolour, is_recoloured, reverse_list, reversed_rc, \
-    without_recolour
-from notes.merge import (LAP, box_map, edge_moves, low_corner, merge_parts, merged, merged_up_down, mover,
-                         part_rows, reshaped_parts, side_plan, spans_of, unmerged, up_down_plan, up_down_rows)
+from notes.recolour import box_of, can_recolour, carried, is_recoloured, reverse_list, reversed_rc, without_recolour
+from notes.merge import edge_moves, low_corner, merge_parts, reshaped_parts, unmerged
 from notes.glue import for_part as glue_for_part, glue_box
 from notes.pattern import bake_shape, has_formula
 from notes.lasso import inside_point, knife_spans, lasso_notes, loop_crossings, path_middle, rows_taken, takes, touches
@@ -51,7 +44,6 @@ from notes.joined import (custom_groups, join_shapes, join_velocity, joined_end_
 from notes.tumour import LINE_KINDS, split_tumour
 from roll.roll_shared import cached_path, cached_strokes
 from window import look
-from notes.subtract import plain_subtract, same_subtract
 from window.subtract_window import carry_subtract
 from window.extend_window import carry_extend
 from window.sustain_window import carry_stops
@@ -643,7 +635,7 @@ class JoinSplit:
         """own_heard's notes that a HELD note of another shape (Sustain / Keep both) cuts as shown end where it cuts
         them: a held note is never stretched over them, so nothing hangs on their hidden tail, and a cut inside it
         made a piece starting with the held note that Single keeps (same start = no cut; sweep 2026-11-08)."""
-        from notes.sustain import is_sustained, sustain_on
+        from notes.sustain import sustain_on
         held = [j for j, s in enumerate(self.shapes) if j != i and (s.get("held") is True or sustain_on(s))]
         if not held or not len(out):
             return out
@@ -1115,7 +1107,7 @@ class JoinSplit:
                                                                            for box in boxes) if s]
         segs = [(sa, sb) for sa, sb, _ in cuts]
         targets = sorted(self.sels) if boxes else self.shown_shapes()
-        done, out, skipped, plain, missed, merges, flat = {}, {}, 0, set(), 0, 0, False
+        done, skipped, plain, missed, merges, flat = {}, 0, set(), 0, 0, False
         for i in targets:
             sh = self.shapes[i]
             if self.lasso_pasted(sh):
@@ -1710,7 +1702,7 @@ class JoinSplit:
         Sustain or held notes), so cut pieces sound as before; else as they are. groups (Single channel: each note's
         slot as shown, single_groups): fixed per slot instead, tracks kept."""
         from notes.engine import keeps_laps
-        from notes.sustain import is_sustained, sustain_on
+        from notes.sustain import sustain_on
         from window.app import fix_rows
         mode = self.channel_mode.get()
         rule = self.overlap_rule() or {}

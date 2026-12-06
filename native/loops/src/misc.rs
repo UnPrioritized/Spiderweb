@@ -88,6 +88,8 @@ pub fn midi_events(notes: Nd<i64, 2>, rows: &[i64], order: &[i64], ch: i64, most
 
 /// fastloops.radix_order on a copy (k changed as work space there; here nobody sees it) -> the order.
 #[inline(always)]
+// shortcut: bits > 64 / most < 1 here and in midi_events spin like their twins (callers pass sane numbers), guard them
+//   if outside callers appear
 fn radix(mut k1: Vec<i64>, bits: i64) -> Result<Vec<i64>, i64> {
     let n = k1.len();
     let mut order: Vec<i64> = gathered((0..n).map(|i| i as i64))?;

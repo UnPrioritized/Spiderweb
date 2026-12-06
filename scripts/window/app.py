@@ -20,10 +20,9 @@ from tkinter import ttk, messagebox
 import numpy as np
 
 from files.lang import size as lang_size, tr, trn
-from notes.areas import ALL_COLOURS, most_colours
+from notes.areas import most_colours
 from notes.even_steps import snapped_shape
-from notes.custom import (ROUND, CENTRE_KEYS, CUSTOM_DEFAULTS, even_on, capped_colours, custom_note_count, has_pattern, set_key_top,
-                          tracks_apart)
+from notes.custom import CENTRE_KEYS, CUSTOM_DEFAULTS, even_on, custom_note_count, set_key_top
 from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
 from window import big_ask, look, notes_wait
 from window.help import Tips, open_help
@@ -31,43 +30,30 @@ from window.updates import Updates
 from window.help_texts import BY_ID, TOOL_TOPICS
 from window.track_channels import tidy_tracks
 from notes.steps import after_change as steps_after_change, signature as steps_signature
-from notes.engine import (BEATS_FAR, CLASH, aligned_ch, rest_ch, KINDS, NO_NOTES, OWN0, SHAPE_DEFAULTS, as_made, cached_arrays, from_key, live_shapes, keep_wholes, fx_notes, merges_unmade, point_names,
-                          one_voice, own_slot, remove_across, render, resolve_overlaps, shape_key, slot_track_channel,
-                          split_overlaps, heard_way, keeps_laps,
-                          track_ids,
-                          auto_count, PORTS, pasted_notes, edge_made, past_edges, SPACE_KEYS,
-                          off_part)
-from notes.paths import MakingStopped, rows_up_to, stoppable
+from notes.engine import (BEATS_FAR, aligned_ch, rest_ch, KINDS, NO_NOTES, SHAPE_DEFAULTS, as_made, cached_arrays,
+                          from_key, live_shapes, keep_wholes, fx_notes, point_names, one_voice, shape_key,
+                          slot_track_channel, heard_way, track_ids, PORTS, pasted_notes, edge_made, past_edges)
+from notes.paths import MakingStopped, stoppable
 from files.own_tracks import FILE0, HAND, file_order, key_track, free_channel, full_plan, into_ids, new_id, with_port
 from notes.loaded import port_numbers
-from notes.funnel import FUNNEL_DEFAULTS, funnel_note_count, funnel_strokes, inside_out, turned_curve
-from notes.fx import (flip_shape, flipped as fx_flipped, glue_after, tidy_glue, turn_shape, with_turn as fx_turned,
-                      with_velocity)
-from notes.gateflip import (all_flipped, colours_back, offered as gate_offered,
-                            turn_velocities, unflipped_starts, why_not as gate_why_not)
+from notes.funnel import FUNNEL_DEFAULTS, funnel_note_count, funnel_strokes
+from notes.fx import glue_after, tidy_glue, with_velocity
+from notes.gateflip import all_flipped, offered as gate_offered, turn_velocities, why_not as gate_why_not
 from notes.glue import added as glue_added, glue_box, to_shares as glue_shares
-from notes.app_layout import (Stopped, can_go_in, recolour_alone, colours_apart, placed_on,
-                              Known, entry_slot, laid_slots_of, own_chs, put_rest_ch,
-                              keep_home, Channels, wrap_landing, landing_clashes, wrapped_in,
-                              all_notes, cut_across, lay_inside, lay_again, in_track,
-                              as_heard, fix_rows, recolour_back, sends_cc, cc_busy,
-                              cc_texts)  # (moved)
+from notes.app_layout import (Stopped, can_go_in, recolour_alone, colours_apart, placed_on, Known, entry_slot,
+                              laid_slots_of, own_chs, put_rest_ch, keep_home, Channels, wrap_landing, landing_clashes,
+                              wrapped_in, all_notes, lay_again, as_heard, fix_rows, cc_busy, cc_texts)  # (moved)
 from notes import engine, hz_cc, tempo_ramp
-from notes.hz_cc import cc_spans
-from notes.passengers import spans as passenger_spans
-from notes.hzbass import fit_length, has_cc, own_channels
-from notes.mask import (MASK_DEFAULTS, as_used, can_mask, is_mask, mask_view, picture_like, pinned_slots, silent,
-                        slot_pal, slot_rule, tidy_groups)
-from notes.merge import has_colours, merge_parts, velocity_reversed as merge_vrev
-from notes.recolour import counted_starts, first_starts, is_recoloured, with_most, without_recolour
-from notes.sustain import is_sustained, sustain_on
-from notes.strips import gap_of, has_strips, strip_colours, strip_laps, strip_spans
-from notes.pattern import moved_formulas
+from notes.hzbass import fit_length, own_channels
+from notes.mask import (MASK_DEFAULTS, can_mask, is_mask, mask_view, picture_like, silent, slot_pal, slot_rule,
+                        tidy_groups)
+from notes.merge import merge_parts
+from notes.recolour import with_most
+from notes.strips import has_strips, strip_colours
 from notes.paths import KEYS
 from notes.tumour import LINE_KINDS
 from notes.polygon import POLYGON_DEFAULTS
-from notes.ripples import grows_free
-from notes.sliced import completed, cut_group, fresh_marks, moved_by, steps_kept, sync_cuts, turned_piece
+from notes.sliced import completed, fresh_marks, moved_by, sync_cuts
 from notes.smooth import SMOOTH_DEFAULT
 from notes.text import TEXT_DEFAULTS
 from files.mathexpr import calc, calc_int, fmt
@@ -94,14 +80,13 @@ from window.hz_preview import clean_settings as clean_preview
 from window.builtin_settings import Overload
 from files.kestrel import BLOCKS as KESTREL_BLOCKS, KESTREL_DEFAULTS
 from window.panel_tumour import TumourPanel
-from notes.joined import all_tumours, is_joined
+from notes.joined import is_joined
 from window.join_split import JoinSplit
 from window.join_merge import JoinMerge
 from window.join_lines import JoinLines
 from window.between_window import BetweenGroups
 from window.shape_names import with_own_name, ShapeListNames
-from notes.between import (copied as between_copied, keep_pushes, push_sizes, sync_groups, turns as between_turns,
-                           whole_groups)
+from notes.between import copied as between_copied, sync_groups
 from window.app_pictures import Pictures
 from window.app_playback import GROUP_DEFAULT, Playback
 from window.app_kestrel import KestrelSetup
@@ -112,16 +97,16 @@ from window.app_keys import AppKeys
 from window.history import CH10_OFF, HistoryPanel
 from window.menubar import build_menu
 from roll.pianoroll import PianoRoll
-from roll.roll_draw import GHOST_FADE, MAKING_SHOW_S, pts_box, STACK_MODES, list_order, painting_order, stack_rule, track_ranks
-from files import clipboard, errors, notes_clip, speed, system
+from roll.roll_draw import GHOST_FADE, MAKING_SHOW_S, pts_box, STACK_MODES, list_order, painting_order, stack_rule
+from files import clipboard, errors, speed, system
 from files import new_project as new_project_settings  # (Settings → New projects; App.new_project = the action)
 from files.about import ICONS, VERSION
 from files.playback import AHEAD, BUILTIN, DEFAULT_DEVICE, EDO_A_DEFAULT, KESTREL, MidiOut, Player
 from files.slow_down import SlowDown
 from files.midi_out import PPQ_WARN, track_slots
-from files.domino_clip import DOMINO_STARTS, FORMAT as DOMINO_FORMAT, on_clipboard
-from files.clipboard import RAW, copy_count, get_text, put_text, put_text_and, registered
-from files.share import LONG_LINE, FIND, ShareError, made_by, read_shapes, shapes_line, unpack
+from files.domino_clip import DOMINO_STARTS
+from files.clipboard import RAW, get_text
+from files.share import made_by, shapes_line
 from files.project import AUTOSAVE, OUTPUT_DIR, ProjectFiles
 from files.snap import DEFAULT_SNAP, snap_beats
 from notes.tempo import changed as tempo_edited, drop_loose, empty as empty_tempo, watch as watch_tempo
@@ -2785,7 +2770,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
 
         # (tracks kept hidden for a colour gone for now / Single channel: not rows to fill, hunt 2026-10-31: a new
         # shape's colour landed on one and its channel was handed out twice; their own shape still gets them back)
-        hidden = shown_hidden = {t["id"] for t in own} - {t["id"] for t in self.own_written()}
+        shown_hidden = {t["id"] for t in own} - {t["id"] for t in self.own_written()}
         # (a Domino paste fills the rows Multi channel shows, in every mode: hunt 2026-11-01, in Single it skipped
         # tracks Single hides and landed elsewhere than in Multi; those it lays on show again)
         multi_hidden = shown_hidden if mode == "auto" else (

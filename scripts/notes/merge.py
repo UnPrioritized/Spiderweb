@@ -244,6 +244,8 @@ def slid_up_down(stay, rows, up, top):
     return out, bool(wall.any())
 
 
+# shortcut: a merge of merges keeps every level's notes (Split / Add between read them), drop inner notes only if long
+#   merge chains run short of memory
 def merge_parts(sh):
     """The shapes kept inside a Gate sensitive merge: its recipe's (sh["merge"]) or the one its notes Split back
     into (sh["unmerge"])."""

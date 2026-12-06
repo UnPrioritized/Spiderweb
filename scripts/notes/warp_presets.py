@@ -111,7 +111,6 @@ def make(base, name, bend, way):
     Duv = (at(STEP, STEP) - at(STEP, -STEP) - at(-STEP, STEP) + at(-STEP, -STEP)) / (4 * STEP * STEP)
     out = {k: v for k, v in base.items() if k not in ("pts", "h", "corners", "in", "preset")}
     out["pts"] = D.reshape(-1, 2).tolist()
-    P = np.array([[wp_._kept(v) for v in q] for q in out["pts"]]).reshape(r + 1, c + 1, 2)
     wx, wy = np.diff(X)[None, :, None] / 3.0, np.diff(Y)[:, None, None] / 3.0
     R = np.zeros((r + 1, c + 1, 4, 2))  # (each handle from its point: the slope a third of its cell along)
     R[:, 1:, 0] = -Du[:, 1:] * wx

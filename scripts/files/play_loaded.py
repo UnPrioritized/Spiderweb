@@ -462,6 +462,8 @@ class LoadedPlayer:
         m = self.muted[self.num].astype(np.int64)
         return (self.used != 0) & (m & self.used == self.used)
 
+    # shortcut: a slot x 2048 table a track per Play / jump (~16 KB), per port only after reading the Rust side (which
+    #   offs count would change)
     def _placed(self, t0, slots=None):
         """_place's work: slots (None = every one not off, the others' places made anew too) placed at t0, the
         other slots keep theirs: (notes sounding at t0 per slot x channel x key, the controllers before t0 to send

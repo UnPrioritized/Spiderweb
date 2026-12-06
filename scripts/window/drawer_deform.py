@@ -90,15 +90,12 @@ class DrawerDeform:
             win.undo_key(e.keysym.lower() == "y" or bool(e.state & 0x0001))
         return "break"
 
-    def deforming(self):
-        return self.deform_win is not None
-
 
 class DeformWindow(tk.Toplevel):
     def __init__(self, dr):
         super().__init__(dr)
         self.dr = dr
-        s = self.s = dr.scale
+        self.s = dr.scale
         self.title(tr("deform.title"))
         self.transient(dr)
         self.resizable(False, False)

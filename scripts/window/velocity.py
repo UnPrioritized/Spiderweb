@@ -1026,7 +1026,7 @@ class VelocityPane(KeepsItems, tk.Canvas):
         (before the overlaps between them are fixed); a shape keeping its own velocities: its stored notes where they
         show (own_places). Shapes sampled (turned / taller) or held are left out (none of theirs greyed)."""
         from notes.custom import notes_resampled
-        from notes.sustain import is_sustained, sustain_on
+        from notes.sustain import sustain_on
         app = self.app
         n = len(app.shapes) + 1
         parts, mine = [], []

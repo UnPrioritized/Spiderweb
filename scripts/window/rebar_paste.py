@@ -167,7 +167,7 @@ def _lay(app, clip, at, name, push, bake):
     if bake:
         rebar_edit.bake_ids(app, bake)
     # 1. plain marks, segment by segment, and how much longer each change's bars are where they land
-    deltas, d, lo, firsts = [], 0.0, 0.0, []
+    deltas, d, lo = [], 0.0, 0.0
     csigs, ckeys = clip.get("sigs") or [], clip.get("keys") or []
     for r in items + [None]:
         hi = r["a"] if r is not None else max(clip["length"], items[-1]["b"])

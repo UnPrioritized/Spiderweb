@@ -15,10 +15,11 @@ from files.lang import tr
 from files.mathexpr import calc, fmt
 from notes.recolour import (DRAWN, KEEP, LEAST_REACH, LEAST_RIPPLE_LEN, LEAST_STRETCH, MAKE_SHAPE_POINTS, MOST_BULGE,
                             MOST_RIPPLE, MOST_RIPPLE_LEN, MOST_SKEW, MOST_SLICES, MOST_STIRS, MOST_WRING, RIPPLE_KINDS,
-                            ROUND_EDGES, STIR_MOVES, FIT_WAYS, SHAPE_EDGES, bends, flip_of_matters, order_of,
-                            MOST_REACH_INSIDE, MOST_SMOOTH, MOST_STRETCH, MOST_TIGHT, MOST_TURN, NEW_SMOOTH, FLIP_BY, FLIP_IN, FLIP_OF, MIRROR, SIZE_OF, SPOT_LEAST, SPOT_MOST, STIR_AREAS, STIR_EDGES, STIR_SETS, area_from_box,
+                            ROUND_EDGES, STIR_MOVES, FIT_WAYS, SHAPE_EDGES, bends, flip_of_matters, MOST_REACH_INSIDE,
+                            MOST_SMOOTH, MOST_STRETCH, MOST_TIGHT, MOST_TURN, NEW_SMOOTH, FLIP_BY, FLIP_IN, FLIP_OF,
+                            MIRROR, SIZE_OF, SPOT_LEAST, SPOT_MOST, STIR_AREAS, STIR_EDGES, STIR_SETS, area_from_box,
                             centre_at, clean_area_shape, clean_recolour, full_stir, most_reach, new_seed, one_stir,
-                            size_scale, stir_removed, stir_stack, stirs_of, without_recolour)
+                            size_scale, stir_removed, stirs_of, without_recolour)
 from notes.shape_bend import colour_part, shape_tabs
 from roll.roll_live import STROKE_TOOLS
 from window.drawer_library import clean_name
@@ -280,7 +281,7 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
 
     def sync_presets(self, tgts):
         on = bool(tgts) and not self.drawing
-        p = self.preset_shown = self.found_preset(tgts) if on else None
+        self.preset_shown = self.found_preset(tgts) if on else None
         self.show_preset_name()
         self.preset_box.config(state="readonly" if on and self.presets else "disabled")
         self.preset_save.state(["!disabled" if on else "disabled"])

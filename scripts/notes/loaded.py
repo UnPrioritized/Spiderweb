@@ -15,9 +15,10 @@ import time
 import numpy as np
 
 from files import midi_index, midi_scan, speed
-from files.midi_index import (CC_KINDS, CC_MOST, CP_LEAST, GO, GRID_MOST, MORE_CC, MORE_CP, MORE_ENT, MORE_GRID, MORE_KEYS,
-                              MORE_META, MORE_POOL, META_KEEP, QS, X_CCOVER, X_END, X_FIRST, X_GHI, X_GLO, X_HANG, X_KHI,
-                              X_KLO, X_LONG, X_NCC, X_NCP, X_NENT, X_NMETA, X_NOTES, X_ORPHAN, X_STOP, X_TICK, X_ZERO)
+from files.midi_index import (CC_KINDS, CC_MOST, GO, GRID_MOST, MORE_CC, MORE_CP, MORE_ENT, MORE_GRID, MORE_KEYS,
+                              MORE_META, MORE_POOL, META_KEEP, QS, X_CCOVER, X_END, X_FIRST, X_GHI, X_GLO, X_HANG,
+                              X_KHI, X_KLO, X_LONG, X_NCC, X_NCP, X_NENT, X_NMETA, X_NOTES, X_ORPHAN, X_STOP, X_TICK,
+                              X_ZERO)
 from files.midi_read import HASH_KIND, PIECE, Cancelled, MidiError, MidiFile
 from notes import loaded_map
 

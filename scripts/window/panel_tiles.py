@@ -13,7 +13,7 @@ from notes.custom import shelve_patterns, unshelve
 from notes.tiles import BY, FLIPS, LAYOUTS, MOST_BEATS, MOST_KEYS, TILES_DEFAULTS, too_many
 from window import look
 from window.drawer_library import library_choices
-from window.panel_nested import DROP_WIDTH, NOTES_CHOICES, drop_row
+from window.panel_nested import NOTES_CHOICES, drop_row
 from window.widgets import Scrub, Tooltip, bad, good, leave_box, set_names, unchanged, unit_word
 
 # the number boxes: (setting, label, unit, lowest, highest, Scrub steps, in ticks); two a row

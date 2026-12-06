@@ -14,7 +14,7 @@ import zlib
 import numpy as np
 
 from files.lang import tr
-from files.speed import compiled, key_rows
+from files.speed import compiled
 from files.unzip import unzip
 from notes.arc import arc_k, arc_points, ellipse_bezier
 from notes.areas import ALL_COLOURS, COLOURS, area_maps, area_map, inside_loops  # (areas coloured by hand)
@@ -22,18 +22,15 @@ from notes.faces import faces  # (what's filled when it isn't plain even-odd: fi
 from notes.gaterange import (RangeKeys, RangeRows, clean_range, halved, range_grid,  # (a spam gate going from one to
                              stretched)                                               # another)
 from notes.bezier import sample
-from notes.pattern import (baked_path, clean_pattern, clean_shape_formula, formed_path, formed_paths, has_formula,
-                           moved_formulas)
+from notes.pattern import baked_path, clean_pattern, clean_shape_formula, formed_path, has_formula, moved_formulas
 from notes.polygon import MIXES, clean_corners, formed_sides
 from notes.smooth import clean_level, smooth_path
 from notes.pen import THICK_MIN, band_of, clean_pen, clean_thick, clean_ink, joined_rows, pen_k
 from notes.paths import (ROW_EDGE, top_key, dedupe, keep_longest, line_notes, loop_from_left, parts_notes, pitch_of,
                          stop_point, stretch_ends)
-from notes.hzbass import (HZ_DEFAULTS, KeyGrid, even_squares, heard_layers, left_edge, off_cents, own_channels,
-                          shifted_hz, squares, threshold)  # (Hz bass: hzbass.py)
-from notes.shrink import (SAMPLES, inner_lines, inner_rows, merge as shrink_merge, minus as shrink_minus,
-                          near_lines as shrink_near, proportion as shrink_proportion,
-                          segments as shrink_segments)  # (the outline gate's even band)
+from notes.hzbass import HZ_DEFAULTS, KeyGrid, heard_layers, left_edge, own_channels, shifted_hz, squares, threshold  # (Hz bass: hzbass.py)
+from notes.shrink import (SAMPLES, inner_rows, merge as shrink_merge, minus as shrink_minus, near_lines as shrink_near,
+                          proportion as shrink_proportion, segments as shrink_segments)  # (the outline gate's even band)
 from notes import textfast
 from notes.text import text_polys, threshold_spans
 

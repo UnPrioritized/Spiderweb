@@ -4,7 +4,6 @@ flip / turn), layers.py (layers)."""
 
 import json
 import math
-import os
 import re
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -13,15 +12,10 @@ from files.lang import tr, trn
 from notes.bezier import handle_lines, pen_handles
 import numpy as np
 
-from notes import basics
-from notes.areas import clean_areas
-from notes.custom import (clean_strokes, colour_of, join_strokes, plain_stroke, role_of, settled_areas,
-                          stroke_points)
+from notes.custom import colour_of, join_strokes, plain_stroke, role_of, settled_areas, stroke_points
 from roll.roll_shared import SLOT_COLORS
 from notes.pattern import has_formula
 from notes.slice import slice_stroke
-from files.about import USER
-from files.safefile import write_text
 from files.clipboard import get_text, put_text
 from files.share import LONG_LINE, ShareError, drawing_line, made_by, read_drawing, unpack
 from files.system import double_click_ms
@@ -62,11 +56,9 @@ MIRRORS = ("off", "h", "v", "both")  # Mirror: off, left <-> right, top <-> bott
 
 from window.drawer_mirror import (mirror_fns, link_fns, WAY_NAMES, way_fn, way_apart, point_role, spot, seg_dist,  # (moved)
                                   same_stroke)
-from window.drawer_library import (LIBRARY, BUILT_IN, BAD_CHARS, NAME_MAX, DEVICES, _names, stamp, _name_in, _saved,  # (moved)
-                                   saved_names, shape_path, shape_stamp, built_in_name, library_names, library_lists,
-                                   placed_strokes, load_drawing, load_layers, file_stem, free_path, shape_text,
-                                   save_shape, rename_shape, free_name, SHAPE_FILE_MOST, shape_file, offer_shape_file,
-                                   clean_name)
+from window.drawer_library import (LIBRARY, NAME_MAX, saved_names, shape_path, shape_stamp, built_in_name,
+                                   library_names, placed_strokes, load_drawing, file_stem, shape_text, save_shape,
+                                   rename_shape, free_name, offer_shape_file, clean_name)  # (moved)
 
 
 # ---------------------------------------------------------------- window

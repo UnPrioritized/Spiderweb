@@ -372,7 +372,6 @@ def no_slivers(note, k, ta, tb, key, most):
     s_, e_, k_, y_ = gs[o], ge[o], gk[o].copy(), gkey[o]
     # (the shortest first, then the pieces joined and looked at again: folding every trapped piece at once swapped
     # 3 4 3 4 3 into 3 3 4 3 3)
-    span = np.arange(len(o))  # (each piece's joined run: its first and last piece)
     for _ in range(SLIVER_PASSES):
         if len(k_) < 3:
             break

@@ -615,7 +615,7 @@ class LiquifyBrush:
             return None  # (a map grown past the box: Live counts on the box's own cells)
         from notes.engine import is_gate_flipped, is_pasted_flipped, keeps_laps, made_from, past_edges
         from notes.mask import is_mask
-        from notes.sustain import is_sustained, sustain_on
+        from notes.sustain import sustain_on
         if (self._img is None or self._tiles is None or app.channel_mode.get() != "auto" or len(app.sels) != 1
                 or getattr(app, "loaded", None) is not None or self.hidden_shade()
                 or app.mask_preview.get() and any(is_mask(s) for s in app.shapes)

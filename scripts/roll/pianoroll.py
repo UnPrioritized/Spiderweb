@@ -225,6 +225,8 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
 
     # ------------------------------------------------------------ coordinates
 
+    # shortcut: view_t in float beats: past ~2^40 ticks zoomed to single ticks a pixel is below its precision, count
+    #   from an origin near the view if such files get edited zoomed in
     def t2x(self, b):
         return self.kb_w + (b - self.view_t) * self.sx
 

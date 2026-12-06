@@ -324,6 +324,8 @@ def _knife_heard(wnotes, out, start0, way, beat0, kept, own=False):
     return out
 
 
+# shortcut: notes x cuts (each cut's rules are case-pinned; ~1.5 s for 400 cuts on 200k notes), rework if many cuts on
+#   dense lines get common
 def _cut_up(whole, marks, held, way, ppq, beat0=0, kept=False, own=False):
     """The whole's notes cut at every mark into parts, and each part's owner spot (the piece it goes to), + where
     each part's note started. Cut by cut along the line: a cut goes through a note of the piece just before it (the

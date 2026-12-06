@@ -13,7 +13,7 @@ from files import midi_saved as saved
 from files import recent
 from files.play_dense import kept_bytes
 from files.lang import tr, trn
-from files.midi_read import Cancelled, FileChanged, MidiError, MidiFile, M_SMPTE
+from files.midi_read import Cancelled, MidiError, MidiFile, M_SMPTE
 from files.project import OUTPUT_DIR
 from files.system import free_memory
 from notes import loaded as L

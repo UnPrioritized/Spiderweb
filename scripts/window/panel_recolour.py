@@ -12,8 +12,8 @@ from files.mathexpr import calc, fmt
 from notes.custom import ROUND
 from notes.engine import pasted_notes
 from notes.steps import COLOURS, FX, cut_needed, hidden_after, upto_view
-from notes.recolour import BY, KEEP, MODES, SET, can_recolour, clean_recolour, colour_sets, edited_step, enough, \
-    is_recoloured, new_seed, order_of, ordered, palettes, step_place, turns_of, wanted, without_recolour
+from notes.recolour import (BY, KEEP, MODES, SET, can_recolour, clean_recolour, colour_sets, edited_step, enough,
+                            is_recoloured, new_seed, ordered, palettes, step_place, turns_of, wanted, without_recolour)
 from window.widgets import Scrub, Tooltip, bad, good, leave_box, pack_shown, same_or_blank, show_mixed, unchanged
 from window.widgets_tips import greyed_why
 
@@ -176,10 +176,6 @@ class RecolourPanel:
         """Some shape's later colour steps are skipped by the step being edited now (edit_shown: in the notes made
         last)."""
         return self.edit_shapes() is not self.shapes
-
-    def edit_hidden_count(self, kind):
-        """How many later colour steps are skipped while a step of kind is edited (the most of any shape), 0."""
-        return len(self.edit_hidden_steps(kind))
 
     def edit_hidden_steps(self, kind):
         """The later steps skipped while a step of kind is edited, as (tag, shape) in order (tag = (kind, n), n = the

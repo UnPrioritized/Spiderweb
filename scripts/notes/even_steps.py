@@ -131,7 +131,7 @@ def snapped_shape(sh, ppq):
     """(pts, strokes) of sh stored even (the tick ticked, a gate change, a let go): an upright box made a whole
     number of gates wide from its left edge (so a sideways flip lands on the same grid), the straight sides'
     corners where the even version has them. Curves keep their place in the box (they move by under half a gate)."""
-    from notes.custom import frame_upright, map_stroke, stroke_points
+    from notes.custom import map_stroke
     on = dict(sh, even=True)
     ev = even_version(on, ppq)
     if not stores_snap(sh) or "_even" not in ev or "_even_space" in ev:  # (Bend with the gates: the drawing stays

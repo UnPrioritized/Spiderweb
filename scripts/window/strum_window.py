@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from files.lang import tr
-from files.mathexpr import calc, fmt
+from files.mathexpr import fmt
 from notes.strum import EDGES, END_KNOB, KEYS_MAX, LIMITS, STRUM_DEFAULTS, TIME_KNOB, VEL_KNOB, clean_strum
 from window import look
 from window.tool_window import GREEN, ORANGE, Knob, ToolWindow

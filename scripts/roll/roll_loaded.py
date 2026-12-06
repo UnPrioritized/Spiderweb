@@ -235,6 +235,8 @@ class LoadedNotes:
         stand_in(old, ax, bx, W, rows, tab, marks)
         return tab, marks
 
+    # shortcut: the first far-out frame of a dragged order still costs ~1.5 s at 64k tracks (fixed cost a track), fix if
+    #   such orders get used
     def _pictures_wide(self, lm, key, order, faint, ax, bx, W, p_lo, nk, chain):
         """pictures_tab of the view, cut from one made three screens wide round it: scrolling by whole pixels
         reuses it (its cost is mostly a fixed amount a track: 1.5 s a frame at 64k tracks, audit 2026-12-07)."""

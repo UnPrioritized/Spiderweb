@@ -11,20 +11,19 @@ import contextlib
 import json
 import math
 import threading
-from collections import OrderedDict, deque
+from collections import OrderedDict
 import time
 import tkinter as tk
 import tkinter.font as tkfont
-from tkinter import ttk
 
 import numpy as np
 
 from files.colours import rgb_loose as hex_rgb
 from files.lang import tr, trn
-from files.mathexpr import calc
 from files.midi_out import track_slots
-from files.own_tracks import (COUNT_MOST, HAND, ID_MOST, PART, add_tracks, key_part, key_track, part_key, part_keys, among_file, clean_file_order, clean_name, file_order, from_rows, full_plan, into_ids, move_rows, ordered,
-                              new_id, plan, port_letter, with_port)
+from files.own_tracks import (HAND, ID_MOST, PART, add_tracks, key_part, key_track, part_key, part_keys, among_file,
+                              clean_file_order, clean_name, file_order, from_rows, full_plan, into_ids, move_rows,
+                              ordered, new_id, plan, port_letter, with_port)
 from files.snap import clean_snap, snap_beats
 from files.speed import Photo
 from files.midi_scan import MOST_TICK
@@ -44,9 +43,9 @@ from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pai
 from window import look
 from window.notes_wait import stale_ok
 from window.track_windows import AddTracksBox, PropertiesBox
-from window.track_pictures import (SQUARE, TILE, BehindWindow, RowJob, build_onion, build_strip, cut_text, moved_on,
-                                    moved_to, notes_on, old_owners, row_mask, shape_ids, small_mask, squares, sync_onion)
-from window.widgets import Scrub, Tooltip, bad, good, read_number, remember_place
+from window.track_pictures import (SQUARE, TILE, BehindWindow, RowJob, cut_text, moved_on, moved_to, notes_on,
+                                   old_owners, row_mask, shape_ids, small_mask, squares, sync_onion)
+from window.widgets import Tooltip, bad, good, read_number
 
 VIEW_FAR = float(MOST_TICK)  # beats: the list's view never past this (a loaded MIDI's farthest tick at PPQ 1)
 NAME_W = 150    # the names' column (x scale)

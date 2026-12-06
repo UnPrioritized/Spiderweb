@@ -224,6 +224,8 @@ def auto_picks(hz, ppq):
     return tuple(auto_state(hz, ppq, n)[2] for n in hz["tones"])
 
 
+# shortcut: an Arpeggio with a fall reads the lines per note (~1.5 s at 4,096 run notes, grows evenly), read them once
+#   per run if long arpeggios get used
 def tone_runs(hz, left, ppq, keys=None):
     """The repeats of the placed tones as unbroken stretches of tone: [(start ticks, the ticks their waves are over
     = the next one's start, whose: (tone, None) or (tone slid from, tone slid to))], not rounded. A tone held is

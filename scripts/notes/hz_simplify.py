@@ -23,13 +23,6 @@ SAMPLES = 24  # spots a piece is compared at (inside it)
 BETTER = 1e-6  # (a curve must beat a straight piece by more than this to be taken: straight stays straight)
 
 
-def _between(xs, vs, a, b, j):
-    """The line from point a to point b at point j's place (by time; a jump with nothing between in time: by count)."""
-    w = xs[b] - xs[a]
-    f = (xs[j] - xs[a]) / w if w > ON_SPOT else (j - a) / (b - a)
-    return vs[a] + (vs[b] - vs[a]) * f
-
-
 def _worst(xs, vs, a, b):
     """(how far, which) the point between a and b furthest from the straight line a -> b; (-1, None) with none."""
     if b - a < 2:

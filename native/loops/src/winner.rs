@@ -197,6 +197,8 @@ pub fn stop_pieces(o: &[i64], place: &[i64], a: &[i64], b: &[i64], v: &[i64], e:
         || o.iter().any(|&i| {
             i < 0 || i as usize >= rows || {
                 let (s, l) = (place[i as usize], b[i as usize] - a[i as usize]);
+                // shortcut: s + l wraps for lengths near 2^62 (Load MIDI caps ticks at 2^52), checked_add if that cap
+                //   ever goes
                 s < 0 || l < 1 || s + l > n
             }
         })

@@ -8,8 +8,8 @@ import numpy as np
 
 from files.lang import tr, trn, trnum
 from files.mathexpr import fmt
-from notes.hzbass import (HZ_DEFAULTS, NOTE_BEND_MOST, all_tones, auto_state, bend_range, can_slide, glide, handle_u, heard, hz_of, layers_of,
-                          bends, funnel_box, left_edge, links, pitch, slide_knob, slide_part, tone_keys)
+from notes.hzbass import (HZ_DEFAULTS, NOTE_BEND_MOST, all_tones, auto_state, can_slide, glide, handle_u, heard, hz_of,
+                          layers_of, funnel_box, left_edge, links, pitch, slide_knob, slide_part, tone_keys)
 from roll.roll_shared import (ALT, CTRL, MAX_SX, MIN_SX, SELECTED_COLOR, SHIFT, SLOT_COLORS, draw_boxes, fade, note_name,
                               key_name_y, recheck_pointer, ruler_boxes, even_rows, whole_fit, whole_row, key_button_f,
                               even_cols, whole_ticks, col_shift)

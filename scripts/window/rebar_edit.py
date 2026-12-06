@@ -803,7 +803,6 @@ def redo_as(app, cid, name, bars=None, sig=None, dense=None, between=None, dry=F
     """Change cid taken back and made again on other bars and / or with another signature (one undo step):
     rebar_work.apply's answer, or {"why"} (a refusal: nothing changed, no step). dry: a test run (the box's OK
     first), everything put back."""
-    from window import rebar_work as W
     c = change_of(app, cid)
     if c is None:
         return {"why": "gone"}

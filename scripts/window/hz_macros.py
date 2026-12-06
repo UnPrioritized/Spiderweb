@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from files.lang import tr
-from files.mathexpr import calc, fmt
+from files.mathexpr import fmt
 from notes.hzbass import MACROS, RACK
 from window.hz_knobs import KINDS, KNOBS, PERCENTS, UPDOWN, Dial, knob_of, text_key, value_of
 from window.synth_look import ENTRY, HEAD_FONT, MID, PANEL, Box, TEXT, dark_menu

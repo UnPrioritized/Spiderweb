@@ -24,18 +24,16 @@ import numpy as np
 from files.lang import tr, trn
 from files.mathexpr import calc, fmt
 from notes import steps as S
-from notes.custom import (ROUND, SPAM_FILLS, gate_ticks, library_lower, pack_notes, row_edges_can, row_edges_of,
-                          unpack_notes, with_row_edges)
-from notes.fx import is_page, pages
-from notes.recolour import (KEEP, MODES, PAGE, clean_recolour, edited_step, new_seed, ordered, order_of as rc_order,
-                            page_removed, shape_order, shape_step_removed, stirs_of, tags_of as rc_tags, turned_map)
+from notes.custom import SPAM_FILLS, gate_ticks, library_lower, row_edges_can, row_edges_of, with_row_edges
+from notes.fx import is_page
+from notes.recolour import (MODES, clean_recolour, edited_step, new_seed, ordered, order_of as rc_order, shape_order,
+                            tags_of as rc_tags)
 from window.widgets import help_page  # (THE CONTROL SCHEME)
 from window.shape_names import own_name, rename_shapes
 from window import look
 from window.edit_line import is_shape_tag, names_line, tag_name
-from window.props_text import (LIKE_KEYS, MADE_BY, channel_text, clumps_hidden, colour_removed, colours_text, fill_text,
-                              glue_part_removed, is_custom, kind_text, made_like, made_text, number_of, place_in,
-                              removed, settle_steps, step_keys, with_number)  # (moved)
+from window.props_text import (channel_text, clumps_hidden, colours_text, fill_text, is_custom, kind_text, made_like,
+                               made_text, number_of, place_in, removed, settle_steps, step_keys, with_number)  # (moved)
 from window.settings_window import ScrollPage
 from window.widgets import (ListTip, ShortLabel, Tooltip, bad, good, leave_box, read_number, remember_place, unchanged,
                             unhighlight)
@@ -393,7 +391,6 @@ class PropertiesWindow(tk.Toplevel):
     def sync(self, follow=True):
         if not self.winfo_exists():
             return
-        app = self.app
         if follow:
             self.follow()
         else:

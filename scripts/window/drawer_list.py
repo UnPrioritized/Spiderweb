@@ -330,7 +330,6 @@ class LibraryList:
         """Delete with folder rows picked: ONE question (folders, the shapes inside, other picked shapes); folders go to
         the Recycle Bin (user 2026-11-24; none there = asked again, then deleted for good), picked shapes outside
         them are deleted like any shape."""
-        import os
         from window.drawer_library import delete_folder, folder_count
         rows = self.picked_rows()
         folders = [r["folder"] for r in rows if r["kind"] == "folder"]

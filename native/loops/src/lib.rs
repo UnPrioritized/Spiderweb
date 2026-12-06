@@ -428,6 +428,8 @@ pub(crate) static IS_SUB: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut(
 /// Is o a NumPy array (or a subclass)? Every Python object starts with its refcount + type, so reading the type is
 /// safe whatever o is.
 #[inline(always)]
+// shortcut: stir_spots / winner_pieces / key_order let go of the GIL before reading headers, so a subclass check runs
+//   without it (plain arrays skip it), read args first like py_loops! if subclasses ever get passed
 pub(crate) unsafe fn is_array(o: *const Arr) -> bool {
     if o.is_null() {
         return false;

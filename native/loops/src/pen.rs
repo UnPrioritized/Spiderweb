@@ -19,6 +19,8 @@ fn piece_at(p: &[f64], c: &[f64], y: f64) -> (f64, f64) {
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     // (a line the band only TOUCHES gets nothing, like band_rows' plain pen: circles strictly crossed, a tangent
     // lying on the line left out)
+    // shortcut: a NaN in a pen piece keeps part of the band here while NumPy drops the piece (no stroke makes NaN),
+    //   match the twin if NaN ever gets in
     let h = ra * ra - (y - ay) * (y - ay);
     if h > 0.0 {
         let w = h.sqrt();

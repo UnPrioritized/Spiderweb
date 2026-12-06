@@ -36,7 +36,6 @@ so Domino shows the BPM typed."""
 
 import bisect
 import copy
-import functools
 import json
 import hashlib
 import itertools
@@ -44,7 +43,6 @@ import marshal
 import math
 import os
 import re
-import struct
 import threading
 
 import numpy as np
@@ -55,9 +53,8 @@ from notes.meter import DEFAULT as DEFAULT_SIG, clean_keysigs, clean_sigs
 from notes import tempo_ramp
 from notes.tempo_ramp import Ramp, RampRule, fixed_ramp
 from notes.tempo_safe import carry_compiled_there, fit_block_runs, flat_pair_runs
-from notes.tempo_safe import (PAIR_REACH, SAFE_REACH, _FAR, _WINDOW, _fit_blocks, _fit_exact, _first_safe, _flat_pair,  # (moved)
-                              _flat_pair_search, _near_pair, _nearest1, _next1, _next_by_bpm, _next_small, _pairs, _runs,
-                              _safe1, _safe_side, PAIRS_KEPT, domino_safe, nearest_safe, next_safe)
+from notes.tempo_safe import (SAFE_REACH, _FAR, _fit_blocks, _fit_exact, _flat_pair, _near_pair, _runs, _safe1,
+                              domino_safe, nearest_safe, next_safe)  # (moved)
 
 MIN_BPM = 60_000_000 / 0xFFFFFF  # ~3.58: the slowest a MIDI file holds (24-bit microseconds per beat)
 MAX_BPM = 60_000_000.0  # 1 microsecond per beat (faster = 0, which breaks the file; Domino writes that past it)
@@ -987,7 +984,6 @@ def stretches(tempo, base):
     pts = tempo["points"]
     pb = [p[0] for p in pts]
     ordered = all(x <= y for x, y in zip(pb, pb[1:]))
-    cs = tempo["catch"]
     ends = catch_ends(tempo)
     prevs, prev = [], 0.0
     for end in ends:
