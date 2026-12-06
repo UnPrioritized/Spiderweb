@@ -120,7 +120,6 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         self.box_in = False      # ... and that move was pressed inside them
         self.box_ruler = False   # the Select box is dragged along the ruler: every key (ruler_box)
         self.box_vel = False     # ... in the velocity pane (pane_press): its band top VEL_TOP, the ruler stays plain
-        self.box_resume = False  # ... and it was playing when the ruler was pressed
         self.time_only = False   # a move started on the ruler's black band: only in time
         self.box_drop = False    # a Ctrl+drag box with the ruler's bands kept: they go once it's a box
         self.dup = None          # Ctrl+press in the kept boxes: {"click": shape under the mouse}; the copies are
@@ -418,13 +417,13 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         """The ruler dragged sideways (any tool): a Select box over every key from where it was pressed, like many
         MIDI programs (Ctrl adds to the boxes kept, Shift = whole ticks; a click still moves the play line)."""
         app = self.app
-        _, playing, x, state, kept = self.drag
+        _, _, x, state, kept = self.drag
         own = "vel" if self.box_vel else "ruler"  # (boxes kept from elsewhere: they go, with what they selected,
         ctrl = state & CTRL and all(box_kind(a) == own for a in kept or ())  # user; also with Ctrl, 2026-10-22)
         self.box_more = list(kept or []) if ctrl else []
         if not ctrl:
             app.select(None)
-        self.box_ruler, self.box_resume, self.box_shift0 = True, playing, bool(state & SHIFT)
+        self.box_ruler, self.box_shift0 = True, bool(state & SHIFT)
         self.drag = ("box", self.x2t(x), 0.0, x, self.ruler_h, set(app.sels), app.sel)
 
     ruler_boxes = staticmethod(ruler_boxes)  # (roll_shared: the Hz window's too)
@@ -1191,7 +1190,8 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
             return mark
         masks = self.masks_top_first()
         for among in ([sels] if sels else []) + ([masks] if masks else []) + [None]:
-            i = self.hit_shape(x, y, among)
+            # (every shape: only those whose lines reach the mouse can have it on a line / inside, like hovering)
+            i = self.hit_shape(x, y, self.near_shapes(x, y) if among is None else among)
             if i is None:
                 i = self.note_owner(x, y, among)
             if i is None and among is masks:  # (anywhere the pattern shows through it, user)
@@ -1233,7 +1233,8 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         out = [i for i in masks if self.hit_shape(x, y, [i]) is not None or self.note_owner(x, y, [i]) is not None
                or self.mask_area_at(x, y, [i]) is not None]
         rest = [i for i in range(len(self.app.shapes) - 1, -1, -1) if i not in masks]
-        lines = [i for i in rest if self.hit_shape(x, y, [i]) is not None]
+        near = set(self.near_shapes(x, y))  # (only these can have the mouse on a line / inside)
+        lines = [i for i in rest if i in near and self.hit_shape(x, y, [i]) is not None]
         owners = self.note_owners(x, y)
         return out + lines + [i for i in rest if i not in lines and i in owners]
 
@@ -1464,7 +1465,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         """A press starts afresh: the kept Select boxes (returned) and what the last drag left behind."""
         kept, self.box_kept, self.box_moving, self.dup = self.kept_box(), None, None, None
         self.grabbed = self.cycle = self.cycled = self.area_pick = None
-        self.box_in = self.box_ruler = self.box_resume = self.time_only = self.box_drop = self.box_vel = False
+        self.box_in = self.box_ruler = self.time_only = self.box_drop = self.box_vel = False
         self.room = self.limit = self.grid_later = None
         self.grid_slow = False  # (notes_onto_grid: too slow to snap while this drag lasts)
         return kept
@@ -1528,6 +1529,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         self.app.key_pane = None  # (Delete is the piano roll's again)
         self.drop_menu_wait()
         kept = self.press_reset()
+        self._press_step = self.app.undo_stack[-1] if self.app.undo_stack else None  # (Esc while held: put_back_held)
         if self.follow and self.sx is not None:  # a shape started with a click: this click finishes it
             if kept and self.follow[0] != "hzkeys":  # (the Select boxes stay, as when dragged: add_drawn)
                 self.box_kept = (kept, set(self.app.sels))
@@ -1753,6 +1755,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
 
     def on_motion(self, e):
         self.app.show_position(self.position_text(e))
+        self.live_hover(e.x, e.y)  # (a big live shape: the points near the mouse show)
         self.tempo_hover(e)
         self.liquify_motion(e)
         self.pen_motion(e)
@@ -1966,8 +1969,8 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
                 self.app.select(None)
             return
         self.lasso_right_used = False
-        if self.holding():
-            return
+        if self.holding() or self.drag and self.drag[0] in ("create", "free", "place"):  # (a shape being drawn with
+            return  # the button held too: nothing; a Polyline's segment still finishes it)
         if self.lasso_right(e):  # a waiting lasso loop's point: removed
             self.lasso_right_used = True
             return
@@ -2120,6 +2123,27 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         if funnel:
             self.app.sync_funnel()  # no longer waiting for a wall
 
+    # held things Esc puts back (Liquify / Warp / lasso / Glissando key hold: their own Esc, see on_key)
+    PUT_BACK = ("move", "handle", "resize", "skew", "turn", "stretch", "path", "rccentre", "gliss_copies", "gliss_len",
+                "sustop")
+
+    def put_back_held(self):
+        """Esc while the left button holds a shape / point / handle / box side: the drag ends with everything back
+        where it was at the press (the step its first move made taken back for good, like Ctrl+Z mid-drag but not
+        kept for Ctrl+Y); none of the let go's work (snap, big-notes question, Even settle) runs. A drag that made
+        no main step (a Path / Sustain window's own points) just ends. False: nothing held."""
+        if not self.holding() or self.drag[0] not in self.PUT_BACK:
+            return False
+        app = self.app
+        pushed = bool(app.undo_stack) and app.undo_stack[-1] is not getattr(self, "_press_step", None)
+        if self.box_timer:
+            self.after_cancel(self.box_timer)
+            self.box_timer = None
+        self.cancel_draft()
+        if pushed:
+            app.forget_newest_step()
+        return True
+
     def on_middle_release(self, e):
         """A middle click (without dragging) on a selected polyline adds a point there, snapped.
         On a selected funnel: a curve start (on its line) or an anchor, like a click with the Funnel tool.
@@ -2176,6 +2200,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
 
     def start_pan(self, e):
         self._pan = (e.x, e.y, self.view_t, self.view_top)
+        self._pan_last = None
         self._panned = False
         self._panning = True
 
@@ -2187,11 +2212,14 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         """The middle button dragged: the view moves with the mouse. False if it isn't panning."""
         if not self._pan or self.sx is None:
             return False
-        x, y, t, top = self._pan
+        x, y = self._pan[:2]
         if abs(e.x - x) > 3 or abs(e.y - y) > 3:
             self._panned = True  # (once it went further than 3 px it's a pan, not a click, even if it comes back)
-        self.view_t = t - (e.x - x) / self.sx
-        self.view_top = top + (e.y - y) / self.sy
+        # (by the mouse's move since the last one: a wheel zoom / scroll during the pan stays, audit 2026-12-07)
+        lx, ly = getattr(self, "_pan_last", None) or (x, y)
+        self._pan_last = (e.x, e.y)
+        self.view_t -= (e.x - lx) / self.sx
+        self.view_top += (e.y - ly) / self.sy
         self.clamp_view()
         self.request_redraw()
         return True
@@ -2278,7 +2306,9 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
                 return "break"
             if self.liquify_forget():  # (a Liquify straight stroke's start placed: that goes first, like any
                 return "break"         # other thing going on)
-            busy = (self.draft is not None or self.drag is not None or self.typing is not None or self.app.parts
+            if self.put_back_held():  # (a shape / point / handle held: back where it was at the press)
+                return "break"
+            busy =(self.draft is not None or self.drag is not None or self.typing is not None or self.app.parts
                     or self.app.stroke is not None)
             busy = self.drop_hz_keys() or busy
             self.cancel_draft()
@@ -2333,7 +2363,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         elif k == "d" and e.state & CTRL:
             if not self.holding():
                 self.app.duplicate()
-        elif not e.state & CTRL:
+        elif not e.state & CTRL and not self.holding():  # (tool keys wait while something is held, like shortcuts)
             self.app.tool_hotkey(k)
 
     def w_off(self):

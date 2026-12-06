@@ -32,6 +32,7 @@ from notes.tempo import bpm_text, heard_marks, kept_bpms, ruler_cols, ruler_mark
 from roll.roll_shared import (BLACK, DRAFT_COLOR, EDO, EDO_BLACK, EDO_PIANO, EDO_WHITE, PIANO_88, PREVIEW_LIMIT,
                               PlayFollow, SELECTED_COLOR, SLOT_COLORS, black_bands, draw_boxes, fade, note_colours,
                               key_name_y, note_name, recheck_pointer, slot_colours, velocity_shades)
+from roll.roll_gliss import on_canvas
 from roll.tiles import Tiles, see_through_strips
 from window import look
 from window.notes_wait import stale_ok
@@ -1448,7 +1449,8 @@ class RollDrawing:
             return
         (xa, ya), (xb, yb) = (self.to_xy(p) for p in self.drag[1:3])
         s = self.scale
-        self.create_line(xa, ya, xb, yb, fill=look.CUT, width=max(1, round(2 * s)), dash=(6, 3), tags="slice")
+        for piece in on_canvas(self, [xa, ya, xb, yb]):  # (only its part on the view: a thick dashed line far off froze)
+            self.create_line(piece, fill=look.CUT, width=max(1, round(2 * s)), dash=(6, 3), tags="slice")
         r = 3 * s
         for x, y in ((xa, ya), (xb, yb)):
             self.create_oval(x - r, y - r, x + r, y + r, fill=look.CUT, outline="", tags="slice")
@@ -1537,8 +1539,9 @@ class RollDrawing:
         free = self.play_follow.free((self.view_t, self.sx), start)
         if self.app.player.running and not busy and free and (x > w - 6 * self.scale or x < self.kb_w):
             # (on a whole pixel, like every view move: the pictures made ahead fit only then, else the loaded
-            # notes' overview showed first and the notes shifted when the exact one came, user 2026-10-25)
-            self.view_t = math.floor(self.app.playhead * self.sx) / self.sx
+            # notes' overview showed first and the notes shifted when the exact one came, user 2026-10-25): moved by
+            # whole pixels from where it is (after a zoom the view sits part way into a pixel; audit 2026-12-07)
+            self.view_t += math.floor((self.app.playhead - self.view_t) * self.sx) / self.sx
             self.clamp_view()
             self.play_follow.turned((self.view_t, self.sx))
             self.request_redraw()  # the full redraw puts the line back too

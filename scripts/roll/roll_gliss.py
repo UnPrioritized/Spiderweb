@@ -89,6 +89,14 @@ def clip_polyline_many(line, box):
     return pieces
 
 
+def on_canvas(c, xy, margin=20):
+    """A polyline [x0, y0, ...] cut to canvas c's view (margin px past each side): the pieces to draw. A thick or
+    dashed line reaching far off screen froze the user's whole PC once (audit 2026-12-07: lasso loop, text box,
+    Hz bass mark, Slice line)."""
+    w, h = max(c.winfo_width(), 1), max(c.winfo_height(), 1)
+    return clip_polyline_many(xy, (-margin, -margin, w + margin, h + margin))
+
+
 class GlissEditing:
     """Mixed into PianoRoll. Drags: ("gliss_copies", side, dy) = a dotted line (dy: mouse minus the line where it was
     grabbed, px), ("gliss_len", start tick of the note held), ("keyhold", key, ctrl) = a piano key held."""

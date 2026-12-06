@@ -31,6 +31,7 @@ class DrawTools:
     def press_box_tool(self, e, tool, pt):
         self.draft = self.box_draft(tool, pt, pt)
         self.drag = ("create", pt, e.x, e.y)
+        self._draft_time = 0.0  # (slow or not: found again for each new shape)
         self.request_redraw()
 
     def drag_create(self, e):
@@ -99,6 +100,7 @@ class DrawTools:
     def press_poly(self, e, pt):
         if self.draft is None:
             self.draft = make_shape("poly", [pt, pt], self.app.defaults)
+            self._draft_time = 0.0
             self.pen_draft()  # (the shared pen: roll_pen)
         elif self.poly_point(pt):
             return
@@ -120,6 +122,7 @@ class DrawTools:
         if self.draft is None:
             self.draft = make_shape("arc", [pt, pt], self.app.defaults)
             self.draft["k"] = self.sy / self.sx  # round as it looks on screen now
+            self._draft_time = 0.0
             self.pen_draft()
             self.drag = ("arcdrag", e.x, e.y)
         elif self.arc_bend:  # dragged start -> end: this click sets the point it passes through
@@ -167,8 +170,9 @@ class DrawTools:
     def release_place(self, e, still):
         pts = self.draft["pts"]
         if still or pts[0][1] == pts[2][1]:  # (one key tall: nothing is made, user 2026-11-20)
-            self.cancel_draft()
-        elif self.keep_draft() or self.app.confirm_big([self.draft]):
+            return self.cancel_draft()
+        self.keep_draft()  # (its notes already made for the preview: the count below finds them)
+        if self.app.confirm_big([self.draft]):
             self.commit_draft()
         else:
             self.cancel_draft()
@@ -178,6 +182,7 @@ class DrawTools:
     def press_free(self, e):
         app = self.app
         self.draft = make_shape("free", [self.draw_pt(e, snap=False)], app.defaults)
+        self._draft_time = 0.0
         trail = mouse_trail(e.x_root, e.y_root, None)
         self.drag = ("free", e.x, e.y, trail[-1][2] if trail else None)
         # (each point's width from the hand's speed, worked out as it's drawn and never again: the pen's Width

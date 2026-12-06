@@ -1186,6 +1186,9 @@ def stroke_bp(sh, k):
     return new
 
 
+ADD_CELL = 1e-6  # (add_stroke's grid in the box's u / v: wider than its joining distance 1e-7)
+
+
 def add_stroke(sh, st, at=None):
     """Put stroke st (drawn in beats / pitch: poly / curve points, or an ellipse box) into custom shape sh and fit its
     box around the drawing again. Its ends that land on another stroke's point are made exactly the same (so the
@@ -1199,12 +1202,16 @@ def add_stroke(sh, st, at=None):
     if "pk" in st:  # (a wide pen's own, any line stroke, the same way: pen.pen_k)
         new["pk"] = uv_k(sh["pts"], st["pk"])
     if new["kind"] != "ellipse":
-        near = stroke_ends(sh["strokes"])
+        grid = {}  # (points filed by place: each new point looks only at its own cell and the 8 round it; a cell is
+        for n, q in enumerate(stroke_ends(sh["strokes"])):  # wider than the joining distance, so the same point is
+            grid.setdefault((math.floor(q[0] / ADD_CELL), math.floor(q[1] / ADD_CELL)), []).append((n, q))  # found)
         for i in (0, len(new["pts"]) - 1) if new["kind"] != "poly" else range(len(new["pts"])):
             p = new["pts"][i]
-            q = min(near, key=lambda q: math.dist(p, q), default=None)
-            if q is not None and math.dist(p, q) < 1e-7:
-                new["pts"][i] = list(q)
+            cu, cv = math.floor(p[0] / ADD_CELL), math.floor(p[1] / ADD_CELL)
+            best = min(((math.dist(p, q), n, q) for du in (-1, 0, 1) for dv in (-1, 0, 1)
+                        for n, q in grid.get((cu + du, cv + dv), ())), default=None)
+            if best is not None and best[0] < 1e-7:
+                new["pts"][i] = list(best[2])
         if new["kind"] == "poly" and len(new["pts"]) >= 3 and math.dist(new["pts"][0], new["pts"][-1]) < 1e-7:
             new["pts"][-1] = list(new["pts"][0])
     at = len(sh["strokes"]) if at is None else at

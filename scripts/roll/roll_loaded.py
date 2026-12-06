@@ -16,6 +16,7 @@ import math
 import os
 import threading
 import time
+import tkinter as tk
 
 import numpy as np
 
@@ -73,7 +74,7 @@ def shown_overview(app, lm):
 def start_shown_overview(app, lm, key):
     """shown_overview's making on a thread (one at a time a MIDI: another map stops the one before)."""
     job = getattr(lm, "_shown_job", None)
-    if job is not None and job["key"] == key:
+    if job is not None and job["key"] == key and not job["stop"]:
         return
     if job is not None:
         job["stop"] = True
@@ -90,6 +91,8 @@ def start_shown_overview(app, lm, key):
 
     def poll():
         if not job["end"]:
+            if app.loaded is not lm or LS.map_key(app.loaded_map) != key:  # (New, another MIDI, the change undone:
+                job["stop"] = True  # no longer wanted, stopped; it held the old MIDI meanwhile, audit 2026-12-07)
             app.after(SHOWN_POLL_MS, poll)
             return
         if getattr(lm, "_shown_job", None) is job:
@@ -218,7 +221,7 @@ class LoadedNotes:
         grid = shown_overview(self.app, lm) if chain and order is None else None  # (moved: made again, exact)
         if over is None or over[0] != key or over[3] is not grid:
             made = (overview_tab(lm, ax, bx, W, p_lo, nk, chain, grid) if order is None else
-                    pictures_tab(lm, order, faint, ax, bx, W, p_lo, nk, chain))
+                    self._pictures_wide(lm, key, order, faint, ax, bx, W, p_lo, nk, chain))
             over = self._loaded_over = (key, *made, grid)
         self._loaded_rough = True  # (not exact on screen: painted again when an exact picture comes, _poll_exact)
         if slow > EXACT_MOST_S:
@@ -231,6 +234,20 @@ class LoadedNotes:
         tab, marks = over[1].copy(), over[2].copy()
         stand_in(old, ax, bx, W, rows, tab, marks)
         return tab, marks
+
+    def _pictures_wide(self, lm, key, order, faint, ax, bx, W, p_lo, nk, chain):
+        """pictures_tab of the view, cut from one made three screens wide round it: scrolling by whole pixels
+        reuses it (its cost is mostly a fixed amount a track: 1.5 s a frame at 64k tracks, audit 2026-12-07)."""
+        mark = key[:7] + key[8:] + (len(lm.gone),)  # (the view's key without its place)
+        got = getattr(self, "_pics_wide", None)
+        if got is not None and got[0] == mark:
+            d = got[1] - bx
+            r = round(d)
+            if abs(d - r) < 1e-6 and 0 <= r <= 2 * W:
+                return got[2][:, r:r + W], got[3][:, r:r + W]
+        tab, marks = pictures_tab(lm, order, faint, ax, bx + W, 3 * W, p_lo, nk, chain)
+        self._pics_wide = (mark, bx + W, tab, marks)
+        return tab[:, W:2 * W], marks[:, W:2 * W]
 
     def _exact_for(self, style, ax, bx, W):
         """(an exact picture holding the whole view, its column at the view's left) or None."""
@@ -349,9 +366,18 @@ class LoadedNotes:
             was.stop = True
         self._loaded_job = job
         threading.Thread(target=job.run, daemon=True, name="loaded notes").start()
-        self.after(POLL_MS, self._poll_exact)
+        if not self._exact_polling():  # (one look-at loop for whichever job is newest: audit 2026-12-07)
+            self._exact_poll = self.after(POLL_MS, self._poll_exact)
+
+    def _exact_polling(self):
+        """True while _poll_exact's next look is waiting to run."""
+        try:
+            return bool(getattr(self, "_exact_poll", None)) and bool(self.tk.call("after", "info", self._exact_poll))
+        except tk.TclError:  # (ran already / cancelled)
+            return False
 
     def _poll_exact(self):
+        self._exact_poll = None
         job = getattr(self, "_loaded_job", None)
         if job is None:
             return
@@ -371,7 +397,7 @@ class LoadedNotes:
             self._loaded_job = None
             changed(self, job.lm)
             return
-        self.after(POLL_MS, self._poll_exact)
+        self._exact_poll = self.after(POLL_MS, self._poll_exact)
 
     def forget_loaded(self):
         """A new loaded MIDI (or none): the pictures made for the old one go."""
@@ -381,7 +407,7 @@ class LoadedNotes:
         timer = getattr(self, "_loaded_timer", None)
         if timer:
             self.after_cancel(timer)
-        self._loaded_job = self._loaded_timer = self._loaded_over = self._loaded_now = None
+        self._loaded_job = self._loaded_timer = self._loaded_over = self._loaded_now = self._pics_wide = None
         self._loaded_exact = []
         self._loaded_rough = True
         self.loaded_version = getattr(self, "loaded_version", 0) + 1
@@ -544,9 +570,17 @@ def paint_order(app, lm):
     top, like the file's own order; every file size), or None while that's the file's own order (not dragged)."""
     if getattr(app, "file_order", None) is None:
         return None
+    # (kept while the lists it's made from are the same objects: they're replaced on every change, never edited in
+    # place; twice a redraw it took 14 ms at 64k tracks, audit 2026-12-07)
+    made_of = (lm, app.file_order, app.file_gone, app.file_props)
+    had = getattr(app, "_paint_order", None)
+    if had is not None and all(a is b for a, b in zip(had[0], made_of)):
+        return had[1]
     rows = dict.fromkeys(key_track(k) for k in app.file_rows())  # (a part's row = its track's place, first one)
     order = tuple(n for n in reversed(list(rows)) if n < len(lm.tracks))
-    return None if order == tuple(range(len(lm.tracks) - 1, -1, -1)) else order
+    order = None if order == tuple(range(len(lm.tracks) - 1, -1, -1)) else order
+    app._paint_order = (made_of, order)
+    return order
 
 
 def shown_tracks(app, lm):
@@ -571,13 +605,50 @@ def shown_tracks(app, lm):
     return order, frozenset(n for n in faint if n < len(lm.tracks))
 
 
+def spans_of(lm, order, t0, t1):
+    """The tracks of order (an array, in its order) holding notes that can reach file ticks t0 .. t1, + the bytes
+    view_bytes counts for those whose checkpoints all lie in t0 .. t1 (each = its whole track), -1 for the others
+    (counted one by one). Worked out at once over every track: a Python loop over 64k tracks took 0.2 s a frame
+    after a track drag (audit 2026-12-07)."""
+    got = getattr(lm, "_spans", None)
+    if got is None or got[0] != len(lm.tracks):
+        ts = lm.tracks
+        cps = [(len(t.cp_off), t.cp_tick, t.cp_off) for t in ts]
+        got = lm._spans = (len(ts), np.array([t.first for t in ts], np.float64),
+                           np.array([t.end for t in ts], np.float64), np.array([bool(t.notes) for t in ts]),
+                           np.array([float(c[1][1]) if c[0] > 1 else np.inf for c in cps]),  # (2nd checkpoint)
+                           np.array([float(c[1][-1]) if c[0] else np.inf for c in cps]),  # (last checkpoint)
+                           np.array([t.limit - int(c[2][0]) if c[0] else 0 for t, c in zip(ts, cps)], np.int64))
+    _, first, end, notes, cp1, cpn, whole = got
+    idx = np.asarray(order, np.int64)
+    idx = idx[notes[idx] & (end[idx] > t0) & (first[idx] <= t1)]
+    return idx, np.where((t0 < cp1[idx]) & (t1 >= cpn[idx]), whole[idx], -1)
+
+
+def pictures_in(lm, order, t0, t1):
+    """The tracks of order (in its order) whose small picture can reach file ticks t0 .. t1 (pictures_tab)."""
+    got = getattr(lm, "_pic_spans", None)
+    if got is None or got[0] != len(lm.tracks):
+        ts = lm.tracks
+        # (a picture column more each side: rounding at the edge never leaves out one the exact check would take)
+        g0 = np.array([(t.pic_glo - t.pic_pf) * lm.G if t.notes and t.pic_cols else np.inf for t in ts], np.float64)
+        g1 = np.array([(t.pic_glo + (t.pic_cols + 1) * t.pic_pf) * lm.G if t.notes and t.pic_cols else -np.inf
+                       for t in ts], np.float64)
+        got = lm._pic_spans = (len(ts), g0, g1)
+    _, g0, g1 = got
+    idx = np.asarray(order, np.int64)
+    ok = (g1[idx] >= t0) & (g0[idx] <= t1)  # (pictures_tab then checks each column exactly)
+    return idx[ok].tolist()
+
+
 def view_bytes(lm, order, ax, bx, W, chain=None):
     """About how many bytes these tracks hold in the view (checkpoint to checkpoint)."""
     t0, t1 = LV.span(chain, ax, bx, W)
-    n = 0
-    for k in order:
+    idx, whole = spans_of(lm, order, t0, t1)
+    n = int(whole[whole >= 0].sum())  # (tracks wholly in the view: at once)
+    for k in idx[whole < 0].tolist():
         t = lm.tracks[k]
-        if not t.notes or not len(t.cp_off) or t.end <= t0 or t.first > t1:
+        if not len(t.cp_off):
             continue
         j = max(0, int(np.searchsorted(t.cp_tick, t0, "right")) - 1)
         j2 = int(np.searchsorted(t.cp_tick, t1, "right"))
@@ -595,29 +666,38 @@ def pictures_tab(lm, order, faint, ax, bx, W, k_lo, nk, chain=None):
     if chain:
         edges = LV.float_edges(chain, ax, bx, W)
         ta, tb = edges[:W], edges[1:W + 1]  # (a column's file ticks ta .. tb)
-        wide = tb - ta
+        narrowest = float((tb - ta).min())
     else:
         tpp = 1 / ax
         ta = (c - 0.5 - bx) * tpp
         tb = ta + tpp
-    for n in order:
+        narrowest = tpp
+    # (only the tracks whose picture reaches the view, and per track only the columns it reaches: the same pixels,
+    # but a frame of 64k tracks took 1.7 s working every column for every track, audit 2026-12-07)
+    for n in pictures_in(lm, order, float(ta[0]), float(tb[-1])):
         t = lm.tracks[n]
-        if not t.notes or not t.pic_cols or n in lm.gone:  # (removed in the track list: not drawn)
+        if n in lm.gone:  # (removed in the track list: not drawn)
             continue
         kk0, kk1 = max(t.pic_klo, k_lo), min(t.pic_klo + t.pic.shape[0] - 1, k_lo + nk - 1)
         if kk1 < kk0:
             continue
-        bits = np.unpackbits(t.pic, axis=1, count=t.pic_cols).astype(bool)[kk0 - t.pic_klo:kk1 - t.pic_klo + 1]
         step = lm.G * t.pic_pf  # (ticks a picture column)
-        c0 = np.floor((ta - t.pic_glo * lm.G) / step).astype(np.int64)
-        c1 = np.maximum(np.ceil((tb - t.pic_glo * lm.G) / step).astype(np.int64), c0 + 1)
+        g0 = t.pic_glo * lm.G
+        lo = max(0, int(np.searchsorted(tb, g0, "left")) - 1)  # (columns before lo / from hi on can't be on)
+        hi = min(W, int(np.searchsorted(ta, g0 + t.pic_cols * step, "right")) + 1)
+        if hi <= lo:
+            continue
+        c0 = np.floor((ta[lo:hi] - g0) / step).astype(np.int64)
+        c1 = np.maximum(np.ceil((tb[lo:hi] - g0) / step).astype(np.int64), c0 + 1)
         on = (c1 > 0) & (c0 < t.pic_cols)
         if not on.any():
             continue
-        idx = np.flatnonzero(on)
-        a = np.clip(c0[idx], 0, t.pic_cols - 1)
-        if (wide >= step).all() if chain else tpp >= step:  # (several columns a pixel: any of them)
-            got = np.logical_or.reduceat(bits[:, :int(np.clip(c1[idx[-1]], 1, t.pic_cols))], a, axis=1)
+        c0, c1 = c0[on], c1[on]
+        idx = np.flatnonzero(on) + lo
+        bits = np.unpackbits(t.pic, axis=1, count=t.pic_cols).astype(bool)[kk0 - t.pic_klo:kk1 - t.pic_klo + 1]
+        a = np.clip(c0, 0, t.pic_cols - 1)
+        if narrowest >= step:  # (several columns a pixel: any of them)
+            got = np.logical_or.reduceat(bits[:, :int(np.clip(c1[-1], 1, t.pic_cols))], a, axis=1)
         else:
             got = bits[:, a]
         code = COLOURS_16[track_channel(lm, n)] + (GHOST_BASE if n in faint else 0)

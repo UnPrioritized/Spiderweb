@@ -205,8 +205,6 @@ class SelectTool:
             self.box_pick()
             self.box_kept = (self.box_more + [self.box_area()] if self.box_area() else self.box_more,
                              set(self.app.sels))
-            if self.box_resume:  # (the ruler pressed while playing: it plays on from there)
-                self.app.start_play(keep=True)
         elif not self.box_area() and not e.state & CTRL and self.area_pick is not None:
             i, alone = self.area_pick  # (a click in a mask's area picks the mask; it again: the next under it)
             nxt = self.next_at(e.x, e.y, i) if alone else None
@@ -216,8 +214,6 @@ class SelectTool:
         elif not self.box_area() and not e.state & CTRL:
             if not self.app.player.running:  # (a click on empty space: the play line there; playing: it stays,
                 self.app.set_playhead(self.event_pt(e)[0])  # user 2026-10-23)
-        elif not self.box_area() and self.box_resume:  # (a short Ctrl+drag on the ruler: plays on)
-            self.app.start_play(keep=True)
 
     # ---- the ruler (bar numbers): the play line, dragged sideways a box over every key ------------------------------
 
@@ -235,5 +231,3 @@ class SelectTool:
     def release_seek(self, e, still):
         if self.drag[4]:  # (a Select box / ruler band was kept: it goes with what it selected, like many MIDI
             self.app.select(None)  # programs)
-        if self.drag[1]:
-            self.app.start_play(keep=True)  # it was playing: carry on from the new spot

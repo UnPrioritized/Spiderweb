@@ -9,6 +9,8 @@ import json
 import math
 import tkinter as tk
 
+import numpy as np
+
 from files.lang import tr
 from notes.bezier import (add_anchor, can_delete, delete_point, drag_point, half_at, handle_lines, nearest, pen_handles,
                           set_symmetry)
@@ -25,6 +27,8 @@ from window import look
 
 STROKE_TOOLS = ("line", "poly", "free", "curve", "arc", "circle", "polygon")
 BOX_TOOLS = ("circle", "polygon")  # always make custom shapes (their own, or strokes of the live one)
+LIVE_POINTS_FROM = 150  # strokes: a live shape with more shows only the picked stroke's points + those near the mouse
+NEAR_PX = 60  # ... that near (audit 2026-12-07: 24,000 squares were redrawn / checked at every move)
 
 
 class LiveDrawing:
@@ -50,17 +54,27 @@ class LiveDrawing:
         near = []
         sh = self.live_target()
         if sh:
-            to_bp = frame_to_bp(sh["pts"])
-            near += [to_bp(*q) for q in stroke_ends(sh["strokes"])]
+            near = self.live_ends(sh)
         d = self.draft
         if d and d["kind"] == "poly" and len(d["pts"]) >= 3:
-            near.append(d["pts"][0])
-        best, reach = None, 8 * self.scale
-        for q in near:
-            dist = math.hypot(self.t2x(q[0]) - e.x, self.p2y(q[1]) - e.y)
-            if dist < reach:
-                best, reach = q, dist
-        return [best[0], best[1]] if best is not None else pt
+            near = near + [tuple(d["pts"][0])]
+        if not near:
+            return pt
+        # (on screen, at once: the nearest within 8 px, the first of equals; a shape of thousands of points)
+        q = np.asarray(near, float)
+        dist = np.hypot(self.t2x(q[:, 0]) - e.x, self.p2y(q[:, 1]) - e.y)
+        i = int(np.argmin(dist))
+        return [near[i][0], near[i][1]] if dist[i] < 8 * self.scale else pt
+
+    def live_ends(self, sh):
+        """stroke_ends of the live shape in beats / pitch, kept while the shapes are unchanged (every mouse move
+        while drawing into it looks at them)."""
+        key = (self.app.shapes_gen, id(sh), id(sh["strokes"]), len(sh["strokes"]), json.dumps(sh["pts"]))
+        got = getattr(self, "_live_ends", None)
+        if got is None or got[0] != key:
+            to_bp = frame_to_bp(sh["pts"])
+            got = self._live_ends = (key, [tuple(to_bp(*q)) for q in stroke_ends(sh["strokes"])])
+        return got[1]
 
     def box_aspect(self, tool):
         """Width / height with Ctrl (round as it looks: a circle, an equal-sided polygon / star)."""
@@ -133,12 +147,18 @@ class LiveDrawing:
         if target is None and not app.live.get():
             new = dict(sh)
             del new["draw"]
-            self.add_drawn(new)
+            if app.confirm_big([new]):  # (lots of notes: asked, like the Custom shape tool)
+                self.add_drawn(new)
+            else:
+                self.request_redraw()
             return True
         if target is None:
             target = new_live_shape(app.defaults, app.custom_defaults, self.sy / self.sx)  # (drawn as it looks now)
             for st in sts:
                 k = add_stroke(target, st)
+            if not app.confirm_big([target]):
+                self.request_redraw()
+                return True
             app.add_shape(target)  # (selected, box or not: the next strokes go into it)
         else:
             app.push_undo(name=tr("roll_live.draw_into_the_live_shape"))
@@ -146,6 +166,9 @@ class LiveDrawing:
             for st in sts:
                 k = add_stroke(target, st)
             self.settle(target, old)
+            if not app.confirm_big([target], back=app.forget_newest_step):  # (lots of notes: asked; No = no stroke)
+                app.forget_newest_step()
+                return True
             app.shapes_changed()
         # a new curve is picked, so its anchors and handles can be bent right away
         app.set_stroke(k if target["strokes"][k]["kind"] == "curve" else None)
@@ -211,8 +234,42 @@ class LiveDrawing:
             return []
         k = self.picked_stroke(sh)
         if self.app.live.get() and len(self.app.sels) == 1:
-            return list(range(len(sh["strokes"])))
+            n = len(sh["strokes"])
+            if n <= LIVE_POINTS_FROM:
+                return list(range(n))
+            return sorted(set(self.strokes_near(sh)) | ({k} if k is not None else set()))
         return [] if k is None else [k]
+
+    def strokes_near(self, sh):
+        """A big live shape's strokes with a point near the mouse (point_strokes: only theirs show)."""
+        mouse = getattr(self, "_live_mouse", None)
+        if mouse is None:
+            return []
+        key = (self.app.shapes_gen, id(sh), id(sh["strokes"]), len(sh["strokes"]), json.dumps(sh["pts"]))
+        got = getattr(self, "_live_spots", None)
+        if got is None or got[0] != key:
+            to_bp = frame_to_bp(sh["pts"])
+            bp, owner = [], []
+            for k, st in enumerate(sh["strokes"]):
+                for _, q in self.stroke_spots(st):
+                    bp.append(to_bp(*q))
+                    owner.append(k)
+            got = self._live_spots = (key, np.asarray(bp, float).reshape(-1, 2), np.asarray(owner, np.int64))
+        _, bp, owner = got
+        reach = NEAR_PX * self.scale
+        hit = (np.abs(self.t2x(bp[:, 0]) - mouse[0]) <= reach) & (np.abs(self.p2y(bp[:, 1]) - mouse[1]) <= reach)
+        return np.unique(owner[hit]).tolist()
+
+    def live_hover(self, x, y):
+        """The mouse moved: a big live shape's points near it show (redrawn when that set changes)."""
+        self._live_mouse = (x, y)
+        sh = self.point_shape()
+        if not (sh and sh["kind"] == "custom" and self.app.live.get() and len(sh["strokes"]) > LIVE_POINTS_FROM):
+            return
+        now = self.point_strokes(sh)
+        if now != getattr(self, "_live_shown", None):
+            self._live_shown = now
+            self.request_redraw()
 
     @staticmethod
     def stroke_spots(st):
