@@ -284,18 +284,18 @@ def swap_in(new_path, exe=None):
     if os.path.exists(old):
         remove(old)  # (a past update's, if its cleanup couldn't)
     os.replace(exe, old)
-    try:
-        os.replace(new_path, exe)
-    except OSError:
-        os.replace(old, exe)
-        raise
+
+    def back():  # (the old starter back; failing that the checked new one: never a folder without an exe)
+        if not _retry(lambda: os.replace(old, exe)):
+            _retry(lambda: os.replace(new_path, exe))
+    if not _retry(lambda: os.replace(new_path, exe)):
+        back()
+        raise OSError("the new starter couldn't be put in place")
     if version:
-        try:
-            _put_version(version + "\n")
-        except OSError:  # (the starter back, nothing switched)
-            os.replace(exe, new_path)
-            os.replace(old, exe)
-            raise
+        if not _retry(lambda: _put_version(version + "\n")):  # (the starter back, nothing switched)
+            if _retry(lambda: os.replace(exe, new_path)):
+                back()
+            raise OSError("version.txt couldn't be written")
         _was_version[0] = was
 
     def undo():

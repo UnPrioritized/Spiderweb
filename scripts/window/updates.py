@@ -386,7 +386,8 @@ class UpdatePopup(tk.Toplevel):
             undo = self_update.swap_in(path)
         except OSError:
             try:
-                os.remove(path)
+                if os.path.exists(self_update.exe_path()):  # (never a folder without an exe)
+                    os.remove(path)
             except OSError:
                 pass
             self.failed("swap_failed")
