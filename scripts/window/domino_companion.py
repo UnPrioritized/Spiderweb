@@ -2248,6 +2248,8 @@ class Companion(DominoBar, DominoSettings):
         if self._said:
             self.bar.after_cancel(self._said)
         self.take_off(now=True)  # (in Domino already: never left behind as shapes of the project)
+        # (the project's own shapes made no notes while this was on: App.notes_shapes; made again below)
+        hidden = any(not sh.get(MARK) for sh in app.shapes)
         for sh in app.shapes:  # (not sent: normal shapes of the project now)
             sh.pop(MARK, None)
             sh.pop(WAIT, None)
@@ -2270,12 +2272,17 @@ class Companion(DominoBar, DominoSettings):
         app.companion = None
         app.companion_tops = ()
         app.track_view()  # (the project's shapes shown again)
+        remade = False
         if self.old_ppq is not None and app.pvar["ppq"].get() != self.old_ppq:  # (the project's own PPQ back)
             app.pvar["ppq"].set(self.old_ppq)
             app.on_project_change(True, ppq_done=True)
+            remade = True
         if self.old_keys is not None and app.keys_var.get() != self.old_keys:  # (and its keys)
             app.keys_var.set(self.old_keys)
             app.on_project_change()
+            remade = True
+        if hidden and not remade:
+            app.shapes_changed(now=True)
         self.picker.close()
         self.overlay.stop()
         self.put_settings_back()  # (the shape settings box back in the side panel, before the main window shows)

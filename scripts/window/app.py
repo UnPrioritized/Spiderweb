@@ -131,6 +131,8 @@ from window.widgets import (REDO_KEYS, UNDO_KEYS, ListTip, Scrub, StatusLine, To
 
 
 VEL_KEYS = ("vel0", "vel1")
+# (App.notes_shapes: a project shape hidden while drawing on Domino, in its place in the list: makes no notes)
+HIDDEN_STANDIN = dict(kind="custom", name="", strokes=[], fill="empty", pts=[[0, 0], [1, 0], [0, 1]])
 WARM_MOST = 5_000_000  # (warm_menu: bigger pastes are asked on the right-click itself, ~1 s at 20 M, as in 1.7.3;
 # warming them ahead took ~3 GB beside the notes being made: release run 2026-11-18, test slow_big_paste)
 # Common PPQ values. Above 32767 the MIDI header officially means SMPTE timing
@@ -2469,7 +2471,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 completed(sh)  # (with the whole's glue / note tool pages)
         stash = (self._job_stash or {}) if made is not None else {}  # (made in the background: its all_notes' stash)
         self._job_stash = None
-        shown = self.edit_shapes()  # (a colour step being edited: the steps after it skipped, panel_recolour)
+        edited = self.edit_shapes()  # (a colour step being edited: the steps after it skipped, panel_recolour)
+        shown = self.notes_shapes(edited)
 
         def make():
             stash.clear()
@@ -2488,7 +2491,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 tidy_tracks(self)                           # back the same: found by the track sweep)
             made = lay_again(made, stash, shown, self.own_channels()) or make()
         wanted, self.picture_use10, self.rendered, self.slot_count, self.voice_slots, _, self.cut_emptied = made
-        self.edit_shown = shown is not self.shapes  # (these notes skip a colour step's later steps: App.outgoing)
+        self.edit_shown = edited is not self.shapes  # (these notes skip a colour step's later steps: App.outgoing)
         self.forget_old_notes()
         # (before play_changed: App.outgoing reads them. Laid out with every other note, so they have the channels
         # they'd have inside the keys: all_notes' tall world, PLAN 2026-11-18)
@@ -2598,7 +2601,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
     def notes_key(self):
         """Everything the notes are made from (shapes_changed): a background result is used only for exactly this."""
         mode, split = self.channel_mode.get(), SPLIT_CHOICES[max(self.split_box.current(), 0)][0]
-        return (tuple(shape_key(sh) for sh in self.edit_shapes()), self.ppq, self.keys, mode, split, self.all16(),
+        return (tuple(shape_key(sh) for sh in self.notes_shapes()), self.ppq, self.keys, mode, split, self.all16(),
                 self.rounds_apart(), self.in_order(), self.keep_colours.get(), cc_texts(self.shapes, mode),
                 tuple(json.dumps(sh.get("strips")) for sh in self.shapes),  # (Channel per strip: not in shape_key)
                 tuple(sorted(self.own_channels().items())), tuple(sorted(self.own_channels().fixed)),
@@ -3084,10 +3087,19 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         """all_notes' busy for these shapes (cc_busy)."""
         return cc_busy(self.shapes if shapes is None else shapes, self.ppq, mode)
 
+    def notes_shapes(self, edited=None):
+        """The shapes the notes are made from: edit_shapes (edited: worked out already), and while drawing on
+        Domino the project's own shapes (hidden there) each as HIDDEN_STANDIN, in its place: in Single channel they
+        cut the new shape's notes on the overlay while Send made them alone (user 2026-12-07)."""
+        shown = self.edit_shapes() if edited is None else edited
+        if self.companion is None or all(sh.get("domino_send") for sh in shown):
+            return shown
+        return [sh if sh.get("domino_send") else HIDDEN_STANDIN for sh in shown]
+
     def thread_shapes(self, key):
         """A background job's own copy of the shapes in notes_key key (the drag goes on with the real ones)."""
         wholes = {}  # (cut pieces' wholes known again: from_key would find them gone, an error at every edit)
-        for sh in self.edit_shapes():
+        for sh in self.notes_shapes():
             cut = sh.get("cut")
             if isinstance(cut, dict) and isinstance(cut.get("whole"), dict):
                 wholes[id(cut["whole"])] = cut["whole"]
@@ -3182,7 +3194,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         shapes = self.thread_shapes(key)
         job = self._coming = self.thread_job(key, show=show, follow=follow, stash={})
         # (stash: all_notes' own, for lay_again)
-        real = self.edit_shapes()
+        real = self.notes_shapes()
         job["real"] = {id(c): r for c, r in zip(shapes, real)} if len(real) == len(shapes) else {}
         sels, fast, rule = frozenset(self.sels), speed.loops(), stack_rule(self)
         notes_tracks = self.thread_maker(job, key)
