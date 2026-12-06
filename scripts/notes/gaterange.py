@@ -20,6 +20,7 @@ Funnels (funnel.py) have a range too: always from the line start to the wall (no
 "curve" = along how far the funnel has opened instead of evenly."""
 
 import functools
+import threading
 import math
 
 import numpy as np
@@ -144,8 +145,29 @@ def gate_at(graph, a, b, u, halves=False):
     return y_gate(a, b, float(np.interp(u, [p[0] for p in graph], [p[1] for p in graph])), halves)
 
 
-@functools.lru_cache(maxsize=16)
+_kept = {}  # ((graph, a, b, halves) -> _steps' arrays, oldest first; read-only)
+_kept_lock = threading.Lock()
+KEPT_STEPS = 2_000_000  # (steps remembered in all: 16 kept by count held ~3.8 GB with a To of 10 M ticks, audit
+KEPT_MOST = 16  # 2026-12-06)
+
+
 def _steps(graph, a, b, halves=False):
+    """_made_steps, the last few remembered (by count and by size)."""
+    key = (graph, a, b, halves)
+    got = _kept.get(key)
+    if got is not None:
+        return got
+    got = _made_steps(graph, a, b, halves)
+    for arr in got:
+        arr.flags.writeable = False
+    with _kept_lock:
+        _kept[key] = got
+        while len(_kept) > KEPT_MOST or (len(_kept) > 1 and sum(len(v[0]) for v in _kept.values()) > KEPT_STEPS):
+            _kept.pop(next(iter(_kept)))
+    return got
+
+
+def _made_steps(graph, a, b, halves=False):
     """gate_steps as arrays (u0s, u1s, gates), worked out all at once: a To of millions of ticks has millions of
     steps (one loop turn each took seconds). graph: a tuple of (u, y) pairs (kept: the window redraws often)."""
     n = abs(b - a) + 1

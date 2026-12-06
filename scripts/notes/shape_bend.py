@@ -2019,7 +2019,10 @@ def pulled(notes, tracks, look_back, box, ppq, joined=True, within=None):
     lens = np.r_[notes[:, 1] - notes[:, 0]]
     gaps = _row_gaps(notes)
     small = int(min(lens.min(), gaps.min() if len(gaps) else lens.min()))
-    step = max(LEAST_STEP, min(int(ppq) // 32, small // 2))
+    fine = max(LEAST_STEP, min(int(ppq) // 32, small // 2))
+    # (rows looked at every 1/32 beat; finer only between two spots that may hide a short note / gap: one 1-tick
+    # note made every row look at every tick, 1.7 GB on a 256-beat paste: audit 2026-12-06)
+    step = max(LEAST_STEP, int(ppq) // 32)
     # (every row that sees a note scanned in ONE look, each change then halved to the tick, all rows together: the
     # same spots looked at as row by row, ~600-2,000 small looks a change before, speed leftover 2026-11-17)
     live = np.nonzero(seen.any(1))[0]
@@ -2035,7 +2038,13 @@ def pulled(notes, tracks, look_back, box, ppq, joined=True, within=None):
     start_at = np.cumsum(cnt) - cnt  # (each row's first spot)
     xs = a[row_of] + (np.arange(len(row_of)) - start_at[row_of]) * step
     keys_f = rows[live].astype(np.float64)
-    ids = which(*look_tk(xs.astype(np.float64) + 0.5, keys_f[row_of]))
+    st, sk = look_tk(xs.astype(np.float64) + 0.5, keys_f[row_of])
+    if fine < step:
+        xs, row_of = _finer(xs, row_of, st, sk, notes, step, fine)
+        cnt = np.bincount(row_of, minlength=len(live))
+        start_at = np.cumsum(cnt) - cnt
+        st, sk = look_tk(xs.astype(np.float64) + 0.5, keys_f[row_of])
+    ids = which(st, sk)
     ch = np.nonzero((ids[1:] != ids[:-1]) & (row_of[1:] == row_of[:-1]))[0]
     # (each change found to the tick: halving between the two spots)
     lo_, hi_ = xs[ch].copy(), xs[ch + 1].copy()
@@ -2057,7 +2066,7 @@ def pulled(notes, tracks, look_back, box, ppq, joined=True, within=None):
     o = np.argsort(pos, kind="stable")
     pos, beg = pos[o], beg[o]
     r_of = row_of[pos]
-    row_end = xs[start_at + cnt - 1] + step
+    row_end = xs[start_at + cnt - 1] + fine
     nxt = np.r_[beg[1:], 0]
     same_row = np.r_[r_of[1:] == r_of[:-1], False]
     end = np.where(same_row, nxt, row_end[r_of])
@@ -2087,6 +2096,42 @@ def pulled(notes, tracks, look_back, box, ppq, joined=True, within=None):
         res[:, 1] = ends
         tr = tr[first] if tr is not None else None
     return res, tr
+
+
+def _finer(xs, row_of, st, sk, notes, step, fine):
+    """pulled's spots (xs on rows row_of, every step ticks; st / sk = where each looks back to) with spots every fine
+    ticks added between two neighbours that may hide something: looking back into two different key rows (or
+    nowhere), or one row with a note start / end between them (two there hid a short note or gap). -> (xs,
+    row_of) sorted by row, then tick."""
+    if len(xs) < 2:
+        return xs, row_of
+    key = np.floor(notes[:, 2]).astype(np.int64)
+    k0 = int(key.min())
+    lo = int(min(notes[:, 0].min(), 0)) - 1
+    span = int(notes[:, 1].max()) - lo + 2
+    edges = np.sort(np.concatenate(((key - k0) * span + (notes[:, 0] - lo), (key - k0) * span + (notes[:, 1] - lo))))
+    good = np.isfinite(st) & np.isfinite(sk) & (np.abs(st) < 1e15) & (np.abs(sk) < 1e9)
+    r = np.floor(np.where(good, sk, 0.0) + 0.5).astype(np.int64)
+    tt = np.floor(np.where(good, st, 0.0)).astype(np.int64)
+    pair = row_of[1:] == row_of[:-1]
+    both = good[1:] & good[:-1]
+    one_row = both & (r[1:] == r[:-1]) & (r[1:] >= k0) & (r[1:] - k0 <= int(key.max()) - k0)
+    t_lo = np.clip(np.minimum(tt[1:], tt[:-1]) - lo, 0, span)
+    t_hi = np.clip(np.maximum(tt[1:], tt[:-1]) - lo, 0, span)
+    base = (np.clip(r[1:], k0, None) - k0) * span
+    inside = np.searchsorted(edges, base + t_hi, "left") - np.searchsorted(edges, base + t_lo, "right")
+    crowded = one_row & (inside >= 1)
+    other = (good[1:] | good[:-1]) & ~one_row  # (a row change, or the reach's edge: nowhere -> somewhere)
+    flag = np.nonzero(pair & (crowded | other))[0]
+    if not len(flag):
+        return xs, row_of
+    per = (step + fine - 1) // fine - 1
+    add_x = (xs[flag][:, None] + fine * np.arange(1, per + 1)[None, :]).ravel()
+    add_r = np.repeat(row_of[flag], per)
+    keep = add_x < np.repeat(xs[flag + 1], per)
+    xs2, rows2 = np.concatenate((xs, add_x[keep])), np.concatenate((row_of, add_r[keep]))
+    o = np.lexsort((xs2, rows2))
+    return xs2[o], rows2[o]
 
 
 def _row_gaps(notes):

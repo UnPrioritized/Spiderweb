@@ -972,26 +972,46 @@ def _fold_pick(P, px, py, smooth, fold, bx, by, lost=None, L=None):
     if not len(s):
         return
     U, LAND, R = fold["units"], fold["land"], fold["rank"]
-    sp, up = [], []  # (spot, piece) pairs: each piece landing on the spot
     qx, qy = px[s], py[s]
-    for k in range(len(U)):
+
+    def landing(k):  # (the spots piece k lands on, as places in s)
         x0, x1, y0, y1 = LAND[k]
-        m = np.flatnonzero((qx >= x0) & (qx <= x1) & (qy >= y0) & (qy <= y1))
+        return np.flatnonzero((qx >= x0) & (qx <= x1) & (qy >= y0) & (qy <= y1))
+
+    # (a spot only one piece can land on has one answer: Newton's stands when it settled; only 2+ pieces / lost
+    # spots are solved piece by piece (most of a fold's box: quick while dragging))
+    count = np.zeros(len(s), np.int64)
+    for k in range(len(U)):
+        count[landing(k)] += 1
+    many = count >= 2
+    if lost is not None:
+        many |= lost[s]
+    if not many.any():
+        return
+    # (spot / piece pairs solved FOLD_BATCH at a time, each spot's best answer so far kept: all at once, a crumpled
+    # 20 x 20 grid paired ~29 M = 5.3 GB, out of memory without the compiled loops: audit 2026-12-06)
+    best_r = np.full(len(px), np.iinfo(np.int64).min, np.int64)
+    best_d = np.full(len(px), np.inf)
+    sp, up, held = [], [], 0
+    for k in range(len(U)):
+        m = landing(k)
+        m = m[many[m]]
         if len(m):
             sp.append(s[m])
             up.append(np.full(len(m), k))
-    if not sp:
-        return
-    sp, up = np.concatenate(sp), np.concatenate(up)
-    # (a spot only one piece can land on has one answer: Newton's stands when it settled; only 2+ pieces / lost
-    # spots are solved piece by piece (most of a fold's box: quick while dragging))
-    many = np.bincount(sp, minlength=len(px)) >= 2
-    if lost is not None:
-        many |= lost
-    keep = many[sp]
-    sp, up = sp[keep], up[keep]
-    if not len(sp):
-        return
+            held += len(m)
+        if held >= FOLD_BATCH or (k == len(U) - 1 and held):
+            _fold_solve(P, px, py, smooth, U, R, np.concatenate(sp), np.concatenate(up), L, bx, by, best_r,
+                        best_d)
+            sp, up, held = [], [], 0
+
+
+FOLD_BATCH = 1 << 20  # (spot / piece pairs solved at a time by _fold_pick)
+
+
+def _fold_solve(P, px, py, smooth, U, R, sp, up, L, bx, by, best_r, best_d):
+    """_fold_pick's pairs (spots sp, pieces up, in piece order) solved; a spot's answer replaces the one kept when
+    its rank is higher, or equal and its colour travels less (the same pick as all pairs at once)."""
     lo_x, hi_x, lo_y, hi_y = U[up, 0], U[up, 1], U[up, 2], U[up, 3]
     # (start in the piece's middle, its own part of the box; past the box: the box's edge)
     cx = (np.clip(lo_x, 0, 1) + np.clip(hi_x, 0, 1)) / 2
@@ -1006,11 +1026,16 @@ def _fold_pick(P, px, py, smooth, fold, bx, by, lost=None, L=None):
     sp, sx, sy, r = sp[ok], sx[ok], sy[ok], R[up[ok]]
     # (each spot's answers, highest rank first; a tie (mirrored twins): the colour travelling less, so a mirrored
     # Warp stays mirrored except on the crease itself)
-    o = np.lexsort((np.hypot(sx - px[sp], sy - py[sp]), -r, sp))
-    sp, sx, sy = sp[o], sx[o], sy[o]
+    d = np.hypot(sx - px[sp], sy - py[sp])
+    o = np.lexsort((d, -r, sp))
+    sp, sx, sy, r, d = sp[o], sx[o], sy[o], r[o], d[o]
     first = np.ones(len(sp), bool)
     first[1:] = sp[1:] != sp[:-1]
-    bx[sp[first]], by[sp[first]] = sx[first], sy[first]
+    sp, sx, sy, r, d = sp[first], sx[first], sy[first], r[first], d[first]
+    win = (r > best_r[sp]) | ((r == best_r[sp]) & (d < best_d[sp]))  # (equal: the earlier pair kept, as one sort)
+    sp, sx, sy = sp[win], sx[win], sy[win]
+    best_r[sp], best_d[sp] = r[win], d[win]
+    bx[sp], by[sp] = sx, sy
 
 
 def _kind(smooth):
