@@ -223,17 +223,20 @@ def _put(path, data):
     """Writes path (a file Windows holds is renamed aside first). Raises OSError."""
     tmp = "%s.%s.new" % (path, secrets.token_hex(4))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(tmp, "wb") as f:
-        f.write(data)
     try:
-        os.replace(tmp, path)
-    except PermissionError:
+        with open(tmp, "wb") as f:
+            f.write(data)
         try:
+            os.replace(tmp, path)
+        except PermissionError:
             os.replace(path, path + OLD_MARK + secrets.token_hex(4))
             os.replace(tmp, path)
-        except OSError:
+    except OSError:  # (e.g. the disk full: no stray part file left in the version folder)
+        try:
             os.remove(tmp)
-            raise
+        except OSError:
+            pass
+        raise
 
 
 def repair(progress=None, cancel=None, putting_back=None):

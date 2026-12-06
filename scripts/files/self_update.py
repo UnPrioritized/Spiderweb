@@ -398,8 +398,11 @@ def clean_old_versions(now=None):
         try:
             if os.path.isdir(p):
                 if STAGE.fullmatch(name):
-                    if now - os.path.getmtime(p) > STALE_PART_S:
-                        folder_zip.drop(p)
+                    if now - os.path.getmtime(p) > STALE_PART_S:  # (a version folder set aside: only its own
+                        if os.path.isfile(os.path.join(p, folder_zip.LIST)):  # files; no list = an unpacking's own)
+                            remove_listed(p)
+                        else:
+                            folder_zip.drop(p)
                     continue
                 v = version_tuple(name)
                 if (v is None or mine is None or v >= mine
