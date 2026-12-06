@@ -14,7 +14,7 @@ It works on Windows only. On Linux and macOS, and when Spiderweb or Domino runs 
 
 • The tool button (Line, Curve, Funnel, Custom shape...): draw on Domino's piano roll with that tool, exactly like in Spiderweb. The tool you used last is picked again next time.
 
-• Take / Send / Bake: see below. ↔ and ↕ flip the shapes selected on Domino's piano roll; with none selected there, they flip the notes selected in Domino, in one click. [page:stir|Stir…] and [page:sustain|Sustain…] open those windows for the selected shapes.
+• Take / Send: see below. ↔ and ↕ flip the shapes selected on Domino's piano roll; with none selected there, they flip the notes selected in Domino, in one click. [page:stir|Stir…] and [page:sustain|Sustain…] open those windows for the selected shapes.
 
 • Settings: shows or hides the shape settings in a small window of their own (see below).
 
@@ -58,7 +58,7 @@ There is one selection: Domino's own. Select notes in Domino with its select box
 
 Take can work on several of Domino's tracks at once: select them in Domino's track list (Tab), go back to the piano roll and press Take. Each track becomes one colour of the shape, so Stir… can mix them. Send puts every note back into the track its colour came from, whichever track is current, in Single and Multi channel alike. A track you moved in Domino in the meantime is followed; a track you deleted, and any colour that wasn't in the Take, goes to new tracks at the bottom.
 
-Controllers (CC: volume, pan...) selected with the notes go along with the shape and back into their own tracks on Send. A selected track that holds only controllers is left in Domino as it is, and so are controllers when every note you took is a remembered shape (see below).
+Controllers (CC: volume, pan...) selected with the notes go along with the shape and back into their own tracks on Send. A selected track that holds only controllers is left in Domino as it is.
 
 Take says no, and takes nothing, when Domino's Conductor track is selected too (its tempos would be taken out), or when Spiderweb can't tell which track a selected controller is on.
 
@@ -73,22 +73,6 @@ A box over only onion skin notes takes them too. Without a dragged box (notes cl
 Spiderweb takes the notes out of each onion track one after another, so Domino visibly switches tracks for a moment and then goes back to yours. The other notes and the controllers in those tracks stay as they are. In Domino each track is one more step to undo. Right after a Take the keyboard is Spiderweb's, so one Ctrl+Z puts every track back at once (until you click into Domino).
 
 A track whose notes can't be taken safely, or that you switch away from in Domino while its notes go out, is left as it was, and the line under the bar names it. Tracks set to the Automatic colour never match in "same colour" mode, just as Domino shows none behind them.
-
-## Shapes Spiderweb remembers
-
-This is off at first: turn on "Remember shapes inside Domino" in [page:settings#Draw on Domino|Settings → Copying]. Off, nothing is remembered and no ".spiderweb" file is written or read; files made earlier stay as they are.
-
-With it on, a shape you sent stays a shape for Spiderweb after it goes into Domino. Select all its notes in Domino and press Take, and it comes back as the shape itself, with its curve, points and handles, ready to change, wherever it is now. Notes you select that aren't part of a sent shape come out as plain notes, as before.
-
-• Select notes of a remembered shape in Domino and an outline (a white line with orange dashes) shows around the whole shape.
-
-• Move the shape's notes together in Domino (drag them, cut and paste them somewhere else) and Spiderweb follows. Copy the whole shape in Domino and the copy is remembered too.
-
-• Change one of its notes on its own (move it, change its gate or velocity, delete it) and Spiderweb stops treating them as that shape. Put the note back, for example with Domino's Ctrl+Z, and the shape is back.
-
-• Bake: select notes of remembered shapes in Domino and press Bake to make them plain notes for good. Take then gives plain notes for them too. This can't be undone.
-
-Spiderweb keeps this in a small file next to the song with the same name plus ".spiderweb" (for example "song.dms.spiderweb"), so it's still there when you open the song again. Save the song in Domino first: until it has a file name, the shapes are remembered only while that Domino stays open. Keep the .spiderweb file next to the song if you move it; without it the song is just fine, its notes simply aren't remembered as shapes any more.
 
 ## Good to know
 

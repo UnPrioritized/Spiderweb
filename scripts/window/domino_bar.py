@@ -64,9 +64,11 @@ class DominoBar:
         ttk.Button(row, text=tr("app.redo"), takefocus=False,
                    command=lambda: app.undo_roll(True)).pack(side="left", padx=(2, 0))
         ttk.Separator(row, orient="vertical").pack(side="left", fill="y", padx=3, pady=2)
-        for key, run in (("take", self.take), ("send", self.send_all), ("bake", self.bake),
-                         ("flip_sideways", lambda: self.flip(True)), ("flip_upside", lambda: self.flip(False)), ("stir", lambda: self.open_tool("stir")),
-                         ("sustain", lambda: self.open_tool("sustain"))):
+        from window.domino_companion import REMEMBER_ON  # (Bake = remembered shapes only: hidden while that's off)
+        buttons = [("take", self.take), ("send", self.send_all)] + ([("bake", self.bake)] if REMEMBER_ON else []) + [
+            ("flip_sideways", lambda: self.flip(True)), ("flip_upside", lambda: self.flip(False)),
+            ("stir", lambda: self.open_tool("stir")), ("sustain", lambda: self.open_tool("sustain"))]
+        for key, run in buttons:
             b = ttk.Button(row, text=tr("companion." + key), takefocus=False, command=run)
             b.pack(side="left", padx=(2, 0))
             Tooltip(b, tr("companion." + key + "_tip"))

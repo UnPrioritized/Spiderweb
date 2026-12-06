@@ -47,6 +47,9 @@ from window.domino_settings import DominoSettings
 NOT_DRAWING = ("select", "slice", "lasso")  # (tools that pick Spiderweb's shapes: Domino's own mouse instead)
 LEFT_OUT = ("hz", "picture")  # (they open windows of their own: from the main window)
 DOMINO_KEYS = 128
+# shortcut: "Remember shapes inside Domino" switched off whatever its tick says (user 2026-12-07: outlines show only
+#   sometimes, unreliable); its tick (Settings) and Bake (domino_bar) hidden too, tests turn it on: back once reliable
+REMEMBER_ON = False
 MARK = "domino_send"  # (a shape key: drawn / taken here, goes into Domino with Send; dropped when this ends)
 WAIT = "domino_wait"  # (a shape key: the waiting shape's own number, found again after undo made a new copy)
 # (a shape key: a Take's [Domino's pid, [[copied track, Domino track, its track object (0 = the current track at
@@ -1251,7 +1254,7 @@ class Companion(DominoBar, DominoSettings):
         """Settings → Copying "Remember shapes inside Domino" (user 2026-11-20, off by default). Off = no records
         made, shown, lifted by Take, read or written (.spiderweb files left as they are); records made while it
         was on stay in memory, unused, until it's on again."""
-        return self.app.domino_remember.get()
+        return REMEMBER_ON and self.app.domino_remember.get()
 
     def song_records(self):
         return [r for r in self.records if self.song and r.get("song") == self.song]

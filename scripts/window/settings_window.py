@@ -885,8 +885,10 @@ class SettingsWindow(tk.Toplevel):
         if not system.REAL_WINDOWS:  # (Draw on Domino only exists on real Windows: no rows for it elsewhere)
             return
         f.head(tr("settings.head_companion"))
-        f.row(None, self.tick(f.page, "settings.domino_remember", self.app.domino_remember,
-                              self.app.schedule_autosave), tip=tr("settings.domino_remember_hint"))
+        from window.domino_companion import REMEMBER_ON
+        if REMEMBER_ON:  # (switched off for now: domino_companion.REMEMBER_ON)
+            f.row(None, self.tick(f.page, "settings.domino_remember", self.app.domino_remember,
+                                  self.app.schedule_autosave), tip=tr("settings.domino_remember_hint"))
         f.row(None, self.tick(f.page, "settings.domino_onion", self.app.domino_onion, self.app.schedule_autosave),
               tip=tr("settings.domino_onion_hint"))
 
