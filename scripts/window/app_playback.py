@@ -730,6 +730,15 @@ class Playback:
                 self.out.close_apart()  # (never waits: a stuck driver held the window, hunt 2026-11-29)
                 self.kestrel_failed(SynthError("playback.kestrel_failed", err=why), during=True)
                 return
+            from files.kestrel import DEVICE_GONE_S, STALL_S
+            stalled = live.stalled_for()
+            if stalled > DEVICE_GONE_S:  # (the line waited that long for the sound device: stopped, said; Kestrel
+                self.stop_play()  # stays open, the next Play waits for the device again)
+                messagebox.showerror(tr("app.spiderweb_2"), tr("playback.device_takes_nothing"), parent=self)
+                return
+            if stalled > STALL_S and not getattr(self, "_device_wait_said", False):
+                self.status.config(text=tr("playback.waiting_for_device"))
+            self._device_wait_said = stalled > STALL_S
         if self.out.name == MAESTRO and self.out.handle is not None:  # (turned off / its engine stopped meanwhile:
             # stopped and said, never playing on silent)
             err = self.maestro_problem(self.out.handle.problem())

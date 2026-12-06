@@ -1133,6 +1133,9 @@ class Kestrel:
         self.ahead = ahead
         opts = _options(block=block, ahead=ahead, **sound)
         names = (ctypes.c_char_p * max(1, len(fonts)))(*[os.fsdecode(f).encode("utf-8") for f in fonts])
+        self.stream = 0
+        if not synth.can_play:  # (asked before the card is touched: nothing to close then)
+            raise SynthError("playback.kestrel_no_sound_device")
         with _card_queue():  # (the window's thread: QueueBusy, see make_kestrel)
             if loaded is None:
                 h = d.kb_open(names, len(fonts), ctypes.byref(opts))
@@ -1145,18 +1148,18 @@ class Kestrel:
         if not h:
             raise SynthError("playback.kestrel_failed", err=_error(d))
         self.handle = h
-        if not synth.can_play:
-            d.kb_close(h)
-            raise SynthError("playback.kestrel_no_sound_device")
         # (the connector's own function as the stream's STREAMPROC; BUFFER 0 = BASS asks it straight from the
         # device's mixing, the connector already keeps blocks ready)
         self._proc = _STREAMPROC(ctypes.cast(d.kb_streamproc, ctypes.c_void_p).value)
         self.stream = self.bass.BASS_StreamCreate(RATE, 2, _SAMPLE_FLOAT, self._proc, h)
-        if not self.stream:
-            d.kb_close(h)
-            raise SynthError("synth.failed", err=self.bass.BASS_ErrorGetCode())
-        self.bass.BASS_ChannelSetAttribute(self.stream, _ATTRIB_BUFFER, 0.0)
-        self.bass.BASS_ChannelPlay(self.stream, 0)
+        if self.stream:
+            self.bass.BASS_ChannelSetAttribute(self.stream, _ATTRIB_BUFFER, 0.0)
+        # (its sound checked to start, like Built-in's: a device that can't (taken for itself) played silent;
+        # closed through the card queue like any live close, audit 2026-12-06 row 7)
+        if not self.stream or not self.bass.BASS_ChannelPlay(self.stream, 0):
+            err = self.bass.BASS_ErrorGetCode()
+            self._close()
+            raise SynthError("synth.failed", err=err)
 
     def _call(self, fn, *args, default=None):
         """fn(handle, *args) unless closed (default); a close waits until no such call is inside the connector."""
@@ -1255,11 +1258,6 @@ class Kestrel:
                 return best
             time.sleep(0.001)
 
-    def alive(self, wait=0.3):
-        """It is still making sound: its rendered-frames counter moves within `wait` seconds (it keeps making silence
-        while nothing plays; one block is ~11-43 ms). A stuck render thread never moves it."""
-        return self.health(wait) == "alive"
-
     def health(self, wait=0.3):
         """"alive" = its rendered counter moves; "dead" = it doesn't while the device keeps pulling (frames or
         silence handed out: the same idea as App.kestrel_stuck); "unknown" = nothing moves, the device takes no
@@ -1327,6 +1325,8 @@ class Kestrel:
 
 LEAD = 0.2  # seconds the player sends ahead of the sound (more than the blocks made ahead: AHEAD x BLOCK = 64 ms)
 GAP_S = 0.01  # (KestrelOut.waited: how often it asks the connector for the silence handed out)
+STALL_S = 0.3  # the sound device taking nothing this long = the line waits for it (KestrelOut.waited)
+DEVICE_GONE_S = 10.0  # ... and this long = playing stops with a message (App._play_tick)
 
 
 class KestrelOut:
@@ -1336,6 +1336,7 @@ class KestrelOut:
     (flush): a busy block's note-ons ranked together. track = the channel + port (the note budget shares by it)."""
 
     lead = LEAD
+    _pulled, _pulled_at, _stall_from = None, 0.0, None  # (frames the device took: waited; set by resync)
 
     def __init__(self, synth, fonts, loaded=None, **kw):
         self.k = Kestrel(synth, fonts, loaded=loaded, **kw)
@@ -1354,23 +1355,43 @@ class KestrelOut:
     def resync(self):
         """Frames against the clock again (each play's start: the sound card's clock drifts from perf_counter)."""
         self._t0, self._f0 = self.k.anchor()
-        self._gaps, self._gap_at = self.k.stats()["silence"], 0.0
+        st = self.k.stats()
+        self._gaps, self._gap_at = st["silence"], 0.0
+        self._pulled, self._pulled_at, self._stall_from = st["handed"] + st["silence"], time.perf_counter(), None
 
     def waited(self):
         """Seconds of silence Kestrel handed out since the last look (it fell behind: every later sound comes that much
         later), the frames' clock moved on by as much, so messages sent for a time keep their frames. The caller moves
-        the play line on by the same (13e, user 2026-10-28: the line waits too, always). Looks every GAP_S at most."""
+        the play line on by the same (13e, user 2026-10-28: the line waits too, always). Looks every GAP_S at most.
+        THE SOUND DEVICE TAKING NOTHING (unplugged, another program has it to itself; audit 2026-12-06 row 7: the
+        line ran on, everything pushed piled up in memory, the sound came back seconds late) counts the same from
+        STALL_S on: the line waits for the device, nothing more is pushed; stalled_for() says how long."""
         now = time.perf_counter()
         if now - self._gap_at < GAP_S:
             return 0.0
         self._gap_at = now
-        got = self.k.stats()["silence"]
-        if got <= self._gaps:
-            return 0.0
-        d = (got - self._gaps) / RATE
-        self._gaps = got
+        st = self.k.stats()
+        got, pulled = st["silence"], st["handed"] + st["silence"]
+        d = 0.0
+        if got > self._gaps:
+            d = (got - self._gaps) / RATE
+            self._gaps = got
+        if pulled != self._pulled:
+            self._pulled, self._pulled_at, self._stall_from = pulled, now, None
+        elif now - self._pulled_at > STALL_S:
+            # (from the last frame the device took: the line steps back those STALL_S to stay with the sound)
+            since = self._pulled_at if self._stall_from is None else self._stall_from
+            d += now - since
+            self._stall_from = now
         self._t0 += d
         return d
+
+    def stalled_for(self):
+        """Seconds the sound device has taken no sound while playing (0 = it takes it; see waited)."""
+        st = self.k.stats()
+        if st["handed"] + st["silence"] != self._pulled:
+            return 0.0
+        return max(0.0, time.perf_counter() - self._pulled_at)
 
     def frame_at(self, when):
         return max(0, int(round(self._f0 + (when - self._t0) * RATE)))

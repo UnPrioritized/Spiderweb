@@ -121,6 +121,8 @@ def load():
         if not path:
             raise OSError("not found")
         lib = ctypes.CDLL(path)
+        if not hasattr(lib, "maestro_get_interface"):  # (another program's library of that name, or a very old one:
+            raise OSError("too old")  # its AttributeError broke Settings → Sound, audit 2026-12-06 row 7)
         lib.maestro_get_interface.restype = ctypes.c_void_p
         lib.maestro_get_interface.argtypes = [ctypes.c_char_p]
         core = lib.maestro_get_interface(b"maestro.core/1")
@@ -170,6 +172,7 @@ class MaestroOut:
         self.app = _App(struct_size=ctypes.sizeof(_App), app_id=APP_ID, app_name=APP_NAME, log=self.log)
         params = _Params(struct_size=ctypes.sizeof(_Params), num_ports=PORTS, notify=self.notify)
         self.h = _H()
+        self._open_lock = threading.Lock()  # (sends + close: _use)
         self.messages = []  # (its log lines, the last few)
         self.event = None  # (its last notify: 1 = engine stopped, 3 = turned off)
         r = self.rt.open(ctypes.byref(self.app), ctypes.byref(params), ctypes.byref(self.h))
@@ -197,6 +200,10 @@ class MaestroOut:
     def refresh(self):
         """At each Play: Maestro's own delay read again (its settings may have changed it) and the clocks lined up.
         Returns problem()."""
+        # (a send refused before this Play (Stop pressed while its settings restarted it) never counts: only refusals
+        # while playing do; it said "Maestro stopped" for a working Maestro, audit 2026-12-06 row 7)
+        if self.failed is not None and self.failed != ERR_DISABLED:
+            self.failed = None
         why = self.problem()
         if why:
             return why
@@ -234,6 +241,8 @@ class MaestroOut:
 
     def _on_notify(self, user, what):
         self.event = what
+        if what not in (NOTIFY_STOPPED, NOTIFY_DISABLED):  # (its engine started again: earlier refusals are over)
+            self.failed = None
 
     def stamp(self, when):
         """perf_counter time the sound should be heard -> Maestro's clock (its own delay taken off)."""
@@ -250,16 +259,28 @@ class MaestroOut:
         with self._lock:
             return max(self.rt.now(), self.last)
 
-    def _sent(self, r):
+    def _result(self, r):
         if r == OK:
             if self.failed is not None:
                 self.failed = None
         elif r != ERR_INVALID_ARG and self.failed is None:
             self.failed, self.failed_at = r, time.perf_counter()
 
+    def _use(self, fn, *args):
+        """fn(handle, *args) unless closed (None): close never frees the engine while a send is inside it (a playing
+        thread Stop didn't wait for used freed memory, audit 2026-12-06 row 7)."""
+        with self._open_lock:
+            if not self.h:
+                return None
+            return fn(self.h, *args)
+
+    def _sent(self, r):
+        if r is not None:
+            self._result(r)
+
     def send(self, msg):
         """Sound now (listening, Stop's note-offs)."""
-        self._sent(self.rt.send_short(self.h, (msg >> 24) & 15, msg & 0xFFFFFF, self._now_stamp()))
+        self._sent(self._use(self.rt.send_short, (msg >> 24) & 15, msg & 0xFFFFFF, self._now_stamp()))
 
     def send_at(self, msg, when, length=None):
         """Sound at perf_counter time when (sent up to lead early)."""
@@ -267,7 +288,7 @@ class MaestroOut:
         self._keep(at)
         if msg & 0xF0 == 0x90 and msg & 0x7F0000:
             self.ons += 1
-        self._sent(self.rt.send_short(self.h, (msg >> 24) & 15, msg & 0xFFFFFF, at))
+        self._sent(self._use(self.rt.send_short, (msg >> 24) & 15, msg & 0xFFFFFF, at))
 
     def send_raw(self, port, ptr, size, when=None):
         """size bytes of MIDI messages (running status allowed) at ptr, onto port, at when (None = now)."""
@@ -276,7 +297,7 @@ class MaestroOut:
         else:
             at = self.stamp(when)
             self._keep(at)
-        self._sent(self.rt.send_long(self.h, port & 15, ptr, size, at))
+        self._sent(self._use(self.rt.send_long, port & 15, ptr, size, at))
 
     def drum_parts(self, drums):
         """Channel 10 on each port: drums (ports in `drums`) or an ordinary instrument (GS "use for rhythm part"),
@@ -306,18 +327,20 @@ class MaestroOut:
 
     def stats(self):
         st = _Stats(struct_size=ctypes.sizeof(_Stats))
-        if self.rt.get_stats(self.h, ctypes.byref(st)) != OK:
+        if self._use(self.rt.get_stats, ctypes.byref(st)) != OK:
             return None
         return {"load": st.render_time, "latency_us": st.latency_us, "voices": st.voice_count, "nps": st.nps,
                 "nps_limit": st.nps_limit}
 
     def show_settings(self):
         """Maestro's settings for Spiderweb's profile. True when it opened."""
-        return self.rt.show_settings(self.h) == OK
+        return self._use(self.rt.show_settings) == OK
 
     def close(self):
         if self.h:
             self.drain()  # (what's queued is dropped by close: the last note-offs played first)
-            self.rt.notes_off(self.h)
-            self.rt.close(self.h)
-            self.h = _H()
+            with self._open_lock:
+                if self.h:
+                    self.rt.notes_off(self.h)
+                    self.rt.close(self.h)
+                    self.h = _H()

@@ -269,6 +269,7 @@ def keep_saved(name):
 _maestro_closing = []  # (threads closing a Maestro: the next open waits for them, one engine at a time)
 _kdmapi_closing = []  # (threads closing OmniMIDI that didn't answer: a reopen waits, else its late Terminate kills it)
 KDMAPI_CLOSE_WAIT_S = 1.5  # (a reopen waits this long for them, then says "still closing")
+MAESTRO_WINDOW_WAIT_S = 0.25  # (a Maestro opened on the window's thread waits this long for one still closing)
 
 
 def close_maestro_apart(handle):
@@ -448,6 +449,14 @@ class MidiOut:
         made = self.take_maestro() if self.take_maestro else None  # (opened apart by the window: App.maestro_first)
         if made is None and self.maestro_opening is not None and self.maestro_opening():
             return tr("playback.maestro_still_opening")  # (one is opening for a Play: never a second engine)
+        if made is None and threading.current_thread() is threading.main_thread():
+            # (listening keys / Settings open it on the window's thread: an earlier Maestro still closing (up to
+            # ~1.5 s for its queued sound) is waited for MAESTRO_WINDOW_WAIT_S at most, audit 2026-12-06 row 7)
+            end = time.monotonic() + MAESTRO_WINDOW_WAIT_S
+            for t in list(_maestro_closing):
+                t.join(max(0.0, end - time.monotonic()))
+            if any(t.is_alive() for t in _maestro_closing):
+                return tr("playback.maestro_still_closing")
         try:
             if isinstance(made, Exception):
                 raise made
