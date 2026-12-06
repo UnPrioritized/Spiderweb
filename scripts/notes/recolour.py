@@ -469,13 +469,6 @@ def tags_of(o):
     return [(k, o[:p].count(k)) for p, k in enumerate(o)]
 
 
-def inner_steps(rc, n_pages):
-    """Does a colour step of rc (with _upto: of the ones running now) run before one of the shape's n_pages pages?"""
-    if not rc or not n_pages:
-        return False
-    return page_split(rc, n_pages) is not None
-
-
 def page_split(r, n_pages):
     """Saved Recolour r (clean, "_upto" too) on a shape with n_pages pages, when some colour step runs before a page
     or the step being edited hides pages after it: ({page j: the clean Recolour of the steps right before page j},
@@ -915,7 +908,8 @@ def clean_area_shape(d):
             for lp in d["loops"][:1000]:
                 a = np.asarray(lp, np.float64)
                 if a.ndim == 2 and a.shape[1] == 2 and len(a) >= 3 and np.isfinite(a).all() and \
-                        np.abs(a).max() < 100:
+                        np.abs(a).max() < 100 and np.ptp(a, 0).max() > 1e-6:  # (a loop with no size, from a
+                    # file: dragging its area line divided by 0)
                     loops.append(np.round(a, 5).tolist())
         except (TypeError, ValueError):
             loops = []

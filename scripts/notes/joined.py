@@ -565,10 +565,17 @@ def stroke_groups(strokes):
             group[i] = group[group[i]]
             i = group[i]
         return i
+    # (two strokes touch when one's end (a polyline's any point) is a point of the other: each point's strokes looked
+    # up once; every pair compared grew with the square, 1,000 strokes 0.7 s a right-click: audit 2026-12-06)
+    has = {}
+    for i, p in enumerate(pts):
+        for q in set(p):
+            has.setdefault(q, []).append(i)
     for i in range(len(strokes)):
-        for j in range(i + 1, len(strokes)):
-            if ends[i] & set(pts[j]) or ends[j] & set(pts[i]):
-                group[root(i)] = root(j)
+        for q in ends[i]:
+            for j in has.get(q, ()):
+                if j != i:
+                    group[root(i)] = root(j)
     out = {}
     for i in range(len(strokes)):
         out.setdefault(root(i), []).append(i)

@@ -31,12 +31,25 @@ def free_rounds(rows, others, b, most=4096):
     near = others[(others[:, 0] < t1.max()) & (others[:, 1] > t0.min())]
     if not len(near):
         return 0
+    # (each round asked of every other note grew as notes x rounds, 2 M notes / 40 rounds 1.4 s a preview: audit
+    # 2026-12-06. Now the other notes by slot once; a folded slot s blocks round k when slot s + k b has a note
+    # sounding in s's time)
+    o = np.lexsort((near[:, 0], near[:, 4]))
+    ns, ne, nslot = near[o, 0], near[o, 1], near[o, 4]
+    ids, first = np.unique(nslot, return_index=True)
+    last = np.r_[first[1:], len(nslot)]
+    reach = ne.copy()  # (each slot's notes' ends, the most so far: any note starting before t1 still sounding past t0?)
+    for a, z in zip(first.tolist(), last.tolist()):
+        reach[a:z] = np.maximum.accumulate(ne[a:z])
+    blocked = set()
+    for s, a0, a1 in zip(slots.tolist(), t0.tolist(), t1.tolist()):
+        for i in np.flatnonzero((ids >= s) & ((ids - s) % b == 0)).tolist():
+            a, z = int(first[i]), int(last[i])
+            j = a + int(np.searchsorted(ns[a:z], a1, "left"))  # (notes starting before the slot's last end)
+            if j > a and reach[j - 1] > a0:
+                blocked.add((int(ids[i]) - s) // b)
     for k in range(most):
-        moved = slots + k * b
-        j = np.searchsorted(moved, near[:, 4])
-        j = np.minimum(j, len(moved) - 1)
-        hit = (moved[j] == near[:, 4]) & (near[:, 0] < t1[j]) & (near[:, 1] > t0[j])
-        if not hit.any():
+        if k not in blocked:
             return k * b
     return 0
 

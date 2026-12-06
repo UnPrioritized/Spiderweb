@@ -265,9 +265,6 @@ class LoadedMidi:
     def channel_of(self, number):
         return self.tracks[number].channel
 
-    def track_name(self, number):
-        return self.tracks[number].name
-
 
 class Frozen:
     """LoadedMidi.frozen's: everything as lm's, the hidden notes as they were when made."""

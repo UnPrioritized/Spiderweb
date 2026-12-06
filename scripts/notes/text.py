@@ -69,7 +69,7 @@ def clean_text(tx):
             out["joined"] = True
         try:  # (line starts on whole ticks / keys, points on ticks: with_grid)
             grid = float(tx["grid"])
-            if math.isfinite(grid) and grid > 0:
+            if math.isfinite(grid) and 1e-9 <= grid <= 1e9:  # (5e-324 from a file overflowed the layout)
                 out["grid"] = grid
         except (KeyError, TypeError, ValueError):
             pass
@@ -82,8 +82,14 @@ def clean_text(tx):
         form = _clean_form(tx.get("form"))
         if form:  # (a letter group split out of a joined line: the glyphs it keeps)
             out["form"] = form
-        if len(out["bbox"]) != 4:
+        if len(out["bbox"]) != 4 or not all(math.isfinite(a) for a in out["bbox"]):
             return None
+        x0, y0, x1, y1 = out["bbox"]  # (no width / height, from a file: widened as build does; it divided by 0)
+        if x1 - x0 < 1e-6:
+            x0, x1 = x0 - 0.01, x1 + 0.01
+        if y1 - y0 < 1e-6:
+            y0, y1 = y0 - 0.01, y1 + 0.01
+        out["bbox"] = [x0, y0, x1, y1]
         return out
     except (AttributeError, KeyError, TypeError, ValueError):
         return None

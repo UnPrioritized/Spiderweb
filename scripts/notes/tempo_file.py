@@ -23,7 +23,7 @@ import numpy as np
 
 from files import speed
 from files.midi_scan import MOST_TICK
-from notes.meter import EPS as METER_EPS, bar_line as meter_bar_line, bar_start as meter_bar_start, \
+from notes.meter import EPS as METER_EPS, bar_at as meter_bar_at, bar_start as meter_bar_start, \
     parts as meter_parts, sigs_of, where as meter_where
 from notes.tempo import (CATCH_STEPS_MOST, CATCH_TICKS_MOST, EVERY, _put_all, _put_many, base_us, beat_tick,
                          typed_bpms, step_of,
@@ -79,8 +79,10 @@ def file_keys(tempo, ppq):
     """The Conductor pane's key signatures as a file's: [(tick, sharps, minor)], each on its bar's first tick (a
     MIDI file has them at a bar's start; one left off a bar line by a time signature removed since goes back)."""
     sigs, out = sigs_of(tempo), {}
-    for b, sf, mi in (tempo or {}).get("keysigs") or ():
-        out[round(meter_bar_line(sigs, b) * ppq)] = (sf, mi)  # (two in one bar: the last wins, as many programs do)
+    starts = [s[0] for s in sigs]  # (bar_at: the signatures' list made once; bar_line made it per key signature,
+    for b, sf, mi in (tempo or {}).get("keysigs") or ():  # 2,000 x 20,000 took 12 s: audit 2026-12-06)
+        out[round(meter_bar_at(sigs, starts, b) * ppq)] = (sf, mi)  # (two in one bar: the last wins, as many
+        # programs do)
     return [(t, *k) for t, k in sorted(out.items())]
 
 

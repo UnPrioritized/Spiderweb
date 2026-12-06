@@ -14,6 +14,7 @@ The whole and its parts are made once for all its pieces (each piece only picks 
 A line piece shares() says no to (not a piece any more) is made as a shape of its own.
 """
 import json
+import math
 
 import numpy as np
 
@@ -443,9 +444,15 @@ def _by_time(a, beats):
     return np.where(b >= t[-1], float(len(a) - 1), u)
 
 
+NEAR_GRID_FROM = 200_000  # (points x stretches past this: _nearest looks only in grid cells near each point)
+
+
 def _nearest(paths, beats, keys):
-    """Spots of the line's stretches nearest these (beat, key) points (a beat counted as 4 keys)."""
+    """Spots of the line's stretches nearest these (beat, key) points (a beat counted as 4 keys); ties: the earlier
+    stretch."""
     q = np.column_stack([np.asarray(beats, float) * 4, np.asarray(keys, float)])
+    if len(q) * sum(max(len(a) - 1, 1) for a in paths) > NEAR_GRID_FROM:
+        return _nearest_grid(paths, q)
     best_d = np.full(len(q), np.inf)
     best_u = np.zeros(len(q))
     for k, a in enumerate(paths):
@@ -464,3 +471,80 @@ def _nearest(paths, beats, keys):
             better = d < best_d
             best_d[better], best_u[better] = d[better], k * BIG + j + f[better]
     return best_u
+
+
+def _nearest_grid(paths, q):
+    """_nearest for many points x stretches (each point against every stretch grew as their product: 4,000 line
+    points x 20,000 moved notes 2.2 s, audit 2026-12-06): stretches filed in grid cells by their box, each point looks
+    ring by ring round its cell until no stretch further out can be nearer than the best found. The same sums, the
+    same answer (ties: the earlier stretch)."""
+    P, AB, U0 = [], [], []
+    for k, a in enumerate(paths):
+        a = np.asarray(a, float).reshape(-1, 2) * [4, 1]
+        if len(a) < 2:  # (a lone point: a stretch of no length, spot k * BIG)
+            if len(a):
+                P.append(a[:1])
+                AB.append(np.zeros((1, 2)))
+                U0.append(np.array([k * BIG], float))
+            continue
+        P.append(a[:-1])
+        AB.append(a[1:] - a[:-1])
+        U0.append(k * BIG + np.arange(len(a) - 1, dtype=float))
+    if not P:
+        return np.zeros(len(q))
+    P, AB, U0 = np.concatenate(P), np.concatenate(AB), np.concatenate(U0)
+    L = AB[:, 0] * AB[:, 0] + AB[:, 1] * AB[:, 1]
+    lo = np.minimum(P, P + AB)
+    hi = np.maximum(P, P + AB)
+    base = np.minimum(lo.min(0), q.min(0))
+    span = np.maximum(hi.max(0), q.max(0)) - base
+    g = int(min(max(math.sqrt(len(P)), 1), 1024))
+    cell = max(float(span.max()) / g, 1e-9)
+    c0 = np.floor((lo - base) / cell).astype(np.int64)
+    c1 = np.floor((hi - base) / cell).astype(np.int64)
+    w = c1 - c0 + 1
+    cnt = w[:, 0] * w[:, 1]
+    seg = np.repeat(np.arange(len(P)), cnt)
+    k = np.arange(int(cnt.sum())) - np.repeat(np.cumsum(cnt) - cnt, cnt)
+    W = g + 2
+    key = (c0[seg, 0] + k // w[seg, 1]) * W + c0[seg, 1] + k % w[seg, 1]
+    o = np.lexsort((seg, key))
+    key, seg = key[o], seg[o]
+    qc = np.floor((q - base) / cell).astype(np.int64)
+    best_d = np.full(len(q), np.inf)
+    best_i = np.full(len(q), len(P), np.int64)
+    best_f = np.zeros(len(q))
+    todo = np.arange(len(q))
+    r = 0
+    while len(todo):
+        ring = [(dx, dy) for dx in range(-r, r + 1) for dy in range(-r, r + 1) if max(abs(dx), abs(dy)) == r]
+        for dx, dy in ring:
+            cx, cy = qc[todo, 0] + dx, qc[todo, 1] + dy
+            ok = (cx >= 0) & (cy >= 0) & (cx <= g + 1) & (cy <= g + 1)
+            want = np.where(ok, cx * W + cy, -1)
+            s, e = np.searchsorted(key, want, "left"), np.searchsorted(key, want, "right")
+            n = e - s
+            if not n.any():
+                continue
+            pt = np.repeat(todo, n)
+            sg = seg[np.repeat(s, n) + (np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n))]
+            d0 = q[pt] - P[sg]
+            ll = L[sg]
+            f = np.where(ll > 0, np.clip((d0[:, 0] * AB[sg, 0] + d0[:, 1] * AB[sg, 1]) / np.where(ll > 0, ll, 1),
+                                         0, 1), 0.0)
+            d = np.hypot(*(P[sg] + f[:, None] * AB[sg] - q[pt]).T)
+            better = (d < best_d[pt]) | ((d == best_d[pt]) & (sg < best_i[pt]))
+            if better.any():
+                pt, sg, d, f = pt[better], sg[better], d[better], f[better]
+                oo = np.lexsort((sg, d, pt))  # (each point's best of these: least d, then the earliest stretch)
+                pt, sg, d, f = pt[oo], sg[oo], d[oo], f[oo]
+                first = np.r_[True, pt[1:] != pt[:-1]]
+                pt, sg, d, f = pt[first], sg[first], d[first], f[first]
+                take = (d < best_d[pt]) | ((d == best_d[pt]) & (sg < best_i[pt]))
+                pt, sg, d, f = pt[take], sg[take], d[take], f[take]
+                best_d[pt], best_i[pt], best_f[pt] = d, sg, f
+        # (done: nothing outside the cells looked at can be nearer: they're at least r cells off; past the grid: all)
+        done = (best_d < r * cell) | (r > g + 2)
+        todo = todo[~done[todo]]
+        r += 1
+    return U0[best_i] + best_f

@@ -57,17 +57,34 @@ def chains_snapped(old, strokes, to_bp, to_uv, ppq, g, origin):
     def meet(a, b):
         return abs(a[0] - b[0]) <= TOUCH_BEATS and abs(a[1] - b[1]) <= TOUCH_KEYS
 
+    # (ends filed by cell: the next stroke looked for only among ends near; every stroke tried at every step grew
+    # with the cube, 100 lines end to end 0.4 s at every making: audit 2026-12-06)
+    def cell(p):
+        return int(math.floor(p[0] / TOUCH_BEATS)), int(math.floor(p[1] / TOUCH_KEYS))
+    place = {j: n for n, j in enumerate(open_)}
+    near = {}
+    for j in open_:
+        for rev in (False, True):
+            near.setdefault(cell(ends[j][1 if rev else 0]), []).append((place[j], rev, j))
+
+    def follow(at, chained):
+        cx, cy = cell(at)
+        got = [(n, rev, j) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for n, rev, j in near.get((cx + dx, cy + dy), ())
+               if j not in used and j not in chained and meet(at, ends[j][1 if rev else 0])]
+        return (min(got)[2], min(got)[1]) if got else None  # (the first in stroke order, as the old scan)
+
     out, used = list(strokes), set()
     for i in open_:
         if i in used:
             continue
         chain, at, start = [(i, False)], ends[i][1], ends[i][0]
+        chained = {i}
         while not meet(at, start):
-            nxt = next(((j, rev) for j in open_ if j not in used and j not in (k for k, _ in chain)
-                        for rev in (False, True) if meet(at, ends[j][1 if rev else 0])), None)
+            nxt = follow(at, chained)
             if nxt is None:
                 break
             chain.append(nxt)
+            chained.add(nxt[0])
             at = ends[nxt[0]][0 if nxt[1] else 1]
         if not meet(at, start) or len({(old[k].get("role"), old[k].get("colour")) for k, _ in chain}) > 1:
             continue  # (not closed / strokes of different kinds: as drawn)
