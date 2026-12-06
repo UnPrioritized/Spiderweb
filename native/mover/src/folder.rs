@@ -166,10 +166,12 @@ fn contents(z: &[u8], e: &Entry) -> Result<Vec<u8>, Fail> {
 
 /// The checked zip (bytes) -> data\<version>\ (through its own part folder), the starter as new_exe, README +
 /// licences into top. Err = nothing of it left.
-pub fn unpack(z: &[u8], version: &str, data: &Path, new_exe: &Path, top: &Path, cancel: &AtomicBool,
+/// keep_tops: a top file already there is left as it is (a folder that isn't Spiderweb's yet: the user's own).
+#[allow(clippy::too_many_arguments)]
+pub fn unpack(z: &[u8], version: &str, data: &Path, new_exe: &Path, top: &Path, keep_tops: bool, cancel: &AtomicBool,
               progress: &mut dyn FnMut(u64, u64)) -> Result<(), Fail> {
     let stage = data.join(format!("{version}.part-{}", crate::sys::random_hex()));
-    let r = unpack_into(z, version, data, &stage, new_exe, top, cancel, progress);
+    let r = unpack_into(z, version, data, &stage, new_exe, top, keep_tops, cancel, progress);
     if r.is_err() {
         let _ = fs::remove_dir_all(&stage);  // (an unpacking's own folder: only what it wrote)
         let _ = remove(new_exe);
@@ -178,7 +180,8 @@ pub fn unpack(z: &[u8], version: &str, data: &Path, new_exe: &Path, top: &Path, 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn unpack_into(z: &[u8], version: &str, data: &Path, stage: &Path, new_exe: &Path, top: &Path, cancel: &AtomicBool,
+fn unpack_into(z: &[u8], version: &str, data: &Path, stage: &Path, new_exe: &Path, top: &Path, keep_tops: bool,
+               cancel: &AtomicBool,
                progress: &mut dyn FnMut(u64, u64)) -> Result<(), Fail> {
     let inner = format!("{TOP}data/{version}/");
     let all: Vec<Entry> = entries(z).ok_or(Fail::BadFile)?.into_iter().filter(|e| !e.name.ends_with('/')).collect();
@@ -237,7 +240,10 @@ fn unpack_into(z: &[u8], version: &str, data: &Path, stage: &Path, new_exe: &Pat
     }
     for e in tops {  // (after the folder is in place: a failing readme never stops it)
         if let (Ok(b), Some(rel)) = (contents(z, e), e.name.strip_prefix(TOP)) {
-            let _ = fs::write(top.join(rel), b);
+            let to = top.join(rel);
+            if !(keep_tops && to.exists()) {
+                let _ = fs::write(to, b);
+            }
         }
     }
     Ok(())

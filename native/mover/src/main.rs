@@ -26,8 +26,9 @@ const PUBLIC_KEY: &str = env!("SPIDERWEB_PUBLIC_KEY");  // (base64, from scripts
 const SITE: &str = "https://github.com/UnPrioritized/Spiderweb";
 const UPDATED: &str = "--updated";
 const REMOVE: &str = "--remove-original";
-const OURS: [&str; 11] = ["spiderweb.exe", "spiderweb.exe.old", "readme.txt", "license", "third-party-notices.txt",
-                          "spiderweb-notes-format.md", "data", "user", "output", "lang", "desktop.ini"];
+// (a folder not yet Spiderweb's: any other name makes it busy, so the user's own README / LICENSE are never written
+// over unasked; "data" someone else's is refused before)
+const OURS: [&str; 2] = ["data", "desktop.ini"];
 
 /// Why it can't go on: the end of an "updates.fail.*" text key.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,7 +125,7 @@ fn fetch_small(url: &str, cancel: &AtomicBool) -> Result<Vec<u8>, Fail> {
 }
 
 /// Download, check, unpack: data\<version>\, data\version.txt, <exe>.new = the starter.
-fn set_up(top: &Path, exe: &Path, s: &ui::Shared) -> Result<PathBuf, Fail> {
+fn set_up(top: &Path, exe: &Path, keep_tops: bool, s: &ui::Shared) -> Result<PathBuf, Fail> {
     let say = |key: &str, places: &[(&str, &str)]| {
         if let Ok(mut t) = s.label.lock() {
             if !s.cancel.load(Ordering::Relaxed) {
@@ -159,7 +160,7 @@ fn set_up(top: &Path, exe: &Path, s: &ui::Shared) -> Result<PathBuf, Fail> {
     s.done.store(0, Ordering::Relaxed);
     say("mover.unpacking", &[("version", VERSION)]);
     let new_exe = PathBuf::from(format!("{}.new", exe.display()));
-    folder::unpack(&zip, VERSION, &data, &new_exe, top, &s.cancel, &mut |n, all| {
+    folder::unpack(&zip, VERSION, &data, &new_exe, top, keep_tops, &s.cancel, &mut |n, all| {
         s.done.store(n as u32, Ordering::Relaxed);  // (the bar moves file by file: hunt 2026-11-26)
         s.all.store(all as u32, Ordering::Relaxed);
         say("mover.unpacking_n", &[("version", VERSION), ("n", &n.to_string()), ("all", &all.to_string())]);
@@ -245,8 +246,10 @@ fn run(exe: &Path, top: &Path, args: &[String]) -> i32 {
     }
     let old = plus(exe, ".old");  // (an old version's updater left the old exe here)
     let updating = args.iter().any(|a| a == UPDATED) || old.is_file();
-    let existing = updating || top.join("user").is_dir();
     let data = top.join("data");
+    let user = top.join("user");  // (a plain "user" folder may be anyone's: Spiderweb's has its settings / autosave)
+    let existing = updating || data.join("version.txt").is_file() || user.join("settings.ini").is_file()
+        || user.join("autosave.json").is_file();
     if !existing && !folder::is_ours(&data) {  // (someone else's "data": never unpacked into)
         let Some(new_top) = free_name(top) else { return give_up(exe, false, Fail::Disk) };
         let name = new_top.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -256,7 +259,7 @@ fn run(exe: &Path, top: &Path, args: &[String]) -> i32 {
     let me = exe.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let busy = fs::read_dir(top).map(|d| d.flatten().any(|e| {
         let n = e.file_name().to_string_lossy().to_lowercase();
-        !OURS.contains(&n.as_str()) && n != me && !n.starts_with("spiderweb.exe.")
+        !OURS.contains(&n.as_str()) && n != me && !n.starts_with("spiderweb.exe")
     })).unwrap_or(false);
     if !existing && busy {
         if let Some(new_top) = free_name(top) {  // ("Spiderweb", or "Spiderweb (2)"... when that one is taken)
@@ -276,7 +279,8 @@ fn run(exe: &Path, top: &Path, args: &[String]) -> i32 {
         all: AtomicU32::new(0), label: Mutex::new(texts::get("updates.connecting", &[])),
     });
     let (top2, exe2, s2) = (top.to_path_buf(), exe.to_path_buf(), shared.clone());
-    let got = ui::run(&texts::get("mover.title", &[("version", VERSION)]), shared, move || set_up(&top2, &exe2, &s2));
+    let got = ui::run(&texts::get("mover.title", &[("version", VERSION)]), shared,
+                     move || set_up(&top2, &exe2, !existing, &s2));
     let new = match got {
         Ok(n) => n,
         Err(f) => return give_up(exe, updating, f),
