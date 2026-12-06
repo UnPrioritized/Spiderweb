@@ -15,7 +15,7 @@ from files import errors
 from files.lang import tr, trn
 from files.mathexpr import calc
 from files.ahead_play import FOLLOW_S
-from files.playback import AHEAD, BUILTIN, EDO_LANE, KESTREL, MAESTRO, cc_list
+from files.playback import AHEAD, BUILTIN, EDO_LANE, KDMAPI, KESTREL, MAESTRO, cc_list
 from files.synth import FONT_TYPES, LIVE_DRUMS_CODE, LIVE_PORTS, Live, Synth, SynthError, silent_list
 from notes.engine import channels_of, slot_track_channel
 from notes.hz_cc import cc_apart, set_auto_ring, typed_ring
@@ -714,6 +714,10 @@ class Playback:
             self.stop_play()
             messagebox.showerror(tr("app.spiderweb_2"), tr("app.loaded_play_failed"), parent=self)
             return
+        if self.out.failed:  # (the MIDI device refused a send: unplugged; never playing on silent)
+            self.stop_play()
+            self.device_not_answering()
+            return
         live = self.out.handle if self.out.name == KESTREL else None
         now = time.perf_counter()
         if live is not None and now - getattr(self, "_k_checked", 0.0) > 0.25:  # (its engine dead: hunt 10-28)
@@ -998,13 +1002,20 @@ class Playback:
         self.status.keep_free(free)
 
     def midi_device_picked(self):
-        """MIDI out picked: the old one stops and closes (the same one picked again changes nothing)."""
+        """MIDI out picked: the old one stops and closes (the same one picked again changes nothing, but a Windows MIDI
+        device picked again while stopped is opened anew at the next Play: plugged back in, audit 2026-12-06 row 7)."""
         if self.midi_device.get() == self._device_was:
+            if self.out.name not in (None, BUILTIN, KESTREL, AHEAD, MAESTRO, KDMAPI) and not self.player.running:
+                self.out.close()
             return
         self._device_was = self.midi_device.get()
         self.stop_play()
         self.out.close()
         self.close_unused_made()
+        side, self._scrub_side = getattr(self, "_scrub_side", None), None  # (Kestrel / Rendered ahead's listening
+        if side is not None:  # synth: never left running beside another out, audit 2026-12-06 row 7)
+            self._scrub_held.clear()
+            side.close()
         from files import kestrel
         if self._device_was != AHEAD:  # (Rendered ahead's made sound: let go, memory)
             self.ahead_play.drop()
@@ -1400,6 +1411,8 @@ class Playback:
                 self.out.handle.set_voices(v)
             if self.loaded_group is not None:
                 self.loaded_group.set_voices(v)
+            if self.side_synth() is not None:
+                self.side_synth().set_voices(v)
             self.note_builtin()
             self.schedule_autosave()
             self.after(150, self.fresh_overload_text)  # ("of M" = the new limit: once the watcher has it)
@@ -1538,8 +1551,15 @@ class Playback:
             self.out.handle.set_limiter(*self.builtin_limiter())
         if self.loaded_group is not None:
             self.loaded_group.set_limiter(*self.builtin_limiter())
+        if self.side_synth() is not None:
+            self.side_synth().set_limiter(*self.builtin_limiter())
         self.note_builtin()
         self.schedule_autosave()
+
+    def side_synth(self):
+        """Right-drag listening's own open Built-in synth (Kestrel / Rendered ahead picked: scrub_out), or None."""
+        side = getattr(self, "_scrub_side", None)
+        return side.handle if side is not None and side.name == BUILTIN and side.handle else None
 
     def on_edo10_piano(self):
         """Settings → Sound's 31-EDO channel 10 tick: heard from now on (playing: started again from where it is,

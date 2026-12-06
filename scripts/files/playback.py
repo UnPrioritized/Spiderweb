@@ -311,6 +311,9 @@ class MidiOut:
         # (Built-in BASSMIDI with a loaded MIDI playing: the group's own-shapes synth (LiveGroup.own) gets what send()
         # sends, so one limiter hears the whole mix; None = the main synth. App.route_to / drop_route)
         self.route = None
+        # (a Windows MIDI device refused a send (unplugged): the play stops and says so, the next open opens it anew;
+        # its sends had failed quietly, the same device kept dead until another was picked, audit 2026-12-06 row 7)
+        self.failed = False
 
     @property
     def drum_code(self):
@@ -331,7 +334,7 @@ class MidiOut:
 
     def open(self, name):
         """Open the device called name. Returns an error message, or None when it's ready."""
-        if self.handle and self.name == name:
+        if self.handle and self.name == name and not self.failed:
             return None
         self.close()
         err = self._open(name)
@@ -467,8 +470,8 @@ class MidiOut:
                 h.send(msg)
             elif self.name == KDMAPI:
                 h.SendDirectData(msg)
-            else:
-                _winmm.midiOutShortMsg(h, msg)
+            elif _winmm.midiOutShortMsg(h, msg):
+                self.failed = True
 
     def note(self, ch, pitch, vel, rows=False):
         """Note on (vel 0 = note off). Keys above 127 (256 keys) can't be sent: skipped. rows = pitch is a piano
@@ -495,6 +498,7 @@ class MidiOut:
         if self.handle:
             self._let_go(self.handle, self.name)
         self.handle = self.name = self.route = None
+        self.failed = False
 
     def close_apart(self):
         """(Kestrel stopped / stuck while playing, or a device not answering) close() without waiting: the handle
@@ -502,6 +506,7 @@ class MidiOut:
         window froze, hunt 2026-11-29; a winmm device / OmniMIDI that never answers a send does the same)."""
         h, name = self.handle, self.name
         self.handle = self.name = self.route = None
+        self.failed = False
         if h is None:
             return
         if hasattr(h, "close_apart"):  # (a Kestrel closes itself apart and counts as stuck: kestrel.start_blocked)
@@ -1142,7 +1147,7 @@ class Player:
                     busy = 0
                     pace()
             if self._swap is not None:
-                was = ccs
+                was, was_ports = ccs, ons.ports
                 (ons, ccs), self._swap = self._swap, None
                 # (on from the notes of the tick it's on that weren't sent yet, not the next tick: a big chord
                 # mid-way keeps its other notes)
@@ -1152,7 +1157,10 @@ class Player:
                 batch, k = [], 0
                 # (notes sounding now: let go where they end NOW, a deleted one at once, a shortened one at its new
                 # end; they rang on to their old ends: "what you see is what you hear", hunt 2026-10-28)
-                if held:
+                # (the ports changed (Built-in: the first CC line came or the last went): every note's key moved, so
+                # sounding ones ring to the ends they had; matched by key they'd all count as deleted and stop, audit
+                # 2026-12-06 row 7)
+                if held and ons.ports == was_ports:
                     now_ends = ons.sounding(done)
                     t_now, sec_now, tmap = self._clock
                     when = t_now + tmap.sec(done) - sec_now
@@ -1281,10 +1289,9 @@ class Player:
             for key, n in held.items():
                 ch = key & ~0xFFFF00  # (the channel, with its group in the top byte)
                 per[ch] = per.get(ch, 0) + n
-            # (channels past 16 take note on / off only: synth.Live.send)
-            many = {ch for ch, n in per.items() if n > STACKED and ch < 1 << 24}
-            # (one sound a key (31-EDO rows, keep colours sharing): one note-off ends it; one per stacked note kept
-            # Stop busy ~1 s at a million held on channels past 16, which take no "all notes off": hunt 2026-11-07)
+            # (channels past 16 take "all notes off" as an event too: synth.Live.send's _EV_CC)
+            many = {ch for ch, n in per.items() if n > STACKED}
+            # (one sound a key (31-EDO rows, keep colours sharing): one note-off ends it)
             one = getattr(self, "one_sound", False)
             for key, n in held.items():
                 if key & ~0xFFFF00 not in many and n > 0:

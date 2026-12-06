@@ -1223,8 +1223,9 @@ class Live(_Limited):
         are sent there."""
         if not self.handle:
             return
-        if msg < 1 << 24:
-            self.synth.midi.BASS_MIDI_StreamEvents(self.handle, _EVENTS_RAW, ctypes.byref(ctypes.c_uint32(msg)), 3)
+        if msg < 1 << 24:  # (program / pressure are 2 bytes: a 3rd 0 read as a 2nd message = program 0)
+            n = 2 if msg & 0xE0 == 0xC0 else 3
+            self.synth.midi.BASS_MIDI_StreamEvents(self.handle, _EVENTS_RAW, ctypes.byref(ctypes.c_uint32(msg)), n)
             return
         ch, kind, a, b = (msg >> 24) * 16 + (msg & 15), msg & 0xF0, (msg >> 8) & 0x7F, (msg >> 16) & 0x7F
         event = self.synth.midi.BASS_MIDI_StreamEvent
