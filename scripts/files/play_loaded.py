@@ -750,7 +750,9 @@ class LoadedPlayer:
         walk = _loops()[4]
         n = int(self.num[s])
         walks = self.lm.__dict__.setdefault("prog_walks", {}).setdefault(n, {})
-        p = max((q for q in walks if q <= upto), default=0)
+        # (a copy of the places: another reader (a play winding down, Kestrel's read-ahead) may add one meanwhile,
+        # "dictionary changed size", audit 2026-12-06 row 7)
+        p = max((q for q in list(walks) if q <= upto), default=0)
         st = walks[p].copy() if p else np.zeros(midi_play.PS_SIZE, np.int64)
         if p == upto:
             return st
@@ -821,6 +823,10 @@ class LoadedPlayer:
                         self._reoff(w0, gen)  # (a track muted / unmuted: read from here or not)
                         continue
                     if w0 > last:
+                        if self._horizon is not None:  # (read to the end: never "fallen behind" past it, else a
+                            with self._lock:  # jump + silence every ~1.8 s cut the own notes, audit 2026-12-06 row 7)
+                                if self._gen == gen and self._jump is None:
+                                    self._horizon = None
                         self.ready.set()
                         self._shrink()
                         time.sleep(0.02)
@@ -1163,16 +1169,22 @@ class LoadedPlayer:
             s_now = sec + now - t_c + (GROUP_BUFFER if self.sinks else lead)  # (the group's sound comes out later)
             T = tmap.tick(s_now)
             t_late = int(tmap.tick(s_now - LATE_S))
+            hush = wall_hush = False
             with self._lock:
                 if self._gen != gen:  # (read again from a new place: what was sounding stopped)
-                    if gen >= 0 and not self._stop.is_set():
-                        self.silence(reset=True)
+                    hush = gen >= 0
                     gen, cur = self._gen, None
                     line.reset()
                 if cur is None and self._queue:
                     cur = self._queue.popleft()
-                    self._took(cur, line)
+                    wall_hush = self._took(cur, line)
                 horizon = getattr(self, "_horizon", None)
+            # (sent after letting go of the lock: a device hanging in this send kept Stop waiting on the lock for
+            # good, the window frozen, audit 2026-12-06 row 7)
+            if hush and not self._stop.is_set():
+                self.silence(reset=True)
+            elif wall_hush and not self._stop.is_set():
+                self.silence()
             if cur is None:
                 if horizon is not None and tmap.sec(horizon) < s_now - BEHIND_S and self._jump is None:
                     self._jump = int(tmap.tick(s_now + JUMP_S + self._place_s)) + 1
@@ -1225,11 +1237,14 @@ class LoadedPlayer:
                         self.out.handle.ons += int(kept.sum())
                     self.thinned += max(0, ons - int(kept.sum()))
                 if i >= len(ts):
+                    wall_hush = False
                     with self._lock:
                         self._give_back(cur)
                         cur = self._queue.popleft() if self._queue and self._gen == gen else None
                         if cur is not None:
-                            self._took(cur, line)
+                            wall_hush = self._took(cur, line)
+                    if wall_hush and not self._stop.is_set():
+                        self.silence()
                     continue
                 break
         if not self.abandoned:  # (else Stop and the new play already did this: never over the new play's notes)
@@ -1300,12 +1315,11 @@ class LoadedPlayer:
             edge = kout.frame_at(now + PUSH_S) // BLOCK * BLOCK  # (whole blocks only)
             # (a note-on for sound already made, or about to be, would all pile into one block: left out)
             least = float(kout.k.stats()["rendered"] + BLOCK)
+            hush = False
             with self._lock:
                 if self._gen != gen:  # (read again from a new place: what was sent ahead goes, sound stopped)
-                    if gen >= 0 and not self._stop.is_set():
-                        kout.cancel()
-                        self.silence(reset=True)
-                    gen, cur, held =self._gen, None, None
+                    hush = gen >= 0
+                    gen, cur, held = self._gen, None, None
                     line.reset()
                     wall["t"], wall["floor"] = None, 0.0
                     ahead.clear()
@@ -1319,6 +1333,9 @@ class LoadedPlayer:
                     if cur is not None:
                         took(cur)
                 horizon = getattr(self, "_horizon", None)
+            if hush and not self._stop.is_set():  # (after letting go of the lock: Stop never waits on it)
+                kout.cancel()
+                self.silence(reset=True)
             if tm_of is not None and tmap is not tm_of:  # (the tempo changed while playing: see _retime)
                 new = _tm_arrays(tmap)
                 if not all(np.array_equal(a, b) for a, b in zip(tm, new)):
@@ -1508,16 +1525,17 @@ class LoadedPlayer:
 
     def _took(self, cur, line):
         """A window taken by the feeder: the notes left out at its start (their note-offs too) at the back of their
-        keys' lines; a wall stepped over (the reader's ("wall", counts)): every sound stopped, the lines = the notes
-        sounding after it, all left out."""
+        keys' lines; a wall stepped over (the reader's ("wall", counts)): the lines = the notes sounding after it,
+        all left out, and True = the caller stops every sound (silence) once it let go of the lock (a device hanging
+        in that send held Stop on the lock for good, audit 2026-12-06 row 7)."""
         if cur[4] is None or isinstance(cur[4], tuple) and cur[4][0] == "dense":  # (a part read ahead: its own
             # skips come at its end)
-            return
+            return False
         if isinstance(cur[4], tuple):
-            self.silence()
             line.reset(cur[4][1])
-        else:
-            line.add(cur[4])
+            return True
+        line.add(cur[4])
+        return False
 
     # --- start / stop -------------------------------------------------------------------------------------------
 

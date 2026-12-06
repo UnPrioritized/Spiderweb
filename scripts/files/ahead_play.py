@@ -448,7 +448,9 @@ class AheadPlay:
             return
         engine, why = self.engine_for(ccs)
         if engine != self.maker.engine:  # (a CC7 / CC11 line drawn or gone: the other engine, all made again)
-            if self._ensure_maker(engine):
+            err = self._ensure_maker(engine)
+            if err:  # (the play waits for a maker that never comes: tick hands this back, the play stops + says it)
+                self._switch_err = err
                 return
             self._say_why(why)
         old = self.maker.song
@@ -470,8 +472,8 @@ class AheadPlay:
     def pull(self, n):
         """(sound's thread) The next frames: made ones, None = wait, silence = skipped (Slow down off)."""
         m = self.maker
-        if m is None or m.song is None:
-            return np.zeros((0, 2), np.float32)
+        if m is None or m.song is None:  # (an engine switch while playing: the new maker has no song yet. Wait;
+            return None  # an empty answer meant "the end" and stopped the play, audit 2026-12-06 row 7)
         if not self.started:  # (the first batch isn't made yet: the line waits, silence before the first note too)
             return None
         got = m.take(self.play_at, n)
@@ -503,7 +505,8 @@ class AheadPlay:
         error text when making failed (the caller stops and says it), else None."""
         m = self.maker
         if m is None:
-            return None
+            err, self._switch_err = getattr(self, "_switch_err", None), None
+            return err
         self.slow = self.app.slow_ahead.get()
         if self.load is not None:
             if self.load.is_alive():

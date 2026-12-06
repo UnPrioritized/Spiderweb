@@ -870,9 +870,12 @@ class LoadedSong:
             if merged is not None:
                 for e in got:
                     e[2:] = list(merged.pop(e[0], self._NONE)) + [None]
-                for j in sorted(merged, key=self.playing.index):  # (tracks sounding there with nothing else)
+                # (each track's place looked up once: playing.index per track grew with tracks squared, ~12 s a piece
+                # at 65,535 tracks, audit 2026-12-06 row 7)
+                place = {j: i for i, j in enumerate(self.playing)}
+                for j in sorted(merged, key=place.__getitem__):  # (tracks sounding there with nothing else)
                     got.append([j, b"", *merged[j], None])
-                got.sort(key=lambda e: self.playing.index(e[0]))
+                got.sort(key=lambda e: place[e[0]])
             for e in got:
                 if e[2] is not None:
                     continue
