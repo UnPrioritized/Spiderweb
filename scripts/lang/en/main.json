@@ -2929,6 +2929,7 @@
  "project.couldn_t_save": "Couldn't save:\n{e}",
  "project.couldn_t_save_why": "Couldn't save: {why}\n\n({e})",
  "project.save_locked": "Windows wouldn't let Spiderweb write this file. It may be open in another program (close it there and try again), or it's in a folder Spiderweb isn't allowed to write to.",
+ "project.save_kept_tmp": "\n\nA full copy was saved as {name} next to it: rename it, or delete it to free the space.",
  "project.save_bad_name": "this name or path can't be used. File names can't have any of these: \\ / : * ? \" < > |",
  "project.save_disk_full": "the disk is full.",
  "project.save_no_folder": "that drive or folder isn't there (an unplugged drive?).",

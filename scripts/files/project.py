@@ -201,7 +201,12 @@ def couldnt_save(e):
         why = "project.save_no_folder"
     else:
         return tr("project.couldn_t_save", e=e)
-    return tr("project.couldn_t_save_why", why=tr(why), e=e)
+    text = tr("project.couldn_t_save_why", why=tr(why), e=e)
+    # (safefile's direct copy failing keeps the whole .tmp beside the file: said, so its space isn't lost unseen)
+    kept = (e.filename or "") + ".tmp" if isinstance(getattr(e, "filename", None), str) else ""
+    if kept and os.path.isfile(kept):
+        text += tr("project.save_kept_tmp", name=os.path.basename(kept))
+    return text
 
 
 def output_path(typed):
