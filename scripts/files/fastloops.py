@@ -3630,6 +3630,18 @@ def _run_end(ya, yb, seg, k, r):
 
 
 @njit(nogil=True)
+def _sweep_pull(ya, yb, ordr, rb, pos, nxt, g, wq, most, upto):
+    """_sweep: what was set aside (nxt[wq:most]) back into ordr up to place upto, counted (rb) and numbered (pos)."""
+    while g < upto and wq < most:
+        ordr[g] = nxt[wq]
+        pos[ordr[g]] = g
+        rb[g + 1] = rb[g] + (1 if yb[ordr[g]] > ya[ordr[g]] else -1)
+        g += 1
+        wq += 1
+    return g, wq
+
+
+@njit(nogil=True)
 def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt, coff, ce, cf, cy, row_split, whole):
     """rows_fill's pieces, each slot swept from its row's bottom to its top: its edges kept in order left to right
     (an edge joins / leaves at its corners, two swap at their crossing: only those places are sorted again, each
@@ -3673,6 +3685,10 @@ def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt,
     ca, cb = np.empty(3 * most + 2, np.int64), np.empty(3 * most + 2, np.int64)
     ip = np.empty(most, np.int64)
     addc = np.empty(most, np.int64)
+    # (the order right of the bunch being sorted, set aside in nxt[wq:most] while a level's bunches go right to left,
+    # put back once at the level's end: moved along per bunch, thousands of bunches grew with their square; audit
+    # 2026-12-06)
+    nxt = np.empty(most, np.int64)
     for i in range(ns):
         row = slot_row[i]
         lo, hi = (q0 + row) - 0.5, (q0 + row) + 0.5
@@ -3760,6 +3776,7 @@ def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt,
                 ip[p] = lo_
                 tlo[nt], thi[nt] = max(lo_ - 1, 0), min(lo_, n - 1)
                 nt += 1
+            ipo = np.argsort(ip[:n_s], kind="mergesort")  # (new edges by where they go in: each bunch halves to its own)
             # ... in bunches of neighbours, each sorted again on its own, right to left (places on the left stay)
             o = np.argsort(tlo[:nt], kind="mergesort")
             nb = 0
@@ -3771,15 +3788,31 @@ def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt,
                     ca[nb], cb[nb] = a_, b_
                     nb += 1
             bi = nb - 1
+            g, wq = n, most  # (ordr[:g] + rb[:g + 1] = the order left of what's set aside, as it is now)
             while bi >= 0:
                 A, B = ca[bi], cb[bi]
                 bi -= 1
+                ni = g + most - wq
                 while True:
+                    g, wq = _sweep_pull(ya, yb, ordr, rb, pos, nxt, g, wq, most, min(B + 2, ni))
                     na = 0
-                    for p in range(n_s):
-                        if A <= ip[p] <= B + 1 and born[add[p]] == tick:
-                            addc[na] = add[p]
+                    lo_, hi_ = 0, n_s
+                    while lo_ < hi_:
+                        h = (lo_ + hi_) // 2
+                        if ip[ipo[h]] < A:
+                            lo_ = h + 1
+                        else:
+                            hi_ = h
+                    for t in range(lo_, n_s):
+                        p = ipo[t]
+                        if ip[p] > B + 1:
+                            break
+                        if born[add[p]] == tick:
+                            addc[na] = p
                             na += 1
+                    addc[:na].sort()  # (in the level's order, as before)
+                    for t in range(na):
+                        addc[t] = add[addc[t]]
                     ng = 0
                     for p in range(A, B + 1):
                         if gone[ordr[p]] == tick:
@@ -3788,17 +3821,17 @@ def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt,
                     k = _sorted_seg(xa, ya, xb, yb, ordr, A, B, gone, tick, addc, na, mid, seg)
                     if k and A > 0 and not _ahead(xa, ya, xb, yb, ordr[A - 1], seg[0], mid):
                         A -= 1
-                    elif k and B + 1 < n and not _ahead(xa, ya, xb, yb, seg[k - 1], ordr[B + 1], mid):
+                    elif k and B + 1 < ni and not _ahead(xa, ya, xb, yb, seg[k - 1], ordr[B + 1], mid):
                         B += 1
                     elif not wind and A % 2:
                         A -= 1
-                    elif not wind and d % 2 and B < n - 1:
-                        B = n - 1
-                    elif not wind and (B - A) % 2 == 0 and B + 1 < n:
+                    elif not wind and d % 2 and B < ni - 1:
+                        B = ni - 1
+                    elif not wind and (B - A) % 2 == 0 and B + 1 < ni:
                         B += 1
-                    elif wind and B < n - 1 and _run_end(ya, yb, seg, k, rb[A]) != rb[B + 1]:
-                        B = n - 1  # (the count after it changes too: a corner's other edge went in elsewhere)
-                    elif wind and (A > 0 and rb[A] != 0 or B + 1 < n and rb[B + 1] != 0):
+                    elif wind and B < ni - 1 and _run_end(ya, yb, seg, k, rb[A]) != rb[B + 1]:
+                        B = ni - 1  # (the count after it changes too: a corner's other edge went in elsewhere)
+                    elif wind and (A > 0 and rb[A] != 0 or B + 1 < ni and rb[B + 1] != 0):
                         r = rb[A]  # (a stretch's start / end inside, before or after: the whole stretches)
                         edge = r == 0
                         for p in range(A, B + 1):
@@ -3813,7 +3846,10 @@ def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt,
                         A0, B0 = A, B
                         while A > 0 and rb[A] != 0:
                             A -= 1
-                        while B + 1 < n and rb[B + 1] != 0:
+                        while B + 1 < ni:
+                            g, wq = _sweep_pull(ya, yb, ordr, rb, pos, nxt, g, wq, most, min(B + 2, ni))
+                            if rb[B + 1] == 0:
+                                break
                             B += 1
                         if A == A0 and B == B0:
                             break
@@ -3839,36 +3875,33 @@ def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt,
                         if rb[p + 1] == 0:
                             oR[no] = ordr[p]
                             no += 1
-                # swap in the new order
-                n2 = n + d
-                if d > 0:
-                    for p in range(n - 1, B, -1):
-                        ordr[p + d] = ordr[p]
-                    for p in range(n, B, -1):
-                        rb[p + d] = rb[p]
-                elif d < 0:
-                    for p in range(B + 1, n):
-                        ordr[p + d] = ordr[p]
-                    for p in range(B + 1, n + 1):
-                        rb[p + d] = rb[p]
+                # the new order: what's right of the bunch set aside, then the bunch's (its counts here for the pairs
+                # after; the counts right of it are made again as it's put back: _sweep_pull). Same length and the same
+                # count after it: in place, nothing else moves.
+                r = rb[A]
+                for p in range(k):
+                    r += 1 if yb[seg[p]] > ya[seg[p]] else -1
+                in_place = d == 0 and r == rb[B + 1]
+                if not in_place:
+                    for p in range(g - 1, B, -1):
+                        wq -= 1
+                        nxt[wq] = ordr[p]
                 for p in range(k):
                     ordr[A + p] = seg[p]
-                for p in range(A, n2 if d != 0 else A + k):
-                    pos[ordr[p]] = p
-                for p in range(k):
                     inord[seg[p]] = True
                 r = rb[A]
                 for p in range(A, A + k):
                     rb[p] = r
                     r += 1 if yb[ordr[p]] > ya[ordr[p]] else -1
-                if r != rb[A + k] or d % 2:  # (loops not closed: the count after changes too)
-                    for p in range(A + k, n2):
-                        rb[p] = r
-                        r += 1 if yb[ordr[p]] > ya[ordr[p]] else -1
-                    rb[n2] = r
+                rb[A + k] = r
+                if in_place:
+                    for p in range(A, A + k):
+                        pos[ordr[p]] = p
                 else:
-                    rb[A + k] = r
-                n = n2
+                    for p in range(A + k - 1, A - 1, -1):
+                        wq -= 1
+                        nxt[wq] = ordr[p]
+                    g = A
                 # the pairs after
                 nn = 0
                 if not wind:
@@ -3905,6 +3938,8 @@ def _sweep(xa, ya, xb, yb, q0, wind, slot_e, soff, slot_row, ns, loff, lv, lcnt,
                 for p in range(nn):
                     if kept[nL[p]] != stamp:
                         mate[nL[p]], pstart[nL[p]], ptick[nL[p]] = nR[p], y, tick
+            g, wq = _sweep_pull(ya, yb, ordr, rb, pos, nxt, g, wq, most, most)  # (what was set aside put back)
+            n = g
             for p in range(e_off[j], e_off[j + 1]):
                 inord[e_list[p]] = False
             w2 = 0  # (watched crossings: done once swapped, or when one of the two ends)

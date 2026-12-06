@@ -1590,15 +1590,122 @@ def rows_spans(edges, q0, q1, ppq, wind=False):
     return got
 
 
+SLICES_MOST = 2_000_000  # (rows_spans' NumPy way: more edge x level entries than this = worked out in parts of
+# levels, _rows_spans_parts: a jagged edge of 16,000 points in one row asked for 85 million at once, audit 2026-12-06)
+
+
+class _ManyGaps(Exception):
+    """rows_gaps with more entries than asked: what's needed to work it out in parts of gaps."""
+
+    def __init__(self, e, first, n, levels, lv_row, cut=None):
+        super().__init__()
+        self.e, self.first, self.n, self.levels, self.lv_row, self.cut = e, first, n, levels, lv_row, cut
+
+
+def _gap_entries(e, first, n, gaps):
+    """rows_gaps' end: each entry's edge e for each of its gaps first..first + n - 1 -> (e, gap). gaps None = all;
+    (g0, g1) = only gaps g0..g1 - 1."""
+    if gaps is not None:
+        f = np.maximum(first, gaps[0])
+        n = np.maximum(np.minimum(first + n, gaps[1]) - f, 0)
+        first = f
+    e = np.repeat(e, n)
+    return e, np.repeat(first, n) + np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n)
+
+
 def _rows_spans(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole=None):
     """rows_spans' NumPy way; split: rows with ROWS_SPLIT_FROM edges or more (not the rows in whole) cut only at
     their own groups' corners (_row_groups, as the compiled rows_fill: a row of 2,400 squares cut every edge at every
     square's corners). -> the spans; or, when a split row's crossings don't add up (loops not closed), those rows
     (call again with them in whole); None when an unsplit row's don't (nonzero): call it with split off."""
     none = []
-    got = rows_gaps(xa, ya, xb, yb, q0, q1, split=split, loops=lp, whole=whole, crossings=True)
+    try:
+        got = rows_gaps(xa, ya, xb, yb, q0, q1, split=split, loops=lp, whole=whole, crossings=True,
+                        most=SLICES_MOST)
+    except _ManyGaps as many:
+        return _rows_spans_parts(many, xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole)
     if got is None:
         return none
+    pairs = _gap_pairs(xa, ya, xb, yb, got, wind)
+    if pairs is None or pairs is True or isinstance(pairs, np.ndarray):
+        return none if pairs is True else pairs
+    el, er, gs, ge = _joined_runs(*pairs, pairs[2])
+    gap, y0, y1 = got[1], got[2], got[3]
+    bottom, top = np.empty(int(gap.max()) + 1), np.empty(int(gap.max()) + 1)  # (each gap's heights)
+    bottom[gap], top[gap] = y0, y1
+    return _runs_spans(xa, ya, xb, yb, el, er, gs, ge, bottom[gs], top[ge], got[5], q0, q1, ppq)
+
+
+def _rows_spans_parts(many, xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole):
+    """_rows_spans over parts of gaps of at most about SLICES_MOST entries each: each part's pairs joined into runs,
+    the runs joined across the parts: the same pieces, never every edge at every level at once."""
+    none = []
+    nlev = len(many.levels)
+    per = np.zeros(nlev + 1, np.int64)
+    np.add.at(per, many.first, 1)
+    np.add.at(per, many.first + many.n, -1)
+    per = np.cumsum(per)[:nlev]
+    decided = None
+    if wind:  # (_gap_pairs' fallback, decided for all gaps at once: a gap whose count doesn't end at 0 = even-odd)
+        d = np.zeros(nlev + 1, np.int64)
+        s = np.sign(yb - ya)[many.e].astype(np.int64)
+        np.add.at(d, many.first, s)
+        np.add.at(d, many.first + many.n, -s)
+        decided = not np.cumsum(d)[:nlev].any()
+    cum = np.cumsum(per)
+    cuts = np.unique(np.r_[0, np.searchsorted(cum, np.arange(1, int(cum[-1]) // SLICES_MOST + 1) * SLICES_MOST,
+                                              side="right"), nlev])
+    runs, odd = [], []
+    for g0, g1 in zip(cuts[:-1].tolist(), cuts[1:].tolist()):
+        got = rows_gaps(xa, ya, xb, yb, q0, q1, split=split, loops=lp, whole=whole, crossings=True, gaps=(g0, g1))
+        if got is None:
+            continue
+        pairs = _gap_pairs(xa, ya, xb, yb, got, wind, decided)
+        if pairs is None:
+            return None
+        if isinstance(pairs, np.ndarray):
+            odd.append(pairs)
+        elif pairs is not True and not odd:
+            runs.append(_joined_runs(*pairs, pairs[2]))
+    if odd:
+        return np.unique(np.concatenate(odd))
+    if not runs:
+        return none
+    el, er, gs, ge = _joined_runs(*(np.concatenate([r[i] for r in runs]) for i in range(4)))
+    lv = many.levels
+    return _runs_spans(xa, ya, xb, yb, el, er, gs, ge, lv[gs], lv[ge + 1], many.lv_row, q0, q1, ppq)
+
+
+def _joined_runs(el, er, gs, ge):
+    """Runs (left edge, right edge, first gap, last gap) -> joined where one goes on in the next gap with the same two
+    edges (in order by left edge, right edge, first gap)."""
+    o = np.lexsort((gs, er, el))
+    el, er, gs, ge = el[o], er[o], gs[o], ge[o]
+    start = np.ones(len(gs), bool)
+    start[1:] = (el[1:] != el[:-1]) | (er[1:] != er[:-1]) | (gs[1:] != ge[:-1] + 1)
+    s = np.flatnonzero(start)
+    t = np.r_[s[1:], len(gs)] - 1
+    return el[s], er[s], gs[s], ge[t]
+
+
+def _runs_spans(xa, ya, xb, yb, el, er, gs, ge, ys, ye, lv_row, q0, q1, ppq):
+    """One piece per run (heights ys at its first gap's bottom, ye at its last gap's top), [min of the left edge's x
+    at both ends, max of the right edge's] (fastloops._sweep's pieces) -> rows_merged."""
+
+    def x_of(k, y):
+        return xa[k] + (xb[k] - xa[k]) * (y - ya[k]) / (yb[k] - ya[k])
+    l0, l1, r0, r1 = x_of(el, ys), x_of(el, ye), x_of(er, ys), x_of(er, ye)
+    # (two lines lying exactly on each other: nothing between them, twin_pieces)
+    keep = (np.abs(r0 - l0) > TWIN) | (np.abs(r1 - l1) > TWIN)
+    a, b = np.minimum(l0, l1)[keep], np.maximum(r0, r1)[keep]
+    return rows_merged(a, b, lv_row[gs][keep], q0, q1, ppq)
+
+
+def _gap_pairs(xa, ya, xb, yb, got, wind, decided=None):
+    """rows_gaps' items -> each gap's filled pairs (left edge, right edge, gap): even-odd 1st + 2nd, 3rd + 4th...;
+    nonzero where the count leaves 0 and where it's back (all gaps' counts not ending at 0 = even-odd; decided = the
+    caller's pick between the two for nonzero). Or _split_same's answer when a split row doesn't add up (None /
+    those rows), True = no pairs."""
     e, gap, y0, y1, mid, lv_row = got[:6]
     cut_gap = got[6] if len(got) > 6 else None  # (split: which gaps lie in a split row)
     exa, eya, exb, eyb = xa[e], ya[e], xb[e], yb[e]
@@ -1623,37 +1730,22 @@ def _rows_spans(xa, ya, xb, yb, lp, q0, q1, ppq, wind, split, whole=None):
         run -= (run - d)[first_at]
         was = run - d
         ins, outs = np.flatnonzero((was == 0) & (run != 0)), np.flatnonzero((was != 0) & (run == 0))
-        wind = len(ins) == len(outs)  # (always, for closed loops; else even-odd as a fallback)
+        # (always, for closed loops; else even-odd as a fallback)
+        wind = len(ins) == len(outs) if decided is None else decided
         if wind:
             if not len(ins):
-                return none
+                return True
             lft, rgt = ins, outs
     if not wind:
         rank = at - first_at
         lft = np.flatnonzero((rank % 2 == 0) & np.append(~new[1:], False))
         if not len(lft):
-            return none
+            return True
         rgt = lft + 1
-    # one piece per pair of edges for as long as it goes on (slices one after the other with the same left and right
-    # edge joined: fastloops._sweep's pieces), [min of the left edge's x at both ends, max of the right edge's]
+    # (one piece per pair of edges for as long as it goes on: slices one after the other with the same left and right
+    # edge joined, _joined_runs / _runs_spans: fastloops._sweep's pieces)
     eo = e[order]
-    el, er, g = eo[lft], eo[rgt], gap[lft]
-    o = np.lexsort((g, er, el))
-    lft, rgt, el, er, g = lft[o], rgt[o], el[o], er[o], g[o]
-    start = np.ones(len(g), bool)
-    start[1:] = (el[1:] != el[:-1]) | (er[1:] != er[:-1]) | (g[1:] != g[:-1] + 1)
-    s = np.flatnonzero(start)
-    t = np.r_[s[1:], len(g)] - 1
-    ys, ye = y0[order][lft[s]], y1[order][lft[t]]
-    xo, yo, xbo, ybo = xa[order], ya[order], xb[order], yb[order]
-
-    def x_of(p, y):
-        return xo[p] + (xbo[p] - xo[p]) * (y - yo[p]) / (ybo[p] - yo[p])
-    l0, l1, r0, r1 = x_of(lft[s], ys), x_of(lft[s], ye), x_of(rgt[s], ys), x_of(rgt[s], ye)
-    # (two lines lying exactly on each other: nothing between them, twin_pieces)
-    keep = (np.abs(r0 - l0) > TWIN) | (np.abs(r1 - l1) > TWIN)
-    a, b = np.minimum(l0, l1)[keep], np.maximum(r0, r1)[keep]
-    return rows_merged(a, b, lv_row[g[s]][keep], q0, q1, ppq)
+    return eo[lft], eo[rgt], gap[lft]
 
 
 ROWS_SPLIT_FROM = 64  # (rows_spans: a key row with this many edges or more is split into groups side by side, as
@@ -1717,13 +1809,14 @@ def _row_groups(xa, ya, xb, yb, e, row, lp, whole=None):
     return grp, split
 
 
-def rows_gaps(xa, ya, xb, yb, q0, q1, split=False, loops=None, whole=None, crossings=False):
+def rows_gaps(xa, ya, xb, yb, q0, q1, split=False, loops=None, whole=None, crossings=False, most=None, gaps=None):
     """row_gaps for every row q0..q1 at once (rows_spans, walled_rows): (e, gap, y0, y1, mid, lv_row) with gap a
     place in one list of every row's levels (row by row) and lv_row[gap] its row, or None when no edge reaches a
     row. split (rows_spans; loops = each edge's polygon): a row with many edges (not a key in whole) as groups side
     by side, each with only its own corners as levels (_row_groups); then a 7th item: per level, whether it lies in
     a split row (_split_same checks those). crossings (rows_spans; always with split): also a level wherever two
-    edges cross inside a row (_cross_levels)."""
+    edges cross inside a row (_cross_levels). most: more (edge, gap) entries than this = _ManyGaps raised; gaps =
+    (g0, g1): only those gaps' entries (_rows_spans_parts)."""
     mn, mx = np.minimum(ya, yb), np.maximum(ya, yb)
 
     def first_row(v, below):  # the first row q with v < q + 0.5 (below) / the last with v > q - 0.5
@@ -1746,7 +1839,7 @@ def rows_gaps(xa, ya, xb, yb, q0, q1, split=False, loops=None, whole=None, cross
     if split:
         grp, cut = _row_groups(xa, ya, xb, yb, e, row, loops, whole)
         if cut.any():
-            return _slot_gaps(xa, ya, xb, yb, e, row, grp, cut, mn, mx)
+            return _slot_gaps(xa, ya, xb, yb, e, row, grp, cut, mn, mx, most, gaps)
     # each row's levels: its bottom and top edge and every corner strictly between them
     rows = np.arange(q0, q1 + 1)
     ys = np.concatenate([ya, yb])
@@ -1785,8 +1878,9 @@ def rows_gaps(xa, ya, xb, yb, q0, q1, split=False, loops=None, whole=None, cross
     first = below(np.maximum(mn[e], lo))
     n = below(np.minimum(mx[e], hi)) - first
     first += off[row - q0]
-    e = np.repeat(e, n)
-    gap = np.repeat(first, n) + np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n)
+    if most is not None and int(n.sum()) > most:
+        raise _ManyGaps(e, first, n, levels, lv_row)
+    e, gap = _gap_entries(e, first, n, gaps)
     if not len(gap):
         return None
     y0, y1 = levels[gap], levels[gap + 1]
@@ -1851,7 +1945,7 @@ def _cross_levels(xa, ya, xb, yb, e, key, row):
     return kk[sw], y[sw]
 
 
-def _slot_gaps(xa, ya, xb, yb, e, row, grp, cut, mn, mx):
+def _slot_gaps(xa, ya, xb, yb, e, row, grp, cut, mn, mx, most=None, gaps=None):
     """rows_gaps' end with split rows: each (row, group) a slot of its own whose levels are its row's bottom and top,
     its own edges' corners strictly between and where two of them cross (an unsplit row: every corner in it, as
     rows_gaps); the same numbering of gaps, slot after slot. -> rows_gaps' items + per level whether its row was
@@ -1890,8 +1984,9 @@ def _slot_gaps(xa, ya, xb, yb, e, row, grp, cut, mn, mx):
     first = below(np.maximum(mn[e], lo))
     n = below(np.minimum(mx[e], hi)) - first
     first += off[slot]
-    e = np.repeat(e, n)
-    gap = np.repeat(first, n) + np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n)
+    if most is not None and int(n.sum()) > most:
+        raise _ManyGaps(e, first, n, levels, slot_row[lv_key], slot_cut[lv_key])
+    e, gap = _gap_entries(e, first, n, gaps)
     if not len(gap):
         return None
     y0, y1 = levels[gap], levels[gap + 1]

@@ -1333,6 +1333,12 @@ fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, sl
     let mut bunches: Vec<(isize, isize)> = room(0)?;
     let mut ip: Vec<usize> = zeros(most)?;
     let mut addc: Vec<usize> = zeros(most)?;
+    // (a level's new edges by where they go in: each bunch finds its own by halving, not by looking through all of
+    // them: thousands of teeth meeting in one row grew with their square, audit 2026-12-06)
+    let mut ipo: Vec<usize> = zeros(most)?;
+    // (the order right of the bunch being sorted, kept at nxt[w..most] while a level's bunches go right to left: put
+    // back once at the level's end, never moved along per bunch: thousands of bunches each moved the whole rest)
+    let mut nxt: Vec<usize> = zeros(most)?;
     let mut place = pieces.len();
     for i in 0..ns {
         let row = slot_row[i];
@@ -1428,8 +1434,10 @@ fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, sl
                     }
                 }
                 ip[p] = l0;
+                ipo[p] = p;
                 grow(&mut touched, ((l0 as isize - 1).max(0), (l0 as isize).min(n as isize - 1)))?;
             }
+            ipo[..add.len()].sort_unstable_by(|&p, &q| ip[p].cmp(&ip[q]).then(p.cmp(&q)));
             // ... in bunches of neighbours, each sorted again on its own, right to left (places on the left stay)
             touched.sort_unstable_by(|p, q| p.0.cmp(&q.0).then(p.1.cmp(&q.1)));
             bunches.clear();
@@ -1442,19 +1450,41 @@ fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, sl
                 }
             }
             let mut bi = bunches.len() as isize - 1;
+            // ordr[..g] + rb[..=g] = the order left of what's set aside, as it is now
+            let (mut g, mut w) = (n, most);
+            macro_rules! pull {
+                ($upto:expr) => {
+                    while (g as isize) < $upto && w < most {
+                        ordr[g] = nxt[w];
+                        pos[ordr[g]] = g;
+                        rb[g + 1] = rb[g] + dir(ya, yb, ordr[g]);
+                        g += 1;
+                        w += 1;
+                    }
+                };
+            }
             while bi >= 0 {
                 let (mut a, mut b) = bunches[bi as usize];
                 bi -= 1;
-                let ni = n as isize;
+                let ni = (g + most - w) as isize;
                 let (mut k, mut na, mut d);
                 loop {
+                    pull!((b + 2).min(ni));
                     na = 0usize;
-                    for (p, &e) in add.iter().enumerate() {
-                        let q = ip[p] as isize;
-                        if a <= q && q <= b + 1 && born[e] == tick {
-                            addc[na] = e;
+                    let byip = &ipo[..add.len()];
+                    let from = byip.partition_point(|&p| (ip[p] as isize) < a);
+                    for &p in &byip[from..] {
+                        if ip[p] as isize > b + 1 {
+                            break;
+                        }
+                        if born[add[p]] == tick {
+                            addc[na] = p;
                             na += 1;
                         }
+                    }
+                    addc[..na].sort_unstable(); // (in the level's order, as before)
+                    for v in addc[..na].iter_mut() {
+                        *v = add[*v];
                     }
                     let mut ng = 0isize;
                     let mut p = a;
@@ -1507,7 +1537,10 @@ fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, sl
                         while a > 0 && rb[a as usize] != 0 {
                             a -= 1;
                         }
-                        while b + 1 < ni && rb[(b + 1) as usize] != 0 {
+                        while b + 1 < ni && {
+                            pull!((b + 2).min(ni));
+                            rb[(b + 1) as usize] != 0
+                        } {
                             b += 1;
                         }
                         if a == a0 && b == b0 {
@@ -1550,31 +1583,21 @@ fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, sl
                         p += 1;
                     }
                 }
-                // swap in the new order
-                let n2 = (ni + d) as usize;
+                // the new order: what's right of the bunch set aside, then the bunch's (its counts worked out here
+                // for the pairs after; the counts right of it are made again as it's put back: pull)
                 let b1 = (b + 1) as usize;
-                if d > 0 {
-                    let du = d as usize;
-                    for p in (b1..n).rev() {
-                        ordr[p + du] = ordr[p];
-                    }
-                    for p in (b1..n + 1).rev() {
-                        rb[p + du] = rb[p];
-                    }
-                } else if d < 0 {
-                    let du = (-d) as usize;
-                    for p in b1..n {
-                        ordr[p - du] = ordr[p];
-                    }
-                    for p in b1..n + 1 {
-                        rb[p - du] = rb[p];
+                let mut r = rb[au];
+                for &e in &seg[..k] {
+                    r += dir(ya, yb, e);
+                }
+                let in_place = d == 0 && r == rb[b1];
+                if !in_place {
+                    for p in (b1..g).rev() {
+                        w -= 1;
+                        nxt[w] = ordr[p];
                     }
                 }
                 ordr[au..au + k].copy_from_slice(&seg[..k]);
-                let upto = if d != 0 { n2 } else { au + k };
-                for p in au..upto {
-                    pos[ordr[p]] = p;
-                }
                 for &e in &seg[..k] {
                     inord[e] = true;
                 }
@@ -1583,17 +1606,19 @@ fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, sl
                     rb[p] = r;
                     r += dir(ya, yb, ordr[p]);
                 }
-                if r != rb[au + k] || d % 2 != 0 {
-                    // (loops not closed: the count after changes too)
-                    for p in au + k..n2 {
-                        rb[p] = r;
-                        r += dir(ya, yb, ordr[p]);
+                rb[au + k] = r;
+                if in_place {
+                    // (same length, same count after it: nothing else moves)
+                    for p in au..au + k {
+                        pos[ordr[p]] = p;
                     }
-                    rb[n2] = r;
                 } else {
-                    rb[au + k] = r;
+                    for p in (au..au + k).rev() {
+                        w -= 1;
+                        nxt[w] = ordr[p];
+                    }
+                    g = au;
                 }
-                n = n2;
                 // the pairs after
                 let mut nn = 0usize;
                 if !wind {
@@ -1645,6 +1670,8 @@ fn sweep(xa: &[f64], ya: &[f64], xb: &[f64], yb: &[f64], q0: i64, wind: bool, sl
                     }
                 }
             }
+            pull!(isize::MAX); // (what was set aside back in its place, counted and numbered once)
+            n = g;
             for &e in &e_list[e_off[j]..e_off[j + 1]] {
                 inord[e] = false;
             }
