@@ -11,6 +11,7 @@ from notes.custom import custom_settings
 from notes.text import (anchor_spot, build, caret_line, caret_snap, caret_step, from_roll, layout, letter_matrix,
                         line_stops, missing_letters, new_axes, no_joining, onto_anchor, rebuild, restyle, text_axes,
                         text_font, with_arial)
+from roll.roll_gliss import on_canvas
 from roll.roll_shared import CTRL, SHIFT
 from window import look
 
@@ -510,8 +511,9 @@ class TextTyping:
         xs = [x for pl in places for x, _ in pl["cell"]]
         ys = [y for pl in places for _, y in pl["cell"]]
         x0, x1, y0, y1 = min(xs) - pad, max(xs) + pad, min(ys) - pad, max(ys) + pad
-        poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], fill="", outline=look.TEXT_BOX, dash=(4, 3),
-             width=max(1, round(self.scale)))
+        box = [v for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)) for v in xy(*p)]
+        for piece in on_canvas(self, box):  # (only its part on the view: zoomed in, a long text's corners went far off)
+            self.create_line(piece, fill=look.TEXT_BOX, dash=(4, 3), width=max(1, round(self.scale)), tags="caret")
         s0, s1 = self.text_selection()
         text = tx["text"]
         for j in range(s0, s1):

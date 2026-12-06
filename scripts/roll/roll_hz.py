@@ -3,6 +3,7 @@ where its notes are placed. Anywhere else: a drag (or click, move, click) up or 
 and the keys it repeats, then the window opens."""
 
 from files.lang import tr
+from roll.roll_gliss import on_canvas
 from roll.roll_shared import note_name
 from window.hz_window import RED, hz_made, open_hz
 
@@ -68,6 +69,7 @@ class HzStart:
         x = self.t2x(app.hz_start)
         y0, y1 = self.p2y(app.hz_defaults["hi"] + 0.5), self.p2y(app.hz_defaults["lo"] - 0.5)
         w = max(2, round(2 * self.scale))
-        self.create_line(x, y0, x, y1, fill=RED, width=w, dash=(5, 3))
+        for piece in on_canvas(self, [x, y0, x, y1]):  # (only its part on the view: a thick dashed line far off froze)
+            self.create_line(piece, fill=RED, width=w, dash=(5, 3))
         for y in (y0, y1):
             self.create_line(x, y, x + 8 * self.scale, y, fill=RED, width=w)

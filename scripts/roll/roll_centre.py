@@ -198,10 +198,22 @@ class CentreDots:
             self.create_line(x - r * 1.8, y, x + r * 1.8, y, fill=col, width=line, tags="rccentre")
             self.create_line(x, y - r * 1.8, x, y + r * 1.8, fill=col, width=line, tags="rccentre")
 
+    def dots_for(self, e):
+        """centre_boxes, worked out once for mouse event e: a mouse move asks up to four checks (dot, area box, line,
+        inside) and each worked every selected shape's dot out again (200 shapes: 67 ms a move, audit 2026-12-07)."""
+        app = self.app
+        sw = getattr(app, "stir_window", None)
+        now = (app.shapes_gen, getattr(app, "centre_first", None), bool(getattr(app, "shares_window", None)),
+               bool(sw), sw and sw.tab, sw and sw.drawing, tuple(app.sels))  # (what the list depends on)
+        got = self.__dict__.get("_dots_for")
+        if got is None or got[0] is not e or got[1] != now:
+            got = self._dots_for = (e, now, self.centre_boxes())
+        return got[2]
+
     def centre_hit(self, e, dots=None):
         """(its shape's Recolour, notes, box, kind) of the Centre point dot under the mouse, else None."""
         g = GRAB * self.scale
-        for sh, made, spot in reversed(self.centre_boxes() if dots is None else dots):
+        for sh, made, spot in reversed(self.dots_for(e) if dots is None else dots):
             x, y = self.centre_xy(spot)
             if abs(x - e.x) <= g and abs(y - e.y) <= g:
                 return made
@@ -212,7 +224,7 @@ class CentreDots:
         if self.app.tool.get() != "select":
             return None
         g, best = GRAB * self.scale, None
-        for sh, made, spot in reversed(self.centre_boxes() if dots is None else dots):
+        for sh, made, spot in reversed(self.dots_for(e) if dots is None else dots):
             d = min([self.ring_near(ring, e.x, e.y) for ring in self.reach_rings(made)] + [math.inf])
             if d <= g and (best is None or d < best[1]):
                 best = (made, d)
@@ -221,7 +233,7 @@ class CentreDots:
     def centre_press(self, e):
         """A left press on a Centre point dot (any tool): grabbed (one undo step). True if taken. A Stir circle
         line NEARER than the dot is left to ring_press (a small circle's line sits by its dot, hunt 11-03)."""
-        dots = self.centre_boxes()
+        dots = self.dots_for(e)
         made = self.centre_hit(e, dots)
         if made is None:
             return False
@@ -262,7 +274,7 @@ class CentreDots:
         if self.app.tool.get() != "select":
             return None
         s = self.scale
-        for sh, made, _ in reversed(self.centre_boxes() if dots is None else dots):
+        for sh, made, _ in reversed(self.dots_for(e) if dots is None else dots):
             got = self.area_box(made) if made[3] == "stir" else None
             if not got:
                 continue
@@ -395,7 +407,7 @@ class CentreDots:
             self.drag = ("rccentre", made, "box", kind, k, frame, self.event_pt(e, snap=False),
                          self.screen_angle(frame, e.x, e.y), sh)
             return True
-        dots = self.centre_boxes()
+        dots = self.dots_for(e)
         ring = self.ring_hit(e, dots)
         if ring is not None and not self.area_box(ring[0]):  # (a small area has no box: its line sizes it)
             self.app.push_undo(name=tr("stir.undo_reach"))
@@ -411,7 +423,7 @@ class CentreDots:
         last drawn first; else None."""
         if self.app.tool.get() != "select":
             return None
-        for sh, made, _ in reversed(self.centre_boxes() if dots is None else dots):
+        for sh, made, _ in reversed(self.dots_for(e) if dots is None else dots):
             if made[3] != "stir":
                 continue
             inside = False

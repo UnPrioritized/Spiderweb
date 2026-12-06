@@ -5,6 +5,8 @@ right-click one to remove it; right-click the shape: "Add sustain stop here"; wi
 double-click on its shape adds one (wins over a text's / Add between group's double-click while it's open). With the
 window open, each change is one of its steps (its Ctrl+Z); closed, one undo step."""
 
+import weakref
+
 from files.lang import tr
 from notes.sustain import MOST_PAST, MOST_POINTS, is_sustained
 from roll.roll_shared import CTRL, SHIFT
@@ -36,14 +38,19 @@ class SustainStops:
 
     def notes_box(self, notes):
         """(first start, last end, lowest key, highest key) of a shape's notes, or None; the last few remembered
-        (asked at every mouse move over the piano roll)."""
+        (asked at every mouse move over the piano roll). The notes held by weak links (audit 2026-12-07: 8 old
+        copies of a 2 M-note shape's notes stayed in memory after the notes cache let them go)."""
         kept = self.__dict__.setdefault("_stop_boxes", [])
-        for arr, box in kept:
-            if arr is notes:
+        kept[:] = [(r, box) for r, box in kept if r() is not None]
+        for r, box in kept:
+            if r() is notes:
                 return box
         box = None if not len(notes) else (int(notes[:, 0].min()), int(notes[:, 1].max()),
                                            int(notes[:, 2].min()), int(notes[:, 2].max()))
-        kept.append((notes, box))
+        try:
+            kept.append((weakref.ref(notes), box))
+        except TypeError:  # (a list: not kept)
+            return box
         del kept[:-8]
         return box
 

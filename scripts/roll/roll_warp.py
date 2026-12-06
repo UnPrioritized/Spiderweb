@@ -653,7 +653,10 @@ class WarpGrid:
                 m.add_command(label=tr("warp.menu_remove"),
                               command=lambda: self.warp_menu_do(sh, x, y, None, line))
             self.warp_menu_shown = m
-            m.tk_popup(e.x_root, e.y_root)
+            try:
+                m.tk_popup(e.x_root, e.y_root)
+            finally:  # (as the piano roll's other menus: the grab let go, audit 2026-12-07)
+                m.grab_release()
             return True
         return False
 

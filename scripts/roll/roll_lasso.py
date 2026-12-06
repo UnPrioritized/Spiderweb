@@ -6,11 +6,14 @@ a click elsewhere does nothing; its points drag, middle-click on it adds one, ri
 then removes it. Curves like the Curve tool: Alt-drag a point = two handles pulled out of it, a handle dragged = the
 other turns with it, Alt-drag a handle = a corner. Drawing / holding at or past the edge scrolls the view."""
 import math
+import time
+from types import SimpleNamespace
 
 from files.lang import tr
 from notes.bezier import seg_point
 from notes.lasso import (curved_loop, magnet_rows, magnet_spot, magnetic_path, seg_controls, smooth_loop, split_piece,
                          tidy_loop)
+from roll.roll_gliss import on_canvas
 from roll.roll_shared import ALT, CTRL, SHIFT
 from window import look
 from window.widgets import long_line
@@ -22,6 +25,8 @@ CURVE_PX = 2  # a curved piece drawn / cut as straight bits about this long on s
 PULL_PX = 2  # handles pulled out less than this = none
 FASTEN_PX = 120  # a Magnetic loop's line longer than this behind the mouse is fastened by itself
 MOST_WIDTH = 256  # Magnetic Width (pixels), like a pen tool's
+MAGNET_SLOW_S = 0.02  # a Magnetic search this slow: mouse moves show a straight line, the search waits for a rest
+MAGNET_REST_MS = 60  # ... of this long
 
 
 class LassoDrawing:
@@ -156,7 +161,7 @@ class LassoDrawing:
         if las and las["mode"] == "magnet":
             if len(las["pts"]) >= 3 and math.dist(self.to_xy(las["pts"][0]), (e.x, e.y)) <= CLOSE_PX * self.scale:
                 return self.magnet_close()
-            self.lasso_follow(e)
+            self.lasso_follow(e, now=True)
             self.fasten(las["live"])  # (a click = a point by hand, where the line now goes)
             self.drag = ("lasso_magnet",)
         elif las and las["mode"] == "poly":
@@ -182,13 +187,26 @@ class LassoDrawing:
         """The Magnetic lasso's Width on screen: how far from the mouse it looks for a note corner."""
         return self.app.lasso_px() * self.scale
 
-    def lasso_follow(self, e):
+    def lasso_follow(self, e, now=False):
         """A Magnetic loop following the mouse: the line from its last point to where the mouse points, clinging to
-        the notes (notes/lasso.py); the part far behind the mouse is fastened by itself (like a pen tool's)."""
+        the notes (notes/lasso.py); the part far behind the mouse is fastened by itself (like a pen tool's). When the
+        last search was slow (dense notes: up to ~0.1 s a move, audit 2026-12-07), a mouse move shows a straight line
+        to the mouse and the search runs once the mouse rests (now: at once, a click / closing)."""
         las = self.lasso
         self.lasso_mouse = (e.x, e.y)
+        self._magnet_event = SimpleNamespace(x=e.x, y=e.y, state=getattr(e, "state", 0))
+        rest = self.__dict__.get("_magnet_rest")
+        if rest:
+            self.after_cancel(rest)
+            self._magnet_rest = None
         spot = magnet_spot(las["rows"], self.lasso_pt(e), self.sx, self.sy, self.magnet_width())
+        if not now and self.__dict__.get("_magnet_took", 0.0) > MAGNET_SLOW_S:
+            las["live"] = [spot]  # (for now; the clinging line after the rest)
+            self._magnet_rest = self.after(MAGNET_REST_MS, self.magnet_settle)
+            return
+        began = time.perf_counter()
         path = magnetic_path(las["rows"], las["pts"][-1], spot, self.sx, self.sy) or [las["pts"][-1], spot]
+        self._magnet_took = time.perf_counter() - began
         xy = [self.to_xy(p) for p in path]
         run = [0.0]
         for k in range(1, len(xy)):
@@ -207,6 +225,16 @@ class LassoDrawing:
                 path = path[k:]
         las["live"] = path[1:]
 
+    def magnet_settle(self):
+        """The mouse rested (or the loop is being closed): a Magnetic line shown straight for now clings again."""
+        self._magnet_rest = None
+        e = self.__dict__.get("_magnet_event")
+        las = self.lasso
+        if e is None or not las or las["closed"] or las["mode"] != "magnet" or "rows" not in las:
+            return
+        self.lasso_follow(e, now=True)
+        self.draw_lasso()
+
     def fasten(self, pts):
         """Points added to a Magnetic loop for good (Backspace takes them off together)."""
         las = self.lasso
@@ -219,6 +247,9 @@ class LassoDrawing:
         """A Magnetic loop closed: the line shown to the mouse kept (as a click does; hunt 10-23: Enter dropped it and
         the loop could vanish), then the clinging line from there back to the first point."""
         las = self.lasso
+        if self.__dict__.get("_magnet_rest"):  # (shown straight for now: the clinging line first)
+            self.after_cancel(self._magnet_rest)
+            self.magnet_settle()
         self.fasten(las.get("live"))
         path = magnetic_path(las["rows"], las["pts"][-1], las["pts"][0], self.sx, self.sy) or []
         las["pts"] += [list(p) for p in path[1:-1]]
@@ -516,9 +547,11 @@ class LassoDrawing:
         xy = [v for p in pts for v in self.to_xy(p)]
         if las["closed"]:
             xy += xy[:2]
-        if len(xy) >= 4:  # (on a white edge, like the handles: it shows on notes and in the dark look; user 10-23)
-            long_line(c, xy, fill=look.HANDLE_FILL, width=max(3, round(4 * s)), tags="lasso")
-            long_line(c, xy, fill=look.CUT, width=max(1, round(2 * s)), dash=(6, 3), tags="lasso")
+        # (on a white edge, like the handles: it shows on notes and in the dark look; user 10-23; only its part on
+        # the view: zoomed in, a thick dashed loop reached 100,000 px off screen)
+        for piece in on_canvas(c, xy) if len(xy) >= 4 else ():
+            long_line(c, piece, fill=look.HANDLE_FILL, width=max(3, round(4 * s)), tags="lasso")
+            long_line(c, piece, fill=look.CUT, width=max(1, round(2 * s)), dash=(6, 3), tags="lasso")
         r = 3 * s
         hd = self.lasso_hd() if las["closed"] else []
         lines = [(self.to_xy(las["pts"][i]), self.to_xy(h[side])) for i, h in enumerate(hd) if h

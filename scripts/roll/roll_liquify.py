@@ -22,6 +22,7 @@ from notes.recolour import (KEEP, before_liquify, box_of, can_recolour, centre_a
                             new_seed, rule_of, liquify_last, order_of, ordered, page_split, step_place, turned_map,
                             with_most,
                             with_order, without_recolour)
+from roll.roll_gliss import clip_segment
 from roll.roll_shared import CTRL, SHIFT
 from window import look
 from window.widgets import long_line
@@ -1200,10 +1201,18 @@ class LiquifyBrush:
             return
         ux, uy = (b[0] - ax) / d, (b[1] - ay) / d
         size = 7 * max(1, round(self.scale))
+        # (only its part on the view, arrows there at the same places: the start stays in the song, so after a
+        # scroll / zoom the line reached far off screen with thousands of arrows, audit 2026-12-07)
+        m = size + band + 2
+        seen = clip_segment(ax, ay, b[0], b[1], (-m, -m, self.winfo_width() + m, self.winfo_height() + m))
+        if seen is None:
+            return
         for width, col in ((band, look.ROLL_BG), (line, look.LIQUIFY_BRUSH)):
-            self.create_line(ax, ay, b[0], b[1], fill=col, width=width, tags="lqbrush")
+            self.create_line(*seen, fill=col, width=width, tags="lqbrush")
         n = max(1, int(d // ARROW_EVERY))
-        for i in range(n):  # (evenly along it)
+        t0, t1 = math.hypot(seen[0] - ax, seen[1] - ay), math.hypot(seen[2] - ax, seen[3] - ay)
+        first, last = max(0, math.ceil(t0 * (n + 1) / d) - 2), min(n, math.floor(t1 * (n + 1) / d) + 1)
+        for i in range(first, last):  # (evenly along it)
             t = d * (i + 1) / (n + 1)
             cx, cy = ax + ux * t, ay + uy * t
             pts = (cx - ux * size - uy * size, cy - uy * size + ux * size, cx, cy,
