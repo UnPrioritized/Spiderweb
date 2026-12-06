@@ -372,9 +372,8 @@ def move_now(app, boxes, dt, drow, copying=False, fresh=()):
     of loaded notes: moved, never copied)."""
     tl = app.track_list
     plans = plans_of(app, boxes, drow)
-    if plans is None:  # (the step taken back: as before)
-        app.undo()
-        app.redo_stack.clear()
+    if plans is None:  # (the step taken back: as before, Ctrl+Y's steps too)
+        app.forget_newest_step()
         app.status.config(text=tr("tracks.box_cant"))
         return False
     cut, moved, extra = 0, [], []

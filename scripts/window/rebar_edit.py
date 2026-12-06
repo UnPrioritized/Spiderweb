@@ -1169,17 +1169,9 @@ def undo_edit(app):
     the 300 limit dropped come back (App.take_back_scrub's way)."""
     if not app.undo_stack:
         return
-    kept, trimmed = getattr(app, "_redo_kept", None), getattr(app, "_trimmed", None)
-    at = len(app.undo_stack)
-    app._restore(app.undo_stack, app.redo_stack)
-    app.redo_stack.pop()
-    if kept and kept[1] == at:
-        app.redo_stack[:] = kept[0]
-    if trimmed:
-        app.undo_stack[:0] = trimmed
+    app.forget_newest_step()
     app._edit_key = app._scrub = None
     app._rebar_seen = app.last_step()
-    app.sync_history()
 
 
 # ------------------------------------------------------------------ saved in the project

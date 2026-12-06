@@ -153,13 +153,14 @@ class HzGates:
         taken out, the redo list as before. Not app.undo: that drops a slide's first mark or a half drawn shape
         instead (user)."""
         app = self.app
+        aside = app.kept_aside()
         shapes = load_state(app.undo_stack.pop()[0])
+        app.put_back_kept(aside)  # (the oldest steps the 300 limit cut for it come back)
         sh = self.target()
         if sh is not None and app.sel < len(shapes):
             sh.clear()
             sh.update(shapes[app.sel])
         app.redo_stack[:] = redo
-        app._redo_kept = None
         self.tones = copy.deepcopy(before)  # (the same notes as the shape's: the selection stays)
         app.shapes_changed()
         app.sync_hz_panels()

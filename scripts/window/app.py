@@ -4198,9 +4198,13 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 job["back"]()
             else:
                 steps = self.steps_since(job["undo"])
+                aside = self.kept_aside()
                 for _ in range(steps):
                     self.undo_roll()
                 del self.redo_stack[len(self.redo_stack) - steps:]  # (never redone: it was said No to)
+                if steps == 1 and len(self.undo_stack) == aside[3] - 1:  # (its Ctrl+Y steps + oldest cut ones back)
+                    self.put_back_kept(aside)
+                    self.sync_history()
         if self._bg_notes and not self._coming:
             self._make_coming(True)
             self.roll.request_redraw()

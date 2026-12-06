@@ -242,12 +242,7 @@ class AppClip:
             clamped = self.paste(whole=True, at=at)
         except Exception as e:  # (out of memory, or anything else: the shapes never stay half pasted, user)
             if self.last_step() is not top:  # (the paste's step: taken back, not kept for Ctrl+Y)
-                kept = self._redo_kept
-                self._restore(self.undo_stack, self.redo_stack)
-                self.redo_stack.pop()
-                if kept:
-                    self.redo_stack[:] = kept[0]
-                self.sync_history()
+                self.forget_newest_step()
             if self.clipboard is shapes:  # (Ctrl+V again tries the line again, not an older copy)
                 self.clipboard, self.clip_kind, self.seen_clip = clip
             if not isinstance(e, MemoryError):

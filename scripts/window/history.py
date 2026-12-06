@@ -1,8 +1,7 @@
 """Undo / redo (Ctrl+Z / Ctrl+Y, push_undo, _restore) and the History panel: every undo step by name, oldest at the top; click one to go back (or forward) to it. The
 toolbar's History box shows / hides it (off on a fresh start). It sits in the side panel between Project and Shapes;
 Undock puts it in a window of its own (Dock, or closing that window, puts it back). The steps themselves are
-App.undo_stack / redo_stack: (shapes as undo_state, name, (selected shape numbers, main one, kept Select boxes))
-steps."""
+App.undo_stack / redo_stack: (shapes as undo_state, name, sel_state(), hz) steps."""
 
 import json
 import tkinter as tk
@@ -21,13 +20,7 @@ from window import look
 from window.widgets import ListTip, Tooltip, fit_screen, placed
 
 CH10_OFF = "ch10_off"  # (an undo step's mark: made by unticking "Use channel 10", App.on_use_ch10)
-BOXES = "boxes"  # (an undo step's mark (BOXES, BPM, project file): before it, App.new_project)
-
-
-def boxes_mark(step):
-    """An undo step's (BOXES, BPM, project file) mark, or None."""
-    last = step[2][-1] if step[2] else None
-    return last if type(last) is tuple and last[:1] == (BOXES,) else None
+GONE = object()  # (a save mark's step cut by the 300 limit: never the newest step again = unsaved)
 
 
 def _big_texts(sh):
@@ -258,14 +251,72 @@ class HistoryPanel:
                 and self.step_file_props(self.undo_stack[-1]) == json.dumps(self.file_props)
                 and self.step_loaded_map(self.undo_stack[-1]) == json.dumps(self.loaded_map)
                 and self.step_rebar(self.undo_stack[-1]) is rebar_edit.of(self)
-                and (len(self.undo_stack[-1][2]) <= 16 or self.undo_stack[-1][2][16] == self.start_track)
-                and not boxes_mark(self.undo_stack[-1])):  # (New with nothing to clear still set the boxes)
-            kept = getattr(self, "_redo_kept", None)
-            if kept and kept[1] == len(self.undo_stack):
-                self.redo_stack[:] = kept[0]  # (the steps undone before it are back)
+                and (len(self.undo_stack[-1][2]) <= 16 or self.undo_stack[-1][2][16] == self.start_track)):
+            aside = self.kept_aside()
             self.undo_stack.pop()
-            self.undo_stack[:0] = getattr(self, "_trimmed", None) or []  # (the oldest steps the 300 limit dropped)
-            self._redo_kept = self._trimmed = None
+            self.put_back_kept(aside)
+
+    def kept_aside(self):
+        """What the newest step put aside (the steps undone before it, the oldest ones the 300 limit cut, the save
+        marks that cut moved), for put_back_kept."""
+        return (getattr(self, "_redo_kept", None), getattr(self, "_trimmed", None),
+                getattr(self, "_trim_marks", None), len(self.undo_stack))
+
+    def put_back_kept(self, aside):
+        """The newest step taken out for good (kept_aside before it went): the steps undone before it and the
+        oldest ones the 300 limit cut for it come back, the save marks as they were."""
+        kept, trimmed, marks, at = aside
+        if kept and kept[1] == at:
+            self.redo_stack[:] = kept[0]
+        if trimmed:
+            self.undo_stack[:0] = trimmed
+            if marks:
+                old, new, old_rec, new_rec = marks
+                if getattr(self, "_saved_mark", None) is new:
+                    self._saved_mark = old
+                rec = self.__dict__.get("_saving")
+                if rec is not None and rec["mark"] is new_rec:
+                    rec["mark"] = old_rec
+        self._redo_kept = self._trimmed = self._trim_marks = None
+
+    def forget_newest_step(self):
+        """The newest step taken back and forgotten, not kept for Ctrl+Y (a failed paste, a refused move, Cancel):
+        the History as it was before it."""
+        if not self.undo_stack:
+            return
+        aside = self.kept_aside()
+        self._restore(self.undo_stack, self.redo_stack)
+        self.redo_stack.pop()
+        self.put_back_kept(aside)
+        self.sync_history()
+
+    def _cut_oldest(self):
+        """Past 300 steps the oldest go. A save mark on the last one cut = Start now (Start is its state); on Start
+        or an earlier one = out of reach: unsaved (audit 2026-12-06: Start said "saved" on another state)."""
+        cut = self._trimmed = self.undo_stack[:-300]
+        del self.undo_stack[:-300]
+        self._trim_marks = None
+        if not cut:
+            return
+
+        def moved(m):
+            if m is None:
+                return None
+            if m[0] is cut[-1]:
+                return (None,) + tuple(m[1:])
+            if m[0] is None or any(m[0] is s for s in cut):
+                return (GONE,) + tuple(m[1:])
+            return m
+        old = getattr(self, "_saved_mark", None)
+        rec = self.__dict__.get("_saving")
+        old_rec = rec["mark"] if rec is not None else None
+        new, new_rec = moved(old), moved(old_rec)
+        if new is old and new_rec is old_rec:
+            return
+        self._saved_mark = new
+        if rec is not None:
+            rec["mark"] = new_rec
+        self._trim_marks = (old, new, old_rec, new_rec)
 
     def settle_history(self):
         """After a mouse drag: a step that changed nothing goes."""
@@ -381,14 +432,7 @@ class HistoryPanel:
         steps undone before it and the oldest ones the 300 limit dropped come back."""
         sc = self._scrub
         if sc and sc["gesture"] is gesture and sc["pushed"] and sc.get("at") == len(self.undo_stack):
-            kept, trimmed = self._redo_kept, self._trimmed
-            self._restore(self.undo_stack, self.redo_stack)
-            self.redo_stack.pop()
-            if kept:
-                self.redo_stack[:] = kept[0]
-            if trimmed:
-                self.undo_stack[:0] = trimmed
-            self.sync_history()
+            self.forget_newest_step()
         self._scrub = None
 
     def add_undo_step(self, before, name=None, sel=None, hz=False):
@@ -403,8 +447,7 @@ class HistoryPanel:
             sel = tuple(sel[:8]) + tuple(now[8:])
         self.drop_empty_step(before)
         self.undo_stack.append((before, name or tr("app.change"), sel or now, hz))
-        self._trimmed = self.undo_stack[:-300]  # (put back by drop_empty_step if this step changes nothing)
-        del self.undo_stack[:-300]
+        self._cut_oldest()  # (put back by drop_empty_step if this step changes nothing)
         # the undone steps are kept aside until this step turns out to change something (a click on a shape that
         # doesn't drag it mustn't throw them away: drop_empty_step brings them back)
         self._redo_kept = (self.redo_stack[:], len(self.undo_stack)) if self.redo_stack else None
@@ -502,6 +545,16 @@ class HistoryPanel:
         if key != self._edit_key:
             self.push_undo(name=edit_name(key))
             self._edit_key = key
+
+    def end_joining(self):
+        """A save: typing on in the same box / text, or stepping the same number box, starts a step of its own (it
+        joined the saved step: no *, the file without it; audit 2026-12-06)."""
+        self._edit_key = None
+        if self._scrub and not self._scrub["active"]:
+            self._scrub = None
+        ty = getattr(self.roll, "typing", None)
+        if ty and ty.get("undo") and ty["i"] is not None:
+            ty["undo"] = False
 
     def undo(self):
         if self.roll.drop_hz_keys():  # (a new Hz bass's keys being dragged: just called off)
@@ -607,18 +660,9 @@ class HistoryPanel:
         mutes = tl.mute_marks() if tl is not None else []  # (mutes follow their music, never undone: hunt E3)
         now, sel_now = undo_state(self.shapes), self.sel_state()
         ch10 = None
-        boxes = was_boxes = (self.pvar["bpm"].get(), self.project_file)
         for _ in range(min(count, len(src))):
             step = src.pop()
             state, name, picked, hz = step
-            got = boxes_mark((state, name, picked))
-            if got:  # (the boxes swap: this side gets the ones now, the boxes get the step's)
-                picked = tuple(picked[:-1])
-                dst.append((now, name, tuple(sel_now) + ((BOXES,) + boxes,), hz))
-                self._follow_saved(step, dst[-1])
-                boxes = got[1:]
-                now, sel_now = state, picked
-                continue
             # (CH10_OFF last: unticking "Use channel 10" made it: undo ticks it; on the redo side (CH10_OFF, the tick
             # when it was undone): redo puts that back (ticked again by hand after the step = stays ticked))
             last = picked[-1]
@@ -634,11 +678,8 @@ class HistoryPanel:
             now, sel_now = state, picked
         if ch10 is not None:
             self.use_ch10.set(ch10)
-        if boxes != was_boxes:
-            self.project_file = boxes[1] if len(boxes) > 1 else self.project_file
-            self.pvar["bpm"].set(boxes[0])
         state, picked = now, sel_now
-        self._redo_kept = self._trimmed = None
+        self._redo_kept = self._trimmed = self._trim_marks = None
         self.shapes = load_state(state)
         was = set(self.sels)
         self.sels, self.sel = set(picked[0]), picked[1]

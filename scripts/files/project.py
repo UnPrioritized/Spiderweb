@@ -1623,6 +1623,7 @@ class ProjectFiles:
         self.sync_window_title()
 
     def mark_saved(self):
+        self.end_joining()
         self._saved_mark = (self.undo_stack[-1] if self.undo_stack else None, self.file_key())
         self.sync_window_title()
 
@@ -1731,6 +1732,7 @@ class ProjectFiles:
             self.pvar["output"].set(renamed[0])
 
     def saved_mark_now(self):
+        self.end_joining()
         return (self.undo_stack[-1] if self.undo_stack else None, self.file_key())
 
     def saved_as(self, path, key, mark):
