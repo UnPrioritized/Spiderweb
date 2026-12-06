@@ -32,10 +32,14 @@ def _big_texts(sh):
     return got
 
 
-class StateText(str):
-    """undo_state's JSON (no big texts in it): as_state hands it back as it is (it read a long text's JSON back
-    and wrote it out again twice per step)."""
+class State(tuple):
+    """undo_state's shapes: one part per shape, its JSON or (JSON, its big texts). A shape unchanged since the last
+    state shares that state's very string, so a step costs only what changed (audit 2026-12-06: 120 drawings were
+    9.5 MB a step, 2.8 GB for 300 steps)."""
     __slots__ = ()
+
+
+_POOL = {}  # (the last state's JSON strings, each kept as itself: an equal one made again is swapped for it)
 
 
 KEEP_STROKES = 16  # (a text with this many letter outlines or more: its strokes kept as they are, not written out)
@@ -70,62 +74,65 @@ def _kept_strokes(sh):
 
 
 def undo_state(shapes):
-    """The shapes as an undo step keeps them: their JSON, or with big texts (JSON, the texts) where the JSON has
-    a mark in each one's place. The texts are the shapes' own strings, shared, never copied (a 4 M-note paste is
-    60 MB: every step copying it ran out of memory); long texts' letter strokes the same way (KeptStrokes). Equal
-    states = equal shapes."""
-    places = [p for sh in shapes for p in _big_texts(sh) + _kept_strokes(sh)]
-    wholes = _kept_wholes(shapes)
-    if not places and not wholes:
-        return StateText(json.dumps(shapes))
+    """The shapes as an undo step keeps them (State): per shape its JSON, or with big texts (JSON, the texts) where
+    the JSON has a mark in each one's place. The texts are the shapes' own strings, shared, never copied (a 4 M-note
+    paste is 60 MB: every step copying it ran out of memory); long texts' letter strokes the same way (KeptStrokes);
+    a sliced piece's whole too (shared by its pieces; never changed in place). Equal states = equal shapes."""
+    global _POOL
+    pool, new = _POOL, {}
+    parts = []
+    for sh in shapes:
+        part = _part(sh)
+        js = part if isinstance(part, str) else part[0]
+        js = new.setdefault(js, pool.get(js, js))  # (the string kept already, if equal)
+        parts.append(js if isinstance(part, str) else (js, part[1]))
+    _POOL = new
+    return State(parts)
+
+
+def _part(sh):
+    """One shape as undo_state keeps it."""
+    places = _big_texts(sh) + _kept_strokes(sh)
+    c = sh.get("cut")
+    whole = c["whole"] if isinstance(c, dict) and isinstance(c.get("whole"), dict) else None
+    if not places and whole is None:
+        return json.dumps(sh)
     was = [d[k] for d, k in places]
     texts = [KeptStrokes(v) if k == "strokes" else v for (_, k), v in zip(places, was)]
-    at = {}  # (id of a whole -> its place in texts: the pieces of one shape share it, kept ONCE)
-    for c, w in wholes:
-        if id(w) not in at:
-            at[id(w)] = len(texts)
-            texts.append(w)
     try:
         for i, (d, k) in enumerate(places):
             d[k] = BIG_MARK + str(i)
-        for c, w in wholes:
-            c["whole"] = BIG_MARK + str(at[id(w)])
-        return json.dumps(shapes), tuple(texts)
+        if whole is not None:
+            c["whole"] = BIG_MARK + str(len(texts))
+            texts.append(whole)
+        return json.dumps(sh), tuple(texts)
     finally:
         for (d, k), text in zip(places, was):
             d[k] = text
-        for c, w in wholes:
-            c["whole"] = w
-
-
-def _kept_wholes(shapes):
-    """(cut dict, its whole) of every sliced piece: an undo step keeps each whole ONCE, shared by its pieces (100
-    pieces of a long freehand line made 4.5 MB steps; a whole is never changed in place, like the big texts)."""
-    out = []
-    for sh in shapes:
-        c = sh.get("cut")
-        if isinstance(c, dict) and isinstance(c.get("whole"), dict):
-            out.append((c, c["whole"]))
-    return out if len(out) > 1 else []
+        if whole is not None:
+            c["whole"] = whole
 
 
 def as_state(state, shapes):
     """A state given as plain JSON (json.dumps of the shapes, made by a tool window) -> undo_state's, its big
     texts swapped for the same ones in shapes (shared, not kept twice)."""
-    if not isinstance(state, str) or len(state) <= BIG_TEXT or isinstance(state, StateText):
+    if not isinstance(state, str):
         return state
     got = undo_state(json.loads(state))
-    if isinstance(got, str):
-        return got
     same = {d[k]: d[k] for sh in shapes for d, k in _big_texts(sh)}
-    return got[0], tuple(same.get(t, t) if isinstance(t, str) else t for t in got[1])  # (wholes: dicts)
+    if not same:
+        return got
+    return State(p if isinstance(p, str) else (p[0], tuple(same.get(t, t) if isinstance(t, str) else t for t in p[1]))
+                 for p in got)  # (wholes: dicts)
 
 
 def load_state(state):
-    """An undo state -> the shapes (big texts put back as the very strings kept)."""
+    """An undo state -> the shapes (big texts put back as the very strings kept). Plain JSON (a tool window's) too."""
     if isinstance(state, str):
         return json.loads(state)
-    shapes = [with_big(sh, state[1]) for sh in json.loads(state[0])]
+    if not isinstance(state, State) and len(state) == 2 and isinstance(state[0], str) and state[0][:1] == "[":
+        state = [(json.dumps(sh), tuple(state[1])) for sh in json.loads(state[0])]  # (old (JSON, texts): saved cases)
+    shapes = [json.loads(p) if isinstance(p, str) else with_big(json.loads(p[0]), p[1]) for p in state]
     for sh in shapes:  # (kept strokes: a Strokes of its own each time, the same stroke dicts)
         if isinstance(sh.get("strokes"), KeptStrokes):
             sh["strokes"] = sh["strokes"].strokes()
@@ -255,6 +262,10 @@ class HistoryPanel:
             aside = self.kept_aside()
             self.undo_stack.pop()
             self.put_back_kept(aside)
+
+    def forget_pool(self):
+        """Open / New: the old project's shape strings undo_state kept to share are let go."""
+        _POOL.clear()
 
     def kept_aside(self):
         """What the newest step put aside (the steps undone before it, the oldest ones the 300 limit cut, the save

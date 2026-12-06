@@ -1357,7 +1357,7 @@ def cut_in_two(sh, halves, at, scale, mark, u=None):
         if isinstance(cut["whole"].get("_set"), dict):  # (the whole's own settings, as when first cut)
             whole["_set"] = cut["whole"]["_set"]
         if whole == cut["whole"]:  # (the same whole: the SAME dict, shared with the other pieces; an undo step
-            whole = cut["whole"]  # keeps one whole for them all, history._kept_wholes; never changed in place)
+            whole = cut["whole"]  # keeps one whole for them all, history._part; never changed in place)
         # (cut through its notes by the Slice tool before: both halves keep that cut)
         knives = [[b0, k0, db, dk, sd] for b0, k0, db, dk, sd in cut.get("knife", [])]
     else:
