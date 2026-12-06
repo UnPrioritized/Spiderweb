@@ -273,11 +273,19 @@ pub struct Synth {
     pub sample_rate: u32,
 }
 
-static LAST_ERROR: Mutex<Option<CString>> = Mutex::new(None);
+// Each thread its own last error (audit 2026-12-06: one shared text was freed by another thread's failure while
+// ctypes still copied it). Spiderweb reads it on the thread whose call failed.
+thread_local! {
+    static LAST_ERROR: std::cell::RefCell<Option<CString>> = const { std::cell::RefCell::new(None) };
+}
 
 fn set_error(text: &str) {
-    *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(CString::new(text.replace('\0', " ")).unwrap_or_default());
+    LAST_ERROR.with(|e| *e.borrow_mut() = Some(CString::new(text.replace('\0', " ")).unwrap_or_default()));
+}
+
+/// This thread's last error text, valid until its next kb_* call that fails.
+fn last_error() -> *const c_char {
+    LAST_ERROR.with(|e| e.borrow().as_ref().map_or(std::ptr::null(), |c| c.as_ptr()))
 }
 
 /// Spiderweb's own status byte (undefined in MIDI) for "channel data1's part type is data2" (0 melodic, 1 / 2 the
@@ -682,6 +690,10 @@ impl Synth {
             if n == id {
                 return Some(at);
             }
+            // (a render thread that stopped never answers: don't keep the caller (and a close waiting for it) a second)
+            if self.shared.stop.load(Ordering::Relaxed) || self.shared.stats.lock().unwrap_or_else(|e| e.into_inner()).failed != 0 {
+                return None;
+            }
             std::thread::sleep(std::time::Duration::from_micros(500));
         }
         None
@@ -784,7 +796,12 @@ impl Synth {
 
 impl Drop for Synth {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
+        {
+            // (under the ring's lock: the render thread checks `stop` under it before it waits, so the wake-up can't
+            // land between its check and its wait and be lost: a close hung for good)
+            let _r = self.shared.ring.lock().unwrap_or_else(|e| e.into_inner());
+            self.shared.stop.store(true, Ordering::Relaxed);
+        }
         self.shared.room.notify_all();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -1032,6 +1049,13 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
             taken.clear();
             d
         };
+        trim(&mut taken, n_msgs);
+        trim(&mut kept_a, n_msgs);
+        trim(&mut kept_b, n_msgs);
+        if future.is_empty() && n_msgs == 0 {
+            // (nothing queued: a dense part's big batches aren't kept for a push that may never come)
+            s.pool.lock().unwrap().retain(|p| p.msgs.capacity() <= 4 * POOL_SMALL);
+        }
         let prep = t.elapsed();
         let tp = profile_add(3, t);
         PROFILE[6].fetch_add(1, Ordering::Relaxed);
@@ -1114,11 +1138,24 @@ fn rankers() -> Vec<rank::Ranker> {
     (0..(cores / 4).clamp(1, 4)).map(|_| rank::Ranker::new()).collect()
 }
 
-/// A played batch's memory back to the pool (a few kept: enough for the pushes in flight).
+/// Messages a kept batch (or the render thread's scratch) may hold room for beyond 4x what it last held.
+const POOL_SMALL: usize = 1 << 16;
+
+/// A played batch's memory back to the pool (a few kept: enough for the pushes in flight). Room far past what is
+/// played now goes (audit 2026-12-06: a dense part's batches stayed held, ~0.6 GB, until Kestrel closed).
 fn recycle(s: &Shared, b: Batch) {
+    let most = 4 * b.msgs.len().max(POOL_SMALL);
     let mut pool = s.pool.lock().unwrap();
-    if pool.len() < 4 {
+    pool.retain(|p| p.msgs.capacity() <= most);
+    if pool.len() < 4 && b.msgs.capacity() <= most {
         pool.push(b);
+    }
+}
+
+/// A scratch list's room trimmed once it is far past what a block used (`used`).
+fn trim<T>(v: &mut Vec<T>, used: usize) {
+    if v.capacity() > 4 * used.max(POOL_SMALL) {
+        v.shrink_to(used.max(POOL_SMALL));
     }
 }
 
@@ -1139,7 +1176,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.10.4; Kestrel 1.4.0 (mbms0/kestrel-midi 844b002 moved onto 1.4.0 + Spiderweb's changes UnPrioritized/kestrel-midi 1e9549c)";
+    static V: &CStr = c"0.10.5; Kestrel 1.4.0 (mbms0/kestrel-midi 844b002 moved onto 1.4.0 + Spiderweb's changes UnPrioritized/kestrel-midi 1e9549c)";
     V.as_ptr()
 }
 
@@ -1160,7 +1197,7 @@ pub extern "C" fn kb_error(h: *const Synth) -> *const c_char {
                 set_error(&e);
             }
         }
-        LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(std::ptr::null(), |c| c.as_ptr())
+        last_error()
     })
 }
 
@@ -1696,7 +1733,7 @@ pub unsafe extern "C" fn kb_piece_error(p: *const piece::Piece) -> *const c_char
     guard(std::ptr::null(), || match (*p).error() {
         Some(e) => {
             set_error(&e);
-            LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(std::ptr::null(), |c| c.as_ptr())
+            last_error()
         }
         None => std::ptr::null(),
     })

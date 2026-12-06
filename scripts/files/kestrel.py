@@ -1123,6 +1123,11 @@ class Kestrel:
         d = self.dll = load()
         self.bass = synth.bass
         self.block = block
+        self.handle = None
+        # calls inside the connector right now: a close waits for them (audit 2026-12-06: a close during a tempo
+        # take-back left that call reading freed memory, a hang / crash)
+        self._calls = threading.Condition()
+        self._busy = 0
         if ahead is None:  # (about the same time made ahead at every block size: AHEAD of 512, 3 blocks at least)
             ahead = max(3, -(-AHEAD * BLOCK // block))
         self.ahead = ahead
@@ -1153,13 +1158,27 @@ class Kestrel:
         self.bass.BASS_ChannelSetAttribute(self.stream, _ATTRIB_BUFFER, 0.0)
         self.bass.BASS_ChannelPlay(self.stream, 0)
 
+    def _call(self, fn, *args, default=None):
+        """fn(handle, *args) unless closed (default); a close waits until no such call is inside the connector."""
+        with self._calls:
+            h = self.handle
+            if not h:
+                return default
+            self._busy += 1
+        try:
+            return fn(h, *args)
+        finally:
+            with self._calls:
+                self._busy -= 1
+                self._calls.notify_all()
+
     def push_copies(self, frames, msgs, tracks, copies):
         """push, each note-on standing for copies[i] exact copies sounding together (their note-offs left out by
         the caller); arrays of the right types already (uint64, uint32, uint16, uint32), contiguous."""
         n = len(msgs)
-        if n and self.handle:
-            self.dll.kb_push_copies(self.handle, frames.ctypes.data, msgs.ctypes.data, tracks.ctypes.data, None,
-                                    copies.ctypes.data, n)
+        if n:
+            self._call(self.dll.kb_push_copies, frames.ctypes.data, msgs.ctypes.data, tracks.ctypes.data, None,
+                       copies.ctypes.data, n)
 
     def push(self, frames, msgs, tracks, lens=None):
         """Queue messages: frames (output frame each), msgs (status | data1 << 8 | data2 << 16 | port << 24),
@@ -1174,15 +1193,14 @@ class Kestrel:
         m = np.ascontiguousarray(msgs, np.uint32)
         t = np.ascontiguousarray(tracks, np.uint16)
         if lens is None:
-            self.dll.kb_push(self.handle, f.ctypes.data, m.ctypes.data, t.ctypes.data, n)
+            self._call(self.dll.kb_push, f.ctypes.data, m.ctypes.data, t.ctypes.data, n)
         else:
             ln = np.ascontiguousarray(lens, np.uint32)
-            self.dll.kb_push_len(self.handle, f.ctypes.data, m.ctypes.data, t.ctypes.data, ln.ctypes.data, n)
+            self._call(self.dll.kb_push_len, f.ctypes.data, m.ctypes.data, t.ctypes.data, ln.ctypes.data, n)
 
     def cancel(self):
         """Forget every message not made into sound yet (sounding notes go on: send their note-offs after)."""
-        if self.handle:
-            self.dll.kb_cancel(self.handle)
+        self._call(self.dll.kb_cancel)
 
     def tune(self, tunings):
         """[(channel 0-255, 12 cents)] (playback.edo_tuning): each note name of each channel tuned from the next block
@@ -1192,32 +1210,27 @@ class Kestrel:
             return False
         for ch, cents in tunings:
             for pc, c in enumerate(cents):
-                fn(self.handle, int(ch), pc, int(round(c * 2048)))
+                self._call(fn, int(ch), pc, int(round(c * 2048)))
         return True
 
     def cut(self, frame):
         """What push_copies sent from frame on taken back (never sound already made): the frame it was taken back
         from, or None (the connector didn't answer: nothing taken back)."""
-        if not self.handle:
-            return None
-        at = self.dll.kb_cut(self.handle, int(frame))
-        return None if at == 2 ** 64 - 1 else int(at)
+        at = self._call(self.dll.kb_cut, int(frame))
+        return None if at is None or at == 2 ** 64 - 1 else int(at)
 
     def set_song(self, origin, song):
         """The song being pushed (a number, 0 = none) and the output frame its second 0 falls on: each place in the
         song keeps the note limits it had the first time it played (the same sound every play)."""
-        if self.handle:
-            self.dll.kb_song(self.handle, float(origin), int(song) & 0xFFFFFFFF)
+        self._call(self.dll.kb_song, float(origin), int(song) & 0xFFFFFFFF)
 
     def set_lower(self, on):
-        if self.handle:
-            self.dll.kb_set_lower(self.handle, int(on))
+        self._call(self.dll.kb_set_lower, int(on))
 
     def stats(self):
         """The connector's counters as a dict (see native/kestrel_bridge KbStats)."""
         s = _Stats()
-        if self.handle:
-            self.dll.kb_stats(self.handle, ctypes.byref(s))
+        self._call(self.dll.kb_stats, ctypes.byref(s))
         return {name: getattr(s, name) for name, _ in _Stats._fields_}
 
     def frame(self):
@@ -1226,7 +1239,7 @@ class Kestrel:
 
     def error(self):
         """The render's error text once it failed, else None."""
-        return _error(self.dll, self.handle) if self.handle and self.stats()["failed"] else None
+        return self._call(lambda h: _error(self.dll, h)) if self.stats()["failed"] else None
 
     def anchor(self, ms=30):
         """Which frame the speakers get at which perf_counter time: (time, frame), from the counter of frames handed
@@ -1278,9 +1291,15 @@ class Kestrel:
         if self.handle:
             try:
                 with _card_queue():  # (its part of the card freed in turn, never beside a start)
-                    if self.handle:
-                        self.dll.kb_close(self.handle)
-                        self.handle = None
+                    with self._calls:
+                        # (calls still inside end soon: a take-back stops once Kestrel failed; the window's thread
+                        # waits WINDOW_WAIT_S at most, then the close goes apart)
+                        if not self._calls.wait_for(lambda: not self._busy,
+                                                    WINDOW_WAIT_S if _on_window() else None):
+                            raise QueueBusy
+                        h, self.handle = self.handle, None
+                    if h:
+                        self.dll.kb_close(h)
             except QueueBusy:
                 self.close_apart()
 
@@ -1425,7 +1444,8 @@ class KestrelOut:
         """Everything sent ahead forgotten (Stop): its note-offs sound now instead (the player counted those notes
         as ended), so nothing is left ringing."""
         with self._lock:
-            offs = [m for f, m in self._offs if f >= self.k.frame()]
+            now = self.k.frame()  # (once: a stats call per note-off made Stop slow on dense own shapes)
+            offs = [m for f, m in self._offs if f >= now]
             offs += [m for m in self._msgs if m & 0xF0 == 0x80 or (m & 0xF0 == 0x90 and not (m >> 16) & 0x7F)]
             self._frames, self._msgs, self._lens, self._offs, self._own = [], [], [], [], []
         self.k.cancel()
