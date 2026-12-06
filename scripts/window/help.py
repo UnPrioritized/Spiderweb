@@ -919,7 +919,11 @@ class HelpWindow(tk.Toplevel):
             shown = "\n".join(bad[:8]) + ("\n" + tr("about.files_more", n=len(bad) - 8) if len(bad) > 8 else "")
             if messagebox.askyesno(tr("about.check_files"), trn("about.files_bad", len(bad), n=len(bad),
                                                                  files=shown), parent=parent):
-                app.on_close()
+                app.after_end = repair.start_repair  # (closing may end at once: Kestrel stuck)
+                try:
+                    app.on_close()
+                finally:
+                    app.after_end = None
                 try:
                     still = bool(app.winfo_exists())
                 except tk.TclError:

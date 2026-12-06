@@ -4582,11 +4582,18 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         errors.stop_freeze_watch()  # (letting go of BASS / Kestrel after this isn't the window freezing)
         self.destroy()
 
+    after_end = None  # (Update and restart / Repair: what starts once Spiderweb is closed; end_hard runs it too)
+
     def end_hard(self):
         """(on_close, everything saved) Spiderweb ends at once, skipping the closing of BASS / Kestrel / the
         window: the crash log's closing line written first (a normal end)."""
         from files import errors
         errors.closing_line()
+        if self.after_end is not None:  # (the code after on_close never runs: started here instead)
+            try:
+                self.after_end()
+            except Exception:
+                pass
         os._exit(0)
 
 

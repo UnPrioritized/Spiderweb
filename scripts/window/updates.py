@@ -397,10 +397,12 @@ class UpdatePopup(tk.Toplevel):
             return
         app = self.updates.app
         self.attributes("-topmost", False)  # (closing's own questions must come in front of this popup)
+        app.after_end = start_after_update  # (closing may end at once: Kestrel stuck)
         try:
             app.on_close()
         except Exception:  # (an error while closing: Spiderweb stays as it is, the old exe back)
             errors.write_log(*sys.exc_info(), "Closing for an update")
+        app.after_end = None
         try:
             still_open = bool(app.winfo_exists())
         except tk.TclError:
@@ -408,17 +410,7 @@ class UpdatePopup(tk.Toplevel):
         if still_open:
             self.back(undo, "not_closed")
             return
-        try:
-            self_update.start_new()
-        except OSError:  # (Windows refused it, e.g. an antivirus): the old exe back + a message, then it starts
-            back = self_update.give_back()
-            system.error_box(tr("updates.popup_title"), tr("updates.fail.start_failed" if back else
-                                                           "updates.fail.start_failed_kept"))
-            if back:
-                try:
-                    self_update.start_new()  # (the old version again: it waits for this one's lock too)
-                except OSError:
-                    pass
+        start_after_update()
 
     def back(self, undo, why):
         """Spiderweb stays open: the old exe back in place (or, when that fails, ask for a restart: the running
@@ -428,3 +420,19 @@ class UpdatePopup(tk.Toplevel):
             return
         self.attributes("-topmost", True)
         self.failed(why if ok else "undo_failed")
+
+
+def start_after_update():
+    """(Spiderweb closed for an update) The new exe started; Windows refusing it (e.g. an antivirus) = the old exe
+    back + a message, then the old one starts."""
+    try:
+        self_update.start_new()
+    except OSError:
+        back = self_update.give_back()
+        system.error_box(tr("updates.popup_title"), tr("updates.fail.start_failed" if back else
+                                                       "updates.fail.start_failed_kept"))
+        if back:
+            try:
+                self_update.start_new()  # (the old version again: it waits for this one's lock too)
+            except OSError:
+                pass
