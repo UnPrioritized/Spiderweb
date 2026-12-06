@@ -167,6 +167,12 @@ pub fn run<T: Send + 'static>(title: &str, shared: Arc<Shared>, work: impl FnOnc
         let (sw, sh) = (GetSystemMetrics(0), GetSystemMetrics(1));
         let win = CreateWindowExW(0, cls.as_ptr(), wide(title).as_ptr(), style, (sw - w) / 2, (sh - h) / 2, w, h,
                                   std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null_mut());
+        if win.is_null() {  // (refused, e.g. Wine on a phone: the work still finishes, unseen; never waits for good)
+            return match worker.join() {
+                Ok(r) => r,
+                Err(p) => std::panic::resume_unwind(p),
+            };
+        }
         let font = CreateFontW(-px(12), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
         let child = 0x4000_0000 | 0x1000_0000;
         LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide(&shared.label.lock().map(|t| t.clone()).unwrap_or_default()).as_ptr(),
