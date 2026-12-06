@@ -22,6 +22,8 @@ fn put<T>(s: &mut [T], i: usize, v: T) {
 /// A wait dd written as a variable-length number at out[w..] (as midi_piece: the bytes it needs, high first).
 #[inline(always)]
 fn put_wait(out: &mut [u8], mut w: usize, dd: i64) -> usize {
+    // (a wait going back = 0: below 0 the shifts never reach 0, the loop spun for good; audit 2026-12-06)
+    let dd = dd.max(0);
     let mut m = 0;
     let mut tmp = dd;
     loop {

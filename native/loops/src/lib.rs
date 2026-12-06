@@ -26,6 +26,9 @@ pub const ABI: i64 = 10;
 pub const FAILED: i64 = -1;
 pub const NO_MEMORY: i64 = -2;
 pub const NEED_COPY: i64 = -3;
+/// A panic part way (a bad index...): arrays the loop changes in place may be half changed (native.py: no twin then
+/// for the loops keeping state in them; audit 2026-12-06).
+pub const STOPPED: i64 = -4;
 
 /// Defines `fn name(args) -> r` running `inner(args)`, built once for each x86-64 level (1 any, 2 SSE4.2, 3 AVX2,
 /// 4 AVX-512; the inner function and what it calls must be #[inline(always)], so they're built inside each).
@@ -159,17 +162,17 @@ pub(crate) fn pool_for(many: bool, n: usize, times: usize) -> Option<&'static ra
     }
 }
 
-/// Runs f; a panic (a bad index, ...) -> FAILED instead of ending the program. Panics say nothing.
+/// Runs f; a panic (a bad index, ...) -> STOPPED instead of ending the program. Panics say nothing.
 fn guard(f: impl FnOnce() -> i64) -> i64 {
     QUIET.call_once(|| std::panic::set_hook(Box::new(|_| {})));
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(FAILED)
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(STOPPED)
 }
 static QUIET: Once = Once::new();
 
-/// guard for loops handing back a result (Err(FAILED) on a panic).
+/// guard for loops handing back a result (Err(STOPPED) on a panic).
 pub(crate) fn guard_with<R>(f: impl FnOnce() -> Result<R, i64>) -> Result<R, i64> {
     QUIET.call_once(|| std::panic::set_hook(Box::new(|_| {})));
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err(FAILED))
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err(STOPPED))
 }
 
 /// Reads / writes without a check a step: ONLY where the loop checked its sizes / indices once before (the fast

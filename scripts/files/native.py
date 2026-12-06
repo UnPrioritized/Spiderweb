@@ -51,6 +51,11 @@ CORES_LEAST = 20000  # (rows: fewer = one core, sharing out costs more than it s
 NEED_COPY = -3
 NO_MEMORY = -2  # (a loop couldn't get its memory: Python's MemoryError, as NumPy's code gives; never the plain twin,
 # which would need as much and run minutes)
+STOPPED = -4  # (a loop stopped part way (a caught panic): its in-place state may be half changed)
+# Loops keeping their state in the arrays they're given (read positions, counts, queues): stopped part way = an error,
+# never their twin, which would go on from the half-changed state (audit 2026-12-06: counts done twice, tracks read
+# again from an advanced tick). Other loops' twins start over: they still take over.
+STATE_LOOPS = ("midi_", "play_", "piece_", "gap_plan")
 
 
 def _out_of_memory(name):
@@ -324,7 +329,7 @@ def _failed_once(name, code):
     if name not in _failed:
         _failed.add(name)
         from files import errors
-        errors.note("own loops", "%s refused a call (%d): its plain-Python twin did it (slower)" % (name, code))
+        errors.note("own loops", "%s refused a call (%d): its twin or the NumPy way did it (slower)" % (name, code))
 
 
 def arg_kinds(f):
@@ -530,6 +535,8 @@ class Loops(Wraps):
         if got.__class__ is int and got < 0:
             if got == NO_MEMORY:
                 _out_of_memory(name)
+            if got == STOPPED and name.startswith(STATE_LOOPS):
+                raise RuntimeError("own loop %s stopped part way" % name)
             _failed_once(name, got)
         return got
 

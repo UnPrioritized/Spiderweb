@@ -141,6 +141,7 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
                 # the wait from the last event written
                 dd = t - last
                 m = 0
+                dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
                 tmp = dd
                 while True:
                     m += 1
@@ -184,6 +185,7 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
                     nev[1] = 1
                 dd = t - last
                 m = 0
+                dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
                 tmp = dd
                 while True:
                     m += 1
@@ -367,6 +369,7 @@ def held_head(tk, qs, vl, newch, last, out):
     for i in range(len(tk)):
         dd = tk[i] - last
         m = 0
+        dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
         tmp = dd
         while True:
             m += 1
@@ -529,6 +532,7 @@ def counted_track(key, sig, cnt, n, port, rel, out):
         if c >= 5:
             times = 1
             m = 0
+            dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
             tmp = dd
             while True:
                 m += 1
@@ -553,6 +557,7 @@ def counted_track(key, sig, cnt, n, port, rel, out):
             dd = 0
         for r in range(times):
             m = 0
+            dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
             tmp = dd
             while True:
                 m += 1

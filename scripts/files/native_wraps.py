@@ -25,7 +25,7 @@ NEEDS = {
     "band_rows": ("band_rows",), "short_pieces": ("short_pieces",), "cut_rows": ("cut_rows",), "box_rows": ("box_rows",), "edge_rows": ("edge_rows",), "sliver_hosts": ("sliver_hosts",), "rows_fill": ("rows_fill",), "band_all": ("band_all",), "field_dist": ("field_dist",), "blend_heat": ("blend_heat",),
     "dc_block": ("dc_block",),
     "wave_fill": ("wave_fill",), "bez_solve": ("bez_solve",), "note_ends": ("note_ends",), "hz_expand": ("hz_expand",), "hz_late": ("hz_late",),
-    "hz_order": ("hz_order",), "hz_finish": ("hz_finish", "hz_finish_i"),
+    "hz_finish": ("hz_finish", "hz_finish_i"),
     "gap_ticks": ("gap_ticks", "gap_room", "gap_ticks_into"), "gap_plan": ("gap_plan",),
     "midi_walk": ("midi_walk",), "midi_rewrite": ("midi_rewrite",), "midi_note_ticks": ("midi_note_ticks",),
     "midi_busy_hits": ("midi_busy_hits",), "midi_gather": ("midi_gather",),
@@ -184,7 +184,8 @@ class Wraps:
             e = np.zeros(0, np.int64)
             return e, e, False
         pa, pb = np.empty(got >> 1, np.int64), np.empty(got >> 1, np.int64)
-        self.x.take2(pa, pb)
+        if self.x.take2(pa, pb) < 0:  # (never handed over: pa / pb would be whatever was in that memory)
+            return self.base.clash_pairs(items, n, most)
         return pa, pb, True
 
     def turn_sample(self, flat, skey, send, g, lo_k, hi_k, n, many):
@@ -295,8 +296,7 @@ class Wraps:
         if n < 0 and (n := self._again(name, n, args)) < 0:
             return None
         out = np.empty(n, np.uint8)
-        self.x.take_bytes(out)
-        return out
+        return out if self.x.take_bytes(out) >= 0 else None  # (never handed over: whatever was in that memory)
 
     def midi_events(self, notes, rows, order, ch, most):
         out = self._bytes("midi_events", (notes, rows, order, ch, most))
@@ -606,13 +606,6 @@ class Wraps:
         if got is None:
             return self.base.hz_late(*args)
         return got if len(got) == 10 else (part, number, src, w, s) + got
-
-    def hz_order(self, wg):
-        out = np.empty(len(wg), np.int64)
-        got = self.x.hz_order(wg, out)
-        if got < 0 and self._again("hz_order", got, (wg, out)) < 0:
-            return self.base.hz_order(wg)
-        return out
 
     def hz_finish(self, part, number, src, w, st0, late, nsrc, noisy_p, place, drawn, until_p, gains_sel, has_loud,
                   has_wah, hv, vol_f, lev, oct_f, own_f, layer_f, lim_f, loud_sw, c1, tf, soft_thr):

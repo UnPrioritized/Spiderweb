@@ -138,6 +138,17 @@ unsafe fn to_tuple(r: Outs) -> *mut PyObj {
         Ok(v) => v,
         Err(c) => return PyLong_FromLongLong(c),
     };
+    // (a 2-D result must be whole rows: new_array copies every item into n / cols rows, past their end otherwise)
+    let whole_rows = |n: usize, c: usize| c == 0 || n % c == 0;
+    if !outs.iter().all(|o| match o {
+        Out::I64(v, c) => whole_rows(v.len(), *c),
+        Out::F64(v, c) => whole_rows(v.len(), *c),
+        Out::U8(v, _, c) => whole_rows(v.len(), *c),
+        Out::I32(v, c) => whole_rows(v.len(), *c),
+        _ => true,
+    }) {
+        return PyLong_FromLongLong(crate::FAILED);
+    }
     let t = PyTuple_New(outs.len() as isize);
     for (i, o) in outs.into_iter().enumerate() {
         let v = match o {

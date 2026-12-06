@@ -1,4 +1,4 @@
-//! Hz bass (hzbass.py, hz_grid.KeyGrid.made_fast): fastloops' wave_fill, note_ends, hz_expand, hz_late, hz_order,
+//! Hz bass (hzbass.py, hz_grid.KeyGrid.made_fast): fastloops' wave_fill, note_ends, hz_expand, hz_late,
 //! hz_finish. The same sums in the same order as those (floats to whole numbers as Numba does them: f2i).
 use crate::maths::{f2i, fdiv, fmodi, imax, imin, pmax, pmin, rint};
 use crate::pyext::{Out, Outs};
@@ -484,13 +484,6 @@ fn order_of(wg: &[i64]) -> Result<Vec<i64>, i64> {
         shift += 11;
     }
     Ok(order)
-}
-
-/// fastloops.hz_order into out -> 0.
-#[inline(always)]
-pub fn hz_order(wg: &[i64], out: &mut [i64]) -> i64 {
-    out[..wg.len()].copy_from_slice(&need!(order_of(wg)));
-    0
 }
 
 /// lim_f's numbers as floats (Numba takes either kind there).

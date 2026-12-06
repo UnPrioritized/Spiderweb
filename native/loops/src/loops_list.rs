@@ -143,7 +143,6 @@ py_loops! {
               s_: &[f64]) -> arrays => crate::hz::hz_expand;
     hz_late(part: &[i64], number: &[i64], src: &[i64], w: &[f64], s: &[f64], hits: &[f64], has_trace: bool, x: f64,
             slant: &[f64], groups: &[i64], noisy_f: &[f64], np_: i64) -> arrays => crate::hz::hz_late;
-    hz_order(wg: &[i64], out: &mut [i64]) => crate::hz::hz_order;
     hz_finish(part: &[i64], number: &[i64], src: &[i64], w: &[f64], st0: &[f64], late: &[f64], nsrc: &[f64],
               noisy_p: &[Flag], place: &[i64], drawn: &[f64], until_p: &[f64], gains_sel: &[f64], has_loud: bool,
               has_wah: bool, hv: &[Flag], vol_f: &[f64], lev: &[f64], oct_f: &[f64], own_f: &[f64],
