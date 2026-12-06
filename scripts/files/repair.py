@@ -195,7 +195,6 @@ class NoConnection(Exception):
 def _fetch(url, most, progress=None, cancel=None):
     """url's bytes. NoConnection = network trouble / a refused or cut-short download; Refused("cancelled" / "too_big")."""
     import http.client
-    import urllib.error
     import urllib.request
     req = urllib.request.Request(url, headers={"User-Agent": "Spiderweb-repair/" + VERSION})
     got = bytearray()
@@ -215,8 +214,8 @@ def _fetch(url, most, progress=None, cancel=None):
                     progress(len(got), size)
             if size and len(got) != size:
                 raise NoConnection("cut short")
-    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as e:
-        raise NoConnection(str(e)) from None
+    except (http.client.HTTPException, OSError) as e:  # (only held in memory here: any OSError is the network's,
+        raise NoConnection(str(e)) from None  # e.g. ssl.SSLEOFError for a secure connection cut mid-file)
     return bytes(got)
 
 
