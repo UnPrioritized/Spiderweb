@@ -6,7 +6,6 @@ The maths for each kind lives in its own file: paths.py (lines, polylines, freeh
 """
 
 import copy
-import itertools
 import hashlib
 import json
 import marshal
@@ -59,29 +58,25 @@ from notes.sustain import auto_gap, clean_sustain, cut_by, held, is_sustained, s
 from notes.bezier import anchor_count, sample
 from notes.paths import SNAP_ENDS, dedupe, dot_segment_notes, path_notes, rows_up_to, snap_steps
 from notes.pattern import FORMULA_KINDS, clean_pattern, clean_shape_formula, formed_paths
-from notes.custom import ROUND, block_shift, strokes_json, even_on, frame_upright, notes_resampled, pack_notes, path_colours, unpack_notes
+from notes.custom import ROUND, block_shift, strokes_json, even_on, frame_upright, notes_resampled, pack_notes, unpack_notes
 from notes.picture import clean_picture, turned_notes
 from notes.polygon import clean_polygon, polygon_strokes
 from notes.mask import clean_mask, is_mask
 from notes.passengers import check_cc
 from notes.strips import clean_strips
-from notes.mould import clip_to, mould_cut, piece_loops
+from notes.mould import clip_to, piece_loops
 from notes import cut_share
-from notes.sliced import (clean_cut, clip_strokes, in_part, knife_cut, made_at_cut, moved, moved_by,
-                          own_velocities, with_whole_velocity, drawn_spots,
-                          piece_knives, piece_notes, run_origins, snap_piece, source, spotted_notes, steps_kept,
-                          whole_made)
+from notes.sliced import (clean_cut, clip_strokes, knife_cut, made_at_cut, moved, moved_by,
+                          piece_knives, piece_notes, run_origins, snap_piece, source, steps_kept, whole_made)
 from notes.smooth import clean_level, smooth_path
 from notes.pen import THICK_MIN, band_reach, clean_pen, clean_thick, clean_ink, pen_k, shape_band, thick_of
-from notes.steps import RUNNER, expanded, whole_steps
+from notes.steps import RUNNER, expanded
 from notes.text import clean_text, strokes_of, strokes_token
 from notes.tumour import LINE_KINDS, clean_tumour, tumour_path
-# (moved to engine_slots.py: slots, channels' base lists and overlap fixing; every name still importable from here)
-from notes.engine_slots import (CHANNELS, LAST10, ALL_KEYS, unique_inverse, assign_slots, least_free, stretches,
-                              CLASH_TABLE, clash_pairs, clash_arrays, shorter, running_max, resolve_overlaps,
-                              fixed_already, OVERLAP_WAYS, split_overlaps, across_tracks, winners, winner_stretches,
-                              lowest_over, regrouped, first_seen, seen_ranks, overlap_order, CHANNEL_MODES, SPLITS,
-                              mapped_slots, unmapped_slot, pushed_solid, sorted_spans, PlacedSpans, in_rounds)  # noqa: E402
+# (moved to engine_slots.py: slots, channels' base lists and overlap fixing; the names used from here)
+from notes.engine_slots import (CHANNELS, unique_inverse, assign_slots, stretches, clash_pairs, clash_arrays, shorter,
+                              running_max, resolve_overlaps, fixed_already, split_overlaps, across_tracks,
+                              CHANNEL_MODES, SPLITS, mapped_slots, unmapped_slot, pushed_solid, in_rounds)  # noqa: E402
 
 KINDS = {"line": tr("engine.line"), "poly": tr("engine.polyline"), "free": tr("engine.freehand"),
          "curve": tr("engine.curve"), "arc": tr("engine.arc"), "custom": tr("engine.custom"),
@@ -971,9 +966,6 @@ def shape_notes(sh, ppq, keys=128):
     return shape_notes_tracks(sh, ppq, keys)[0]
 
 
-BIG_TEXT = 65536  # (characters: a shape's text this long (a paste's packed notes) is keyed by which text it is)
-
-
 def _maker(ppq, keys_in):
     """get(shape) -> fx_notes of it, each shape made once per job (the steps ask for the same base again and again).
     Keyed by the shape as JSON, but a long text in it (a paste's packed notes, 12 M characters at 1 M notes: ~15 ms
@@ -1281,6 +1273,7 @@ WHOLE_MARK = "\0whole:"  # (a piece's whole in a key: its fingerprint, whole_tok
 _WHOLE_TOKENS = {}  # id(whole) -> (whole, fingerprint)
 _TOKEN_WHOLES = {}  # fingerprint -> whole (from_key)
 WHOLE_TOKENS_MOST = 512
+_WHOLES_MOST = [WHOLE_TOKENS_MOST]  # (twice the project's wholes at the last keep_wholes, 512 at least)
 
 
 def whole_token(whole):
@@ -1288,13 +1281,30 @@ def whole_token(whole):
     place: sliced / history)."""
     got = _WHOLE_TOKENS.get(id(whole))
     if got is None or got[0] is not whole:
-        if len(_WHOLE_TOKENS) >= WHOLE_TOKENS_MOST:
+        if len(_WHOLE_TOKENS) >= _WHOLES_MOST[0]:
             _WHOLE_TOKENS.clear()
             _TOKEN_WHOLES.clear()
         fp = hashlib.sha1(json.dumps(whole, sort_keys=True).encode()).hexdigest()
         got = _WHOLE_TOKENS[id(whole)] = (whole, fp)
         _TOKEN_WHOLES[fp] = whole
     return got[1]
+
+
+def keep_wholes(wholes):
+    """Forget every whole but these (the project's cut pieces'), then know each (from_key finds them all; the list
+    may hold twice as many before it empties itself: 600 wholes emptied it halfway through, an error at every edit)."""
+    kept = {}
+    for w in wholes:
+        got = _WHOLE_TOKENS.get(id(w))
+        if got is not None and got[0] is w:
+            kept[id(w)] = got
+    _WHOLE_TOKENS.clear()
+    _TOKEN_WHOLES.clear()
+    _WHOLE_TOKENS.update(kept)
+    _TOKEN_WHOLES.update((fp, w) for w, fp in kept.values())
+    _WHOLES_MOST[0] = max(WHOLE_TOKENS_MOST, 2 * len(wholes))
+    for w in wholes:
+        whole_token(w)
 
 
 def text_unanchored(tx):
@@ -1412,7 +1422,10 @@ def self_overlaps(n, who):
             got = fast.any_overlap(rows, who * nk + (k - lo), groups)
             if got in (0, 1):
                 return bool(got)
-    o = key_sort(who * 256 + n[:, 2], n[:, 0])
+    k = n[:, 2]
+    lo = int(k.min()) if len(k) else 0
+    o = key_sort(who * (int(k.max()) - lo + 1 if len(k) else 1) + (k - lo), n[:, 0])  # (keys past 255 / below 0
+    # too: * 256 mixed two tracks' notes, an overlap between them missed)
     x = who[o]
     over = x[1:] == x[:-1]
     x = n[o, 2]
@@ -3499,13 +3512,16 @@ def render(note_lists, mode, split="key", tracks=None, apart=None, fixed=None, u
     ordered = ordered or [False] * len(note_lists)
     firsts, paste_back, paste_first, paste_ordered = {}, set(), {}, set()  # (unit -> the tick it counts as starting at: assign_slots first)
     made = {}
+    by_paste = {}  # (paste -> its pieces' numbers, found once: each paste looking through every shape was slow
+    for j, pid in enumerate(pastes):  # with thousands of sliced pieces, audit 2026-12-06)
+        if pid is not None:
+            by_paste.setdefault(pid, []).append(j)
 
     def whole_starts(i):
         """Unflipped starts of piece i of a gate flipped paste, its runs counted across all such pieces of the
         paste (sliced after the flip: a run went across the cut)."""
         if i not in made:
-            mine = [j for j in range(len(note_lists)) if pastes[j] == pastes[i] and isinstance(back[j], str)
-                    and back[j] == "whole"]
+            mine = [j for j in by_paste[pastes[i]] if isinstance(back[j], str) and back[j] == "whole"]
             got = unflipped_starts(np.concatenate([note_lists[j] for j in mine]))
             at = np.cumsum([0] + [len(note_lists[j]) for j in mine])
             made.update({j: got[at[n]:at[n + 1]] for n, j in enumerate(mine)})
@@ -3562,8 +3578,8 @@ def render(note_lists, mode, split="key", tracks=None, apart=None, fixed=None, u
             ids, which = unique_inverse(np.asarray(tr))
             if pid is not None:  # (a piece of a paste: each track joins that track's unit in the other pieces)
                 if pid not in paste_units:  # (all its tracks' units at once, in track order: channels as before the cut)
-                    every = np.unique(np.concatenate([np.asarray(t2) for t2, p2 in zip(tracks, pastes)
-                                                      if p2 == pid and t2 is not None]))
+                    every = np.unique(np.concatenate([np.asarray(tracks[j]) for j in by_paste[pid]
+                                                      if tracks[j] is not None]))
                     paste_units[pid] = list(range(len(units), len(units) + len(every)))
                     for t2 in every.tolist():
                         paste_unit[pid, t2] = len(units)

@@ -31,7 +31,7 @@ from window.updates import Updates
 from window.help_texts import BY_ID, TOOL_TOPICS
 from window.track_channels import tidy_tracks
 from notes.steps import after_change as steps_after_change, signature as steps_signature
-from notes.engine import (BEATS_FAR, CLASH, aligned_ch, rest_ch, KINDS, NO_NOTES, OWN0, SHAPE_DEFAULTS, as_made, cached_arrays, from_key, live_shapes, whole_token, fx_notes, merges_unmade, point_names,
+from notes.engine import (BEATS_FAR, CLASH, aligned_ch, rest_ch, KINDS, NO_NOTES, OWN0, SHAPE_DEFAULTS, as_made, cached_arrays, from_key, live_shapes, keep_wholes, fx_notes, merges_unmade, point_names,
                           one_voice, own_slot, remove_across, render, resolve_overlaps, shape_key, slot_track_channel,
                           split_overlaps, heard_way, keeps_laps,
                           track_ids,
@@ -3101,10 +3101,12 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
 
     def thread_shapes(self, key):
         """A background job's own copy of the shapes in notes_key key (the drag goes on with the real ones)."""
-        for sh in self.edit_shapes():  # (cut pieces' wholes known again: whole_token's list empties itself at 512 and
-            cut = sh.get("cut")        # from_key would find them gone, an error at every edit: hunt 2026-11-25)
+        wholes = {}  # (cut pieces' wholes known again: from_key would find them gone, an error at every edit)
+        for sh in self.edit_shapes():
+            cut = sh.get("cut")
             if isinstance(cut, dict) and isinstance(cut.get("whole"), dict):
-                whole_token(cut["whole"])
+                wholes[id(cut["whole"])] = cut["whole"]
+        keep_wholes(list(wholes.values()))
         shapes = [from_key(s) for s in key[0]]
         for sh, st in zip(shapes, key[10]):
             if st != "null":  # (Channel per strip, left out of shape_key)

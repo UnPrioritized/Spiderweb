@@ -320,6 +320,9 @@ def running_max(values, groups):
         return values
     lo = values.min()
     shift = int(values.max() - lo) + 1
+    if (int(groups.max() - groups.min()) + 1) * shift >= 2 ** 62:  # (huge ticks x many groups: as ranks, no overflow)
+        vals, rank = np.unique(values, return_inverse=True)
+        return vals[running_max(rank.ravel().astype(np.int64), groups)]
     g = (groups - groups.min()) * shift
     return np.maximum.accumulate(values - lo + g) - g + lo
 

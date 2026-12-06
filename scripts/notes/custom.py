@@ -651,6 +651,41 @@ class _SegGrid:
         return nearest_on(p, self.bits[idx], (1.0, 1.0))[0] if len(idx) else math.inf
 
 
+class _BoxGrid:
+    """Boxes (lox, loy, hix, hiy arrays) filed by the grid cells they cover, so the boxes that may hold a point are
+    found without testing every one: at(p) = their places, in order (a superset; the caller tests them exactly, so
+    the answer is the same as testing all). The boxes covering the most cells, past FILED per box in all, are
+    always given instead (memory)."""
+    FILED = 32
+
+    def __init__(self, lox, loy, hix, hiy):
+        self.lo = np.array([lox.min(), loy.min()])
+        g = int(min(max(math.sqrt(len(lox)), 1), 512))
+        self.cell = np.maximum((np.array([hix.max(), hiy.max()]) - self.lo) / g, 1e-12)
+        c0, c1 = self._cell(np.column_stack([lox, loy])), self._cell(np.column_stack([hix, hiy]))
+        w = c1 - c0 + 1
+        cnt = w[:, 0] * w[:, 1]
+        by = np.argsort(cnt, kind="stable")
+        fits = np.cumsum(cnt[by]) <= self.FILED * len(cnt)
+        self.wide = np.sort(by[~fits])
+        ids = np.sort(by[fits])
+        n = cnt[ids]
+        owner = np.repeat(ids, n)
+        k = np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n)
+        key = (c0[owner, 0] + k // w[owner, 1]) * 1_000_003 + c0[owner, 1] + k % w[owner, 1]
+        order = np.lexsort((owner, key))
+        self.keys, self.owner = key[order], owner[order]
+
+    def _cell(self, p):  # (monotonic in p: a point inside a box lands in a cell the box covers)
+        return np.floor((p - self.lo) / self.cell).astype(np.int64)
+
+    def at(self, p):
+        cx, cy = self._cell(np.asarray(p, float))
+        k = cx * 1_000_003 + cy
+        s, e = np.searchsorted(self.keys, k), np.searchsorted(self.keys, k, side="right")
+        return np.sort(np.concatenate([self.owner[s:e], self.wide]))  # (never both: no repeats)
+
+
 def nearest_on(p, seg, scale):
     """How far p is from the nearest of these segments ((m, 4): ax, ay, bx, by), counted in scale units (x, y), and
     the spot there (None if there are none)."""
@@ -742,31 +777,42 @@ def close_gaps(opens, polys):
         return i, j, (1 if e == last[i] else 3) + (f == last[j]), e, f
 
     closers, k = [], 0
-    while k < len(near):
-        best, t = None, k
+    while k < len(near):  # (one group of equally near pairs at a time: the lowest order() first, again after each join)
+        t = k
         while t < len(near) and near[t][0] == near[k][0]:
-            _, e, f = near[t]
-            got = None if used[e] or used[f] else order(e, f)
-            if got is not None and (best is None or got < best):
-                best = got
             t += 1
-        if best is None:
-            k = t
-            continue
-        i, j, how, e, f = best
-        used[e] = used[f] = True
-        closers.append([ends[e], ends[f]])
-        a = pts.pop(i)
-        if how == 0:
-            polys.append(a + [a[0]])
-            continue
-        b = pts.pop(j)
-        a = a if how in (1, 2) else a[::-1]
-        b = b if how in (1, 3) else b[::-1]
-        pts[i] = a + b
-        first[i] = last[i] if how in (3, 4) else first[i]
-        last[i] = first[j] if how in (2, 4) else last[j]
-        owner[last[i]] = i
+        group, k = near[k:t], t
+        heap, by_end = [], {}
+        for _, e, f in group:
+            by_end.setdefault(e, []).append((e, f))
+            by_end.setdefault(f, []).append((e, f))
+            got = None if used[e] or used[f] else order(e, f)
+            if got is not None:
+                heap.append(got)
+        heapq.heapify(heap)
+        while heap:  # (a join changes only the pairs at the joined part's two ends: they're put in again, the old
+            best = heapq.heappop(heap)  # entries skipped; looking through the whole group again after every join
+            i, j, how, e, f = best      # made evenly spaced copies' ends quadratic: audit 2026-12-06)
+            if used[e] or used[f] or order(e, f) != best:
+                continue
+            used[e] = used[f] = True
+            closers.append([ends[e], ends[f]])
+            a = pts.pop(i)
+            if how == 0:
+                polys.append(a + [a[0]])
+                continue
+            b = pts.pop(j)
+            a = a if how in (1, 2) else a[::-1]
+            b = b if how in (1, 3) else b[::-1]
+            pts[i] = a + b
+            first[i] = last[i] if how in (3, 4) else first[i]
+            last[i] = first[j] if how in (2, 4) else last[j]
+            owner[last[i]] = i
+            for end in {first[i], last[i]}:
+                for e2, f2 in by_end.get(end, ()):
+                    got = None if used[e2] or used[f2] else order(e2, f2)
+                    if got is not None:
+                        heapq.heappush(heap, got)
     return [pts[i] for i in sorted(pts)], closers
 
 
@@ -816,6 +862,9 @@ def fill_plan(sh):
     reach = np.array([TOUCH_BEATS, TOUCH_KEYS]) * (1 + 1e-9)  # (only segments whose box is this near can count)
     lox, loy = (np.minimum(seg[:, :2], seg[:, 2:]) - reach).T
     hix, hiy = (np.maximum(seg[:, :2], seg[:, 2:]) + reach).T
+    # (past GRID_FROM only the pieces filed near each end are tested: every end against every piece made many open
+    # lines quadratic, 4,000 hatch lines 1.1 s: audit 2026-12-06)
+    grid = _BoxGrid(lox, loy, hix, hiy) if len(opens) * len(seg) > GRID_FROM else None
     flat, attached, n_closed = [], [], len(polys)
     for i, path in enumerate(opens):
         k = n_closed + i
@@ -828,9 +877,15 @@ def fill_plan(sh):
         # own next short pieces, a big one's didn't); a line coming back to touch itself (a "6") still lands
         for end, own in ((path[0], range(first[k], first[k] + out0)),
                          (path[-1], range(first[k] + max(out1, 0), first[k + 1]))):
-            keep = (lox <= end[0]) & (hix >= end[0]) & (loy <= end[1]) & (hiy >= end[1])
-            keep[list(own)] = False
-            ends.append(nearest_on(end, seg[keep], scale))
+            if grid is None:
+                keep = (lox <= end[0]) & (hix >= end[0]) & (loy <= end[1]) & (hiy >= end[1])
+                keep[list(own)] = False
+                ends.append(nearest_on(end, seg[keep], scale))
+                continue
+            idx = grid.at(end)
+            idx = idx[(lox[idx] <= end[0]) & (hix[idx] >= end[0]) & (loy[idx] <= end[1]) & (hiy[idx] >= end[1])
+                      & ((idx < own.start) | (idx >= own.stop))]
+            ends.append(nearest_on(end, seg[idx], scale))
         if all(d <= 1 for d, _ in ends):
             (d0, p0), (d1, p1) = ends
             for d, a, b in ((d0, p0, path[0]), (d1, path[-1], p1)):
@@ -2623,6 +2678,8 @@ def find_area_spans(sh, ppq):
     parts = [(np.asarray(p, float).reshape(-1, 2), i) for i, p in enumerate(polys)]
     parts += [(np.asarray(p, float).reshape(-1, 2), -1) for p in cuts]
     parts = [(p, i) for p, i in parts if len(p) > 1]
+    if not parts:  # (only one-point lines left, from a file: nothing coloured to fill)
+        return none
     a = np.concatenate([p[:-1] for p, _ in parts])
     b = np.concatenate([p[1:] for p, _ in parts])
     lid = np.concatenate([np.full(len(p) - 1, i) for p, i in parts])
