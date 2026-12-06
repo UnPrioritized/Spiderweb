@@ -257,7 +257,9 @@ def _put_version(text):
         write_text(VERSION_TXT, text)
 
 
-_was_version = [None]  # (version.txt as it was before the switch: give_back puts it back)
+NOT_SWITCHED = object()
+_was_version = [NOT_SWITCHED]  # (version.txt as it was before the switch, None = there was none: give_back puts it
+# back)
 
 
 def _retry(job, tries=25):
@@ -341,7 +343,8 @@ def give_back(exe=None):
         return False
     if not _retry(lambda: os.replace(old, exe)):
         return False
-    if exe_mode() and _was_version[0] is not None:  # (the old version named again: its folder is untouched)
+    if exe_mode() and _was_version[0] is not NOT_SWITCHED:  # (the old version named again (none: removed again):
+        # its folder is untouched)
         return _retry(lambda: _put_version(_was_version[0]))
     return True
 
