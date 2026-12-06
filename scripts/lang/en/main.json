@@ -2511,6 +2511,7 @@
  "palette.copy_ask": "Default can't be changed, so a copy of it is made. Name of the copy:",
  "palette.not_saved": "The palette couldn't be saved:\n\n{e}",
  "about.already_open": "Spiderweb is already open from this folder. Look for its window (it may be behind other windows or minimised).",
+ "about.old_still_closing": "Spiderweb was updated, but the old version is still closing after a minute. The update is done: start Spiderweb again once the old one has closed.",
  "about.not_moved":"Spiderweb now keeps its own files (autosave, saved shapes, presets…) in the user folder, but these couldn't be moved there (another program may be using them):\n\n{files}\n\nThey are still in:\n{here}\n\nClose Spiderweb and move them into:\n{user}\n\nUntil then Spiderweb starts without them.",
  "settings.look_hint": "Light or dark windows. A new look shows after Spiderweb is restarted.",
  "look.size": "Size:",

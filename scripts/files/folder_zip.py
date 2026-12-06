@@ -122,19 +122,6 @@ def retry(job, tries=25):
     return False
 
 
-def is_ours(data):
-    """A data/ folder Spiderweb made: missing, empty, or holding version.txt / version folders with a checksum.txt."""
-    try:
-        names = os.listdir(data)
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    if not names or "version.txt" in names:
-        return True
-    return any(listed(os.path.join(data, n)) is not None for n in names)
-
-
 def unpack(zip_path, version, data, new_exe, cancel=None, keep=None, top_to=None, progress=None):
     """The checked zip's data/<version>/ into data/<version>.part-<random>/, sizes checked against its checksum.txt,
     renamed data/<version>/ (hunt 2026-11-26: a data/<version> already there and whole is KEPT; one not whole is set

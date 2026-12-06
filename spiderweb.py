@@ -607,14 +607,15 @@ def first_by_file():
     return True
 
 
-def say_already_open():
-    """Linux / Mac's second start with nothing to open: a short message (the open window can't be raised)."""
+def say_already_open(key="about.already_open"):
+    """A short message before quitting: Linux / Mac's second start with nothing to open (the open window can't be
+    raised), or an updated copy whose old one is still closing after a minute."""
     import tkinter as tk
     from tkinter import messagebox
     from files.lang import tr
     root = tk.Tk()
     root.withdraw()
-    messagebox.showinfo("Spiderweb", tr("about.already_open"))
+    messagebox.showinfo("Spiderweb", tr(key))
     root.destroy()
 
 
@@ -682,6 +683,7 @@ if __name__ == "__main__":
                     first = True
                     break
             else:
+                say_already_open("about.old_still_closing")  # (not a silent nothing: the restart didn't happen)
                 sys.exit(0)
         if not first:
             if not given:
