@@ -16,6 +16,8 @@ import zlib
 
 import numpy as np
 
+from files.midi_scan import MOST_TICK
+
 MOST_ANCHORS = 1 << 24  # (a link's anchors: 16 M = 128 MB a side; a by-sound span gives one a tick)
 _known = {}  # (text -> array, the last few: undo steps share the very same texts)
 _KNOWN_MOST = 64
@@ -56,7 +58,8 @@ def make_link(n, f):
 
 def _good(n, f):
     return (n is not None and f is not None and len(n) == len(f) and len(n) >= 1 and int(n[0]) >= 0
-            and bool(np.all(n[1:] > n[:-1])) and bool(np.all(f[1:] >= f[:-1])) and int(f[0]) >= 0)
+            and bool(np.all(n[1:] > n[:-1])) and bool(np.all(f[1:] >= f[:-1])) and int(f[0]) >= 0
+            and int(n[-1]) <= MOST_TICK and int(f[-1]) <= MOST_TICK)  # (no tick past any MIDI's: a damaged file)
 
 
 def clean(raw):
@@ -74,9 +77,19 @@ def clean(raw):
     return out
 
 
+_chain = [((), [])]  # (the last map: (its texts, its arrays), set as one: the notes thread reads it too)
+
+
 def links(saved):
-    """app.loaded_map -> [(n, f)] int64 arrays, oldest first."""
-    return [(unpack(ln["n"]), unpack(ln["f"])) for ln in saved or ()]
+    """app.loaded_map -> [(n, f)] int64 arrays, oldest first. The last map's arrays kept as one (33+ changes = more
+    texts than _known holds: every redraw unpacked them all again, and the drawing's kept bounds, compared by the
+    arrays themselves, were worked out again too: audit 2026-12-06)."""
+    key = tuple((ln["n"], ln["f"]) for ln in saved or ())
+    had, got = _chain[0]
+    if had != key:
+        got = [(unpack(n), unpack(f)) for n, f in key]
+        _chain[0] = (key, got)
+    return list(got)
 
 
 def apply_link(n, f, ticks):
@@ -308,10 +321,16 @@ def scaled(saved, old_ppq, new_ppq):
     for n, f in links(saved):
         if n is None or f is None:
             return None
-        nn, ff = n * new_ppq, f * new_ppq
-        if np.any(nn % old_ppq) or np.any(ff % old_ppq):
+        if max(int(n[-1]), int(f[-1])) * new_ppq // old_ppq > MOST_TICK:  # (past any MIDI's ticks: can't follow)
             return None
-        out.append(make_link(nn // old_ppq, ff // old_ppq))
+        moved = []
+        for a in (n, f):  # (x new / old without the product: n * new ran past 64 bits far out, garbage anchors)
+            q, r = np.divmod(a, old_ppq)
+            r = r * new_ppq
+            if np.any(r % old_ppq):
+                return None
+            moved.append(q * new_ppq + r // old_ppq)
+        out.append(make_link(*moved))
     return out
 
 

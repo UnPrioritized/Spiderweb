@@ -51,12 +51,20 @@ def _winding(segs, pts, ranges, eps):
     return out
 
 
-def union(polys):
-    """The outline loops (closed point lists) of polys (closed point lists) filled by the nonzero rule."""
+def union(polys, sign=0, within=()):
+    """The outline loops (closed point lists) of polys (closed point lists) filled by the nonzero rule.
+    sign 1 / -1: filled only where the winding has that sign, a polygon crossing itself split too (shrunk letters,
+    text.no_flips: a part turned inside out by the shrink winds the other way and drops out); within: and only where
+    these polygons' winding has that sign too (a box shrunk past both its sides turns back the right way round)."""
     polys = [p for p in (_closed(p) for p in polys) if len(p) >= 4]
-    if len(polys) < 2:
+    main = len(polys)
+    if sign and within:
+        polys += [p for p in (_closed(p) for p in within) if len(p) >= 4]
+    if len(polys) < 2 and not sign:
         return [p.tolist() for p in polys]
-    segs = np.concatenate([np.column_stack([p[:-1], p[1:]]) for p in polys])
+    if not main:
+        return []
+    segs =np.concatenate([np.column_stack([p[:-1], p[1:]]) for p in polys])
     owner = np.concatenate([np.full(len(p) - 1, i) for i, p in enumerate(polys)])
     allp = segs.reshape(-1, 2)
     size = max(float(np.ptp(allp[:, 0])), float(np.ptp(allp[:, 1])), 1e-12)
@@ -73,7 +81,7 @@ def union(polys):
         cand = by_x[j0:j1]
         near = ((hi[None, cand, 0] >= lo[ch, None, 0] - eps) & (lo[None, cand, 0] <= hi[ch, None, 0] + eps)
                 & (hi[None, cand, 1] >= lo[ch, None, 1] - eps) & (lo[None, cand, 1] <= hi[ch, None, 1] + eps)
-                & (owner[None, cand] != owner[ch, None]))
+                & ((owner[None, cand] != owner[ch, None]) | bool(sign)))
         ia, ib = np.nonzero(near)
         if not len(ia):
             continue
@@ -112,8 +120,15 @@ def union(polys):
     step = size * 1e-7
     ranges = np.cumsum([0] + [len(p) - 1 for p in polys])
     ranges = list(zip(ranges[:-1].tolist(), ranges[1:].tolist()))  # (each polygon's edges in segs)
-    wl = _winding(segs, mid + nrm * step, ranges, eps) != 0
-    wr = _winding(segs, mid - nrm * step, ranges, eps) != 0
+    left, right = mid + nrm * step, mid - nrm * step
+    if sign:
+        wl = _winding(segs, left, ranges[:main], eps) * sign > 0
+        wr = _winding(segs, right, ranges[:main], eps) * sign > 0
+        if main < len(polys):
+            wl &= _winding(segs, left, ranges[main:], eps) * sign > 0
+            wr &= _winding(segs, right, ranges[main:], eps) * sign > 0
+    else:
+        wl, wr = _winding(segs, left, ranges, eps) != 0, _winding(segs, right, ranges, eps) != 0
     keep = wl != wr
     edges = {}  # (start spot -> [end spots], filled on the left)
     seen = set()

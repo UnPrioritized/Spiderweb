@@ -1130,8 +1130,11 @@ def text_polys(sh):
     if grow:
         k = tx.get("k", 1.0)
         holes = set(tx.get("holes", ()))
+        before, way = polys, sum(area(p + p[:1]) for p in polys)
         polys = [[(x * k, y) for x, y in offset([(b / k, p) for b, p in poly], -grow if i in holes else grow)]
                  for i, poly in enumerate(polys)]
+        if grow < 0:
+            polys = no_flips(polys, before, way, grow, k)
     # float noise dropped: letter edges often sit exactly half way between two ticks (font sizes are round
     # numbers), so noise picked the tick, and a split letter (Split into letters) could land a tick off the whole
     ppq = tx.get("ppq")
@@ -1173,8 +1176,15 @@ def _batch_polys(sh):
     by = O[1] + em[:, 0] * X[1] + em[:, 1] * Y[1]
     if grow:  # (offset, every outline at once)
         holes = set(tx.get("holes", ()))
+        before = textfast.polys_of(bx, by, counts) if grow < 0 else None
+        way = sum(area(p + p[:1]) for p in before) if grow < 0 else 0
         bx, by, counts = textfast.grow_many(bx, by, counts, [-grow if i in holes else grow
                                                              for i in range(len(counts))], tx.get("k", 1.0))
+        if grow < 0:
+            got = no_flips(textfast.polys_of(bx, by, counts), before, way, grow, tx.get("k", 1.0))
+            bx = np.array([b for p in got for b, _ in p], float)
+            by = np.array([q for p in got for _, q in p], float)
+            counts = np.array([len(p) for p in got], np.int64)
     bx = (np.floor(bx * ppq * TICK_STEPS + 0.5) / TICK_STEPS + TICK_LIFT) / ppq if ppq else textfast.round9(bx)
     out = textfast.polys_of(bx, textfast.round9(by), counts)
     if tok:
@@ -1211,6 +1221,33 @@ def offset(poly, d):
         else:
             out += [(x + ax * d, y + ay * d), (x + bx * d, y + by * d)]
     return out + [out[0]]
+
+
+def no_flips(polys, before, way, grow, k):
+    """Shrunk letters (offset with a negative grow) without the parts the shrink turned inside out: past half a
+    stroke an outline crosses itself and its far side winds the other way, which the nonzero fill filled again
+    (letters grew back, an "I" at -8 six times as wide: audit 2026-12-06), and only inside the letters as they were
+    (before). A loop left whose inside is nearer the old outline than the shrink (a box shrunk past both its sides
+    turns back the right way round, over the whole letter) is dropped too. way: their area before shrinking (its
+    sign = the way the letters' outsides turn); k: beats per key-width -> the outline loops of what's still inside."""
+    from notes.poly_union import union
+    if not way:
+        return polys
+    loops = union(polys, 1 if way > 0 else -1, before)
+    if not loops:
+        return []
+    seg = np.array([(a[0] / k, a[1], b[0] / k, b[1]) for p in before for a, b in zip(p, p[1:] + p[:1])], float)
+    out = []
+    for loop in loops:
+        (ax, ay), (bx, by) = loop[0], loop[1]
+        ax, bx = ax / k, bx / k
+        ln = math.hypot(bx - ax, by - ay) or 1.0
+        q = np.array([(ax + bx) / 2 - (by - ay) / ln * 1e-6, (ay + by) / 2 + (bx - ax) / ln * 1e-6])  # (its filled
+        a, d = seg[:, :2], seg[:, 2:] - seg[:, :2]  # side: the left, as union stitches them)
+        t = np.clip(((q - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-300), 0, 1)
+        if np.hypot(*(a + t[:, None] * d - q).T).min() >= -grow * (1 - 1e-3):
+            out.append([tuple(p) for p in loop])
+    return out
 
 
 def row_edges(polys, lo, hi):

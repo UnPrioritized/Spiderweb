@@ -182,7 +182,8 @@ def crossings(sh):
     two ends count their own (nearest) row; a key never twice in a row (a line wobbling round one row). A straight
     line = every picked key between its ends' rows, as before."""
     g = sh.get("gliss") or DEFAULTS
-    k = (json_key(sh["pts"]), tuple(g.get("keys") or ()))
+    k = (json_key(sh["pts"]), tuple(g.get("keys") or ()), top_key())  # (the top: raised while a shape is made past
+    # the keys; without it the two makings shared one list: a KeyError with copies, kept notes missing: audit 2026-12-06)
     got = _crossed.get(k)
     if got is not None:
         return got

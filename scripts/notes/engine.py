@@ -3355,7 +3355,10 @@ def _kind_notes_tracks(sh, ppq, keys):
     by_snap = sh.get("by_snap") if sh["kind"] in LINE_KINDS and not thick else None  # ("Notes by snap": one step
     end_dot = sh.get("end_dot", False) and not by_snap and not thick  # each, paths.py)
     vel_sh = sh  # (whose velocities, over whose time; a line piece shares its whole's: cut_share)
-    path = dedupe(np.concatenate(cached_arrays(vel_sh)))  # (drawing the line uses the same points)
+    arrays = cached_arrays(vel_sh)
+    if not arrays:  # (nothing drawn: a text shrunk away by its Grow)
+        return np.zeros((0, 4), np.int64), None
+    path = dedupe(np.concatenate(arrays))  # (drawing the line uses the same points)
     if path[-1, 0] < path[0, 0]:
         path = path[::-1]  # drawn right to left: the "last point" is the later end in time, same as left to right
     path = path * [ppq, 1]  # beats -> ticks
