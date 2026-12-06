@@ -48,8 +48,10 @@ extern "system" {
 /// clicked while an old version's update is still running) gets false and quietly ends (hunt 2026-11-26: two at
 /// once wrecked the new install). The lock lasts as long as this program.
 pub fn first_mover(top: &std::path::Path) -> bool {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;  // (FNV-1a of the folder's name, lower case: one name per folder)
-    for b in top.to_string_lossy().to_lowercase().bytes() {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;  // (FNV-1a of the folder's TRUE name (links, subst drives, short names
+    // lead to one), lower case: one name per folder)
+    let real = std::fs::canonicalize(top).unwrap_or_else(|_| top.to_path_buf());
+    for b in real.to_string_lossy().to_lowercase().bytes() {
         h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
     }
     let name = wide(&format!("Local\\Spiderweb-mover-{h:016x}"));

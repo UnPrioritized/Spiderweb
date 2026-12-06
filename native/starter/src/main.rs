@@ -622,10 +622,16 @@ fn crash_answered(log: &Path) {
     }
 }
 
-/// The name of the lock a repair of this folder holds (files/repair.py repair_lock: same text): from this exe's own
-/// full path, lower case.
+/// The name of the lock a repair of this folder holds (files/repair.py repair_lock: same text): from this exe's TRUE
+/// full path (links, subst drives, short names: one name; as Python's os.path.realpath), lower case.
 fn repair_lock(exe: &Path) -> String {
-    let hex = sha256::hex(exe.to_string_lossy().to_lowercase().as_bytes());
+    let real = std::fs::canonicalize(exe).map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| exe.to_string_lossy().into_owned());
+    let real = match real.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => real.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(real),
+    };
+    let hex = sha256::hex(real.to_lowercase().as_bytes());
     format!("Local\\SpiderwebRepair-{}", &hex[..32])
 }
 

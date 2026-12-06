@@ -342,7 +342,7 @@ def _crash_dealt_with():
 def repair_lock_name(exe=None):
     """The lock a repair of this folder holds while it runs (native/starter repair_lock: same text): the starter then
     says "being repaired" instead of a second repair or a start on half-replaced files."""
-    exe = exe or sys.executable
+    exe = os.path.realpath(exe or sys.executable)  # (the true path: another way of writing it = the same lock)
     return "Local\\SpiderwebRepair-" + hashlib.sha256(exe.lower().encode("utf-8")).hexdigest()[:32]
 
 
