@@ -209,14 +209,26 @@ def landed(sent, tracks):
         return np.zeros((0, 5), np.int64)
     c = _code(sent[:, 0], sent[:, 1], sent[:, 3])
     lo, hi = np.searchsorted(dom.code, c, "left"), np.searchsorted(dom.code, c, "right")
-    out = []
-    for i in range(len(sent)):
+    # (the usual note: its tick + key sent once, one note there in Domino = nothing to share, all at once; the rest
+    # one by one in order as before: a per-note loop over every note took ~1.8 s a million notes)
+    _, first, counts = np.unique(c, return_index=True, return_counts=True)
+    alone = np.zeros(len(sent), bool)
+    alone[first[counts == 1]] = True
+    quick = alone & (hi - lo == 1)
+    j = np.minimum(lo, len(dom.code) - 1)
+    took = quick & (dom.rows[j, 4] == sent[:, 4]) & ~dom.claimed[j]
+    gates = np.zeros(len(sent), np.int64)
+    gates[took] = dom.rows[j[took], 2]
+    dom.claimed[j[took]] = True
+    for i in np.flatnonzero(~quick).tolist():
         hits = [j for j in range(lo[i], hi[i]) if dom.rows[j, 4] == sent[i, 4] and not dom.claimed[j]]
         if hits:
             j = next((j for j in hits if dom.rows[j, 2] == sent[i, 2]), hits[0])  # (its own gate first)
             dom.claimed[j] = True
-            out.append((sent[i, 0], sent[i, 1], dom.rows[j, 2], sent[i, 3], sent[i, 4]))
-    return np.array(out, np.int64).reshape(-1, 5)
+            gates[i], took[i] = dom.rows[j, 2], True
+    out = sent[took].copy()
+    out[:, 2] = gates[took]
+    return out
 
 
 def trimmed(record, tracks):

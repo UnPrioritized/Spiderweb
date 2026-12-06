@@ -37,7 +37,7 @@ from window.hz_presets import PresetBar
 from window.hz_rack import SynthRack
 from window.synth_look import (BG, DIM, EDGE, GRID, MID, PANEL, PIC, TEXT, WARN, BigTab, bright, dark_title, mix,
                                styles)
-from window.widgets import ShortLabel, Tooltip, remember_place, set_least
+from window.widgets import ShortLabel, Tooltip, bind_class_owned, remember_place, set_least
 
 BLACK = (1, 3, 6, 8, 10)
 KEY_HELD = "#7aa7f0"
@@ -248,7 +248,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         tag = f"SynthLetters{id(self)}"  # (a letter that plays a key, typed in a number box: the number taken, the
         for e in self.boxes_typed(self):  # key plays; user)
             e.bindtags((tag,) + e.bindtags())
-        self.bind_class(tag, "<KeyPress>", self.box_letter)
+        bind_class_owned(self, tag, "<KeyPress>", self.box_letter)
         self.update_idletasks()  # (a synth's size (user: it grew past the screen): as the knobs need, at most
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()  # WIDE x TALL and the screen less its taskbar;
         w = min(max(round(1000 * s), self.knobs.winfo_reqwidth()), round(WIDE * s), sw - 40)  # the boxes in more
@@ -718,6 +718,12 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
                 self.let_go(b)
 
     def close(self):
+        if self.turning is not None:  # (closed mid-turn, Alt+F4: kept as its own step, like a let go)
+            before, self.turning = self.turning, None
+            if self.fx.now() != before:
+                self.commit_fx(before)
+        if getattr(self, "macro_held", None):  # (a macro / MOD name mid-drag: dropped, its rest timer too)
+            self.macro_drop()
         for job in (self.meter_job, self.meter_poll, *self.letter_up.values()):
             if job:
                 self.after_cancel(job)

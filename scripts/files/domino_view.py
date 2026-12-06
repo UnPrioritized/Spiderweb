@@ -16,6 +16,7 @@ import struct
 import hashlib
 import os
 import re
+import sys
 import time
 from dataclasses import dataclass
 
@@ -180,6 +181,9 @@ def with_slots(d):
         if not base:  # (e.g. Spiderweb run by a 32-bit Python: a 64-bit Domino can't be read from there)
             from files import domino_builds
             domino_builds.last_found = "where Windows loaded it couldn't be read"
+            if sys.maxsize < 2 ** 32 and b.ptr == 8:  # (said plainly, not "this version isn't known")
+                d.why_unread = "bits"
+            _new_run(d, key)
             return _failed(d, key, None) if time.monotonic() - _slot_tries.get(key, -1e9) >= SLOT_AGAIN_S else \
                 _mark(d, key)
         key += (base,)
@@ -187,6 +191,7 @@ def with_slots(d):
             d.build = _known[key]
             return d
         b = moved(b, base - b.file_base)
+    _new_run(d, key)
     d.key = key
     got = _odd.get(key, (0, None))[1]
     if key in _forced and got is not None:
@@ -203,6 +208,18 @@ def with_slots(d):
         d.odd = False
         return d
     return _failed(d, key, got)
+
+
+_odd_pid = {}  # key -> the Domino (process number) its failed looks were counted for
+
+
+def _new_run(d, key):
+    """A Domino started again counts its failed looks afresh: Windows often loads it at the same place until the PC
+    restarts, so the old count (by program file + place) called a fresh one unknown while it was still starting."""
+    if _odd_pid.get(key) != d.pid:
+        _odd_pid[key] = d.pid
+        _odd.pop(key, None)
+        _slot_tries.pop(key, None)
 
 
 def _failed(d, key, got):

@@ -86,9 +86,12 @@ def ask_choice(parent, title, text, buttons, icon="question", focus=None, skip=N
     centre_over(win, parent.winfo_toplevel())
     remember_place(win, "load_ask")
     win.deiconify()
+    old = win.grab_current()
     win.grab_set()
     (first or made[-1]).focus_set()
     win.wait_window()
+    from window.big_ask import give_back
+    give_back(old)
     if skip is not None:
         skip.append(ticked.get())
     return answer[0]

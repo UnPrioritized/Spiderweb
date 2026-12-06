@@ -9,6 +9,7 @@ import numpy as np
 
 HZ_DEFAULTS = {"key": 33, "cents": 0.0}
 MIN_LEN = 1 / 65536  # beats: a tone is never shorter (under a tick at the highest PPQ: one tick is always possible)
+BPM_LIMITS = (60_000_000 / 0xFFFFFF * 0.999, 60_000_000.0)  # (notes.tempo's MIN_BPM / MAX_BPM: what a file holds)
 LONGEST = 1e7  # beats: a tone starting or lasting past this is a changed file (engine.BEATS_FAR), left out
 TUNE = 50.0  # cents: how far a placed tone's own tune goes, up or down (half a key)
 AUTO = 3.0  # cents: Auto gates' threshold to start with
@@ -195,7 +196,7 @@ def clean_tempo_steps(steps):
             b, v = float(p[0]), float(p[1])
         except (TypeError, ValueError, IndexError):
             return None
-        if not (math.isfinite(b) and math.isfinite(v) and b >= 0 and v > 0) or (out and b <= out[-1][0]):
+        if not (math.isfinite(b) and b >= 0 and BPM_LIMITS[0] <= v <= BPM_LIMITS[1]) or (out and b <= out[-1][0]):
             return None
         if not out or v != out[-1][1]:
             out.append([b, v])
@@ -1290,7 +1291,7 @@ def clean_tones(tones):
             wobble = clean_wobble(n.get("wobble")) if n.get("wobble") else None
             if wobble:
                 tone["wobble"] = wobble
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             continue
         ok = all(math.isfinite(v) for v in [tone["t"], tone["len"], tone["cents"], tone.get("auto", 0.0), *leads]
                  + [v for s in tone["to"] for v in (s["out"], s["in"])])
@@ -1331,9 +1332,9 @@ def clean_hz(hz):
     """A saved "hz" checked, or None."""
     try:
         out = {"key": int(hz["key"]), "cents": float(hz.get("cents", 0.0)), "bpm": float(hz["bpm"])}
-    except (KeyError, TypeError, ValueError, AttributeError):
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
         return None
-    if not (0 <= out["key"] <= 255 and abs(out["cents"]) <= 1200 and out["bpm"] > 0):
+    if not (0 <= out["key"] <= 255 and abs(out["cents"]) <= 1200 and BPM_LIMITS[0] <= out["bpm"] <= BPM_LIMITS[1]):
         return None
     steps = clean_tempo_steps(hz.get("tempo"))
     if steps:  # (made under a changing tempo: "bpm" = the one at its left edge)
@@ -1437,7 +1438,7 @@ def clean_layers(hz, out):
         name = entry.get("name")
         try:
             colour = max(0, int(entry.get("colour", i)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             colour = i
         info = {"name": name[:LAYER_NAME] if isinstance(name, str) else "", "colour": colour}
         for flag in ("mute", "solo"):

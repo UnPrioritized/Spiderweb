@@ -339,7 +339,7 @@ def name_list(cb):
         cb.name_before = cb.get()
         return None
     tag = f"NameList{cb}"
-    cb.bind_class(tag, "<<ComboboxSelected>>", picked)
+    bind_class_owned(cb, tag, "<<ComboboxSelected>>", picked)
 
     def wheel(e):  # (what it shows NOW is where the wheel starts: set by the program since, e.g. undo, counts)
         if not cb.list_open:
@@ -352,9 +352,48 @@ def name_list(cb):
                 down =getattr(e, "num", 0) == 5 or (getattr(e, "delta", 0) or 0) < 0
                 cb.wheel_from = (k, 1 if down else -1, time.perf_counter())
     for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):  # (before the dropdown's own wheel step)
-        cb.bind_class(tag, seq, wheel)
+        bind_class_owned(cb, tag, seq, wheel)
     cb.bindtags((tag,) + cb.bindtags())
     return cb
+
+
+_CLASS_CMDS = {}  # (bind tag, event) -> the Python command bound there by bind_class_owned
+
+
+def bind_class_owned(owner, tag, seq, fn):
+    """bind_class whose Python command goes when owner is destroyed (or when the same tag + event is bound again):
+    a plain bind_class keeps it, and the closed window it reaches, for the whole session (audit 2026-12-07)."""
+    old = _CLASS_CMDS.pop((tag, seq), None)
+    fid = _CLASS_CMDS[(tag, seq)] = owner.bind_class(tag, seq, fn)
+    if old:
+        _drop_command(owner, old)
+    if not hasattr(owner, "_class_binds"):
+        owner._class_binds = []
+        owner.bind("<Destroy>", lambda e: _forget_class(owner) if e.widget is owner else None, add="+")
+    owner._class_binds.append((tag, seq, fid))
+
+
+def _drop_command(w, name):
+    root = w._root()  # (bind_class registers on the main window: its list too, or its destroy fails on it)
+    try:
+        root.tk.deletecommand(name)
+    except tk.TclError:
+        pass
+    kept = getattr(root, "_tclCommands", None)
+    if kept and name in kept:
+        kept.remove(name)
+
+
+def _forget_class(owner):
+    for tag, seq, fid in owner._class_binds:
+        if _CLASS_CMDS.get((tag, seq)) == fid:
+            del _CLASS_CMDS[(tag, seq)]
+            try:
+                owner.tk.call("bind", tag, seq, "")
+            except tk.TclError:
+                pass
+        _drop_command(owner, fid)
+    owner._class_binds = []
 
 
 FOLDER_INDENT = "    "  # (a folder heading's names, one level in: set_names folders=)

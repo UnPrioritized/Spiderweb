@@ -115,9 +115,12 @@ def ask_domino(parent, n, notes, marks=False):
     centre_over(win, parent.winfo_toplevel())
     remember_place(win, "domino_tempo")
     win.deiconify()
+    old = win.grab_current()
     win.grab_set()
     first.focus_set()
     win.wait_window()
+    from window.big_ask import give_back
+    give_back(old)
     return answer[0]
 
 

@@ -135,9 +135,15 @@ from notes.hz_runs import repeat_grid, repeat_limits, repeat_squares
 from notes.hz_grid import *  # noqa: F401,F403
 
 
-@functools.lru_cache(maxsize=16)
+@functools.lru_cache(maxsize=2)  # (one grid of a long 128-key bass ~80 MB: a new one every let-go)
 def _key_grid(hz_json, left, ppq, lo, n):
     return KeyGrid(hz_of_text(hz_json), left, ppq, lo, n)
+
+
+def forget_grids():
+    """New / Open: the kept Hz bass work let go."""
+    for kept in (_key_grid, _waves, repeat_squares):
+        kept.cache_clear()
 
 
 HZ_KINDS = ("custom", "funnel")  # the shapes that can be a Hz bass (a funnel: the whole of it, both sides of the wall)

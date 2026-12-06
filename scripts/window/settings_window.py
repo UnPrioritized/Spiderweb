@@ -392,6 +392,8 @@ class SettingsWindow(tk.Toplevel):
         w = getattr(self, "default_window", None)  # (a "your default" window goes with Settings, like Cancel: hunt)
         if w is not None and w.winfo_exists() and not getattr(w, "closed", False):
             (getattr(w, "cancel", None) or w.close)()  # (Fill with tempo jumps / Image: Close)
+        if getattr(self.app, "settings_window", None) is self:
+            self.app.settings_window = None  # (else the closed window stayed alive till the next one)
         self.destroy()
 
     def tick(self, page, key, var, command, tip=None, **kw):
@@ -502,7 +504,7 @@ class SettingsWindow(tk.Toplevel):
                 v = int(round(float(self.opacity_var.get())))
                 if not lo <= v <= hi:
                     raise ValueError
-            except ValueError:
+            except (ValueError, OverflowError):  # (OverflowError: "inf" typed)
                 bad(e)
                 return
             self.opacity_var.set(str(v))

@@ -22,8 +22,7 @@ import copy
 import os
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
-from tkinter import font as tkfont
+from tkinter import filedialog, messagebox
 
 import numpy as np
 
@@ -42,10 +41,8 @@ from window import domino_overlay as dov
 from window.domino_box_watch import BoxWatch
 from window import look
 from window.big_ask import ask as ask_big
-from window.domino_bar import BAR_GAP, DominoBar, bar_tools  # (moved)
+from window.domino_bar import DominoBar, bar_tools  # (moved)
 from window.domino_settings import DominoSettings
-from window.tool_picker import ToolPicker
-from window.widgets import Tooltip
 
 NOT_DRAWING = ("select", "slice", "lasso")  # (tools that pick Spiderweb's shapes: Domino's own mouse instead)
 LEFT_OUT = ("hz", "picture")  # (they open windows of their own: from the main window)
@@ -60,6 +57,10 @@ SAID_MS = 4000
 SELECTED_S = 0.25  # Domino's selection read this often for the outlines of remembered shapes picked there
 ASLEEP_MOST = 300  # asleep records kept a song (taken out / deleted / edited in Domino), the oldest dropped
 LOOK_AGAIN_S = 1.5  # the remembered shapes looked at again this often even when Domino's undo count stays (a full list)
+FULL_LOOK_S = 15.0  # the remembered shapes' tracks read whole at least this often while their marks stay the same
+QUANT_KEEP_S = 0.2  # Domino's quantize box read at most this often while drawing (Companion.quantize)
+QUANT_BUSY_S = 1.0  # ... and kept this long after a read that had to wait for a busy Domino
+LEAVE_WAIT_S = 180.0  # the bar's Spiderweb waits this long at most for sends going on (domino_link.Paste: 120 s)
 KEY_TAG = "DominoCompanionKeys"
 ALONE_KEYS = {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Caps_Lock", "Num_Lock",
               "Win_L", "Win_R", "App", "Super_L", "Super_R"}  # (pressed on their own: nothing to pass on)
@@ -119,7 +120,9 @@ def unknown_build(app, parent=None, skip=()):
         return False
     if not odd:
         if not skip:
-            messagebox.showinfo(tr("companion.title"), tr("companion.unknown_build", known=known), parent=parent)
+            bits = any(getattr(d, "why_unread", None) == "bits" for d in dv.find_all())  # (32-bit Python, 64-bit Domino)
+            messagebox.showinfo(tr("companion.title"), tr("companion.unknown_bits") if bits
+                                else tr("companion.unknown_build", known=known), parent=parent)
         return False
     from window.big_ask import dialog
     go, _ = dialog(parent, tr("companion.title"), tr("companion.unknown_build", known=known), True, tick=False,
@@ -195,6 +198,7 @@ class Companion(DominoBar, DominoSettings):
         self._pid = None       # (the Domino the records were last looked at with)
         self._codes = {}       # (each watched track's notes at the last look: what's new since = pasted / moved)
         self._seen = None      # (what the last look saw: the same again = no search)
+        self._marked = (None, 0.0)  # (the tracks' cheap marks at the last full read, and when)
         self._sel_every = 0.25  # (how often Domino's selection is read for the outlines: longer on dense songs)
         self.looked = (None, 0.0)  # (Domino's undo depth, when) at the last look at the records
         self.last_events = []  # (what the last look found: tests)
@@ -260,7 +264,19 @@ class Companion(DominoBar, DominoSettings):
         return got[1] if got else None
 
     def quantize(self):
-        return dv.quantize_unit(self.overlay.domino)
+        """Domino's quantize unit (snap while drawing), read at most every QUANT_KEEP_S: each read waits for Domino
+        to answer (up to 0.1 s while it's busy pasting), and the pointer snaps on every move. A read that waited =
+        the last answer kept a while longer (Domino busy)."""
+        d, now = self.overlay.domino, time.monotonic()
+        got = getattr(self, "_quant", None)
+        if got is not None and got[2] is d and now < got[1]:
+            return got[0]
+        unit = dv.quantize_unit(d)
+        slow = time.monotonic() - now > 0.05
+        if unit is None and slow and got is not None and got[2] is d:
+            unit = got[0]
+        self._quant = (unit, time.monotonic() + (QUANT_BUSY_S if slow else QUANT_KEEP_S), d)
+        return unit
 
     def match_ppq(self):
         """The project's PPQ = Domino's song PPQ (notes are made in its ticks; MY PICK: the old one back when this
@@ -1279,6 +1295,13 @@ class Companion(DominoBar, DominoSettings):
         for r in mine:
             dsh.rescale(r, ppq)  # (the song's PPQ changed, or a file made at another one)
         want = sorted({int(t) for r in mine for t in np.unique(r["notes"][:, 0])})
+        # (a cheap mark first, like the box watcher: a dense track read whole every look froze Spiderweb half the
+        # time; a full read at least every FULL_LOOK_S, for an undo list too full to count)
+        mark = (depth, tuple(dv.track_mark(d, t) for t in want))
+        if self._seen is not None and None not in mark[1] and mark == self._marked[0] \
+                and now - self._marked[1] < FULL_LOOK_S:  # (_seen None: a song / Domino changed: read it all)
+            return self.show_selected(d, mine, now)
+        self._marked = (mark, now)
         tracks = {t: dv.track_notes(d, t) for t in want}
         tracks = {t: a for t, a in tracks.items() if a is not None}  # (a track gone: its records' notes not found)
         seen = (depth, tuple((t, len(a), int(a[:, 4].sum()), int(a[:, 0].sum()), int(a[:, 2].sum()))
@@ -1321,7 +1344,8 @@ class Companion(DominoBar, DominoSettings):
         Domino has them now. Domino's selection changes nothing else: read every SELECTED_S, or less often when
         reading the tracks takes long (a dense song)."""
         t0 = time.perf_counter()
-        if mine and tracks is None:
+        own = bool(mine) and tracks is None  # (only its own reads set its pace: handed tracks cost it nothing)
+        if own:
             if now - self._sel_at < self._sel_every:
                 return
             want = sorted({int(t) for r in mine if r["alive"] for t in np.unique(r["notes"][:, 0])})
@@ -1342,7 +1366,8 @@ class Companion(DominoBar, DominoSettings):
                 if len(part) and any_in(codes, ((part[:, 1] + r["dt"]) << 8) | ((part[:, 3] + r["dk"]) & 0xFF)):
                     picked.append(r)
                     break
-        self._sel_every = max(SELECTED_S, 8 * (time.perf_counter() - t0))
+        if own:
+            self._sel_every = max(SELECTED_S, 8 * (time.perf_counter() - t0))
         key = tuple((r["id"], r["dt"], r["dk"]) for r in picked)
         if key == self._shown_sel:
             return
@@ -1930,12 +1955,14 @@ class Companion(DominoBar, DominoSettings):
             taken.setdefault((src[c] if src and c in src else cur + c, start + t, g, k, v), []).append(i)
         out, used = [], set()
         for r in mine:
-            picks = []
+            picks, picked = [], set()  # (a set to look in: a list grew the lift with the square of its notes)
             for a, b, c, e, f in r["notes"].tolist():
-                free = [i for i in taken.get((a, b + r["dt"], c, e + r["dk"], f), ()) if i not in used and i not in picks]
-                if not free:
+                free = next((i for i in taken.get((a, b + r["dt"], c, e + r["dk"], f), ())
+                             if i not in used and i not in picked), None)
+                if free is None:
                     break
-                picks.append(free[0])
+                picks.append(free)
+                picked.add(free)
             else:
                 out.append(r)
                 used.update(picks)
@@ -2077,15 +2104,18 @@ class Companion(DominoBar, DominoSettings):
             return
         if self._song_seen == "unreadable":
             return self.unlink()
-        if now - self._song_look < self.LOOK_SONG_S:
+        if now - self._song_look < self._song_every:
             return
         self._song_look = now
         mark = dv.song_mark(d)
+        # (paced by what a read costs, like the outline check: ~40 ms at 10 M notes was 40 % of the time at 0.1 s)
+        self._song_every = max(self.LOOK_SONG_S, 8 * (time.monotonic() - now))
         if mark is None or mark != self._song_seen:
             self.unlink()
 
     LOOK_SONG_S = 0.1
     _song_look = 0.0
+    _song_every = LOOK_SONG_S
 
     def unlink(self):
         """Domino was used: its own Ctrl+Z takes over. The steps that changed Domino leave Spiderweb's history (undoing
@@ -2193,7 +2223,9 @@ class Companion(DominoBar, DominoSettings):
     def leave_when_done(self, since=None):
         """Back once nothing goes into Domino any more (a failed send leaves its shapes as the project's)."""
         since = since or time.monotonic()
-        if (self.busy or self.ready) and time.monotonic() - since < 60:
+        # (past a paste's own 120 s give-up: leaving earlier lost its answer, so a paste Domino finished later left
+        # the shape in Domino AND the project; audit 2026-12-07)
+        if (self.busy or self.ready) and time.monotonic() - since < LEAVE_WAIT_S:
             self.bar.after(40, lambda: self.leave_when_done(since))
             return
         self.finish_stop()

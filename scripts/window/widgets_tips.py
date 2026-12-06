@@ -223,7 +223,17 @@ class ListTip(Tooltip):
         tip = cls(lb, cb, no_tip=lambda i: getattr(cb, "pictured", False) and i not in skipped(cb))
         Tooltip.RAW[lb._w] = lb.tooltips
         cb.tk.call("bind", pop, "<Unmap>", "+" + cb.register(lambda: (setattr(tip, "row", None), tip.hide())))
-        cb.bind("<Destroy>", lambda e: Tooltip.RAW.pop(lb._w, None) if e.widget is cb else None, add="+")
+        def gone(e):  # (Tk's own list goes with cb, but the Python commands bound on it don't: they reach cb)
+            if e.widget is not cb:
+                return
+            Tooltip.RAW.pop(lb._w, None)
+            for name in lb._tclCommands or ():
+                try:
+                    cb.tk.deletecommand(name)
+                except tk.TclError:
+                    pass
+            lb._tclCommands = None
+        cb.bind("<Destroy>", gone, add="+")
         return tip
 
     def under(self, y):

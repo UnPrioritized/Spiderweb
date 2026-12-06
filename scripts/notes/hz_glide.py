@@ -30,16 +30,15 @@ def chains(tones, joined=()):
         if b["id"] not in came or a["t"] < came[b["id"]]["t"]:
             came[b["id"]] = a
     heads = {}
-
-    def head(n):
-        seen = set()
-        while n["id"] in came and n["id"] not in seen:  # (slides only go forward in time: no loops, but be safe)
+    for n in tones:  # (each chain walked once: the heads found are kept for the notes after them)
+        path, seen = [], set()
+        while n["id"] not in heads and n["id"] in came and n["id"] not in seen:  # (slides only go forward: be safe)
             seen.add(n["id"])
+            path.append(n["id"])
             n = came[n["id"]]
-        return n
-
-    for n in tones:
-        heads[n["id"]] = head(n)
+        h = heads.setdefault(n["id"], n)
+        for i in path:
+            heads[i] = h
     ends = {}
     for n in tones:
         h = heads[n["id"]]["id"]

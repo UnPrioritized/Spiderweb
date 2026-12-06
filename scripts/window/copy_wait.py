@@ -70,6 +70,7 @@ class CopyJob:
     def drop(self):
         """Not wanted any more (a newer copy): the text is never put on the clipboard."""
         self.done = None
+        self.finished = True  # (its poll stops: no popup of its own again)
         self.close_popup()
 
     def close_popup(self):

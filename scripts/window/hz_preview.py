@@ -32,6 +32,7 @@ AHEAD = 60.0  # seconds made ahead of the play line (or the view's left edge)
 BEHIND = 10.0  # seconds kept behind it (further back is thrown away, and greyed again)
 TAIL = 30.0  # seconds of ring after the last note at most (it ends where the soundfont's sound has died away)
 TICK_MS = 100
+LOOK_APART = 200_000  # notes from which a change's event list is made on a thread (1 M notes: ~0.15 s)
 SETTLE = 0.5  # seconds after the last change before the sound is made (a slider dragged changes it many times a
 # second: sound made for each step was thrown away at once, user). Playing (Space) makes it at once.
 LOADED_SHOWN = 3.0  # seconds the green "soundfont loaded" stays
@@ -109,6 +110,7 @@ class Preview:
         self.notes = None  # the notes the sound is made of (the main window's remembered array: same = unchanged)
         self.shape = None  # (id of the shape, its left edge): where the window's beats start
         self.ev, self.ppq, self.bpm, self.tempo = None, 0, 0.0, None
+        self._look_token, self._looked = None, None  # (a big Hz bass's event list being made on a thread: look)
         self.span = (0, 0)  # frames with sound in them: first note .. where the ring after the last note ends
         self.last = 0  # the frame the last note ends at
         self.ends = {}  # piece -> the frame the ring died away at in it
@@ -182,6 +184,7 @@ class Preview:
             self._tick = None
         self.clear()
         self.notes, self.shown = None, None
+        self._look_token = None  # (a list still being made: never taken in)
         self.win.draw_preview()
 
     def remake(self):
@@ -266,44 +269,76 @@ class Preview:
                     else [0])
             raw = [(t, s, a, b, c) for t, s, a, b in cc_events(sh, ppq, bpm) for c in used] if sh else []
         cc = synth_cc(raw) if raw or voiced else None
-        ev = self._frame_events(notes, chans, cc, voiced) if notes is not None and len(notes) else None
+        args = (notes, chans, cc, voiced, mode, raw, ppq, bpm, tempo, old, same_time)
+        if notes is None or len(notes) < LOOK_APART:
+            self._look_token = None  # (an older list still being made is dropped)
+            return self._took_look(self._build_look(*args))
+        # (a big Hz bass: the list + what changed made on a thread, the window never waits; until it's in, no new
+        # piece starts: tick takes it in. Pieces made from the old list meanwhile are thrown away by clear's ver)
+        token = self._look_token = object()
+        frames = lambda t: (seconds_at(tempo, ppq, t) * RATE if tempo else t / ppq * 60.0 / bpm * RATE)  # noqa: E731
+
+        def work():
+            try:
+                got = self._build_look(*args, frames=frames)
+            except Exception as e:  # noqa: BLE001 (raised again on Tk's thread: tick logs it)
+                got = e
+            self._looked = (token, got)
+        threading.Thread(target=work, daemon=True, name="preview list").start()
+
+    def _build_look(self, notes, chans, cc, voiced, mode, raw, ppq, bpm, tempo, old, same_time, frames=None):
+        """look's heavy part (any thread): {"ev", "card", "change": "all" / "same" / (lo, hi) frames}."""
+        ev = self._frame_events(notes, chans, cc, voiced, frames) if notes is not None and len(notes) else None
         if ev is None or len(ev) <= 3:  # (no notes, or only ones above key 127, which can't sound: nothing to play)
-            self.ev, self.span, self.last, self.card = None, (0, 0), 0, None
-            self.clear()
-            return
-        self.ev = ev
-        was = self.card and self.card[0]
-        self.card = self.card_song(mode, notes, chans, voiced, raw, ppq, bpm, tempo)
-        if (self.card and self.card[0]) != was:  # (Merlin <-> Kestrel by a CC7 / CC11 line: one engine's sound)
-            old = None
-        frames = ev["tick"][2:-1]  # (the list is in frames: _frame_events)
-        self.last = int(frames[-1])
-        self.span = (int(frames[0]), self.last)
+            return {"ev": None}
+        got = {"ev": ev, "card": self.card_song(mode, notes, chans, voiced, raw, ppq, bpm, tempo), "change": "all"}
         if old is None or not same_time:
-            self.clear()
-            return self.set_end()
+            return got
         n = min(len(old), len(ev))  # the changed stretch: from the first event that differs to the last one
         a, b = old[:n], ev[:n]
         diff = np.flatnonzero((a["tick"] != b["tick"]) | (a["param"] != b["param"]) | (a["chan"] != b["chan"]))
         first = int(diff[0]) if len(diff) else n
         if first == len(old) == len(ev):
-            return self.set_end()
+            got["change"] = "same"
+            return got
         a, b = old[::-1][:n], ev[::-1][:n]
         diff = np.flatnonzero((a["tick"] != b["tick"]) | (a["param"] != b["param"]) | (a["chan"] != b["chan"]))
         last =int(diff[0]) if len(diff) else n
         lo = min(int(old["tick"][min(first, len(old) - 1)]), int(ev["tick"][min(first, len(ev) - 1)]))
         hi = max(int(old["tick"][max(len(old) - 1 - last, 0)]), int(ev["tick"][max(len(ev) - 1 - last, 0)]))
-        self.clear(lo, hi + TAIL * RATE)  # (frames already)
+        got["change"] = (lo, hi + TAIL * RATE)  # (frames already)
+        return got
+
+    def _took_look(self, got):
+        """_build_look's result taken in (Tk's thread)."""
+        ev = got["ev"]
+        if ev is None:
+            self.ev, self.span, self.last, self.card = None, (0, 0), 0, None
+            self.clear()
+            return
+        self.ev = ev
+        was = self.card and self.card[0]
+        self.card, change = got["card"], got["change"]
+        if (self.card and self.card[0]) != was:  # (Merlin <-> Kestrel by a CC7 / CC11 line: one engine's sound)
+            change = "all"
+        frames = ev["tick"][2:-1]  # (the list is in frames: _frame_events)
+        self.last = int(frames[-1])
+        self.span = (int(frames[0]), self.last)
+        if change == "all":
+            self.clear()
+        elif change != "same":
+            self.clear(*change)
         self.set_end()
 
-    def _frame_events(self, notes, chans, cc, voiced):
+    def _frame_events(self, notes, chans, cc, voiced, frames=None):
         """BASSMIDI's event list in FRAMES at one tempo (ahead_pieces.FRAME_PPQ), like Rendered ahead's
         (Song.bass_events): BASSMIDI's own clock drifts over many tempo changes (hunt 2026-11-22: this preview stayed
         on it while its Merlin / Kestrel engines moved to the real tempo). Events sharing a frame keep the song's
         order; only a note with no length gets a frame."""
         from files.ahead_pieces import FRAME_PPQ, FRAME_US
         notes = np.asarray(notes)
-        fr = lambda t: np.rint(np.asarray(self.frames(np.asarray(t, np.float64)))).astype(np.int64)  # noqa: E731
+        frames = frames or self.frames
+        fr = lambda t: np.rint(np.asarray(frames(np.asarray(t, np.float64)))).astype(np.int64)  # noqa: E731
         rows = np.array(notes[:, :4], np.int64)
         rows[:, 0] = fr(notes[:, 0])
         rows[:, 1] = np.maximum(fr(notes[:, 1]), rows[:, 0] + (notes[:, 1] <= notes[:, 0]))
@@ -414,21 +449,41 @@ class Preview:
         self._tick = None
         if not self.win.winfo_exists():
             return
+        try:
+            again = self._tick_once()
+        except Exception as e:  # (one error never stops the preview for good: logged once, the next tick goes on)
+            if not getattr(self, "_tick_logged", False):
+                self._tick_logged = True
+                errors.write_log(type(e), e, e.__traceback__, "Hz preview update")
+            again = True
+        if again and self._tick is None and self.win.winfo_exists():
+            self._tick = self.win.after(TICK_MS, self.tick)
+
+    def _tick_once(self):
+        """One update; False = the preview stopped (failed)."""
         if self.load is not None and not self.load.is_alive():  # the soundfont is open (or failed)
             err, path, bad, self.load = self.load.error, self.load.path, self.load.bad, None
             if path != font_list(self.cfg):  # (another one was picked while it opened: that one now)
                 self._load_font()
             elif err:
-                return self.win.preview_failed(err, font=bad or True)
+                self.win.preview_failed(err, font=bad or True)
+                return False
             else:
                 self.loaded_at = time.perf_counter()
                 self.app.ring_check()  # (Auto's CC run-on: measured from it now if it isn't known)
+        looked, self._looked = self._looked, None
+        if looked is not None and looked[0] is self._look_token:  # (a big Hz bass's list, made on a thread: look)
+            self._look_token = None
+            if isinstance(looked[1], Exception):
+                raise looked[1]
+            self._took_look(looked[1])
         self.look()
         for i, job in list(self.jobs.items()):
             if job.finished:
                 del self.jobs[i]
                 if job.error:
-                    return self.win.preview_failed(job.error)
+                    self.win.preview_failed(job.error)
+                    return False
                 elif job.result is not None and job.ver == self.ver.get(i, 0):
                     self.chunks[i] = job.result
                     if job.end is not None:
@@ -450,7 +505,7 @@ class Preview:
         # (a piece thrown away still runs until it sees cancel, which waits while its samples load: counted until it
         # ends, or a slider dragged over a big soundfont piled up threads)
         self.threads = [t for t in self.threads if t.is_alive()]
-        if self.ev is not None and not self.loading() and (self.playing() or self.settled()):
+        if self.ev is not None and self._look_token is None and not self.loading() and (self.playing() or self.settled()):
             most = 1 if self.card is not None else WORKERS  # (one graphics card: one piece at a time)
             for i in want:
                 if len(self.threads) >= most:
@@ -468,7 +523,7 @@ class Preview:
             if not self.player.active():
                 self.stop_play()
         self.win.draw_preview()
-        self._tick = self.win.after(TICK_MS, self.tick)
+        return True
 
     def settled(self):
         """True once SETTLE has passed since the last change."""

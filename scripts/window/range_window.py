@@ -506,6 +506,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
 
     def cancel(self):
         self.closed = True
+        self.app.stop_soon("range")  # (trial notes for settings now dropped; OK keeps its job: they're the shapes')
         for t, old in zip(self.tgts, self.old):
             t.clear()
             t.update(old)

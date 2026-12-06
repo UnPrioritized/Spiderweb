@@ -738,7 +738,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
     def typed(self, key):
         try:
             n = int(float(self.vars[key].get()))
-        except ValueError:
+        except (ValueError, OverflowError):  # (OverflowError: "inf" typed)
             self.show_settings()
             return
         lo, hi = BOXES[key]

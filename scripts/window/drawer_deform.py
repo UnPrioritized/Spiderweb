@@ -17,7 +17,7 @@ from files.mathexpr import fmt
 from notes import deform
 from notes import recolour as rc
 from notes.custom import stroke_points
-from window.widgets import enter_presses  # (THE CONTROL SCHEME)
+from window.widgets import bind_class_owned, enter_presses  # (THE CONTROL SCHEME)
 from window import look
 from window.drawer_mirror import mirror_fns
 from window.layers import pasted
@@ -628,16 +628,16 @@ class DeformWindow(tk.Toplevel):
         tags = [t for t in c.bindtags() if t != BLOCK]
         if on:
             for seq in BLOCKED:
-                c.bind_class(BLOCK, seq, lambda e: "break")
+                bind_class_owned(self, BLOCK, seq, lambda e: "break")
             # (the board's own left / right clicks wait; the Centre mark and the area take them: stage D)
             for seq, fn in (("<Key>", dr.deform_key), ("<ButtonPress-1>", self.board_press), ("<B1-Motion>", self.board_drag),
                             ("<ButtonRelease-1>", self.board_release), ("<Motion>", self.board_hover),
                             ("<ButtonPress-3>", self.board_right)):
-                c.bind_class(BLOCK, seq, lambda e, fn=fn: (fn(e), "break")[1])
+                bind_class_owned(self, BLOCK, seq, lambda e, fn=fn: (fn(e), "break")[1])
             # (middle drag still moves the view: "<Motion>" above would catch it; a middle click without a drag
             # adds no curve point while bending)
-            c.bind_class(BLOCK, "<B2-Motion>", lambda e: None)
-            c.bind_class(BLOCK, "<ButtonRelease-2>", lambda e: (setattr(dr, "_pan", None), self.pan_done(), "break")[2])
+            bind_class_owned(self, BLOCK, "<B2-Motion>", lambda e: None)
+            bind_class_owned(self, BLOCK, "<ButtonRelease-2>", lambda e: (setattr(dr, "_pan", None), self.pan_done(), "break")[2])
             tags.insert(0, BLOCK)
         c.bindtags(tuple(tags))
 

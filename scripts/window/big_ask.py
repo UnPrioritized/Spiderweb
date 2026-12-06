@@ -120,8 +120,19 @@ def dialog(parent, title, text, strong, tick=None, danger=None, yes=None, no=Non
     centre_over(win, parent.winfo_toplevel())
     remember_place(win, "big_ask")
     win.deiconify()
+    old = win.grab_current()  # (a modal window asking, like Range…: it gets its hold back after)
     win.grab_set()
     first.focus_set()
     win.bell()
     win.wait_window()  # (a drag it came up in the middle of gets its let go after: window/lost_release.py)
+    give_back(old)
     return answer[0], skip.get()
+
+
+def give_back(old):
+    """A modal window's hold (grab) back after a question shown over it."""
+    try:
+        if old is not None and old.winfo_exists():
+            old.grab_set()
+    except tk.TclError:
+        pass

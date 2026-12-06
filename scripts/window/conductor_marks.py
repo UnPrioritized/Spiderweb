@@ -50,8 +50,11 @@ def _dialog(parent, title, body_fn):
     win.bind("<Escape>", lambda e: win.destroy())
     centre_over(win, parent.winfo_toplevel())
     win.deiconify()
+    old = win.grab_current()
     win.grab_set()
     win.wait_window()
+    from window.big_ask import give_back
+    give_back(old)
     return answer[0]
 
 

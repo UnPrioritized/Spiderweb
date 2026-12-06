@@ -13,7 +13,7 @@ from files.lang import tr
 from window import look
 from window.help_texts import BY_ID, TOOL_TOPICS
 from window.snap_picker import SIZE, png_bytes
-from window.widgets import Tooltip, good
+from window.widgets import Tooltip, bind_class_owned, good
 
 FIRST = "line"  # the tool the button shows on the very first start
 ROW_BG, HOVER_BG, PICKED_BG = look.TOOL_ROW, look.TOOL_HOVER, look.TOOL_PICKED
@@ -114,10 +114,10 @@ class ToolPicker:
         self.group_box, self.group_lit = None, tk.BooleanVar(value=False)  # (the pinned group, see show_group)
         # a click anywhere else in Spiderweb only closes the list (the click itself does nothing else)
         self.tagged, self.held = [], False
-        app.bind_class(self.tag, "<ButtonPress>", self.press)
-        app.bind_class(self.tag, "<ButtonRelease>", self.release)
+        bind_class_owned(box, self.tag, "<ButtonPress>", self.press)
+        bind_class_owned(box, self.tag, "<ButtonRelease>", self.release)
         for b in (1, 2, 3):
-            app.bind_class(self.tag, f"<B{b}-Motion>", lambda e: "break")
+            bind_class_owned(box, self.tag, f"<B{b}-Motion>", lambda e: "break")
         owner = self.owner
         owner.bind("<Configure>", lambda e: e.widget is owner and self.close(), add="+")  # (the window moved)
         self.show()

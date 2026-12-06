@@ -3761,6 +3761,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         Ctrl+Z after New brought the tempo back without the loaded MIDI): like Open, the undo / redo steps go."""
         from notes.recolour import forget_kept
         forget_kept()  # (quick Stir changes' kept work: hunt 11-07, ~0.45 GB on a 3 M-note shape)
+        from notes.hzbass import forget_grids
+        forget_grids()
         boxes =(self.pvar["bpm"].get(), self.project_file)
         try:
             usual = calc(boxes[0]) == 120
@@ -4175,6 +4177,12 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             then()
         threading.Thread(target=work, daemon=True, name="notes").start()
         self.after(15, check)
+
+    def stop_soon(self, slot):
+        """A notes_soon job no longer wanted (its window cancelled): stopped, its notes never kept."""
+        job = self._soon_jobs.pop(slot, None)
+        if job is not None:
+            job["stop"] = True
 
     def _count_check(self, job):
         if job is not self._counting:

@@ -74,13 +74,17 @@ def tails(hz):
     starts = {}
     for n in tones:
         starts.setdefault(pitch(n), []).append(n["t"])
+    for s in starts.values():
+        s.sort()
     leaving = {a["id"] for a, _, _ in links(tones)} | {a["id"] for a, _ in joined}
     out = {}
     for n in tones:
         end = n["t"] + n["len"]
         if n["id"] in leaving or end < got[n["id"]][1] - 1e-9:  # (not where its chain ends)
             continue
-        nxt = min((s for s in starts[pitch(n)] if s >= end - 1e-9), default=math.inf)
+        same = starts[pitch(n)]
+        k = bisect.bisect_left(same, end - 1e-9)
+        nxt = same[k] if k < len(same) else math.inf
         if min(fall, nxt - end) > 1e-9:
             out[n["id"]] = min(fall, nxt - end)
     return out

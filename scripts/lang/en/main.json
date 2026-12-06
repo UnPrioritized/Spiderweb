@@ -3580,6 +3580,7 @@
  "companion.not_windows": "Drawing on Domino works on Windows only.",
  "companion.no_loaded": "Drawing on Domino doesn't work while a MIDI file is loaded (Domino shows its own notes).\nClose the loaded MIDI first (File → New), then try again.",
  "companion.unknown_build": "This Domino version isn't known to Spiderweb yet, so it can't follow its piano roll.\n\nKnown: {known}.",
+ "companion.unknown_bits": "This Domino is 64-bit, and Spiderweb is running on 32-bit Python, which can't read a 64-bit program. Run Spiderweb with 64-bit Python to draw on this Domino.",
  "companion.pick_exe": "Where is Domino.exe?",
  "companion.not_started": "Domino couldn't be started:\n{path}",
  "companion.state_not_running": "Waiting for Domino…",

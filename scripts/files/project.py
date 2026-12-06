@@ -469,6 +469,8 @@ class ProjectFiles:
         tool settings / Snap / Hz view ticks stay the user's (put_working_setup)."""
         from notes.recolour import forget_kept
         forget_kept()  # (quick Stir changes' kept work, hunt 11-07)
+        from notes.hzbass import forget_grids
+        forget_grids()
         self.load_notes = []
         try:
             data, size = read_project(path) if text is None else (json.loads(text), len(text))
