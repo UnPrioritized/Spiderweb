@@ -9,8 +9,9 @@ from tkinter import messagebox
 from files.lang import tr
 from notes.areas import clean_areas
 from notes.custom import clean_strokes, join_strokes
+from notes.engine import sane
 from files.about import USER
-from files.safefile import write_text
+from files.safefile import UNREADABLE, write_text
 
 LIBRARY = os.path.join(USER, "shapes")
 # Always in the library (not files). A saved shape with the same name is used instead; deleting it brings these back.
@@ -63,7 +64,7 @@ def _name_in(path, stem):
                 f.seek(0)
                 got = json.load(f)
         name = clean_name(got["name"]) if isinstance(got, dict) and isinstance(got.get("name"), str) else ""
-    except (OSError, ValueError):
+    except UNREADABLE:
         return stem
     return name or stem
 
@@ -226,12 +227,6 @@ def library_choices():
     return top, newest(shapes_in.get("", ())), groups
 
 
-def choice_names(choices):
-    """Every saved name of library_choices in the order the dropdown shows them (name_index's order after top)."""
-    _, loose, groups = choices
-    return list(loose) + [n for _, _, names in groups for n in names]
-
-
 def placed_strokes(strokes):
     """A drawing's strokes as a placed shape gets them: hidden ones left out (layers list), lines that meet end to
     end joined (custom.join_strokes), no layer data. None if nothing is left."""
@@ -258,9 +253,10 @@ def load_layers(name, path=None):
             with open(path, encoding="utf-8-sig") as f:  # (read whole, then let go: a big file held open while
                 text = f.read()                            # decoded blocked moving it, hunt 2026-11-24)
             got = json.loads(text)
-            strokes, areas = clean_strokes(got.get("strokes")) or None, clean_areas(got.get("areas"))
-        except (OSError, ValueError, AttributeError):
-            pass
+            if sane(got):  # (an Infinity / NaN / 1e300 broke note making: the same check as shared drawings)
+                strokes, areas = clean_strokes(got.get("strokes")) or None, clean_areas(got.get("areas"))
+        except UNREADABLE:
+            strokes, areas = None, []
     if strokes is None and b:
         return clean_strokes(BUILT_IN[b]), []
     return strokes, (areas if strokes else [])
@@ -499,12 +495,16 @@ def shape_file(path):
         return None
     if not isinstance(got, dict) or "strokes" not in got or PROJECT_MARKS & got.keys():
         return None
-    strokes = clean_strokes(got["strokes"]) if isinstance(got["strokes"], list) else None
+    try:
+        strokes = clean_strokes(got["strokes"]) if isinstance(got["strokes"], list) and sane(got) else None
+        areas = clean_areas(got.get("areas"))
+    except UNREADABLE:
+        strokes, areas = None, []
     if not strokes:
         return False
     stem = os.path.splitext(os.path.basename(path))[0]
     name = clean_name(got["name"]) if isinstance(got.get("name"), str) else ""
-    return name or clean_name(stem) or tr("drawer.imported_shape"), strokes, clean_areas(got.get("areas"))
+    return name or clean_name(stem) or tr("drawer.imported_shape"), strokes, areas
 
 
 def offer_shape_file(app, path):

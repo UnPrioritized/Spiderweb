@@ -57,8 +57,14 @@ OURS = {  # our own presets: id -> the sound (made as the knobs make it)
 def load_presets():
     """The user's saved presets [{"name", "sound"}], newest last (a file or entry that can't be read: left out; a
     Note length saved in one before 2026-10-14 too: it's the layer's, not the sound's)."""
+    from window.hz_gates import HzGates
+
     def clean(p):
-        return isinstance(p.get("sound"), dict) and {"name": p["name"].strip(), "sound": sound_only(p["sound"])}
+        if not isinstance(p.get("sound"), dict):
+            return None
+        sound = sound_only(p["sound"])
+        HzGates.set_fx(types.SimpleNamespace(), sound)  # (a sound the synth window can't take raises: left out)
+        return {"name": p["name"].strip(), "sound": sound}
     return preset_files.HZ_PRESETS.entries(clean)
 
 

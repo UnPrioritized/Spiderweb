@@ -143,9 +143,10 @@ def load_formats():
 
 # a switched-off line (a "#ff8800" / "#ff8800ee" line is a colour)
 OFF = re.compile(r"^\s*(;|//|#(?![0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?\b))")
-RGB3 = re.compile(r'R\s*=\s*"?(\d{1,3})"?\s*,?\s*G\s*=\s*"?(\d{1,3})"?\s*,?\s*B\s*=\s*"?(\d{1,3})"?', re.I)
+# (spaces read ONE way only: "\s*,?\s*" split a long run of spaces every way = seconds per line, audit 2026-12-06)
+RGB3 = re.compile(r'R\s*=\s*"?(\d{1,3})"?\s*(?:,\s*)?G\s*=\s*"?(\d{1,3})"?\s*(?:,\s*)?B\s*=\s*"?(\d{1,3})"?', re.I)
 HEX = re.compile(r"(?<![0-9A-Za-z])(?:#|0[xX])?([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})?(?![0-9A-Za-z])")
-NUMS = re.compile(r"(?<![\d.])\d{1,3}(?:\s*[,; ]\s*\d{1,3}){2,3}(?![\d.])")  # 3 numbers (R G B) or 4
+NUMS = re.compile(r"(?<![\d.])\d{1,3}(?:(?:\s*[,;]\s*|\s+)\d{1,3}){2,3}(?![\d.])")  # 3 numbers (R G B) or 4
 
 
 def read_colours(text):

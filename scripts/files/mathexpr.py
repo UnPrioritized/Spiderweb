@@ -49,7 +49,7 @@ def calc(text):
         finite = math.isfinite(value)
     except ZeroDivisionError:
         raise ValueError(tr("mathexpr.division_by_zero"))
-    except (SyntaxError, ValueError, TypeError, OverflowError):
+    except (SyntaxError, ValueError, TypeError, OverflowError, RecursionError):
         raise ValueError(tr("mathexpr.can_t_read", text=text))
     if not finite:  # (1e400, 1e308*10: endless numbers crashed the boxes)
         raise ValueError(tr("mathexpr.out_of_range"))
@@ -160,6 +160,9 @@ FORMULA_FUNCS = {
 }
 
 
+DEPTH_MOST = 300  # parts inside each other a formula may have (each one level of Python's stack when worked out)
+
+
 @functools.lru_cache(maxsize=1024)  # (the same text is read several times per shape: project loading, hunt)
 def as_written(text, var="x"):
     """A formula as people write it elsewhere (LaTeX, 3t, sin^2(t), |t|, π, x = ..., np.sin, θ: files/mathpaste.py)
@@ -187,7 +190,10 @@ def formula(text, named=False, var="x"):
     except (SyntaxError, RecursionError, MemoryError):
         raise ValueError(tr("mathexpr.can_t_read_it_check_the"))
 
-    def check(node):
+    def check_at(node, depth=0):
+        if depth > DEPTH_MOST:  # (a 1,000-part sum: working it out would run out of Python's stack)
+            raise ValueError(tr("mathexpr.can_t_read_it_check_the"))
+        check = functools.partial(check_at, depth=depth + 1)  # (every part one level deeper)
         if isinstance(node, ast.Expression):
             return check(node.body)
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
@@ -213,7 +219,7 @@ def formula(text, named=False, var="x"):
             return
         raise ValueError(tr("mathexpr.only_numbers_x_and_functions_like"))
 
-    check(tree)
+    check_at(tree)
 
     def ev(node, x, values):
         if isinstance(node, ast.Constant):

@@ -180,10 +180,10 @@ def start(app, given=()):
     first = [list(given)]  # (several files opened from Explorer at once = one start each: taken together)
 
     def poll():
+        app.after(HANDED_POLL_MS, poll)  # (first: a file that fails to open never stops the next ones)
         got = first.pop() + take_handed() if first else take_handed()
         if got:
             open_given(app, got)
         elif HOLD[0]:  # (the given files were all handed elsewhere / gone)
             _let_reload(app)
-        app.after(HANDED_POLL_MS, poll)
     app.after(HANDED_POLL_MS, poll)

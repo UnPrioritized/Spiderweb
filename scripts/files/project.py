@@ -147,7 +147,10 @@ def read_project(path):
     except UnicodeDecodeError:
         raise ValueError(tr("project.not_a_spiderweb_project")) from None
     size = len(text)
-    data = json.loads(text)
+    try:
+        data = json.loads(text)
+    except RecursionError:  # (brackets nested past Python's limit: never a project of ours)
+        raise ValueError(tr("project.not_a_spiderweb_project")) from None
     del text
     if not isinstance(data, dict):
         raise ValueError(tr("project.not_a_spiderweb_project"))
@@ -1203,7 +1206,8 @@ class ProjectFiles:
         if getattr(self, "companion", None) is not None:  # (drawing on Domino: the project's PPQ is Domino's for now;
             return                                         # saved once back, window/domino_companion.py, hunt 11-06)
         if getattr(self, "fold_window", None):  # (Fold tracks' preview isn't the project yet: saved once it closes)
-            self._autosave_job = self.after(1500, self.autosave, later)
+            # (the timer's way again, so it still waits for playback once Fold closes without a change)
+            self._autosave_job = self.after(1500, self.autosave_timed if later else self.autosave)
             return
         if later and self.writing("autosave"):  # (the last one is still being written: asked again a bit later)
             self._autosave_job = self.after(1500, self.autosave_timed)

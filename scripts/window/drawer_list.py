@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import font as tkfont, messagebox
 
 from files import settings
+from files.safefile import UNREADABLE
 from files.lang import tr, trn
 from window import look
 from window.drawer_library import BAD_CHARS, BUILT_IN, library_entries, library_folders, shape_folder
@@ -79,7 +80,7 @@ class LibraryList:
         try:
             got = json.loads(settings.get("view", "library_open_folders", "") or "[]")
             self.open_folders = {f for f in got if isinstance(f, str)}
-        except ValueError:
+        except UNREADABLE:
             self.open_folders = set()
 
     def save_open_folders(self):

@@ -21,6 +21,8 @@ import zlib
 
 import numpy as np
 
+from files.safefile import UNREADABLE
+
 _ids = itertools.count(1)
 MAX_TRIES = 400  # candidate offsets tried per record per look (among the selected notes)
 ASLEEP_BUDGET_S = 0.1  # a look's time for searching moved asleep records (the rest: at the next change)
@@ -315,12 +317,11 @@ def load(song):
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, ValueError):
-        return []
-    if not isinstance(data, dict) or data.get("version") not in (1, 2):
+        records = list(data.get("records") or []) if data.get("version") in (1, 2) else []
+    except UNREADABLE:  # (a damaged side file = nothing remembered, audit 2026-12-06)
         return []
     out = []
-    for r in data.get("records") or []:
+    for r in records:
         try:
             shapes = [clean_shape(s) for s in r["shapes"]]
             if isinstance(r["notes"], str):
@@ -340,6 +341,6 @@ def load(song):
             rec["dt"], rec["dk"], rec["alive"] = int(r["dt"]), int(r["dk"]), False
             rec["ppq"] = data.get("ppq")
             out.append(rec)
-        except (KeyError, TypeError, ValueError, zlib.error):
+        except UNREADABLE + (zlib.error,):
             continue
     return out

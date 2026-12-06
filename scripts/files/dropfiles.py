@@ -170,13 +170,15 @@ def accept_drops(window, wanted, on_drop):
         polling["job"] = None
         if not window.winfo_exists():
             return
-        while True:
-            try:
-                paths = dropped.get_nowait()
-            except queue.Empty:
-                break
-            on_drop(paths)
-        start()
+        try:
+            while True:
+                try:
+                    paths = dropped.get_nowait()
+                except queue.Empty:
+                    break
+                on_drop(paths)
+        finally:  # (a file that failed to open never stops later drops: audit 2026-12-06)
+            start()
 
     def start():
         if polling["job"] is not None:

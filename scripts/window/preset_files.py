@@ -16,9 +16,9 @@ import os
 import time
 
 from files import about
-from files.safefile import write_text
+from files.safefile import UNREADABLE, write_text
 
-BAD_ENTRY = (TypeError, ValueError, KeyError, AttributeError, IndexError)  # (what reading a damaged entry raises)
+BAD_ENTRY = UNREADABLE  # (what reading a damaged entry raises)
 SPLIT_STEP_S = 2.0  # seconds between the file times of a split list's items (keeps their order; FAT has 2 s steps)
 LISTS = []  # every Folder made (split_old splits all lists sharing one old file)
 _SPLIT_THIS_RUN = set()  # old list files split this run that couldn't be renamed (held): not split again till restart
@@ -72,7 +72,7 @@ class Folder:
         try:
             with open(path, encoding="utf-8-sig") as f:
                 got = json.load(f)
-        except (OSError, ValueError):
+        except UNREADABLE:
             return None
         if not isinstance(got, dict) or not isinstance(got.get("name"), str) or not got["name"].strip():
             return None

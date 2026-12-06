@@ -6,6 +6,10 @@ import os
 import shutil
 import time
 
+# What reading a damaged or hand-made file from outside can raise (audit 2026-12-06): can't open / not JSON, the
+# wrong kinds inside, a number too big for a float (OverflowError), brackets nested past Python's limit.
+UNREADABLE = (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError, RecursionError)
+
 
 def write_bytes(path, data):
     """data = bytes, or byte pieces one after another (a generator: big files are never whole in memory)."""

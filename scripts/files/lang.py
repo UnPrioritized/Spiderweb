@@ -143,7 +143,7 @@ def _read_json(path, shown):
     except json.JSONDecodeError as e:
         problems[shown] = ("line", e.lineno)
         return {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # (nested past Python's limit: never stops the start)
         problems[shown] = ("unreadable", 0)
         return {}
     if not isinstance(got, dict):
