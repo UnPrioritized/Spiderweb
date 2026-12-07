@@ -81,7 +81,7 @@ Unzip Spiderweb-<version>.zip anywhere you like (Desktop, Documents, a USB
 stick...) and run Spiderweb.exe in the Spiderweb folder it makes. Nothing to
 install. Nothing is unpacked or written when it starts either: the program
 sits ready in its data folder, so it starts quickly, even from a hard drive.
-Keep Spiderweb.exe and the data folder together.
+Keep Spiderweb.exe and the data folder together. Needs Windows 10 or newer.
 
 "Windows protected your PC"? Spiderweb.exe isn't signed (a signing
 certificate costs money every year), so Windows doesn't know it yet. Click
