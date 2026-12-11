@@ -151,7 +151,8 @@ def _tm_arrays(tmap):
 
 
 PUSH_S = 1.0  # Kestrel (GPU): events pushed this far ahead of the line (ranking a dense push takes a while)
-CATCH_S = 0.1  # ... a track unmuted while playing comes in this far past the line (what was pushed taken back)
+CATCH_S = 0.05  # ... a track unmuted while playing comes in this far past the sound made (what was pushed taken
+# back; past the line instead, big blocks had made that already: its first notes left out, hunt 2026-12-12)
 # (only when its bytes there are about this many at most: Shinki's 2,786 tracks took 1.2 s to read again, the reading
 # fell behind and the song went near silent for 2 s; more = it comes in where the reading is, as before)
 CATCH_BYTES = 2 << 20
@@ -607,14 +608,18 @@ class LoadedPlayer:
                 self._catches.append((gen, ts[o], ms, ks, skip))
 
     def _catch_tick(self, w0):
-        """(The reader) where tracks unmuted now come in: Kestrel = CATCH_S past the line (its feeder pushed ahead of
-        the reading) while their bytes from there to w0 are about CATCH_BYTES at most (by their checkpoints), None
-        = at the reading (w0; the others' feeders send only what's due, _rewind did it)."""
+        """(The reader) where tracks unmuted now come in: Kestrel = CATCH_S past the sound it made + 2 blocks (its
+        feeder pushed ahead of the reading) while their bytes from there to w0 are about CATCH_BYTES at most (by
+        their checkpoints), None = at the reading (w0; the others' feeders send only what's due, _rewind did it)."""
+        from files.kestrel import RATE as K_RATE
         clock = self.player._clock
-        if self.kind != "kestrel" or clock is None:
+        kout = getattr(self.out, "handle", None)
+        if self.kind != "kestrel" or clock is None or kout is None:
             return None
         t, sec, tmap = clock
-        t_c = int(tmap.tick(sec + time.perf_counter() - t + CATCH_S)) + 1
+        made = kout.k.stats()["rendered"] + 2 * kout.k.block + CATCH_S * K_RATE
+        base = kout._f0 + (t - sec - kout._t0) * K_RATE + getattr(self, "k_align", 0.0)  # (the feeder's song start)
+        t_c = int(tmap.tick((made - base) / K_RATE)) + 1
         if t_c >= w0:
             return None
         back = np.flatnonzero(~self._off_now() & self.off)
@@ -1374,7 +1379,6 @@ class LoadedPlayer:
         gen, cur = -1, None
         checked = 0.0
         held = None  # (frames, msgs, tracks) of a block not whole yet
-        pending = None  # (an unmuted track's notes past what's stamped yet: merged in as the stamping reaches them)
         # a wall stepped over: its silence goes IN ORDER, at the wall's own frame after what came before it (sent at
         # once, notes starting just before it came after it and their offs were left out: they rang on, hunt
         # 2026-10-27); the controllers sent again with it not before it (floor)
@@ -1428,7 +1432,6 @@ class LoadedPlayer:
                     line.reset()
                     wall["t"], wall["floor"] = None, 0.0
                     ahead.clear()
-                    pending = None
                     tm_of = None
                     # (the song's start on a block edge, < 5.3 ms later or sooner: each play puts the same notes in
                     # the same blocks, so Kestrel's remembered limits keep the same ones, F3 2026-10-28)
@@ -1460,13 +1463,14 @@ class LoadedPlayer:
             with self._lock:
                 catches = [c for c in self._catches if c[0] == gen]
                 self._catches.clear()
-            if catches:  # (tracks unmuted: taken back from near the line, pushed again with them)
+            if catches and not any(len(c[1]) for c in catches):  # (nothing of theirs to add: nothing taken back,
+                for c in catches:  # their notes sounding there unheard only)
+                    line.add(c[4])
+            elif catches:  # (tracks unmuted: taken back from near the line, pushed again with them)
                 if tm_of is not tmap:
                     tm_of, tm = tmap, _tm_arrays(tmap)
                 base = kout._f0 + (t_c - sec - kout._t0) * K_RATE + align
-                if pending is not None:  # (an earlier switch's, not pushed yet: taken back alike)
-                    held, pending = (pending if held is None else _merge(held, pending)), None
-                held, pending = self._catch_in(kout, catches, line, ahead, held, tmap, tm, base, stamp, table, counts)
+                held = self._catch_in(kout, catches, line, ahead, held, tmap, tm, base, stamp, table, counts)
             if cur is None:
                 self.prof[3] += 1
                 if horizon is not None:
@@ -1525,16 +1529,13 @@ class LoadedPlayer:
                             took(cur)
                     continue
                 break
-            if not parts and pending is not None and horizon is None:  # (read to the end: nothing more comes)
-                parts, pending = [pending], None
             if not parts:
                 continue
             fr, m, tr, cp = (np.concatenate(a) for a in zip(*parts)) if len(parts) > 1 else parts[0]
-            if pending is not None and len(fr):  # (an unmuted track's notes up to here among them)
-                k = int(np.searchsorted(pending[0], fr[-1], "right"))
-                if k:
-                    fr, m, tr, cp = _merge((fr, m, tr, cp), tuple(a[:k] for a in pending))
-                    pending = tuple(a[k:] for a in pending) if k < len(pending[0]) else None
+            h = len(held[0]) if held is not None and parts[0] is held else 0
+            if 0 < h < len(fr) and fr[h - 1] > fr[h]:  # (an unmuted track's notes held reach past what's stamped
+                # since, _catch_in: put in among them)
+                fr, m, tr, cp = _merge(tuple(a[:h] for a in (fr, m, tr, cp)), tuple(a[h:] for a in (fr, m, tr, cp)))
             if cur is None and len(fr):  # (read only up to its last window: that window's last block waits too,
                 last = int(fr[-1]) // BLOCK * BLOCK  # else it went half now, half in the next push)
                 # ... but only while the reading may still add to it: read past its end (a gap in the song) or
@@ -1601,8 +1602,9 @@ class LoadedPlayer:
         on taken back and pushed again with their events in. Their note-ons too late for that = left out with their
         offs. The line takes their notes after the ones already in it: on a key shared with another track holding
         notes left out, an off may end a note a little early or late, never leaves one ringing (every note sent
-        still gets one off). Returns (the new held: what was taken back with theirs among it, in frame order; theirs
-        past it = pending, merged into the later pushes) - either may be None."""
+        still gets one off). Their notes too late are not counted as left out (no "Overloaded" for them). Returns the
+        new held: what was taken back with theirs among it, in frame order (theirs may reach past what's stamped
+        later: the push puts those in among it, hunt 2026-12-12: they waited for the next note of any track)."""
         from files.kestrel import RATE as K_RATE
         BLOCK = kout.k.block
         rendered = kout.k.stats()["rendered"]
@@ -1636,21 +1638,16 @@ class LoadedPlayer:
             n = stamp(ms, ks, 0, n, ts, self.muted, self.tport, *tm, base, float(K_RATE), least, fr, m, tr, counts,
                       cp, *table, *line.arrays())
             self.sent += int(counts[1])
-            self.thinned += int(counts[0] - counts[1])
             if n:
                 mine.append((fr[:n], m[:n], tr[:n], cp[:n]))
         back = tuple(np.concatenate(a) for a in zip(*back)) if back else None
         if not mine:
-            return back, None
+            return back
         mine = tuple(np.concatenate(a) for a in zip(*mine))
         if len(catches) > 1:  # (rare: two switches before the feeder looked)
             o = np.argsort(mine[0], kind="stable")
             mine = tuple(a[o] for a in mine)
-        if back is None:
-            return None, mine
-        k = int(np.searchsorted(mine[0], back[0][-1], "right"))
-        rest = tuple(a[k:] for a in mine) if k < len(mine[0]) else None
-        return _merge(back, tuple(a[:k] for a in mine)), rest
+        return mine if back is None else _merge(back, mine)
 
     @staticmethod
     def _retime(kout, ahead, held, tm, base, new, base_new, align=0.0):
