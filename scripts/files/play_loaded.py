@@ -139,12 +139,23 @@ def _loops():
 _SONGS = 0  # (loaded MIDIs numbered as Kestrel first plays them: LoadedPlayer._song)
 
 
+def _merge(a, b):
+    """Two (frames, messages, tracks, copies) in frame order as one, in order (b's after a's on a shared frame)."""
+    at = np.searchsorted(a[0], b[0], "right")
+    return tuple(np.insert(x, at, y) for x, y in zip(a, b))
+
+
 def _tm_arrays(tmap):
     """A TimeMap as arrays (ticks, seconds, seconds a tick), for the compiled loops."""
     return (np.asarray(tmap.ticks, np.int64), np.asarray(tmap.secs, np.float64), np.asarray(tmap.spt, np.float64))
 
 
 PUSH_S = 1.0  # Kestrel (GPU): events pushed this far ahead of the line (ranking a dense push takes a while)
+CATCH_S = 0.1  # ... a track unmuted while playing comes in this far past the line (what was pushed taken back)
+# (only when its bytes there are about this many at most: Shinki's 2,786 tracks took 1.2 s to read again, the reading
+# fell behind and the song went near silent for 2 s; more = it comes in where the reading is, as before)
+CATCH_BYTES = 2 << 20
+REWIND_MOST = 1_000_000  # events read ahead read again at most when a mute changes (the latest windows; ~0.1 s)
 PIECE_BLOCKS = 8  # ... at most this many of its blocks a push
 HOLD_BLOCKS = 4  # ... a block not whole yet waits at most until it's this close to being made
 
@@ -232,6 +243,7 @@ class LoadedPlayer:
         self._gen = 0  # (a jump: windows read before it are thrown away)
         self._jump = None  # tick the reader starts again from (asked by the feeder)
         self._unpart = None  # (Kestrel) (generation, part, tick): a part read ahead stopped there (_leave_part)
+        self._catches = []  # (Kestrel) tracks unmuted while playing, read from near the line: _catch_up
         self.thinned = 0  # note-ons left out (budget / late), so far
         self.sent = 0  # note-ons sent
         self.load = None  # (Built-in BASSMIDI's synths: the busiest one's CPU / 100, read by the feeder; 13f)
@@ -531,13 +543,19 @@ class LoadedPlayer:
         o = np.argsort(ts, kind="stable")
         return opened, (ts[o].copy(), ms[o].copy(), ks[o].copy())
 
-    def _reoff(self, t0, gen):
+    def _reoff(self, t0, gen, back_at=None):
         """(The reader, everything before t0 queued) the mutes changed which slots are off: the ones muted now stop
         at t0 (their notes sounding there get their note-offs at t0, never read after), the ones unmuted placed at
-        t0 (their notes sounding there unheard: offs left out; their controllers before t0 sent first)."""
+        t0 (their notes sounding there unheard: offs left out; their controllers before t0 sent first). back_at
+        (Kestrel): the unmuted ones placed there instead, read up to t0 apart (_catch_up)."""
         new = self._off_now()
         gone, back = np.flatnonzero(new & ~self.off), np.flatnonzero(~new & self.off)
         self.off = new
+        if back_at is not None and len(back):
+            self._catch_up(back_at, t0, back, new, gen)
+            back = back[:0]
+            if not len(gone):
+                return
         opened, chase = self._placed(t0, np.concatenate([gone, back]))
         live = np.flatnonzero(opened)
         live = live[~new[live // 2048]]
@@ -545,23 +563,95 @@ class LoadedPlayer:
         if len(live):
             port = self.tport[self.num[live // 2048]] % (16 if self.kind == "kestrel" else 64)
             np.add.at(skip, port * 2048 + live % 2048, opened[live])
-        on = np.flatnonzero(~new)
-        now = self._last_ctl(self._sharing(np.concatenate([gone, back]), on[~np.isin(on, back)]), t0)
-        keep = np.isin(chase[2], self.num[back])
-        ms, ks = chase[1][keep], chase[2][keep]
-        uk, ut = self._newest(now)[:2] if now is not None else ((),) * 2
-        if len(uk) and len(ms):  # (only what's newer than the tracks left on have set on its channels, hunt
-            # 2026-10-30: a muted track's older instrument came back over theirs)
-            key = self._keys(ms, ks)
-            j = np.minimum(np.searchsorted(uk, key), len(uk) - 1)
-            older = (key >= 0) & (uk[j] == key) & (chase[0][keep] <= ut[j])
-            ms, ks = ms[~older], ks[~older]
+        ms, ks, now = self._comeback(t0, chase, back, new, np.concatenate([gone, back]))
         om, ok = self._stops(t0, opened, gone, now)
         # (all at t0, in order: the comeback's controllers on its earlier ticks came amid what was already sent)
         ms, ks = np.concatenate([ms, om]), np.concatenate([ks, ok])
         with self._lock:
             if self._gen == gen and self._jump is None:
                 self._queue.append([np.full(len(ms), t0, np.int64), ms, ks, 0, skip if len(live) else None, None])
+
+    def _comeback(self, t0, chase, back, new, changed):
+        """The controllers of the slots back (unmuted) in chase (_placed's) to send at t0: only what's newer than
+        the tracks left on set on their channels (hunt 2026-10-30: a muted track's older instrument came back over
+        theirs). Returns (messages, track numbers, _last_ctl of the tracks left on sharing changed's channels)."""
+        on = np.flatnonzero(~new)
+        now = self._last_ctl(self._sharing(changed, on[~np.isin(on, back)]), t0)
+        keep = np.isin(chase[2], self.num[back])
+        ms, ks = chase[1][keep], chase[2][keep]
+        uk, ut = self._newest(now)[:2] if now is not None else ((),) * 2
+        if len(uk) and len(ms):
+            key = self._keys(ms, ks)
+            j = np.minimum(np.searchsorted(uk, key), len(uk) - 1)
+            older = (key >= 0) & (uk[j] == key) & (chase[0][keep] <= ut[j])
+            ms, ks = ms[~older], ks[~older]
+        return ms, ks, now
+
+    def _catch_up(self, t_c, t0, back, new, gen):
+        """(The reader, Kestrel) slots unmuted while playing placed at t_c (near the line) and read up to t0, where
+        the reading is: handed to the feeder (_catches), which takes back what it pushed from t_c on and pushes it
+        again with these (user 2026-12-11: an unmuted track came in only where the reading was, ~1 s late)."""
+        opened, chase = self._placed(t_c, back)
+        live = np.flatnonzero(opened)
+        skip = np.zeros(SKIP, np.int64)
+        if len(live):
+            np.add.at(skip, (self.tport[self.num[live // 2048]] % 16) * 2048 + live % 2048, opened[live])
+        ms, ks, _ = self._comeback(t_c, chase, back, new, back)
+        ts2, ms2, ks2 = self._read(back, t0)
+        ts = np.concatenate([np.full(len(ms), t_c, np.int64), ts2]).astype(np.int64)
+        o = np.argsort(ts, kind="stable")
+        ms = np.concatenate([ms, ms2]).astype(np.int32)[o]
+        ks = np.concatenate([ks, ks2]).astype(np.int32)[o]
+        with self._lock:
+            if self._gen == gen and self._jump is None:
+                self._catches.append((gen, ts[o], ms, ks, skip))
+
+    def _catch_tick(self, w0):
+        """(The reader) where tracks unmuted now come in: Kestrel = CATCH_S past the line (its feeder pushed ahead of
+        the reading) while their bytes from there to w0 are about CATCH_BYTES at most (by their checkpoints), None
+        = at the reading (w0; the others' feeders send only what's due, _rewind did it)."""
+        clock = self.player._clock
+        if self.kind != "kestrel" or clock is None:
+            return None
+        t, sec, tmap = clock
+        t_c = int(tmap.tick(sec + time.perf_counter() - t + CATCH_S)) + 1
+        if t_c >= w0:
+            return None
+        back = np.flatnonzero(~self._off_now() & self.off)
+        if not len(back):
+            return None
+        lo, hi = np.zeros(len(back), np.int64), self.limit[back]
+        if len(self.cp_key):
+            j0 = self.cp_key.find(back, self.shown.file_start(t_c), "left") - 1
+            j1 = self.cp_key.find(back, self.shown.file_start(w0), "left")
+            top = len(self.cp_off) - 1
+            lo = np.where(j0 >= self.seg0[back], self.cp_off[np.clip(j0, 0, top)], 0)
+            hi = np.where(j1 < self.seg1[back], self.cp_off[np.clip(j1, 0, top)], hi)
+        return t_c if int((hi - lo).sum()) <= CATCH_BYTES else None
+
+    def _rewind(self, gen):
+        """(The reader, a mute changed) the windows read ahead that the feeder hasn't taken yet thrown away, the
+        reading put back where the first of them started, so they're read again with the new mutes (user
+        2026-12-11: an unmuted track came back only where the reading was, ~1 s late). Only plain windows (they
+        keep the reading's places from before them), the latest REWIND_MOST events of them at most (reading a dense
+        part again made the reading fall behind); returns (their start, span) or None (none to take back)."""
+        with self._lock:
+            q = self._queue
+            if self._gen != gen or self._jump is not None:
+                return None
+            k, n = len(q), 0
+            while k and len(q[k - 1]) > 6 and n + len(q[k - 1][0]) <= REWIND_MOST:
+                k -= 1
+                n += len(q[k][0])
+            if k == len(q):
+                return None
+            gone = [q.pop() for _ in range(len(q) - k)]
+            for e in gone:
+                self._give_back(e)
+            w0, span, kept = gone[-1][6]
+            self._horizon = w0
+        self.pos, self.tick, self.run, self.nxt, self.want, self.done, self.sk_i = kept
+        return w0, span
 
     def _sharing(self, slots, among):
         """The slots of among sharing a port + channel with any of slots (their channel events)."""
@@ -822,7 +912,12 @@ class LoadedPlayer:
                         unplaced = None
                         continue
                     if unplaced is None and not np.array_equal(self._off_now(), self.off):
-                        self._reoff(w0, gen)  # (a track muted / unmuted: read from here or not)
+                        # (a track muted / unmuted: what's read and not taken yet read again, from there read or
+                        # not; Kestrel's unmuted ones from near the line)
+                        back = self._rewind(gen)
+                        if back is not None:
+                            w0, span = back
+                        self._reoff(w0, gen, self._catch_tick(w0))
                         continue
                     if w0 > last:
                         if self._horizon is not None:  # (read to the end: never "fallen behind" past it, else a
@@ -908,7 +1003,8 @@ class LoadedPlayer:
                     with self._lock:
                         if self._gen != gen or self._jump is not None:
                             break
-                        self._queue.append([ts, ms, ks, 0, None, base])
+                        # (+ the reading's places before it: _rewind)
+                        self._queue.append([ts, ms, ks, 0, None, base, (w0, w1 - w0, kept)])
                         self._horizon = w1
                     fresh = False
                     if tmap.sec(w1) - tmap.sec(start) >= READY_S:  # (the play line may start: the Player waits
@@ -1000,6 +1096,12 @@ class LoadedPlayer:
     def _dense_start(self, t0, t1):
         d = self._dense_now()
         return None if d is None else d.start_in(t0, t1)
+
+    def _next(self, T):
+        """(A feeder, under _lock) the next entry read, a window only once tick T reaches its start: one taken
+        early can't be read again with new mutes (_rewind; empty windows of muted tracks went at once)."""
+        q = self._queue
+        return q.popleft() if q and (len(q[0]) <= 6 or q[0][6][0] <= T) else None
 
     def _queued(self):
         """Events read and not played yet."""
@@ -1177,9 +1279,9 @@ class LoadedPlayer:
                     hush = gen >= 0
                     gen, cur = self._gen, None
                     line.reset()
-                if cur is None and self._queue:
-                    cur = self._queue.popleft()
-                    wall_hush = self._took(cur, line)
+                if cur is None:
+                    cur = self._next(T)
+                    wall_hush = cur is not None and self._took(cur, line)
                 horizon = getattr(self, "_horizon", None)
             # (sent after letting go of the lock: a device hanging in this send kept Stop waiting on the lock for
             # good, the window frozen, audit 2026-12-06 row 7)
@@ -1242,7 +1344,7 @@ class LoadedPlayer:
                     wall_hush = False
                     with self._lock:
                         self._give_back(cur)
-                        cur = self._queue.popleft() if self._queue and self._gen == gen else None
+                        cur = self._next(T) if self._gen == gen else None
                         if cur is not None:
                             wall_hush = self._took(cur, line)
                     if wall_hush and not self._stop.is_set():
@@ -1272,6 +1374,7 @@ class LoadedPlayer:
         gen, cur = -1, None
         checked = 0.0
         held = None  # (frames, msgs, tracks) of a block not whole yet
+        pending = None  # (an unmuted track's notes past what's stamped yet: merged in as the stamping reaches them)
         # a wall stepped over: its silence goes IN ORDER, at the wall's own frame after what came before it (sent at
         # once, notes starting just before it came after it and their offs were left out: they rang on, hunt
         # 2026-10-27); the controllers sent again with it not before it (floor)
@@ -1325,13 +1428,14 @@ class LoadedPlayer:
                     line.reset()
                     wall["t"], wall["floor"] = None, 0.0
                     ahead.clear()
+                    pending = None
                     tm_of = None
                     # (the song's start on a block edge, < 5.3 ms later or sooner: each play puts the same notes in
                     # the same blocks, so Kestrel's remembered limits keep the same ones, F3 2026-10-28)
                     raw = kout._f0 + (t_c - sec - kout._t0) * K_RATE
                     align = self.k_align = round(raw / BLOCK) * BLOCK - raw
-                if cur is None and self._queue and self._unpart is None:
-                    cur = unmuted(self._queue.popleft())
+                if cur is None and self._unpart is None:
+                    cur = unmuted(self._next(T))
                     if cur is not None:
                         took(cur)
                 horizon = getattr(self, "_horizon", None)
@@ -1353,6 +1457,16 @@ class LoadedPlayer:
                 tm_of, tm = tmap, new
             if self._stop.is_set():  # (the take-back was slow: Stop came meanwhile, nothing more is pushed)
                 break
+            with self._lock:
+                catches = [c for c in self._catches if c[0] == gen]
+                self._catches.clear()
+            if catches:  # (tracks unmuted: taken back from near the line, pushed again with them)
+                if tm_of is not tmap:
+                    tm_of, tm = tmap, _tm_arrays(tmap)
+                base = kout._f0 + (t_c - sec - kout._t0) * K_RATE + align
+                if pending is not None:  # (an earlier switch's, not pushed yet: taken back alike)
+                    held, pending = (pending if held is None else _merge(held, pending)), None
+                held, pending = self._catch_in(kout, catches, line, ahead, held, tmap, tm, base, stamp, table, counts)
             if cur is None:
                 self.prof[3] += 1
                 if horizon is not None:
@@ -1405,16 +1519,22 @@ class LoadedPlayer:
                 if i >= len(ts):
                     with self._lock:
                         self._give_back(cur)
-                        cur = unmuted(self._queue.popleft()) if self._queue and self._gen == gen and \
-                            self._unpart is None else None
+                        cur = unmuted(self._next(T)) if self._gen == gen and self._unpart is None else None
                         wall["floor"] = 0.0
                         if cur is not None:
                             took(cur)
                     continue
                 break
+            if not parts and pending is not None and horizon is None:  # (read to the end: nothing more comes)
+                parts, pending = [pending], None
             if not parts:
                 continue
             fr, m, tr, cp = (np.concatenate(a) for a in zip(*parts)) if len(parts) > 1 else parts[0]
+            if pending is not None and len(fr):  # (an unmuted track's notes up to here among them)
+                k = int(np.searchsorted(pending[0], fr[-1], "right"))
+                if k:
+                    fr, m, tr, cp = _merge((fr, m, tr, cp), tuple(a[:k] for a in pending))
+                    pending = tuple(a[k:] for a in pending) if k < len(pending[0]) else None
             if cur is None and len(fr):  # (read only up to its last window: that window's last block waits too,
                 last = int(fr[-1]) // BLOCK * BLOCK  # else it went half now, half in the next push)
                 # ... but only while the reading may still add to it: read past its end (a gap in the song) or
@@ -1426,7 +1546,7 @@ class LoadedPlayer:
                     edge = min(edge, last)
             cut = int(np.searchsorted(fr, edge))  # (the block still being filled waits)
             held = (fr[cut:], m[cut:], tr[cut:], cp[cut:]) if cut < len(fr) else None
-            ahead[:] = [c for c in ahead if int(c[0][-1]) >= least]  # (played: gone)
+            ahead[:] =[c for c in ahead if int(c[0][-1]) >= least]  # (played: gone)
             # (in pieces of PIECE_BLOCKS, earliest first: one push of 0.4 s of a dense part took so long to rank
             # that its first blocks were made before it came, all of it then in one block)
             a = 0
@@ -1475,6 +1595,62 @@ class LoadedPlayer:
             ticks, spt = ticks[keep], spt[keep]
         return hash((no, len(ticks), float(ticks.sum()), float(spt.sum()), self.muted.tobytes(), key_of(self.lm),
                      getattr(self.player, "notes_ver", 0), self.shown.key())) | 1
+
+    def _catch_in(self, kout, catches, line, ahead, held, tmap, tm, base, stamp, table, counts):
+        """(Kestrel's feeder) tracks unmuted while playing (the reader's _catch_up): what was pushed from their start
+        on taken back and pushed again with their events in. Their note-ons too late for that = left out with their
+        offs. The line takes their notes after the ones already in it: on a key shared with another track holding
+        notes left out, an off may end a note a little early or late, never leaves one ringing (every note sent
+        still gets one off). Returns (the new held: what was taken back with theirs among it, in frame order; theirs
+        past it = pending, merged into the later pushes) - either may be None."""
+        from files.kestrel import RATE as K_RATE
+        BLOCK = kout.k.block
+        rendered = kout.k.stats()["rendered"]
+        t_c = min(int(c[1][0]) if len(c[1]) else 1 << 62 for c in catches)
+        f_c = base + tmap.sec(t_c) * K_RATE if t_c < 1 << 62 else 0.0
+        at = kout.k.cut(max(int(f_c) // BLOCK, rendered // BLOCK + 2) * BLOCK)
+        back = []  # (frame order: what was pushed, then the block not pushed yet)
+        if at is None:  # (nothing taken back: theirs only from past everything pushed)
+            least = float((max((int(c[0][-1]) for c in ahead if len(c[0])), default=rendered) // BLOCK + 1) * BLOCK)
+        else:
+            if hasattr(kout, "retime"):  # (own shapes' notes went with the cut: again where they were)
+                kout.retime(at, lambda f: f)
+            for c in ahead:
+                k = int(np.searchsorted(c[0], at))
+                if k < len(c[0]):
+                    back.append(tuple(a[k:] for a in c))
+            ahead.clear()
+            least = float(max(at, rendered + BLOCK))
+        if held is not None:
+            back.append(held)
+        mine = []
+        for _, ts, ms, ks, skip in catches:
+            line.add(skip)  # (their notes sounding at t_c: unheard, offs left out)
+            n = len(ts)
+            if not n:
+                continue
+            line.room(midi_play.ons_in(ms, 0, n))
+            fr, m, tr, cp = (np.empty(n, np.uint64), np.empty(n, np.uint32), np.empty(n, np.uint16),
+                             np.empty(n, np.uint32))
+            counts[:2] = 0
+            n = stamp(ms, ks, 0, n, ts, self.muted, self.tport, *tm, base, float(K_RATE), least, fr, m, tr, counts,
+                      cp, *table, *line.arrays())
+            self.sent += int(counts[1])
+            self.thinned += int(counts[0] - counts[1])
+            if n:
+                mine.append((fr[:n], m[:n], tr[:n], cp[:n]))
+        back = tuple(np.concatenate(a) for a in zip(*back)) if back else None
+        if not mine:
+            return back, None
+        mine = tuple(np.concatenate(a) for a in zip(*mine))
+        if len(catches) > 1:  # (rare: two switches before the feeder looked)
+            o = np.argsort(mine[0], kind="stable")
+            mine = tuple(a[o] for a in mine)
+        if back is None:
+            return None, mine
+        k = int(np.searchsorted(mine[0], back[0][-1], "right"))
+        rest = tuple(a[k:] for a in mine) if k < len(mine[0]) else None
+        return _merge(back, tuple(a[:k] for a in mine)), rest
 
     @staticmethod
     def _retime(kout, ahead, held, tm, base, new, base_new, align=0.0):
@@ -1548,6 +1724,7 @@ class LoadedPlayer:
         self.ready.clear()
         self._horizon = None
         self._unpart = None
+        self._catches = []
         self._read_mutes()  # (before the reader picks parts read ahead: they hold every track, hunt 2026-10-28)
         self.silence(reset=True)
         feeder = self._feeder_kestrel if self.kind == "kestrel" else self._feeder
