@@ -1455,11 +1455,17 @@ class RollDrawing:
         for x, y in ((xa, ya), (xb, yb)):
             self.create_oval(x - r, y - r, x + r, y + r, fill=look.CUT, outline="", tags="slice")
 
+    def play_x(self):
+        """The play line's whole-pixel x (roll + its panes). Beat 0 at the view's left sits on kb_w, which can end
+        part way into a pixel: plain rounding put the line under the keyboard, hidden (Home showed no line)."""
+        x = self.t2x(self.app.playhead)
+        return max(round(x), math.ceil(self.kb_w)) if x >= self.kb_w - 1 else round(x)
+
     def draw_playhead(self, keep=False):
         """keep: left as it is when it's already there (redraw with the keyboard + ruler kept)."""
         self.draw_ahead_grey()
         self.draw_rebar_tint()
-        x = round(self.t2x(self.app.playhead))
+        x = self.play_x()
         if keep and self._playhead_x == x and self.find_withtag("playhead&&!ahead&&!rebartint"):
             return
         self.delete("playhead&&!ahead&&!rebartint")

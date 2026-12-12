@@ -880,7 +880,7 @@ class VelocityPane(KeepsItems, tk.Canvas):
         roll = self.app.roll
         if roll.sx is None or not self.winfo_ismapped():
             return
-        x = round(roll.t2x(self.app.playhead))
+        x = roll.play_x()
         if roll.kb_w <= x <= self.winfo_width():
             self.create_line(x, 0, x, self.winfo_height(), fill=look.PLAY_LINE, width=max(1, round(self.scale)),
                              tags="playhead")

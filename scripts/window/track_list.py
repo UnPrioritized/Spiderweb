@@ -4161,6 +4161,7 @@ class TrackList(tk.Canvas):
                 if b > a:
                     self.create_rectangle(a, self.ruler_h, b, h, fill=look.AHEAD_UNMADE, outline="",
                                           stipple="gray12", tags=("playhead", "ahead"))
-        x = round(self.t2x(self.app.playhead))
+        x = self.t2x(self.app.playhead)  # (beat 0 on a name_w part way into a pixel: never rounded under the names)
+        x = max(round(x), math.ceil(self.name_w)) if x >= self.name_w - 1 else round(x)
         if self.name_w <= x <= w:
             self.create_line(x, 0, x, h, fill=look.PLAY_LINE, width=max(1, round(self.scale)), tags="playhead")
