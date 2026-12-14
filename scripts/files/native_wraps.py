@@ -5,6 +5,8 @@ NEEDS: each loop's extension functions (a library without them: fastloops' own l
 
 import numpy as np
 
+NO_LONG = np.zeros(0, np.int64)  # (order_screen / order_rects without long notes set aside)
+
 NEEDS = {
     "paint_order": ("paint_order",), "order_screen": ("screen_count", "order_screen"),
     "order_rects": ("screen_count", "order_rects"), "last_on_pixels": ("last_on_pixels",), "note_top": ("note_top",),
@@ -72,32 +74,37 @@ class Wraps:
             return self.base.paint_order(notes, by_start, rank, nranks, pics, cols, picgroup, ghost)
         return s, e, key, color, first, got
 
-    def _count(self, s, first, b0, b1, t_lo, t_hi):
-        got = self.x.screen_count(s, first, b0, b1, t_lo, t_hi)
-        return got if got >= 0 else self._again("screen_count", got, (s, first, b0, b1, t_lo, t_hi))
+    def _count(self, s, first, b0, b1, t_lo, t_hi, long, t_short):
+        args = (s, first, b0, b1, t_lo, t_hi, long, t_short)
+        got = self.x.screen_count(*args)
+        return got if got >= 0 else self._again("screen_count", got, args)
 
-    def order_screen(self, s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2):
-        cnt = self._count(s, first, b0, b1, t_lo, t_hi)
+    # long, t_short: roll_draw.long_notes' places, and before t_short only those are looked at (the others there
+    # end too early to show: the same pictures; left out (recorded calls) = all looked at). The twins look at all.
+    def order_screen(self, s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2,
+                     long=NO_LONG, t_short=-np.inf):
+        cnt = self._count(s, first, b0, b1, t_lo, t_hi, long, t_short)
         if cnt >= 0:
             out = np.empty((4, cnt), np.int64)
-            args = (s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2, out)
+            args = (s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2, long, t_short, out)
             m = self.x.order_screen(*args)
             if m >= 0 or (m := self._again("order_screen", m, args)) >= 0:
                 return out[0, :m], out[1, :m], out[2, :m], out[3, :m]
-        return self.base.order_screen(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2)
+        return self.base.order_screen(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2,
+                                      long, t_short)
 
     def order_rects(self, s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2, left, right,
-                    keys, row0, row1):
-        cnt = self._count(s, first, b0, b1, t_lo, t_hi)
+                    keys, row0, row1, long=NO_LONG, t_short=-np.inf):
+        cnt = self._count(s, first, b0, b1, t_lo, t_hi, long, t_short)
         if cnt >= 0:
             out = np.empty((5, cnt), np.int64)
-            args = (s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2, left, right, keys,
-                    row0, row1, out)
+            args = (s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2, long, t_short, left,
+                    right, keys, row0, row1, out)
             m = self.x.order_rects(*args)
             if m >= 0 or (m := self._again("order_rects", m, args)) >= 0:
                 return rows_of(out, m)
         return self.base.order_rects(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2,
-                                     left, right, keys, row0, row1)
+                                     left, right, keys, row0, row1, long, t_short)
 
     def last_on_pixels(self, x0, x1, key, color, left, right, keys, row0, row1, out=None):
         kept = out is not None and out.shape[0] == 5 and out.shape[1] >= len(x0)  # (the caller's room, used again)

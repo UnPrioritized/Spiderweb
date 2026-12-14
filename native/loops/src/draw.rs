@@ -174,13 +174,46 @@ fn block_range(s: &[i64], lo: i64, hi: i64, t_lo: f64, t_hi: f64) -> (i64, i64) 
     (a, c)
 }
 
+/// The long notes' places when usable: rising, inside the notes (else none: every note looked at as before).
+#[inline(always)]
+fn long_ok(long: &[i64], n: usize) -> &[i64] {
+    let mut before = -1i64;
+    for &x in long {
+        if x <= before || x as u64 >= n as u64 {
+            return &[];
+        }
+        before = x;
+    }
+    long
+}
+
+/// Rank r's notes to look at, in painting order: long[l0 .. l1] (places), then a2 .. c. Without long notes (or a
+/// t_short not past t_lo) = block_range's a .. c. With them: the notes from t_short on (t_lo .. t_short holds only
+/// long notes or ones ending a pixel and a tick left of the view: roll_draw.long_notes), and the long ones before
+/// it, so one very long note no longer means looking at every note before the view. The same notes show.
+#[inline(always)]
+fn block(s: &[i64], first: &[i64], r: i64, t_lo: f64, t_hi: f64, long: &[i64], t_short: f64)
+         -> (i64, i64, usize, usize) {
+    let (lo, hi) = (first[wrap(r, first.len())], first[wrap(r + 1, first.len())]);
+    let (a, c) = block_range(s, lo, hi, t_lo, t_hi);
+    if long.is_empty() || !(t_short > t_lo) || a >= c {
+        return (a, c, 0, 0);
+    }
+    let (a2, _) = block_range(s, a, c, t_short, t_hi);
+    let l0 = long.partition_point(|&x| x < a);
+    let l1 = l0 + long[l0..].partition_point(|&x| x < a2);
+    (a2, c, l0, l1)
+}
+
 /// How many notes order_screen / order_rects look at (their outputs' room).
 #[inline(always)]
-pub fn screen_count(s: &[i64], first: &[i64], b0: i64, b1: i64, t_lo: f64, t_hi: f64) -> i64 {
+pub fn screen_count(s: &[i64], first: &[i64], b0: i64, b1: i64, t_lo: f64, t_hi: f64, long: &[i64], t_short: f64)
+                    -> i64 {
+    let long = long_ok(long, s.len());
     let mut m = 0;
     for r in b0..b1 {
-        let (lo, hi) = block_range(s, first[wrap(r, first.len())], first[wrap(r + 1, first.len())], t_lo, t_hi);
-        m += hi - lo;
+        let (a2, c, l0, l1) = block(s, first, r, t_lo, t_hi, long, t_short);
+        m += (c - a2).max(0) + (l1 - l0) as i64;
     }
     m
 }
@@ -206,15 +239,16 @@ fn on_screen(s: i64, e: i64, k: i16, ax: f64, bx: f64, kb: f64, w: f64, shown: &
 #[inline(always)]
 pub fn order_screen(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i64], b0: i64, b1: i64, t_lo: f64,
                     t_hi: f64, ax: f64, bx: f64, kb: f64, w: f64, shown: &[Flag], clip: bool, c0: f64, c2: f64,
-                    out: NdMut<i64, 2>) -> i64 {
+                    long: &[i64], t_short: f64, out: NdMut<i64, 2>) -> i64 {
+    let long = long_ok(long, s.len());
     let room = out.sh[1];
     let (x0, rest) = out.d.split_at_mut(room);
     let (x1, rest) = rest.split_at_mut(room);
     let (kk, cc) = rest.split_at_mut(room);
     let mut m = 0usize;
     for r in b0..b1 {
-        let (lo, hi) = block_range(s, first[wrap(r, first.len())], first[wrap(r + 1, first.len())], t_lo, t_hi);
-        for i in lo..hi {
+        let (a2, c, l0, l1) = block(s, first, r, t_lo, t_hi, long, t_short);
+        for i in long[l0..l1].iter().map(|&x| x).chain(a2..c) {
             let i = wrap(i, s.len());
             if let Some((a, b)) = on_screen(s[i], e[i], key[i], ax, bx, kb, w, shown, clip, c0, c2) {
                 x0[m] = f2i(a);
@@ -233,27 +267,30 @@ pub fn order_screen(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i
 #[inline(always)]
 pub fn order_rects(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i64], b0: i64, b1: i64, t_lo: f64,
                    t_hi: f64, ax: f64, bx: f64, kb: f64, w: f64, shown: &[Flag], clip: bool, c0: f64, c2: f64,
-                   left: i64, right: i64, keys: i64, row0: &[i64], row1: &[i64], out: NdMut<i64, 2>) -> i64 {
+                   long: &[i64], t_short: f64, left: i64, right: i64, keys: i64, row0: &[i64], row1: &[i64],
+                   out: NdMut<i64, 2>) -> i64 {
     // (the blocks found with checks (few); then every note in them read with no checks a step: the blocks lie
     // inside the lists, out has room for them all, and each note's key is checked before its first use.
     // Odd inputs: the checked loop)
     let lim = s.len().min(e.len()).min(key.len()).min(color.len());
     let kmax = shown.len().min(row0.len()).min(row1.len()).min(keys.max(0) as usize) as u64;
+    let long = long_ok(long, lim);
     let nb = (b1 - b0).max(0) as usize;
     let mut ranges = need!(room(nb));
     let mut total = 0usize;
     let mut ok = out.sh[0] >= 5 && out.d.len() >= 5 * out.sh[1];
     for r in b0..b1 {
-        let (lo, hi) = block_range(s, first[wrap(r, first.len())], first[wrap(r + 1, first.len())], t_lo, t_hi);
-        if lo < hi {
-            ok &= lo >= 0 && hi as usize <= lim;
-            total += (hi - lo) as usize;
+        let (a2, c, l0, l1) = block(s, first, r, t_lo, t_hi, long, t_short);
+        if a2 < c {
+            ok &= a2 >= 0 && c as usize <= lim;
+            total += (c - a2) as usize;
         }
-        ranges.push((lo, hi));
+        total += l1 - l0; // (long_ok: places inside the notes)
+        ranges.push((a2, c, l0, l1));
     }
     if !ok || total > out.sh[1] {
         return order_rects_checked(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2,
-                                   left, right, keys, row0, row1, out);
+                                   long, t_short, left, right, keys, row0, row1, out);
     }
     // (ONE pass, last note first: a small note (under 4 pixels) is kept when no later one has its pixel, key and
     // size, i.e. when it's the first of them met going backwards (a bit each, zeroed: far smaller than a table of
@@ -270,12 +307,14 @@ pub fn order_rects(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i6
     let (rc, rest) = rest.split_at_mut(room);
     let (rd_, re) = rest.split_at_mut(room);
     let mut p = room; // (the last row written; p >= room - total, so never below 0)
-    for &(lo, hi) in ranges.iter().rev() {
-        for i in (lo.max(0) as usize..hi.max(0) as usize).rev() {
+    for &(a2, c, l0, l1) in ranges.iter().rev() {
+        // (backwards: the rank's short notes from the last, then its long ones before them from the last)
+        let short = (a2.max(0) as usize..c.max(0) as usize).rev();
+        for i in short.chain(long[l0..l1].iter().rev().map(|&x| x as usize)) {
             let k = rd(key, i) as i64;
             if k as u64 >= kmax {
                 return order_rects_checked(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip,
-                                           c0, c2, left, right, keys, row0, row1, out);
+                                           c0, c2, long, t_short, left, right, keys, row0, row1, out);
             }
             let a = rint(rd(s, i) as f64 * ax + bx);
             let b = rint(rd(e, i) as f64 * ax + bx);
@@ -314,11 +353,13 @@ pub fn order_rects(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i6
 #[inline(never)] // (rare odd inputs: kept out of the fast loop's code)
 fn order_rects_checked(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i64], b0: i64, b1: i64, t_lo: f64,
                        t_hi: f64, ax: f64, bx: f64, kb: f64, w: f64, shown: &[Flag], clip: bool, c0: f64, c2: f64,
-                       left: i64, right: i64, keys: i64, row0: &[i64], row1: &[i64], out: NdMut<i64, 2>) -> i64 {
+                       long: &[i64], t_short: f64, left: i64, right: i64, keys: i64, row0: &[i64], row1: &[i64],
+                       out: NdMut<i64, 2>) -> i64 {
+    let long = long_ok(long, s.len());
     let nb = (b1 - b0).max(0) as usize;
     let mut ranges = need!(room(nb));
     for r in b0..b1 {
-        ranges.push(block_range(s, first[wrap(r, first.len())], first[wrap(r + 1, first.len())], t_lo, t_hi));
+        ranges.push(block(s, first, r, t_lo, t_hi, long, t_short));
     }
     let size_all = (right - left + 1) * keys * 4;
     let mut last: Vec<i64> = match try_zeros(size_all.max(0) as usize) {
@@ -327,8 +368,8 @@ fn order_rects_checked(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: 
     };
     let nl = last.len();
     let mut j = 0i64;
-    for &(lo, hi) in &ranges {
-        for i in lo..hi {
+    for &(a2, c, l0, l1) in &ranges {
+        for i in long[l0..l1].iter().map(|&x| x).chain(a2..c) {
             let i = wrap(i, s.len());
             if let Some((a, b)) = on_screen(s[i], e[i], key[i], ax, bx, kb, w, shown, clip, c0, c2) {
                 let (x0, x1) = (imax(f2i(a), left), imin(f2i(b), right));
@@ -347,8 +388,8 @@ fn order_rects_checked(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: 
     let (rd, re) = rest.split_at_mut(room);
     let mut m = 0usize;
     j = 0;
-    for &(lo, hi) in &ranges {
-        for i in lo..hi {
+    for &(a2, c, l0, l1) in &ranges {
+        for i in long[l0..l1].iter().map(|&x| x).chain(a2..c) {
             let i = wrap(i, s.len());
             if let Some((a, b)) = on_screen(s[i], e[i], key[i], ax, bx, kb, w, shown, clip, c0, c2) {
                 let (x0, x1) = (imax(f2i(a), left), imin(f2i(b), right));

@@ -6,12 +6,15 @@ py_loops! {
     paint_order(notes: Nd<i64, 2>, by_start: &[i64], rank: &[i64], nranks: i64, pics: &[Flag], cols: &[i64],
                 picgroup: i64, ghost: i64, s: &mut [i64], e: &mut [i64], key: &mut [i16], color: &mut [i32],
                 first: &mut [i64]) => crate::draw::paint_order;
-    screen_count(s: &[i64], first: &[i64], b0: i64, b1: i64, t_lo: f64, t_hi: f64) => crate::draw::screen_count;
+    screen_count(s: &[i64], first: &[i64], b0: i64, b1: i64, t_lo: f64, t_hi: f64, long: &[i64], t_short: f64)
+                 => crate::draw::screen_count;
     order_screen(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i64], b0: i64, b1: i64, t_lo: f64,
                  t_hi: f64, ax: f64, bx: f64, kb: f64, w: f64, shown: &[Flag], clip: bool, c0: f64, c2: f64,
+                 long: &[i64], t_short: f64,
                  out: NdMut<i64, 2>) => crate::draw::order_screen;
     order_rects(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i64], b0: i64, b1: i64, t_lo: f64,
                 t_hi: f64, ax: f64, bx: f64, kb: f64, w: f64, shown: &[Flag], clip: bool, c0: f64, c2: f64,
+                long: &[i64], t_short: f64,
                 left: i64, right: i64, keys: i64, row0: &[i64], row1: &[i64], out: NdMut<i64, 2>)
                 => crate::draw::order_rects;
     liquify_rects(on: &[i64], slot: &[i64], rank: &[i64], colour: &[i64], x0: &[i64], x1: &[i64], key: &[i64],

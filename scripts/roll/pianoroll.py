@@ -155,6 +155,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         self._start_order = None  # their row numbers in that order
         self._paint_order = None  # the compiled loops' notes in painting order (roll_draw.paint_order)
         self._cover = {}  # Sustain's held notes: the ends to paint (roll_draw.paint_ends)
+        self._long = None  # roll_draw.long_of: the long notes of the ends painted last
         self._img = None         # that picture's pixels (NumPy), to move along when the view moves
         self._exact = None       # timer: the picture painted whole again after it was moved along
         self._shown = None       # the pixels the picture on screen has now (show_image sends only what differs)

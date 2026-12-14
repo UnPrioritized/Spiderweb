@@ -223,9 +223,11 @@ def _block_range(s, lo, hi, t_lo, t_hi):
 
 
 @njit(nogil=True)
-def order_screen(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2):
+def order_screen(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2, long=None,
+                 t_short=0.0):
     """note_rects' screen() from paint_order's notes (ranks b0 .. b1, starts t_lo .. t_hi): x0, x1, key, colour of the ones
-    on screen, already in painting order."""
+    on screen, already in painting order. long, t_short: roll_draw.long_notes (the compiled loop skips notes that
+    end too early to show); every note is looked at here, the same ones show."""
     m = 0
     for r in range(b0, b1):
         lo, hi = _block_range(s, first[r], first[r + 1], t_lo, t_hi)
@@ -251,7 +253,7 @@ def order_screen(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, sho
 
 @njit(nogil=True)
 def order_rects(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2, left, right, keys,
-                row0, row1):
+                row0, row1, long=None, t_short=0.0):
     """order_screen and last_on_pixels in one: the rectangles, without the notes in between."""
     ranges = np.empty((b1 - b0, 2), np.int64)
     for r in range(b0, b1):
@@ -7002,8 +7004,8 @@ def warm():
     winner_pieces(i1, i1, i1 + 1, i1, i1.copy())
     s, e, key, color, first, _ = paint_order(np.zeros((1, 6), np.int64), np.zeros(1, np.int64), i1, 1,
                                              np.zeros(0, bool), np.arange(15, dtype=np.int64), 16, 0)
-    order_screen(s, e, key, color, first, 0, 1, f, f, f, f, f, f, b, False, f, f)
-    order_rects(s, e, key, color, first, 0, 1, f, f, f, f, f, f, b, False, f, f, 0, 0, 1, i1, i1)
+    order_screen(s, e, key, color, first, 0, 1, f, f, f, f, f, f, b, False, f, f, i1, f)
+    order_rects(s, e, key, color, first, 0, 1, f, f, f, f, f, f, b, False, f, f, 0, 0, 1, i1, i1, i1, f)
     last_on_pixels(i1.copy(), i1.copy(), i1.copy(), i1.copy(), 0, 0, 1, i1, i1)
     note_top(np.full(1, -1, np.int64), np.zeros(1, np.uint8), 0, 0, 1, 1, i1, i1, i1, i1, i1, False)
     paint_notes(np.zeros((1, 3), np.uint8), 0, 0, 1, 1, i1, i1, i1, i1, i1, np.zeros((1, 2, 3), np.uint8), False)

@@ -600,6 +600,35 @@ def painting_order(fast, rendered, start, sels, pics, keys, use10, back=None, ru
     return made, others
 
 
+LONG_SAMPLE = 65536  # (long_notes: notes sampled for the usual length)
+LONG_SHARE = 1024  # (about 1 note in this many counts as long)
+LONG_MOST = 256  # (more than 1 in this many long ones = not worth it: none kept)
+LONG_PART = 1 << 22  # (notes gone through at a time: small passing arrays)
+
+
+def long_notes(s, e):
+    """paint_order's notes much longer than the rest: (their places, rising; the length every other note is at
+    most). order_screen / order_rects then look at the notes from "view start minus that length" on plus the long
+    ones before it, so one very long note no longer makes every picture go through all the notes before the view
+    (the same notes show: any limit is exact, the sampled one only decides how fast). (no places, 0) = not worth it."""
+    n = len(s)
+    none = (np.zeros(0, np.int64), 0)
+    if n < LONG_SHARE:
+        return none
+    step = max(1, n // LONG_SAMPLE)
+    sample = e[::step] - s[::step]
+    at = len(sample) - 1 - len(sample) // LONG_SHARE
+    limit = int(np.partition(sample, at)[at])
+    places = []
+    for a in range(0, n, LONG_PART):
+        got = np.flatnonzero(e[a:a + LONG_PART] - s[a:a + LONG_PART] > limit)
+        places.append(got + a)
+        if sum(map(len, places)) > n // LONG_MOST:
+            return none
+    places = np.concatenate(places).astype(np.int64)
+    return (places, limit) if len(places) else none
+
+
 def tempo_tip(t):
     """One line of a ruler tempo mark's tip from what tempo_layout keeps (made only for the marks drawn: 2026-11-14,
     the texts of 58,000 short BPM changes took ~0.2 s a change, nearly all off screen)."""
@@ -1746,6 +1775,14 @@ class RollDrawing:
         self._paint_order = (rendered, key, made)
         return made
 
+    def long_of(self, s, e):
+        """long_notes of these starts and ends, kept while they're the same arrays (paint_order's, or Sustain's held
+        ends)."""
+        got = self._long
+        if got is None or got[0] is not s or got[1] is not e:
+            got = self._long = (s, e, long_notes(s, e))
+        return got[2]
+
     def on_top(self):
         """The shapes whose notes are painted on top (note_rects' only: carried along): the selected ones, or while
         Ctrl+drag copies wait for their notes (pianoroll.copy_src), their originals."""
@@ -2007,13 +2044,16 @@ class RollDrawing:
             b0, b1 = 0, len(first) - 1
             if only is not None and lifted:
                 b0, b1 = (others, b1) if only else (0, others)
-            # (the same notes as visible_notes(t_lo, t_hi) gives, then screen())
+            # (the same notes as visible_notes(t_lo, t_hi) gives, then screen(); before t_short only the long notes
+            # are looked at: the others end over a pixel and a tick left of t_lo, so they can't show)
+            long, most = self.long_of(s, e)
+            short = t_lo - most - 1 / ax - 1 if ax > 0 and len(long) else -math.inf
             args = (s, e, k, c, first, b0, b1, t_lo - longest, float(t_hi), float(ax), float(bx), float(kb), float(w),
                     np.ascontiguousarray(shown, bool), bool(clip), float(clip[0]) if clip else 0.0,
-                    float(clip[2]) if clip else 0.0)
+                    float(clip[2]) if clip else 0.0, long, float(short))
             if drafted is None:
                 left, right = int(kb) - 2, int(w) + 2
-                return fast.order_rects(*args, left, right, app.keys, row0, row1)
+                return fast.order_rects(*args[:-2], left, right, app.keys, row0, row1, *args[-2:])
             main = fast.order_screen(*args)
         sels = list(lifted)
 
