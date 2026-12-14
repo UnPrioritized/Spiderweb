@@ -9,6 +9,7 @@ import numpy as np
 
 from files.lang import tr
 from roll import roll_loaded as RL
+from roll.roll_draw import GHOST_BASE
 from window import look
 from window.widgets import Scrub, Tooltip, good, remember_place
 from window.widgets_tips import greyed_why
@@ -90,6 +91,38 @@ class RowJob:
             if self.stop:
                 break
             self.out.append(((r, j, c), row_mask(self.lm, r, self.ax, -float(j * TILE), TILE, c, self.chain)))
+        self.done = True
+
+
+MUTED_CODE = 1 << 12  # all_codes: a muted track's note (faint in the read: under the others, like the piano roll's)
+
+
+def all_codes(lm, ax, bx, W, nk, order, faint, chain=None):
+    """The All tracks row's exact picture of a loaded MIDI: keys 0..nk-1 x W pixels, the colour group (COLOURS_16) of
+    the note on top, MUTED_CODE for a muted (faint) track's, -1 none; None = stopped / unreadable. order = the tracks
+    top first."""
+    try:
+        tab, _ = RL.exact_tab(lm, ax, bx, W, 0, nk, tracks=order, faint=faint, chain=chain)
+    except Exception:  # (a file that changed / went: the small pictures stay)
+        RL.write_log_now()
+        return None
+    if tab is None:
+        return None
+    group = tab // 32
+    return np.where(tab < 0, -1, np.where(group >= GHOST_BASE, MUTED_CODE, group)).astype(np.int16)
+
+
+class AllJob:
+    """all_codes of blocks j0..j1 (SQUARE px each) read in one go on a background thread."""
+
+    def __init__(self, lm, place, ax, j0, j1, nk, order, faint, chain=None):
+        self.lm, self.place, self.ax, self.j0, self.j1, self.nk = lm, place, ax, j0, j1, nk
+        self.order, self.faint, self.chain = order, faint, chain
+        self.out, self.done = None, False
+
+    def run(self):
+        self.out = all_codes(self.lm, self.ax, -float(self.j0 * SQUARE), (self.j1 - self.j0 + 1) * SQUARE, self.nk,
+                             self.order, self.faint, self.chain)
         self.done = True
 
 

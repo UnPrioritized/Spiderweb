@@ -43,8 +43,8 @@ from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pai
 from window import look
 from window.notes_wait import stale_ok
 from window.track_windows import AddTracksBox, PropertiesBox
-from window.track_pictures import (SQUARE, TILE, BehindWindow, RowJob, cut_text, moved_on, moved_to, notes_on,
-                                   old_owners, row_mask, shape_ids, small_mask, squares, sync_onion)
+from window.track_pictures import (MUTED_CODE, SQUARE, TILE, AllJob, BehindWindow, RowJob, all_codes, cut_text,
+                                   moved_on, moved_to, notes_on, old_owners, row_mask, shape_ids, small_mask, squares, sync_onion)
 from window.widgets import Tooltip, bad, good, read_number
 
 VIEW_FAR = float(MOST_TICK)  # beats: the list's view never past this (a loaded MIDI's farthest tick at PPQ 1)
@@ -179,6 +179,7 @@ class TrackList(tk.Canvas):
         self._tempo_sheet = None  # the same of the Conductor row's
         self._all_sheet = None  # the same of the All tracks row's
         self._all_place, self._all_blocks = None, OrderedDict()  # loaded_tops' blocks and what they were made for
+        self._all_ex, self._all_job = None, None  # all_exact's blocks (+ what for) and its background read
         self._pics = None  # (LoadedMidi, small_pics' arrays)
         # a loaded MIDI's exact rows: the zoom they're for, {(row, block): keys x TILE mask, False = unreadable}
         # (oldest used first), their bytes, the background reading
@@ -3836,17 +3837,33 @@ class TrackList(tk.Canvas):
             n, row = n[keep], row[keep]
         colours, ids = [], {}  # the colours in painting order; colour -> its number there
 
-        def colour_id(slot):
-            c = look.TRACK_MUTED if slot in self.muted else self.colour_of(slot)
+        def number(c):
             if c not in ids:
                 ids[c] = len(colours)
                 colours.append(c)
             return ids[c]
+
+        def colour_id(slot):
+            return number(look.TRACK_MUTED if slot in self.muted else self.colour_of(slot))
         if loaded:  # (each key x pixel: the colour painted last there, -1 none)
-            lut = np.full(len(lm.tracks) + 1, -1, np.int64)  # (track -> its colour; the last = none)
-            for r in loaded:
-                lut[r] = colour_id(-1 - r)
-            top = lut[self.loaded_tops(lm, loaded, cx, cw, span)]
+            exact = self.all_exact(lm, loaded, cx, cw, span)  # (user 2026-12-15: full resolution, read exactly)
+            if any(codes is None for _, codes in exact):  # (blocks not read yet: the small pictures there)
+                lut = np.full(len(lm.tracks) + 1, -1, np.int64)  # (track -> its colour; the last = none)
+                for r in loaded:
+                    lut[r] = colour_id(-1 - r)
+                top = lut[self.loaded_tops(lm, loaded, cx, cw, span)]
+            else:
+                top = np.full((span, cw), -1, np.int64)
+            for j, codes in exact:
+                if codes is None:
+                    continue
+                a, b = max(cx, j * SQUARE), min(cx + cw, (j + 1) * SQUARE)
+                part = codes[:, a - j * SQUARE:b - j * SQUARE]
+                found = np.unique(part[part >= 0])
+                lut = np.full(MUTED_CODE + 2, -1, np.int64)  # (code + 1 -> colour number)
+                for g in found.tolist():
+                    lut[g + 1] = number(look.TRACK_MUTED if g == MUTED_CODE else self.group_colour(g))
+                top[:, a - cx:b - cx] = lut[part + 1]
         else:
             top = np.full((span, cw), -1, np.int64)
         if len(n):
@@ -3943,6 +3960,117 @@ class TrackList(tk.Canvas):
                 blocks.move_to_end(j)
             parts.append(got)
         return np.concatenate(parts, axis=1)[:, cx % SQUARE:cx % SQUARE + cw]
+
+    def group_colour(self, g):
+        """Colour group g's colour in the list (colour_of's look)."""
+        fill, edge = SLOT_COLORS[g]
+        return fill if look.DARK else edge
+
+    def all_exact(self, lm, loaded, cx, cw, span):
+        """paint_all's loaded tracks read exactly: [(block j, all_codes of that SQUARE-wide block or None = not read
+        yet)] for the blocks pixels cx .. cx + cw - 1 reach. Read in the frame when guessed quick (RL.INLINE_S), else
+        on a thread (the row painted again when it's done); meanwhile the last exact blocks from before a mute / order
+        change, else the small pictures. Guessed slower than RL.EXACT_MOST_S: the small pictures only, like the
+        piano roll's far zoom."""
+        order = RL.paint_order(self.app, lm)
+        listed = set(loaded)
+        order = tuple(r for r in (order or reversed(loaded)) if r in listed)
+        faint = frozenset(r for r in loaded if -1 - r in self.muted)
+        chain = LS.chain_of(self.app)
+        place = (id(lm), lm.hide_ver, self.sx, span, order, faint, LS.map_key(self.app.loaded_map))
+        js = range(cx // SQUARE, (cx + cw - 1) // SQUARE + 1)
+        ex = self._all_ex
+        if ex is None or ex["place"] != place:
+            # (same file + zoom: the last exact blocks stand in, so a mute never shows the small pictures)
+            old = (ex["blocks"] or ex["old"]) if ex is not None and ex["place"][:4] == place[:4] else {}
+            ex = self._all_ex = {"place": place, "blocks": OrderedDict(), "old": old, "slow": False}
+            self.stop_all_job()
+        ex["args"], ex["view"] = (lm, order, faint, chain, span), js
+        blocks = ex["blocks"]
+        for j in js:
+            if j in blocks:
+                blocks.move_to_end(j)
+        miss = [j for j in js if j not in blocks]
+        if miss and not ex["slow"] and not RL.changed(self, lm) and RL.speed.loops():
+            j0, j1 = miss[0], miss[-1]
+            took = self.all_took(ex, j0, j1)
+            job = self._all_job
+            if took > RL.EXACT_MOST_S:
+                ex["slow"] = True
+            elif took <= RL.INLINE_S and not any(j in ex["old"] for j in miss):  # (stand-ins shown: no wait)
+                self.stop_all_job()
+                self.keep_all(ex, j0, all_codes(lm, self.sx / lm.ppq, -float(j0 * SQUARE), (j1 - j0 + 1) * SQUARE,
+                                                span, order, faint, chain))
+            elif job is None or job.place != place or not (job.j0 <= j0 and j1 <= job.j1):
+                self.start_all(ex, j0, j1)
+        if not miss:
+            self.all_ahead(ex)
+        old = ex["old"]
+        return [(j, blocks[j] if j in blocks else old.get(j)) for j in js]
+
+    def all_took(self, ex, j0, j1):
+        """About how long reading blocks j0..j1 exactly takes (s)."""
+        lm, order, _, chain, _ = ex["args"]
+        return RL.guess_bytes(lm, order, self.sx / lm.ppq, -float(j0 * SQUARE), (j1 - j0 + 1) * SQUARE,
+                              chain) / RL.rate_of(lm)
+
+    def start_all(self, ex, j0, j1):
+        lm, order, faint, chain, span = ex["args"]
+        job = self._all_job = AllJob(lm, ex["place"], self.sx / lm.ppq, j0, j1, span, order, faint, chain)
+        threading.Thread(target=job.run, daemon=True, name="all tracks row").start()
+        self.after(RL.POLL_MS, self._poll_all)
+
+    def all_ahead(self, ex):
+        """The view's blocks all read: the ones half a view past each side read in the background next (scrolling
+        finds them read, never in the frame), up to the song's end."""
+        if self._all_job is not None or ex["slow"]:
+            return
+        lm, _, _, chain, _ = ex["args"]
+        js, blocks = ex["view"], ex["blocks"]
+        n = len(js) // 2 + 1
+        last = int(LS.shown_span(chain, lm)[1] * self.sx / lm.ppq) // SQUARE
+        for side in (range(js[-1] + 1, min(js[-1] + 1 + n, last + 1)), range(max(0, js[0] - n), js[0])):
+            need = [j for j in side if j not in blocks]
+            if need:
+                j0, j1 = need[0], need[-1]
+                if self.all_took(ex, j0, j1) <= RL.EXACT_MOST_S:
+                    self.start_all(ex, j0, j1)
+                return
+
+    def keep_all(self, ex, j0, codes):
+        """all_codes read from block j0 on, kept block by block (ALL_BLOCKS at most, the oldest used go)."""
+        if codes is None:
+            return
+        blocks = ex["blocks"]
+        for k in range(codes.shape[1] // SQUARE):
+            blocks[j0 + k] = codes[:, k * SQUARE:(k + 1) * SQUARE]
+            blocks.move_to_end(j0 + k)
+        while len(blocks) > ALL_BLOCKS:
+            blocks.popitem(last=False)
+
+    def stop_all_job(self):
+        self._all_job = None  # (a job let go finishes on its own; what it read is dropped)
+
+    def _poll_all(self):
+        job = self._all_job
+        if job is None:
+            return
+        if not job.done:
+            self.after(RL.POLL_MS, self._poll_all)
+            return
+        self._all_job = None
+        ex = self._all_ex
+        if ex is not None and ex["place"] == job.place and job.out is not None:
+            self.keep_all(ex, job.j0, job.out)
+            if any(job.j0 <= j <= job.j1 for j in ex["view"]):  # (shown ones came: painted again with them)
+                self._all_sheet = None
+                self.request_redraw()
+            else:  # (read ahead: the kept squares there painted from the small pictures are dropped)
+                st = self._all_sheet
+                if st is not None:
+                    for p in [p for p in st["tiles"] if job.j0 <= p[0] <= job.j1]:
+                        del st["tiles"][p]
+                self.all_ahead(ex)
 
     def small_pics(self, lm):
         """Every track's loading-pass small picture packed end to end for fastloops.all_tops: (data, offsets, rows,
