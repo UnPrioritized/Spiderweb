@@ -2237,8 +2237,10 @@ class Companion(DominoBar, DominoSettings):
         app = self.app
         try:  # (the song's remembered shapes written beside it before leaving)
             self.save_now()
-        except Exception:
-            pass
+        except Exception:  # (disk errors are said inside save_now; anything else = a bug: logged, leaving goes on)
+            import sys
+            from files import errors
+            errors.report(*sys.exc_info(), "(saving remembered shapes on leaving Draw on Domino)")
         try:
             app.tool.trace_remove("write", self._trace)
         except tk.TclError:
