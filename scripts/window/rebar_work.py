@@ -134,7 +134,7 @@ def dense_ticks(app, pl):
         short = new[len(s):] <= new[:len(s)]
         if short.any():
             more = np.setdiff1d(more, np.setdiff1d(e[short], np.concatenate([s, e[~short]])))
-            e = e[~short]
+            e = np.where(short, -1, e)  # (-1 = not counted; kept in place: forecast pairs s and e note by note)
     ticks = np.concatenate([own, np.setdiff1d(more, own)]) if len(more) else own
     return ticks, own, s, e
 
