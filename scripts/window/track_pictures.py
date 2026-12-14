@@ -311,6 +311,23 @@ def cut_text(text, room, measure):
     """text, or as much of it as fits in room pixels followed by "…"."""
     if measure(text) <= room:
         return text
-    while text and measure(text + "…") > room:
-        text = text[:-1]
-    return text + "…"
+    def fits(k):
+        return measure(text[:k] + "…") <= room
+    # (a letter at a time asked Tk ~50 times for a long name, half of a fast scroll's time: the cut guessed from
+    # the letters' own widths (each measured once, kept by measure), then checked exactly; halving if it's off)
+    w, k = measure("…"), 0
+    for c in text[:-1]:
+        w += measure(c)
+        if w > room:
+            break
+        k += 1
+    if fits(k) and (k + 1 >= len(text) or not fits(k + 1)):
+        return text[:k] + "…"
+    lo, hi = 0, len(text) - 1  # (the longest fitting cut is lo..hi letters)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if measure(text[:mid] + "…") <= room:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo] + "…"

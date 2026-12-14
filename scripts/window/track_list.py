@@ -62,6 +62,7 @@ FAINT = 25      # % the tracks shown behind the current one are drawn at, at fir
 ROWS_INLINE_S = 0.12  # a loaded MIDI's rows read exactly in the redraw itself for this long at most (the picture is
 # made again only after zooming or scrolling far: a slower one then beats rows changing look)
 TILES_BYTES = 128 << 20  # blocks kept at most (the oldest used go first)
+AHEAD_MS = 50  # scrolling resting this long = the squares around the view painted (paint_ahead)
 ALL_BLOCKS = 96  # the All tracks row's blocks of a loaded MIDI kept at most (keys x SQUARE each, the oldest used go)
 INDENT = 12  # px (x scale): a folder's sub-rows indented by this in the names (and its name after its ▾)
 FOLD_W = 14  # px (x scale): a press this near the names' left edge on a folder = opened / shut
@@ -191,6 +192,8 @@ class TrackList(tk.Canvas):
         # redraw's parts (layer): name -> what was drawn last time; while one is drawn, its items are written down
         # here instead of sent (_rec), the names drawn this redraw (_drawn)
         self._layers, self._rec, self._drawn, self._moved = {}, None, set(), False
+        self._names_off = 0  # (how far up the name rows' items are moved now: draw_names)
+        self._ahead = None  # (paint_ahead waiting)
         self.tip = Tooltip(self, "")
         self.bind("<Configure>", lambda e: self.request_redraw())
         # (shown again by Tab at the same size: no <Configure>, and the redraw asked for before it was mapped did
@@ -3107,9 +3110,9 @@ class TrackList(tk.Canvas):
         return 0
 
     @contextlib.contextmanager
-    def layer(self, name, group=None):
+    def layer(self, name, group=None, dy=0):
         """One part of redraw: the items made inside are only written down; the same as last time = the canvas keeps
-        its items, else they're replaced (tagged name and group: LAYER_ORDER)."""
+        its items, else they're replaced (tagged name and group: LAYER_ORDER), moved dy down once made."""
         self._rec = rec = []
         try:
             yield
@@ -3122,6 +3125,8 @@ class TrackList(tk.Canvas):
         tags = (name, group or name)
         for kind, args, kw in rec:
             super()._create(kind, args, dict(kw, tags=tags))
+        if dy:
+            self.move(name, 0, dy)
         self._layers[name] = rec
         self._moved = True
 
@@ -3176,13 +3181,31 @@ class TrackList(tk.Canvas):
                 self.mute_squares(st, st.get("muted") or set())
             if st["marks"] != marks:
                 self.remark(st, marks)
-        got = self.tiled("_sheet", key, xw, yw, SQUARE, self.sheet_with_bg)
+        # (only the squares shown painted now; the ring around them once scrolling rests: a fast scrollbar drag
+        # jumping a screen a step threw the ring away every step, half of each step's painting)
+        got = self.tiled("_sheet", key, xs, ys, SQUARE, self.sheet_with_bg)
         self._sheet["marks"] = marks
         self._sheet["muted"] = set(self.muted)
         for j in ys:
             for i in xs:
                 self.create_image(x0 + i * SQUARE - ox, y0 + j * SQUARE - self.top, image=got[(i, j)].photo,
                                   anchor="nw")
+        if self._ahead is not None:
+            self.after_cancel(self._ahead)
+            self._ahead = None
+        ring = [(xw, (j,)) for j in yw if j not in ys] + [((i,), ys) for i in xw if i not in xs]
+        if any(p not in got for cols, rows in ring for p in ((i, j) for j in rows for i in cols)):
+            self._ahead = self.after(AHEAD_MS, lambda: self.paint_ahead(key, ring))
+
+    @stale_ok
+    def paint_ahead(self, key, ring):
+        """paint's ring of squares around the view (each side on its own: one picture over the ring would paint the
+        middle again), while nothing changed since."""
+        self._ahead = None
+        if self._sheet is None or self._sheet["key"] != key:
+            return
+        for cols, rows in ring:
+            self.tiled("_sheet", key, cols, rows, SQUARE, self.sheet_with_bg)
 
     def tiled(self, name, key, xs, ys, th, paint):
         """The kept squares of picture name (self.<name> = {"key", "tiles", "pix", "marks"}; None = all painted
@@ -3308,7 +3331,13 @@ class TrackList(tk.Canvas):
         """paint_sheet's picture + the mask of its pixels showing their row's background (remark recolours those)."""
         img = self.paint_sheet(cx, cy, cw, ch)
         base, kind, listed = self._kind
-        return img, (img == base[kind][:, None, :]).all(axis=2) & listed[:, None]
+        b = base[kind]  # (each pixel row's background; red, green, blue compared apart: .all(axis=2) was 3x slower
+        # than painting the picture, a fast scroll's biggest part)
+        bg = img[:, :, 0] == b[:, 0, None]
+        bg &= img[:, :, 1] == b[:, 1, None]
+        bg &= img[:, :, 2] == b[:, 2, None]
+        bg &= listed[:, None]
+        return img, bg
 
     def paint_notes(self, img, rows, cx, cy):
         """Each track's notes as lines in its row (the project's whole key range over the row's height, like
@@ -3996,26 +4025,33 @@ class TrackList(tk.Canvas):
         line_row, line_ch = self.lines()[:2]
         chans = self.row_chans()
         ind = round(INDENT * s)
+        # (rows written down where they sit in the whole list, then moved up by the scroll: a scroll keeps every row's
+        # items and moves them all in one go; written on screen, every row was made again each scroll step)
+        off = self.top
+        if self._names_off != off:
+            self.move("names", 0, self._names_off - off)
+            self._names_off = off
+        ctop = top + off  # (the rows' top edge, in the list's places)
         for line in range(max(0, self.top // self.row_h), len(line_row)):
-            ya = top + line * self.row_h - self.top
-            if ya > h:
+            ya = top + line * self.row_h
+            if ya - off > h:
                 break
             yb = ya + self.row_h
-            with self.layer(f"n{line}", "names"):  # (each row kept while it looks the same)
+            with self.layer(f"n{line}", "names", -off):  # (each row kept while it looks the same)
                 row, c = int(line_row[line]), int(line_ch[line])
                 slot = int(slots[row])
                 if c >= 0:  # (an open folder's sub-row: indented "Ch n" in its colour, its own speaker)
                     picked = slot == self.current and self.current_ch == c and not self.conductor_on
                     chosen = (slot, c) in self.sel_ch  # (picked along with it: fainter, as tracks)
                     if picked or chosen:
-                        self.create_rectangle(0, max(ya, top), x1, yb, fill=look.TRACK_PICK if picked else look.TRACK_SELECT,
+                        self.create_rectangle(0, max(ya, ctop), x1, yb, fill=look.TRACK_PICK if picked else look.TRACK_SELECT,
                                               outline="")
                     elif self.aimed_ch(row) == c:  # (its track row highlighted: new notes go here, user 2026-10-29)
                         w = max(1, round(2 * s))
-                        self.create_rectangle(w / 2, max(ya, top) + w / 2, x1 - w / 2, yb - w / 2, outline=look.TRACK_PICK,
+                        self.create_rectangle(w / 2, max(ya, ctop) + w / 2, x1 - w / 2, yb - w / 2, outline=look.TRACK_PICK,
                                               width=w)
                     mid = (ya + yb) / 2
-                    if self.row_h >= 12 * s and mid > top:
+                    if self.row_h >= 12 * s and mid > ctop:
                         self.create_text(18 * s + ind, mid, text=tr("tracks.channel", ch=c + 1), anchor="w", font=font,
                                          fill=look.TRACK_PICK_TEXT if picked else look.TRACK_SELECT_TEXT if chosen
                                          else self.chan_colour(c))
@@ -4028,10 +4064,10 @@ class TrackList(tk.Canvas):
                 picked = slot == self.current and self.current_ch is None and not self.conductor_on
                 chosen = not picked and slot in self.selected  # (selected along with it: a fainter blue, like Domino)
                 if picked or chosen:
-                    self.create_rectangle(0, max(ya, top), x1, yb, fill=look.TRACK_PICK if picked else look.TRACK_SELECT,
+                    self.create_rectangle(0, max(ya, ctop), x1, yb, fill=look.TRACK_PICK if picked else look.TRACK_SELECT,
                                           outline="")
                 elif (self.own_track(slot) or {}).get("auto"):  # (added by Spiderweb for a shape's colours, user)
-                    self.create_rectangle(0, max(ya, top), x1, yb, fill=look.TRACK_ADDED, outline="")
+                    self.create_rectangle(0, max(ya, ctop), x1, yb, fill=look.TRACK_ADDED, outline="")
                 if self.row_h >= 12 * s:
                     colour = (look.TRACK_PICK_TEXT if picked else look.TRACK_SELECT_TEXT if chosen else look.TRACK_TEXT)
                     ch = tr("tracks.folder_ch", n=len(chans[row])) if folder else self.channel_of(slot)
@@ -4041,7 +4077,7 @@ class TrackList(tk.Canvas):
                     room = x1 - 26 * s - left - measure(ch) - 8 * s - mark
                     name = cut_text(self.name_of(row), room, measure)
                     mid = (ya + yb) / 2
-                    if mid > top:
+                    if mid > ctop:
                         dot = 10 * s + (ind if folder else 0)
                         if slot in self.behind:  # (shown behind the current track: a dot in its colour)
                             r = 3.5 * s
