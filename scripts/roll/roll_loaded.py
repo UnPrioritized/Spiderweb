@@ -12,6 +12,7 @@ of colour numbers (roll_draw's note colours: the channel's, shaded by velocity):
   it reaches (stand_in), the OVERVIEW elsewhere: from the loading pass's grid (which track sounds highest in each
   key x 1/16 beat), a few ms at any size. Far out on a giant song (EXACT_MOST_S) the overview alone."""
 
+from collections import OrderedDict
 import math
 import os
 import threading
@@ -420,6 +421,9 @@ class LoadedNotes:
         tl = getattr(self.app, "track_list", None)
         if tl is not None:
             tl._pics = None
+            # (+ the All tracks row's exact blocks and their read: they held the old MIDI too, hunt 2026-12-15)
+            tl._all_ex = tl._all_job = tl._all_place = None
+            tl._all_blocks = OrderedDict()
 
 
 def cut(e, rows, d, W):

@@ -3196,23 +3196,25 @@ class TrackList(tk.Canvas):
             self._ahead = None
         ring = [(xw, (j,)) for j in yw if j not in ys] + [((i,), ys) for i in xw if i not in xs]
         if any(p not in got for cols, rows in ring for p in ((i, j) for j in rows for i in cols)):
-            self._ahead = self.after(AHEAD_MS, lambda: self.paint_ahead(key, ring))
+            shown = [(i, j) for j in ys for i in xs]
+            self._ahead = self.after(AHEAD_MS, lambda: self.paint_ahead(key, ring, shown))
 
     @stale_ok
-    def paint_ahead(self, key, ring):
+    def paint_ahead(self, key, ring, shown):
         """paint's ring of squares around the view (each side on its own: one picture over the ring would paint the
-        middle again), while nothing changed since."""
+        middle again), while nothing changed since; the squares shown never pushed out by it."""
         self._ahead = None
         if self._sheet is None or self._sheet["key"] != key:
             return
         for cols, rows in ring:
-            self.tiled("_sheet", key, cols, rows, SQUARE, self.sheet_with_bg)
+            self.tiled("_sheet", key, cols, rows, SQUARE, self.sheet_with_bg, held=shown)
 
-    def tiled(self, name, key, xs, ys, th, paint):
+    def tiled(self, name, key, xs, ys, th, paint, held=()):
         """The kept squares of picture name (self.<name> = {"key", "tiles", "pix", "marks"}; None = all painted
         again): SQUARE wide, th high, columns xs x rows ys. The missing ones painted together in one go (paint(cx, cy,
         cw, ch) -> image, or (image, background mask): then each square's pixels kept in "pix" for remark), all of
-        them again when key changes. Returns {(column, row): Photo}."""
+        them again when key changes. held: kept squares never pushed out now (on screen: a pushed-out square's
+        picture is deleted, the canvas showed white there, hunt 2026-12-15). Returns {(column, row): Photo}."""
         st = getattr(self, name)
         if st is None or st["key"] != key:
             st = {"key": key, "tiles": OrderedDict(), "pix": {}, "marks": None}
@@ -3233,9 +3235,10 @@ class TrackList(tk.Canvas):
                 kept[(i, j)] = photo
                 if bg is not None:
                     pix[(i, j)] = (part, bg[cut].copy())
-        for p in want:
+        held = [p for p in held if p in kept]
+        for p in held + want:
             kept.move_to_end(p)
-        while len(kept) > max(SQUARES_KEPT, 2 * len(want)):  # (the longest unseen go)
+        while len(kept) > max(SQUARES_KEPT, 2 * (len(want) + len(held))):  # (the longest unseen go)
             pix.pop(kept.popitem(last=False)[0], None)
         return kept
 
@@ -3991,18 +3994,24 @@ class TrackList(tk.Canvas):
             if j in blocks:
                 blocks.move_to_end(j)
         miss = [j for j in js if j not in blocks]
-        if miss and not ex["slow"] and not RL.changed(self, lm) and RL.speed.loops():
-            j0, j1 = miss[0], miss[-1]
+        job = self._all_job
+        # (a running read reaching the view keeps its blocks: only the others are read now; dropping it for one quick
+        # edge square left the rest blurry for good, hunt 2026-12-15. One reading only ahead (nothing shown) is let
+        # go: after a jump the view waited seconds behind it, fix check 2026-12-15)
+        if job is not None and (job.place != place or not any(job.j0 <= j <= job.j1 for j in miss)):
+            job = None
+        need = [j for j in miss if job is None or not job.j0 <= j <= job.j1]
+        if need and not ex["slow"] and not RL.changed(self, lm) and RL.speed.loops():
+            j0, j1 = need[0], need[-1]
             took = self.all_took(ex, j0, j1)
-            job = self._all_job
             if took > RL.EXACT_MOST_S:
                 ex["slow"] = True
-            elif took <= RL.INLINE_S and not any(j in ex["old"] for j in miss):  # (stand-ins shown: no wait)
-                self.stop_all_job()
+            elif took <= RL.INLINE_S and not any(j in ex["old"] for j in need):  # (stand-ins shown: no wait)
                 self.keep_all(ex, j0, all_codes(lm, self.sx / lm.ppq, -float(j0 * SQUARE), (j1 - j0 + 1) * SQUARE,
                                                 span, order, faint, chain))
-            elif job is None or job.place != place or not (job.j0 <= j0 and j1 <= job.j1):
+            elif job is None:
                 self.start_all(ex, j0, j1)
+            # (else: read once the running one lands, _poll_all)
         if not miss:
             self.all_ahead(ex)
         old = ex["old"]
@@ -4062,7 +4071,12 @@ class TrackList(tk.Canvas):
         ex = self._all_ex
         if ex is not None and ex["place"] == job.place and job.out is not None:
             self.keep_all(ex, job.j0, job.out)
-            if any(job.j0 <= j <= job.j1 for j in ex["view"]):  # (shown ones came: painted again with them)
+            # (where the view IS now: ex["view"] is only the last squares painted; shown blocks came or some are
+            # still missing (read after this one, all_exact) = the row painted again)
+            ox = self.left_px()
+            now = range(ox // SQUARE, (ox + max(1, self.winfo_width() - self.name_w) - 1) // SQUARE + 1)
+            ex["view"] = now
+            if any(job.j0 <= j <= job.j1 or j not in ex["blocks"] for j in now):
                 self._all_sheet = None
                 self.request_redraw()
             else:  # (read ahead: the kept squares there painted from the small pictures are dropped)
