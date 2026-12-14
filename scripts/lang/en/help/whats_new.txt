@@ -38,6 +38,8 @@ What's new:
 
 • Hz bass: a long Arpeggio with a release no longer freezes after each change, edits on a huge Hz bass no longer lag with the preview on, and one damaged Hz bass note or tempo no longer stops a project from opening or loses the whole Hz bass. Closing the synth window in the middle of a knob turn keeps the turn as an undo step.
 
+• Faster, same results: Even band and Outline gate, Nested Blend and deeper steps, Stir Wrap / Bounce, Warp's soft edges, Dice, tempo gaps and bar signatures, loading big MIDIs, the All tracks row and Hz bass note ends. One very long note no longer slows down every redraw of the piano roll.
+
 • Closed tool windows (Image, Stir, Warp, Settings and others) now give their memory back. The Conductor row's tempo pane hides again when another track is picked.
 
 ## Version 1.8.3
