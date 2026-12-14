@@ -16,14 +16,31 @@ fn wrap(i: i64, n: usize) -> usize {
     }
 }
 
+/// A key row's key: whole numbers (the Stir's rows) or floats (unit_back's Wrap rows inside fp).
+trait Key: Copy {
+    fn f(self) -> f64;
+}
+impl Key for i64 {
+    #[inline(always)]
+    fn f(self) -> f64 {
+        self as f64
+    }
+}
+impl Key for f64 {
+    #[inline(always)]
+    fn f(self) -> f64 {
+        self
+    }
+}
+
 /// The key row nearest q (np.searchsorted, then the lower one on a tie): fastloops' row pick.
 #[inline(always)]
-fn nearest_row(keys: &[i64], q: f64) -> usize {
+fn nearest_row<K: Key>(keys: &[K], q: f64) -> usize {
     let nkeys = keys.len() as i64;
     let (mut lo, mut hi) = (0i64, nkeys);
     while lo < hi {
         let h = (lo + hi) >> 1;
-        if (keys[h as usize] as f64) < q {
+        if keys[h as usize].f() < q {
             lo = h + 1;
         } else {
             hi = h;
@@ -31,11 +48,66 @@ fn nearest_row(keys: &[i64], q: f64) -> usize {
     }
     let r = lo.max(0).min(nkeys - 1);
     let j = (r - 1).max(0);
-    let (kj, kr) = (keys[wrap(j, keys.len())] as f64, keys[wrap(r, keys.len())] as f64);
+    let (kj, kr) = (keys[wrap(j, keys.len())].f(), keys[wrap(r, keys.len())].f());
     if (kj - q).abs() <= (kr - q).abs() {
         wrap(j, keys.len())
     } else {
         wrap(r, keys.len())
+    }
+}
+
+/// Most whole keys a RowTable holds (lowest key .. highest key).
+const ROW_TABLE: usize = 1024;
+
+/// nearest_row's answer for every whole q from lo to lo + len - 1, worked out once a call by the search itself (so
+/// the very same rows, ties and odd key orders included); any other q (outside, NaN, past 2^52) = the search. Only
+/// for whole q (every caller rounds first). Made only when the key span is small and there are at least as many
+/// looks as entries (len 0 = none: every look searches).
+struct RowTable {
+    lo: f64,
+    len: usize,
+    row: [std::mem::MaybeUninit<u32>; ROW_TABLE], // (read only below len, where written)
+}
+
+impl RowTable {
+    #[inline(always)]
+    fn none() -> Self {
+        RowTable { lo: 0.0, len: 0, row: [std::mem::MaybeUninit::uninit(); ROW_TABLE] }
+    }
+
+    fn new<K: Key>(keys: &[K], looks: usize) -> Self {
+        let mut t = Self::none();
+        if keys.is_empty() || keys.len() > u32::MAX as usize {
+            return t;
+        }
+        let (mut a, mut b) = (keys[0].f(), keys[0].f());
+        for k in keys {
+            let v = k.f();
+            a = if v < a { v } else { a };
+            b = if v > b { v } else { b };
+        }
+        let lo = a.floor();
+        let span = b.floor() - lo + 1.0; // (NaN / inf keys: not below the limits, no table)
+        if !(lo.abs() < 4e15 && b.abs() < 4e15 && span <= ROW_TABLE as f64 && span <= looks as f64) {
+            return t;
+        }
+        t.lo = lo;
+        t.len = span as usize;
+        for v in 0..t.len {
+            t.row[v] = std::mem::MaybeUninit::new(nearest_row(keys, lo + v as f64) as u32);
+        }
+        t
+    }
+
+    /// nearest_row(keys, q) for a whole (or NaN / inf) q.
+    #[inline(always)]
+    fn get<K: Key>(&self, keys: &[K], q: f64) -> usize {
+        let f = q - self.lo; // (exact: both whole and far below 2^53)
+        if f >= 0.0 && f < self.len as f64 {
+            unsafe { self.row.get_unchecked(f.to_int_unchecked::<usize>()).assume_init() as usize }
+        } else {
+            nearest_row(keys, q)
+        }
     }
 }
 
@@ -53,6 +125,7 @@ pub struct Near<'a> {
     top: f64,
     gap: f64,
     own: bool,
+    rt: RowTable, // (keys' rows)
 }
 
 /// line[i] (negative i counted from the end, like the halving search read it).
@@ -141,7 +214,7 @@ fn near_one(s: usize, m: f64, k: f64, d: &Near) -> i64 {
 #[inline(always)]
 fn near_place(m: f64, k: f64, d: &Near) -> (usize, usize) {
     let q = rint(k);
-    let row = nearest_row(d.keys, q);
+    let row = d.rt.get(d.keys, q);
     let (lo, hi) = (d.first[row], d.last[row]);
     let c = pmin(pmax(m, d.base), d.top);
     let v = c - d.base + row as f64 * d.gap;
@@ -171,7 +244,7 @@ pub fn stir_nearest(keys: &[i64], first: &[i64], last: &[i64], line: &[f64], ms:
                     many: bool) -> i64 {
     let n = mid.len();
     let (key, out) = (&key[..n], &mut out[..n]);
-    let d = Near { keys, first, last, line, ms, nk, nm, o, base, top, gap, own };
+    let d = Near { keys, first, last, line, ms, nk, nm, o, base, top, gap, own, rt: RowTable::new(keys, n) };
     match crate::pool_for(many, n, 1) {
         None => near_range(0, mid, key, &d, out),
         Some(pool) => {
@@ -196,8 +269,38 @@ fn wrap_one(m: f64, k: f64, keys: &[i64], a: &[f64], b: &[f64]) -> f64 {
     m
 }
 
+/// The key row nearest q, searched without checks (keys not empty: checked by the caller).
 #[inline(always)]
-fn wrap_range_inner(keys: &[i64], a: &[f64], b: &[f64], mid: &[f64], key: &[f64], out: &mut [f64]) {
+fn search_row(keys: &[i64], q: f64) -> usize {
+    let nk = keys.len();
+    let (mut lo, mut hi) = (0usize, nk);
+    while lo < hi {
+        let h = (lo + hi) >> 1;
+        if (rd(keys, h) as f64) < q {
+            lo = h + 1;
+        } else {
+            hi = h;
+        }
+    }
+    let r = lo.min(nk - 1);
+    let jj = r.saturating_sub(1);
+    let (kj, kr) = (rd(keys, jj) as f64, rd(keys, r) as f64);
+    if (kj - q).abs() <= (kr - q).abs() { jj } else { r }
+}
+
+/// search_row from the table where it holds q (the very same row).
+#[inline(always)]
+fn table_row(rt: &RowTable, keys: &[i64], q: f64) -> usize {
+    let f = q - rt.lo;
+    if f >= 0.0 && f < rt.len as f64 {
+        unsafe { rt.row.get_unchecked(f.to_int_unchecked::<usize>()).assume_init() as usize }
+    } else {
+        search_row(keys, q)
+    }
+}
+
+#[inline(always)]
+fn wrap_range_inner(keys: &[i64], rt: &RowTable, a: &[f64], b: &[f64], mid: &[f64], key: &[f64], out: &mut [f64]) {
     // (checked once: keys not empty, a / b a number per key row, mid / key / out as long as each other: then the
     // search and reads need no checks (the row found is always 0 .. len(keys) - 1). Else the checked one)
     let (nk, n) = (keys.len(), out.len());
@@ -208,26 +311,13 @@ fn wrap_range_inner(keys: &[i64], a: &[f64], b: &[f64], mid: &[f64], key: &[f64]
         return;
     }
     for j in 0..n {
-        let q = rint(rd(key, j));
-        let (mut lo, mut hi) = (0usize, nk);
-        while lo < hi {
-            let h = (lo + hi) >> 1;
-            if (rd(keys, h) as f64) < q {
-                lo = h + 1;
-            } else {
-                hi = h;
-            }
-        }
-        let r = lo.min(nk - 1);
-        let jj = r.saturating_sub(1);
-        let (kj, kr) = (rd(keys, jj) as f64, rd(keys, r) as f64);
-        let row = if (kj - q).abs() <= (kr - q).abs() { jj } else { r };
+        let row = table_row(rt, keys, rint(rd(key, j)));
         let (m, s, e) = (rd(mid, j), rd(a, row), rd(b, row));
         wr(out, j, if m < s || m > e { s + npmod(m - s, pmax(e - s, 1.0)) } else { m });
     }
 }
-level_builds!(fn wrap_range(keys: &[i64], a: &[f64], b: &[f64], mid: &[f64], key: &[f64], out: &mut [f64])
-              => wrap_range_inner);
+level_builds!(fn wrap_range(keys: &[i64], rt: &RowTable, a: &[f64], b: &[f64], mid: &[f64], key: &[f64],
+                            out: &mut [f64]) => wrap_range_inner);
 
 /// fastloops._bounce_one's sums: m past s .. e bounced back off that end (there and back, as far as it goes).
 #[inline(always)]
@@ -249,7 +339,8 @@ fn bounce_one(m: f64, k: f64, keys: &[i64], a: &[f64], b: &[f64]) -> f64 {
 }
 
 #[inline(always)]
-fn bounce_range_inner(keys: &[i64], a: &[f64], b: &[f64], mid: &[f64], key: &[f64], out: &mut [f64]) {
+fn bounce_range_inner(keys: &[i64], rt: &RowTable, a: &[f64], b: &[f64], mid: &[f64], key: &[f64],
+                      out: &mut [f64]) {
     // (wrap_range_inner's checks + search; bounced instead of wrapped)
     let (nk, n) = (keys.len(), out.len());
     if nk == 0 || a.len() < nk || b.len() < nk || mid.len() < n || key.len() < n {
@@ -259,39 +350,27 @@ fn bounce_range_inner(keys: &[i64], a: &[f64], b: &[f64], mid: &[f64], key: &[f6
         return;
     }
     for j in 0..n {
-        let q = rint(rd(key, j));
-        let (mut lo, mut hi) = (0usize, nk);
-        while lo < hi {
-            let h = (lo + hi) >> 1;
-            if (rd(keys, h) as f64) < q {
-                lo = h + 1;
-            } else {
-                hi = h;
-            }
-        }
-        let r = lo.min(nk - 1);
-        let jj = r.saturating_sub(1);
-        let (kj, kr) = (rd(keys, jj) as f64, rd(keys, r) as f64);
-        let row = if (kj - q).abs() <= (kr - q).abs() { jj } else { r };
+        let row = table_row(rt, keys, rint(rd(key, j)));
         let (m, s, e) = (rd(mid, j), rd(a, row), rd(b, row));
         wr(out, j, if m < s || m > e { bounce_in(m, s, e) } else { m });
     }
 }
-level_builds!(fn bounce_range(keys: &[i64], a: &[f64], b: &[f64], mid: &[f64], key: &[f64], out: &mut [f64])
-              => bounce_range_inner);
+level_builds!(fn bounce_range(keys: &[i64], rt: &RowTable, a: &[f64], b: &[f64], mid: &[f64], key: &[f64],
+                              out: &mut [f64]) => bounce_range_inner);
 
 /// fastloops.stir_bounce (many = shared out) -> 0.
 #[inline(always)]
 pub fn stir_bounce(keys: &[i64], a: &[f64], b: &[f64], mid: &[f64], key: &[f64], out: &mut [f64], many: bool) -> i64 {
     let n = mid.len();
     let (key, out) = (&key[..n], &mut out[..n]);
+    let rt = RowTable::new(keys, n);
     match crate::pool_for(many, n, 1) {
-        None => bounce_range(keys, a, b, mid, key, out),
+        None => bounce_range(keys, &rt, a, b, mid, key, out),
         Some(pool) => {
             let chunk = (n / (pool.current_num_threads() * 8)).max(1024);
             pool.install(|| {
                 (mid.par_chunks(chunk), key.par_chunks(chunk), out.par_chunks_mut(chunk)).into_par_iter()
-                    .for_each(|(mc, kc, oc)| bounce_range(keys, a, b, mc, kc, oc));
+                    .for_each(|(mc, kc, oc)| bounce_range(keys, &rt, a, b, mc, kc, oc));
             });
         }
     }
@@ -303,13 +382,14 @@ pub fn stir_bounce(keys: &[i64], a: &[f64], b: &[f64], mid: &[f64], key: &[f64],
 pub fn stir_wrap(keys: &[i64], a: &[f64], b: &[f64], mid: &[f64], key: &[f64], out: &mut [f64], many: bool) -> i64 {
     let n = mid.len();
     let (key, out) = (&key[..n], &mut out[..n]);
+    let rt = RowTable::new(keys, n);
     match crate::pool_for(many, n, 1) {
-        None => wrap_range(keys, a, b, mid, key, out),
+        None => wrap_range(keys, &rt, a, b, mid, key, out),
         Some(pool) => {
             let chunk = (n / (pool.current_num_threads() * 8)).max(1024);
             pool.install(|| {
                 (mid.par_chunks(chunk), key.par_chunks(chunk), out.par_chunks_mut(chunk)).into_par_iter()
-                    .for_each(|(mc, kc, oc)| wrap_range(keys, a, b, mc, kc, oc));
+                    .for_each(|(mc, kc, oc)| wrap_range(keys, &rt, a, b, mc, kc, oc));
             });
         }
     }
@@ -791,7 +871,7 @@ fn exact3_spot(x0: f64, y0: f64, arrows: [(f64, f64); 2], a: &[f64], gy: usize, 
 
 /// fastloops._unit_back: a spot of the colour box -> (middle in ticks, key) (liquify._placed + from_unit).
 #[inline(always)]
-fn unit_back(mut x: f64, mut y: f64, fp: &[f64]) -> (f64, f64) {
+fn unit_back(mut x: f64, mut y: f64, fp: &[f64], ut: &RowTable) -> (f64, f64) {
     if fp[0] != 2.0 {
         // (2 = Wrap around: neither tiled nor clipped, the rows below bring it back)
         if fp[0] != 0.0 {
@@ -844,19 +924,7 @@ fn unit_back(mut x: f64, mut y: f64, fp: &[f64]) -> (f64, f64) {
                 k = base + npmod(k - base, h);
             }
         }
-        let q = rint(k);
-        let (mut lo, mut hi) = (0usize, nr);
-        while lo < hi {
-            let h = (lo + hi) >> 1;
-            if keys[h] < q {
-                lo = h + 1;
-            } else {
-                hi = h;
-            }
-        }
-        let r = lo.min(nr - 1);
-        let j = r.saturating_sub(1);
-        let row = if (keys[j] - q).abs() <= (keys[r] - q).abs() { j } else { r };
+        let row = ut.get(keys, rint(k));
         let (s, e) = (fp[16 + nr + row], fp[16 + 2 * nr + row]);
         if m < s || m > e {
             if bounce {
@@ -883,25 +951,26 @@ const MOST_LOOKS: usize = 16;
 /// round_one's look k: its place in the line.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn round_look(sx: f64, sy: f64, r: f64, ring: &[f64], k: usize, fp: &[f64], d: &Near) -> usize {
-    let (m, kk) = unit_back(sx + ring[k * 3] * r, sy + ring[k * 3 + 1] * r, fp);
+fn round_look(sx: f64, sy: f64, r: f64, ring: &[f64], k: usize, fp: &[f64], ut: &RowTable, d: &Near) -> usize {
+    let (m, kk) = unit_back(sx + ring[k * 3] * r, sy + ring[k * 3 + 1] * r, fp, ut);
     near_place(m, kk, d).1
 }
 
 /// fastloops._round_at: a stretched spot's looks round where it fetches from (sx, sy) vote.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn round_one(sx: f64, sy: f64, r: f64, ring: &[f64], nl: usize, fp: &[f64], d: &Near, cl: &Colours) -> i64 {
+fn round_one(sx: f64, sy: f64, r: f64, ring: &[f64], nl: usize, fp: &[f64], ut: &RowTable, d: &Near,
+             cl: &Colours) -> i64 {
     // (got = places in the line; their colours from cl; the note handed back = o of the winner's place)
     let mut got = [0usize; MOST_LOOKS];
     let mut col = [0i64; MOST_LOOKS];
     // (C7: a plain function, never a closure: a closure isn't built for the processor level the loop runs at,
     // so its rint became a slow library call, ~60 ns a look)
-    got[0] = round_look(sx, sy, r, ring, 0, fp, d);
+    got[0] = round_look(sx, sy, r, ring, 0, fp, ut, d);
     col[0] = cl.at(got[0]);
     let mut same = true;
     for k in ROUND_INNER..nl {
-        got[k] = round_look(sx, sy, r, ring, k, fp, d);
+        got[k] = round_look(sx, sy, r, ring, k, fp, ut, d);
         col[k] = cl.at(got[k]);
         same &= col[k] == col[0];
     }
@@ -909,7 +978,7 @@ fn round_one(sx: f64, sy: f64, r: f64, ring: &[f64], nl: usize, fp: &[f64], d: &
         return cl.o[got[0]];
     }
     for k in 1..ROUND_INNER {
-        got[k] = round_look(sx, sy, r, ring, k, fp, d);
+        got[k] = round_look(sx, sy, r, ring, k, fp, ut, d);
         col[k] = cl.at(got[k]);
     }
     let mut cols = [0i64; MOST_LOOKS];
@@ -1015,6 +1084,16 @@ struct Soft<'a> {
     ta: &'a [f64],
     tb: &'a [f64],
     cl: Colours<'a>,
+    ut: RowTable, // (fp's Wrap rows, unit_back)
+}
+
+/// unit_back's row table for fp's Wrap rows (none without them; wrap_rows_ok checked first).
+fn wrap_table(fp: &[f64], looks: usize) -> RowTable {
+    if fp.len() <= 15 || (fp[14] != 1.0 && fp[14] != 2.0 && fp[14] != 3.0) {
+        return RowTable::none();
+    }
+    let nr = fp[15] as usize;
+    RowTable::new(&fp[16..16 + nr], looks)
 }
 
 /// Where the spot (x, y) fetches from: its exact fetch (ox, oy), or the map's, blended (NaN).
@@ -1035,16 +1114,16 @@ fn fetch(x: f64, y: f64, ox: f64, oy: f64, s100: f64, s: &Soft) -> (f64, f64) {
 fn soft_one(j: usize, x0: f64, y0: f64, o: &[f64; 6], s: &Soft, d: &Near) -> i64 {
     let s100 = s.c[5];
     let (sx, sy) = fetch(x0, y0, o[0], o[1], s100, s);
-    let (mid, key) = unit_back(sx, sy, s.fp);
+    let (mid, key) = unit_back(sx, sy, s.fp, &s.ut);
     if s.c[8] != 0.0 {
         return near_one(0, mid, key, d); // (Edges: Sharp, the Liquify: the nearest note alone, C7)
     }
     let (st, en) = (s.at[j * s.cols] as f64, s.at[j * s.cols + 1] as f64);
     let h = pmax((en - st) / 2.0, 0.5);
     let (xx, yy) = fetch(x0 + s.c[0] * h, y0 + s.c[1] * h, o[2], o[3], s100, s);
-    let (m1, k1) = unit_back(xx, yy, s.fp);
+    let (m1, k1) = unit_back(xx, yy, s.fp, &s.ut);
     let (xx, yy) = fetch(x0 + s.c[2], y0 + s.c[3], o[4], o[5], s100, s);
-    let (m3, k3) = unit_back(xx, yy, s.fp);
+    let (m3, k3) = unit_back(xx, yy, s.fp, &s.ut);
     let (vt0, vt1) = ((m1 - mid) * 2.0, (k1 - key) * 2.0);
     let (vk0, vk1) = ((m3 - mid) * 2.0, (k3 - key) * 2.0);
     let (ut, uk) = (vt0 / (2.0 * h), vt1);
@@ -1055,7 +1134,7 @@ fn soft_one(j: usize, x0: f64, y0: f64, o: &[f64; 6], s: &Soft, d: &Near) -> i64
         if grow < 0.05 {
             return near_one(0, mid, key, d);
         }
-        return round_one(sx, sy, s.c[4] * s.c[7] * grow, s.ring, s.nl, s.fp, d, &s.cl);
+        return round_one(sx, sy, s.c[4] * s.c[7] * grow, s.ring, s.nl, s.fp, &s.ut, d, &s.cl);
     }
     let nt = pmin(pmax((ut * ut + uk * uk).sqrt().ceil(), 1.0), 4.0) as i64;
     let nk = pmin(pmax((wt * wt + wk * wk).sqrt().ceil(), 1.0), 4.0) as i64;
@@ -1117,9 +1196,11 @@ pub fn warp_soft(at: Nd<i64, 2>, idx: &[i64], x: &[f64], y: &[f64], ox: &[f64], 
         return crate::FAILED;
     }
     let (x, y, out) = (&x[..n], &y[..n], &mut out[..n]);
-    let d = Near { keys, first, last, line, ms, nk: &[], nm: &[], o, base, top, gap, own: false };
+    let d = Near { keys, first, last, line, ms, nk: &[], nm: &[], o, base, top, gap, own: false,
+                   rt: RowTable::new(keys, n) };
     let cl = Colours { now, o };
-    let s = Soft { at: at.d, cols, a: a.d, gy, gx, c, fp, ring: ring.d, nl, tstart, ta, tb, cl };
+    let s = Soft { at: at.d, cols, a: a.d, gy, gx, c, fp, ring: ring.d, nl, tstart, ta, tb, cl,
+                   ut: wrap_table(fp, n) };
     let has = per > 0;
     let (ox, oy) = if has { (&ox[..per * n], &oy[..per * n]) } else { (ox, oy) };
     match crate::pool_for(many, n, 1) {
@@ -1191,9 +1272,11 @@ pub fn warp_soft2(at: Nd<i64, 2>, idx: &[i64], x: &[f64], y: &[f64], a: Nd<f64, 
         return crate::FAILED;
     }
     let (x, y, out) = (&x[..n], &y[..n], &mut out[..n]);
-    let d = Near { keys, first, last, line, ms, nk: &[], nm: &[], o, base, top, gap, own: false };
+    let d = Near { keys, first, last, line, ms, nk: &[], nm: &[], o, base, top, gap, own: false,
+                   rt: RowTable::new(keys, n) };
     let cl = Colours { now, o };
-    let s = Soft { at: at.d, cols, a: a.d, gy, gx, c, fp, ring: ring.d, nl, tstart, ta, tb, cl };
+    let s = Soft { at: at.d, cols, a: a.d, gy, gx, c, fp, ring: ring.d, nl, tstart, ta, tb, cl,
+                   ut: wrap_table(fp, n) };
     let nw = Newton { p: p.d, gy: pgy, gx: pgx, kind, lx, ly, bounds: &[], has_b: false, steps, give_step: 0,
                       give_far: 0.0, lazy };
     match crate::pool_for(many, n, 1) {
@@ -1218,9 +1301,8 @@ fn mix(x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-/// fastloops.dice_mix -> 0.
 #[inline(always)]
-pub fn dice_mix(seed: u64, c0: &[u64], c1: &[u64], c2: &[u64], c3: &[u64], out: &mut [f64]) -> i64 {
+fn dice_inner(seed: u64, c0: &[u64], c1: &[u64], c2: &[u64], c3: &[u64], out: &mut [f64]) {
     let n = out.len();
     let (c0, c1, c2, c3) = (&c0[..n], &c1[..n], &c2[..n], &c3[..n]);
     for i in 0..n {
@@ -1229,6 +1311,28 @@ pub fn dice_mix(seed: u64, c0: &[u64], c1: &[u64], c2: &[u64], c3: &[u64], out: 
         x = mix(x ^ c2[i]);
         x = mix(x ^ c3[i]);
         out[i] = (x >> 11) as f64 / 9007199254740992.0;
+    }
+}
+level_builds!(fn dice_range(seed: u64, c0: &[u64], c1: &[u64], c2: &[u64], c3: &[u64], out: &mut [f64])
+              => dice_inner);
+
+/// fastloops.dice_mix (each note on its own: shared out past DICE_TIMES x the pool's least, the very same numbers)
+/// -> 0.
+#[inline(always)]
+pub fn dice_mix(seed: u64, c0: &[u64], c1: &[u64], c2: &[u64], c3: &[u64], out: &mut [f64]) -> i64 {
+    const DICE_TIMES: usize = 4; // (a light loop: ~3 ns a note, the pool's entry ~25 us)
+    let n = out.len();
+    let (c0, c1, c2, c3) = (&c0[..n], &c1[..n], &c2[..n], &c3[..n]);
+    match crate::pool_for(true, n, DICE_TIMES) {
+        None => dice_range(seed, c0, c1, c2, c3, out),
+        Some(pool) => {
+            let chunk = (n / (pool.current_num_threads() * 8)).max(4096);
+            pool.install(|| {
+                (c0.par_chunks(chunk), c1.par_chunks(chunk), c2.par_chunks(chunk), c3.par_chunks(chunk),
+                 out.par_chunks_mut(chunk)).into_par_iter()
+                    .for_each(|(a, b, c, d, oc)| dice_range(seed, a, b, c, d, oc));
+            });
+        }
     }
     0
 }

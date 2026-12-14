@@ -505,10 +505,28 @@ pub fn runs_merge(ak: &[i64], asg: &[u8], ac: &[i64], na: i64, bk: &[i64], bsg: 
     m as i64
 }
 
+/// A table of the 2^15 places of key[..n]'s ((key >> 1) & 32767), 0 at those n places (None = no memory). Few
+/// keys: only their places zeroed, the rest left unwritten and never read (zeroing all 32768 cost far more).
+#[inline(always)]
+fn place_table(key: &[i64], n: usize) -> Option<Vec<i64>> {
+    const ALL: usize = 1 << 15;
+    if n >= 4096 {
+        return crate::try_zeros(ALL);
+    }
+    let mut t = crate::room::<i64>(ALL).ok()?;
+    let spare = &mut t.spare_capacity_mut()[..ALL];
+    for &k in &key[..n.min(key.len())] { // (n past the list: order_ok's walk stops there as before)
+        spare[u((k >> 1) & 32767)].write(0);
+    }
+    // SAFETY: the callers read only these n keys' places, all written just above
+    unsafe { t.set_len(ALL) };
+    Some(t)
+}
+
 /// midi_piece.order_ok -> 1 (True) / 0 (False).
 #[inline(always)]
 pub fn order_ok(key: &[i64], sig: &[u8], cnt: &[i64], n: i64, bar_ch: &[u8]) -> i64 {
-    let Some(mut sounding) = crate::try_zeros::<i64>(1 << 15) else {
+    let Some(mut sounding) = place_table(key, n.max(0) as usize) else {
         return crate::NO_MEMORY;
     };
     for i in 0..n.max(0) as usize {
@@ -530,9 +548,6 @@ pub fn order_ok(key: &[i64], sig: &[u8], cnt: &[i64], n: i64, bar_ch: &[u8]) -> 
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub fn open_at(key: &[i64], sig: &[u8], cnt: &[i64], n: i64, lim: i64, wlim: i64, take: &mut [i64]) -> i64 {
-    let (Some(mut opn), Some(mut gone)) = (crate::try_zeros::<i64>(1 << 15), crate::try_zeros::<i64>(1 << 15)) else {
-        return crate::NO_MEMORY;
-    };
     let nu = n.max(0) as usize;
     if key.len().min(sig.len()).min(cnt.len()).min(take.len()) < nu {
         return crate::FAILED; // (arrays shorter than n: Numba's loop runs instead)
@@ -541,6 +556,9 @@ pub fn open_at(key: &[i64], sig: &[u8], cnt: &[i64], n: i64, lim: i64, wlim: i64
     while m < nu && g(key, m) < lim {
         m += 1;
     }
+    let (Some(mut opn), Some(mut gone)) = (place_table(key, m), place_table(key, m)) else {
+        return crate::NO_MEMORY;
+    };
     // (places are masked to 15 bits: always inside opn / gone)
     for i in 0..m {
         let place = u((g(key, i) >> 1) & 32767);

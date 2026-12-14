@@ -191,40 +191,6 @@ impl Band<'_> {
     }
 }
 
-/// The edges (indices in near) that can be the nearest to some spot of the box x0..x1, y0..y1 -> how many kept
-/// (in front). Leaving the others out changes no distance: each is further from every spot of the box than the
-/// nearest edge to its middle can be (shrink._could_be_nearest, with room for rounding).
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn could_be_nearest(ax: &[f64], ay: &[f64], bx: &[f64], by: &[f64], near: &mut [usize], x0: f64, x1: f64,
-                    y0: f64, y1: f64) -> usize {
-    let k = near.len();
-    if k < 64 {
-        return k;
-    }
-    let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-    let mut best = f64::INFINITY;
-    for &e in near.iter() {
-        let (dx, dy) = (bx[e] - ax[e], by[e] - ay[e]);
-        let t = (((cx - ax[e]) * dx + (cy - ay[e]) * dy) / pmax(dx * dx + dy * dy, 1e-18)).clamp(0.0, 1.0);
-        let (u, v) = (cx - ax[e] - t * dx, cy - ay[e] - t * dy);
-        best = best.min(u * u + v * v);
-    }
-    let half = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt() / 2.0;
-    let most = (best.sqrt() + half) * (1.0 + 1e-6) + 1e-9;
-    let mut kept = 0usize;
-    for q in 0..k {
-        let e = near[q];
-        let gx = 0.0f64.max((ax[e].min(bx[e]) - x1).max(x0 - ax[e].max(bx[e])));
-        let gy = 0.0f64.max((ay[e].min(by[e]) - y1).max(y0 - ay[e].max(by[e])));
-        if gx * gx + gy * gy <= most * most {
-            near[kept] = e;
-            kept += 1;
-        }
-    }
-    kept
-}
-
 /// fastloops.field_dist (dist: len(ys) rows of len(xs)) -> 0, FAILED = odd sizes.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
@@ -239,33 +205,57 @@ pub fn field_dist(ax: &[f64], ay: &[f64], bx: &[f64], by: &[f64], xs: &[f64], ys
     if nx == 0 || ny == 0 {
         return 0;
     }
-    let g = Grid { ax, ay, bx, by, xs, ys, reach, block };
+    // (each edge's dx, dy and squared length once: the same values the twin works out per spot)
+    let (mut ex, mut ey, mut el): (Vec<f64>, Vec<f64>, Vec<f64>) =
+        (need!(zeros(ne)), need!(zeros(ne)), need!(zeros(ne)));
+    for e in 0..ne {
+        ex[e] = bx[e] - ax[e];
+        ey[e] = by[e] - ay[e];
+        el[e] = pmax(ex[e] * ex[e] + ey[e] * ey[e], 1e-18);
+    }
+    let g = Grid { ax, ay, bx, by, dx: &ex, dy: &ey, l2: &el, xs, ys, reach, block };
+    let work = |ja: usize, d: &mut [f64]| -> i64 {
+        match (zeros::<usize>(ne), zeros::<usize>(ne), zeros::<usize>(ne)) {
+            (Ok(mut a), Ok(mut b), Ok(mut c)) => {
+                grid_rows(&g, ja, d, &mut a, &mut b, &mut c);
+                0
+            }
+            _ => crate::NO_MEMORY,
+        }
+    };
     match crate::pool_for(true, nx * ny, 1) {
         None => {
-            let mut near: Vec<usize> = need!(zeros(ne));
-            for (j, d) in dist.d.chunks_mut(nx).enumerate() {
-                g.row(j, d, &mut near);
+            let mut code = 0;
+            for (p, d) in dist.d.chunks_mut(nx * block).enumerate() {
+                code = code.min(work(p * block, d));
             }
-            0
+            code
         }
-        Some(pool) => pool.install(|| {
-            dist.d.par_chunks_mut(nx).enumerate().map(|(j, d)| match zeros::<usize>(ne) {
-                Ok(mut near) => {
-                    grid_row(&g, j, d, &mut near);
-                    0
+        Some(pool) => {
+            // pieces of whole rows inside one block band (a band's edge scan is shared by its rows): whole bands,
+            // or equal parts of them when there are too few bands to keep the cores busy
+            let want = pool.current_num_threads() * 4;
+            let mut c = block;
+            while c > 1 && ny.div_ceil(c) < want {
+                c -= 1;
+                while block % c != 0 {
+                    c -= 1;
                 }
-                Err(code) => code,
-            }).min().unwrap_or(0)
-        }),
+            }
+            pool.install(|| dist.d.par_chunks_mut(nx * c).enumerate().map(|(p, d)| work(p * c, d)).min().unwrap_or(0))
+        }
     }
 }
 
-/// field_dist's inputs, shared by the bands of blocks worked out side by side.
+/// field_dist's inputs, shared by the pieces of rows worked out side by side.
 struct Grid<'a> {
     ax: &'a [f64],
     ay: &'a [f64],
     bx: &'a [f64],
     by: &'a [f64],
+    dx: &'a [f64],
+    dy: &'a [f64],
+    l2: &'a [f64],
     xs: &'a [f64],
     ys: &'a [f64],
     reach: f64,
@@ -273,49 +263,95 @@ struct Grid<'a> {
 }
 
 impl Grid<'_> {
-    /// Grid row j (d = that row), near = room for every edge. The edges looked at: those within reach of the
-    /// row's whole block (as the NumPy code's blocks), then only those that can be nearest on this row.
+    /// Grid rows ja.. (d = those rows, all inside one block band; ynear, base, near = room for every edge). The
+    /// edges looked at: those within reach of the rows' whole block (as the NumPy code's blocks; found once for
+    /// all these rows, in edge order), then only those that can be nearest on each row.
     #[inline(always)]
-    fn row(&self, j: usize, d: &mut [f64], near: &mut [usize]) {
+    fn rows(&self, ja: usize, d: &mut [f64], ynear: &mut [usize], base: &mut [usize], near: &mut [usize]) {
         let (ax, ay, bx, by, xs, ys, reach, block) =
             (self.ax, self.ay, self.bx, self.by, self.xs, self.ys, self.reach, self.block);
         let (ne, nx, ny) = (ax.len(), xs.len(), ys.len());
-        let j0 = j / block * block;
+        let j0 = ja / block * block;
         let j1 = (j0 + block).min(ny);
-        let py = ys[j];
-        // shortcut: edges scanned per grid row inside each block (the twin once a block; ~0.03 s at 80k edges), hoist
-        //   the scan if fill gates get slow
+        let jb = ja + d.len() / nx;
+        assert!(jb <= j1);
+        let (ylo, yhi) = (ys[j0] - reach, ys[j1 - 1] + reach);
+        let mut ky = 0usize;
+        for e in 0..ne {
+            if pmax(ay[e], by[e]) >= ylo && pmin(ay[e], by[e]) <= yhi {
+                ynear[ky] = e;
+                ky += 1;
+            }
+        }
         for i0 in (0..nx).step_by(block) {
             let i1 = (i0 + block).min(nx);
+            let (xlo, xhi) = (xs[i0] - reach, xs[i1 - 1] + reach);
             let mut k = 0usize;
-            for e in 0..ne {
-                if pmax(ay[e], by[e]) >= ys[j0] - reach && pmin(ay[e], by[e]) <= ys[j1 - 1] + reach
-                    && pmax(ax[e], bx[e]) >= xs[i0] - reach && pmin(ax[e], bx[e]) <= xs[i1 - 1] + reach {
-                    near[k] = e;
+            for &e in &ynear[..ky] {
+                if pmax(ax[e], bx[e]) >= xlo && pmin(ax[e], bx[e]) <= xhi {
+                    base[k] = e;
                     k += 1;
                 }
             }
             if k == 0 {
                 continue;
             }
-            let k = could_be_nearest(ax, ay, bx, by, &mut near[..k], xs[i0], xs[i1 - 1], py, py);
-            let near = &near[..k];
-            for i in i0..i1 {
-                let px = xs[i];
-                let mut best = f64::INFINITY;
-                for &e in near {
-                    let (dx, dy) = (bx[e] - ax[e], by[e] - ay[e]);
-                    let mut t = ((px - ax[e]) * dx + (py - ay[e]) * dy) / pmax(dx * dx + dy * dy, 1e-18);
-                    t = pmin(pmax(t, 0.0), 1.0);
-                    let (u, v) = (px - ax[e] - t * dx, py - ay[e] - t * dy);
-                    let d2 = u * u + v * v;
-                    if d2 < best {
-                        best = d2;
+            for j in ja..jb {
+                let py = ys[j];
+                near[..k].copy_from_slice(&base[..k]);
+                let k = self.could_be_nearest(&mut near[..k], xs[i0], xs[i1 - 1], py, py);
+                let near = &near[..k];
+                let row = &mut d[(j - ja) * nx..(j - ja + 1) * nx];
+                for i in i0..i1 {
+                    let px = xs[i];
+                    let mut best = f64::INFINITY;
+                    for &e in near {
+                        let (dx, dy) = (self.dx[e], self.dy[e]);
+                        let mut t = ((px - ax[e]) * dx + (py - ay[e]) * dy) / self.l2[e];
+                        t = pmin(pmax(t, 0.0), 1.0);
+                        let (u, v) = (px - ax[e] - t * dx, py - ay[e] - t * dy);
+                        let d2 = u * u + v * v;
+                        if d2 < best {
+                            best = d2;
+                        }
                     }
+                    row[i] = pmin(best.sqrt(), 2.0 * reach);
                 }
-                d[i] = pmin(best.sqrt(), 2.0 * reach);
             }
         }
+    }
+
+    /// The edges (indices in near) that can be the nearest to some spot of the box x0..x1, y0..y1 -> how many kept
+    /// (in front). Leaving the others out changes no distance: each is further from every spot of the box than the
+    /// nearest edge to its middle can be (shrink._could_be_nearest, with room for rounding).
+    #[inline(always)]
+    fn could_be_nearest(&self, near: &mut [usize], x0: f64, x1: f64, y0: f64, y1: f64) -> usize {
+        let (ax, ay, bx, by) = (self.ax, self.ay, self.bx, self.by);
+        let k = near.len();
+        if k < 64 {
+            return k;
+        }
+        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let mut best = f64::INFINITY;
+        for &e in near.iter() {
+            let (dx, dy) = (self.dx[e], self.dy[e]);
+            let t = (((cx - ax[e]) * dx + (cy - ay[e]) * dy) / self.l2[e]).clamp(0.0, 1.0);
+            let (u, v) = (cx - ax[e] - t * dx, cy - ay[e] - t * dy);
+            best = best.min(u * u + v * v);
+        }
+        let half = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt() / 2.0;
+        let most = (best.sqrt() + half) * (1.0 + 1e-6) + 1e-9;
+        let mut kept = 0usize;
+        for q in 0..k {
+            let e = near[q];
+            let gx = 0.0f64.max((ax[e].min(bx[e]) - x1).max(x0 - ax[e].max(bx[e])));
+            let gy = 0.0f64.max((ay[e].min(by[e]) - y1).max(y0 - ay[e].max(by[e])));
+            if gx * gx + gy * gy <= most * most {
+                near[kept] = e;
+                kept += 1;
+            }
+        }
+        kept
     }
 }
 
@@ -337,6 +373,10 @@ pub fn blend_heat(nodes: &[f64], dl: &[f64], mu: &[f64], wsc: &[f64], wec: &[f64
         || run_m.len() != cells || run_p.len() != cells || q.len() != w {
         return FAILED;
     }
+    // (each spot's modes redo the same em per cell and q per (run length, place, mode): kept in tables when
+    // filling them costs less than the modes all spots go through; the same numbers either way)
+    let (mut modes, mut p_ok) = (0usize, true);
+    let mut m_used: Vec<u8> = if w <= 4096 { zeros(w + 1).unwrap_or_default() } else { Vec::new() };
     for i in 0..n {
         if j[i] < 0 || j[i] as usize >= e || r[i] < 0 || r[i] as usize >= w {
             return FAILED;
@@ -346,9 +386,36 @@ pub fn blend_heat(nodes: &[f64], dl: &[f64], mu: &[f64], wsc: &[f64], wec: &[f64
         if m < 1 || first < 0 || (first + m) as usize > w {
             return FAILED;
         }
+        modes += m as usize;
+        p_ok &= run_p[at] >= 0 && run_p[at] < m;
+        if !m_used.is_empty() {
+            m_used[m as usize] = 1;
+        }
     }
-    let h = Heat { nodes, dl, mu, wsc, wec, mode_at, run_m, run_p, w, j0, q, cx };
-    match crate::pool_for(true, n, 4) {
+    let pool = crate::pool_for(true, n, 4);
+    let mut emt: Vec<f64> = if cells < modes { zeros(cells).unwrap_or_default() } else { Vec::new() };
+    if !emt.is_empty() {
+        tab_fill(pool, &mut emt, |s, o| em_fill(mu, dl, w, s, o));
+    }
+    let (mut qoff, mut qt) = (Vec::new(), Vec::new());
+    let qsize: usize = (1..m_used.len()).filter(|&m| m_used[m] != 0).map(|m| m * m).sum();
+    if p_ok && qsize > 0 && qsize < modes {
+        if let (Ok(mut ml), Ok(mut offs), Ok(mut qo), Ok(mut t)) =
+            (zeros::<usize>(w + 1), zeros::<usize>(w + 1), filled(w + 1, usize::MAX), zeros::<f64>(qsize)) {
+            let (mut nb, mut at) = (0usize, 0usize);
+            for m in 1..m_used.len() {
+                if m_used[m] != 0 {
+                    (ml[nb], offs[nb], qo[m]) = (m, at, at);
+                    nb += 1;
+                    at += m * m;
+                }
+            }
+            tab_fill(pool, &mut t, |s, o| q_fill(&ml[..nb], &offs[..nb], s, o));
+            (qoff, qt) = (qo, t);
+        }
+    }
+    let h = Heat { nodes, dl, mu, wsc, wec, mode_at, run_m, run_p, w, j0, q, cx, emt: &emt, qt: &qt, qoff: &qoff };
+    match pool {
         None => heat_range_inner(&h, j, r, xs, &mut out[..n]),
         Some(pool) => {
             let chunk = (n / (pool.current_num_threads() * 8)).max(256);
@@ -370,6 +437,62 @@ fn heat_range_inner(h: &Heat<'_>, j: &[i64], r: &[i64], xs: &[f64], out: &mut [f
     }
 }
 level_builds!(fn heat_range(h: &Heat<'_>, j: &[i64], r: &[i64], xs: &[f64], out: &mut [f64]) => heat_range_inner);
+
+/// blend_heat's table filled in pieces on the pool (f(start, piece) a level_builds! function), or at once.
+#[inline(always)]
+fn tab_fill(pool: Option<&rayon::ThreadPool>, t: &mut [f64], f: impl Fn(usize, &mut [f64]) + Sync) {
+    match pool {
+        None => f(0, t),
+        Some(pool) => {
+            let chunk = (t.len() / (pool.current_num_threads() * 8)).max(1024);
+            pool.install(|| t.par_chunks_mut(chunk).enumerate().for_each(|(c, o)| f(c * chunk, o)));
+        }
+    }
+}
+
+/// Heat::at's q_k: mode k of a run of m modes, at place p in it.
+#[inline(always)]
+fn heat_q(mf: f64, p: f64, k: usize, last: bool) -> f64 {
+    let qk = (2.0 / mf).sqrt() * (std::f64::consts::PI * ((p + 0.5) * (k + 1) as f64) / mf).sin();
+    if last {
+        qk * 0.5f64.sqrt()
+    } else {
+        qk
+    }
+}
+
+/// Heat::at's em of cells start.. (cell c = piece c / w).
+#[inline(always)]
+fn em_fill_inner(mu: &[f64], dl: &[f64], w: usize, start: usize, out: &mut [f64]) {
+    for (i, o) in out.iter_mut().enumerate() {
+        let c = start + i;
+        *o = -(-2.0 * mu[c] * dl[c / w]).exp_m1();
+    }
+}
+level_builds!(fn em_fill(mu: &[f64], dl: &[f64], w: usize, start: usize, out: &mut [f64]) => em_fill_inner);
+
+/// q_k of entries start.. of the table: run lengths ms (block at offs, m x m: place p, mode k).
+#[inline(always)]
+fn q_fill_inner(ms: &[usize], offs: &[usize], start: usize, out: &mut [f64]) {
+    let mut b = ms.len() - 1;
+    while offs[b] > start {
+        b -= 1;
+    }
+    let mut m = ms[b];
+    let (mut p, mut k) = ((start - offs[b]) / m, (start - offs[b]) % m);
+    for o in out.iter_mut() {
+        if p == m {
+            b += 1;
+            (m, p, k) = (ms[b], 0, 0);
+        }
+        *o = heat_q(m as f64, p as f64, k, k == m - 1);
+        k += 1;
+        if k == m {
+            (p, k) = (p + 1, 0);
+        }
+    }
+}
+level_builds!(fn q_fill(ms: &[usize], offs: &[usize], start: usize, out: &mut [f64]) => q_fill_inner);
 #[inline(always)]
 fn band_lines_inner(d: &Band<'_>, r0: usize, r1: usize, b: &mut [(f64, f64)], k: &mut [usize]) {
     d.lines(r0, r1, b, k)
@@ -377,10 +500,11 @@ fn band_lines_inner(d: &Band<'_>, r0: usize, r1: usize, b: &mut [(f64, f64)], k:
 level_builds!(fn band_lines(d: &Band<'_>, r0: usize, r1: usize, b: &mut [(f64, f64)], k: &mut [usize])
               => band_lines_inner);
 #[inline(always)]
-fn grid_row_inner(g: &Grid<'_>, j: usize, d: &mut [f64], near: &mut [usize]) {
-    g.row(j, d, near)
+fn grid_rows_inner(g: &Grid<'_>, ja: usize, d: &mut [f64], a: &mut [usize], b: &mut [usize], c: &mut [usize]) {
+    g.rows(ja, d, a, b, c)
 }
-level_builds!(fn grid_row(g: &Grid<'_>, j: usize, d: &mut [f64], near: &mut [usize]) => grid_row_inner);
+level_builds!(fn grid_rows(g: &Grid<'_>, ja: usize, d: &mut [f64], a: &mut [usize], b: &mut [usize], c: &mut [usize])
+              => grid_rows_inner);
 #[inline(always)]
 fn band_keys_inner(d: &BandAll<'_>, q0: usize, q1: usize, out: &mut [Vec<i64>; 4]) -> Result<(), i64> {
     d.keys(q0, q1, out)
@@ -404,6 +528,9 @@ struct Heat<'a> {
     j0: i64,
     q: &'a [f64],
     cx: f64,
+    emt: &'a [f64],  // (each cell's em, or empty: worked out per spot)
+    qt: &'a [f64],   // (q_k by run length: block qoff[m], row p, or empty)
+    qoff: &'a [usize],
 }
 
 impl Heat<'_> {
@@ -416,14 +543,13 @@ impl Heat<'_> {
         let (t, d) = (x - self.nodes[j], self.dl[j]);
         let (mut u, mut src) = (0.0, 0.0);
         let own = j as i64 == self.j0;
+        let (q_tab, em_tab) = (!self.qt.is_empty(), !self.emt.is_empty());
+        let qrow = if q_tab { self.qoff[m as usize] + self.run_p[at] as usize * m as usize } else { 0 };
         for k in 0..m as usize {
-            let mut qk = (2.0 / mf).sqrt() * (std::f64::consts::PI * ((p + 0.5) * (k + 1) as f64) / mf).sin();
-            if k as i64 == m - 1 {
-                qk *= 0.5f64.sqrt();
-            }
+            let qk = if q_tab { self.qt[qrow + k] } else { heat_q(mf, p, k, k as i64 == m - 1) };
             let c = j * self.w + first + k;
             let mu = self.mu[c];
-            let em = -(-2.0 * mu * d).exp_m1();
+            let em = if em_tab { self.emt[c] } else { -(-2.0 * mu * d).exp_m1() };
             let ws = ((-mu * t).exp() - (-mu * (2.0 * d - t)).exp()) / em;
             let we = ((-mu * (d - t)).exp() - (-mu * (d + t)).exp()) / em;
             u += qk * (self.wsc[c] * ws + self.wec[c] * we);
@@ -461,7 +587,19 @@ fn fh_pop(k: &mut [f64], v: &mut [usize], n: usize) -> usize {
     let n = n - 1;
     k.swap(0, n);
     v.swap(0, n);
-    let mut i = 0;
+    fh_down(k, v, n, 0);
+    n
+}
+/// The first n entries made a heap in one go (linear; (gap, edge) pairs are all different, so the pops come out in
+/// the same order as after pushing them one by one).
+#[inline(always)]
+fn fh_heapify(k: &mut [f64], v: &mut [usize], n: usize) {
+    for i in (0..n / 2).rev() {
+        fh_down(k, v, n, i);
+    }
+}
+#[inline(always)]
+fn fh_down(k: &mut [f64], v: &mut [usize], n: usize, mut i: usize) {
     loop {
         let mut a = 2 * i + 1;
         if a >= n {
@@ -478,7 +616,6 @@ fn fh_pop(k: &mut [f64], v: &mut [usize], n: usize) -> usize {
         v.swap(a, i);
         i = a;
     }
-    n
 }
 
 /// fastloops._box_gap: a lower bound of how far the box x0..x1, y0..y1 is from the stretches lo / hi of the line
@@ -531,9 +668,99 @@ struct BandAll<'a> {
     ppq: f64,
     per: usize,
     rmax: f64,
+    ix: &'a EdgeRows,
+}
+
+/// band_all's edges filed by height: bucket b (w tall from y0) lists every edge whose y room touches it (edge order);
+/// first[e] = the bucket of its lowest end. nb == 0 = no index (odd numbers): every edge is looked at.
+struct EdgeRows {
+    off: Vec<usize>,
+    ids: Vec<usize>,
+    first: Vec<usize>,
+    y0: f64,
+    w: f64,
+    nb: usize,
+}
+
+impl EdgeRows {
+    fn new(ey0: &[f64], ey1: &[f64], rmax: f64) -> Result<EdgeRows, i64> {
+        let ne = ey0.len();
+        let none = EdgeRows { off: Vec::new(), ids: Vec::new(), first: Vec::new(), y0: 0.0, w: 1.0, nb: 0 };
+        let (mut lo, mut hi, mut span) = (f64::INFINITY, f64::NEG_INFINITY, 0.0f64);
+        for e in 0..ne {
+            lo = pmin(lo, ey0[e]);
+            hi = pmax(hi, ey1[e]);
+            span += ey1[e] - ey0[e];
+        }
+        if ne == 0 || !(lo.is_finite() && hi.is_finite() && span.is_finite() && rmax.is_finite()) {
+            return Ok(none);
+        }
+        // (buckets about the reach tall, but never so thin that long edges fill more than ~3 entries an edge)
+        let mut w = pmax(2.0 * rmax, pmax(span / (2 * ne) as f64, (hi - lo) / (4 * ne) as f64));
+        if !(w > 0.0) {
+            w = 1.0;
+        }
+        let nb = ((hi - lo) / w) as usize + 1;
+        let mut ix = EdgeRows { off: zeros(nb + 1)?, ids: Vec::new(), first: zeros(ne)?, y0: lo, w, nb };
+        for e in 0..ne {
+            ix.first[e] = ix.bucket(ey0[e]);
+            for b in ix.first[e]..=ix.bucket(ey1[e]) {
+                ix.off[b + 1] += 1;
+            }
+        }
+        for b in 0..nb {
+            ix.off[b + 1] += ix.off[b];
+        }
+        ix.ids = zeros(ix.off[nb])?;
+        let mut at: Vec<usize> = copied(&ix.off[..nb])?;
+        for e in 0..ne {
+            for b in ix.first[e]..=ix.bucket(ey1[e]) {
+                ix.ids[at[b]] = e;
+                at[b] += 1;
+            }
+        }
+        Ok(ix)
+    }
+
+    #[inline(always)]
+    fn bucket(&self, v: f64) -> usize {
+        let t = (v - self.y0) / self.w;
+        if !(t > 0.0) {
+            0
+        } else if t >= (self.nb - 1) as f64 {
+            self.nb - 1
+        } else {
+            t as usize
+        }
+    }
 }
 
 impl BandAll<'_> {
+    /// The edges whose y room comes within rmax of the line at y (and maybe a few more; each once) into cand ->
+    /// how many. The others' box gap is over rmax, so they never go in the heap.
+    #[inline(always)]
+    fn near(&self, y: f64, cand: &mut [usize]) -> usize {
+        let ix = self.ix;
+        if ix.nb == 0 || !y.is_finite() {
+            for (e, c) in cand.iter_mut().enumerate() {
+                *c = e;
+            }
+            return cand.len();
+        }
+        let r = self.rmax * (1.0 + 1e-6) + 1e-9; // (room for the gap's rounding)
+        let (b0, b1) = (ix.bucket(y - r), ix.bucket(y + r));
+        let mut n = 0usize;
+        for b in b0..=b1 {
+            for &e in &ix.ids[ix.off[b]..ix.off[b + 1]] {
+                if ix.first[e].max(b0) == b {
+                    cand[n] = e;
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
     /// fastloops._band_key for keys q0..q1: their rows onto out (start, end, key, step).
     #[inline(always)]
     fn keys(&self, q0: usize, q1: usize, out: &mut [Vec<i64>; 4]) -> Result<(), i64> {
@@ -554,6 +781,7 @@ impl BandAll<'_> {
         let (mut nlo, mut nhi): (Vec<f64>, Vec<f64>) = (zeros(ne + 1)?, zeros(ne + 1)?);
         let (mut wlo, mut whi): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
         let mut tmp: Vec<(f64, f64)> = Vec::new();
+        let mut cand: Vec<usize> = zeros(ne)?;
         for q in q0..q1 {
             for j in 0..per {
                 let g = q * per + j;
@@ -567,12 +795,19 @@ impl BandAll<'_> {
                 hn[j] = 0;
                 if t > s {
                     let (lo, hi) = (&self.in_lo[s..t], &self.in_hi[s..t]);
-                    for e in 0..ne {
+                    let nc = self.near(self.ys[g], &mut cand);
+                    let (k, v) = (&mut hk[j], &mut hv[j]);
+                    let mut n = 0usize;
+                    for &e in &cand[..nc] {
                         let gap = box_gap(self.ex0[e], self.ex1[e], self.ey0[e], self.ey1[e], self.ys[g], lo, hi);
                         if gap < self.rmax {
-                            hn[j] = fh_push(&mut hk[j], &mut hv[j], hn[j], gap, e);
+                            k[n] = gap;
+                            v[n] = e;
+                            n += 1;
                         }
                     }
+                    fh_heapify(k, v, n);
+                    hn[j] = n;
                 }
             }
             for (i, &r) in self.rs.iter().enumerate() {
@@ -721,9 +956,11 @@ pub fn band_all(ax: &[f64], ay: &[f64], bx: &[f64], by: &[f64], length: &[f64], 
     }
     let per = per as usize;
     let nq = nl / per;
+    let rmax = rs[rs.len() - 1] * (1.0 + 1e-9) + 1e-9;
+    let ix = EdgeRows::new(&ey0, &ey1, rmax)?;
     let d = BandAll {
         ax, ay, bx, by, length, ex0: &ex0, ex1: &ex1, ey0: &ey0, ey1: &ey1, ys, shift, lkey, in_off, in_lo, in_hi, rs,
-        ppq: ppq as f64, per, rmax: rs[rs.len() - 1] * (1.0 + 1e-9) + 1e-9,
+        ppq: ppq as f64, per, rmax, ix: &ix,
     };
     let parts: Vec<[Vec<i64>; 4]> = match crate::pool_for(true, nq.saturating_mul(ne).saturating_mul(rs.len()), 1) {
         None => {
@@ -1733,10 +1970,13 @@ pub fn cut_rows(s: &[i64], e: &[i64], k: &[i64], ok: &[i64], os: &[i64], oe: &[i
     let (r0, rest) = out.d.split_at_mut(w);
     let (r1, r2) = rest.split_at_mut(w);
     let mut no = 0usize;
+    let (mut lo, mut f) = (0usize, 0usize);
     for i in 0..n {
         let (mut a, b, key) = (s[i], e[i], k[i]);
-        let lo = ok.partition_point(|&x| x < key);
-        let f = lo + ok[lo..].partition_point(|&x| x <= key);
+        if i == 0 || key != k[i - 1] { // (the key's others: the same as the span before's on the same key)
+            lo = ok.partition_point(|&x| x < key);
+            f = lo + ok[lo..].partition_point(|&x| x <= key);
+        }
         let (mut first, mut hi) = (lo, f); // (the first other on the key ending past a: bisect_right's own steps,
         while first < hi {                 // so even backwards others land where the old way did)
             let mid = (first + hi) / 2;
@@ -2141,29 +2381,21 @@ pub fn edge_rows(ms: &[i64], me: &[i64], mr: &[i64], run: &mut [i64], full: &[i6
         return FAILED;
     }
     let has_full = full.len() == n && n > 0;
-    let mut total = 0i64;
-    let mut st = (0usize, 0usize, 0usize, 0usize); // (row's first piece, its end, next piece to look at, touching)
-    for k in 0..ns {
-        edge_row(mr, sp_row, k, &mut st);
-        let (na, ptr) = edge_step(ms, me, run, st.3, st.2, st.1, sp_a[k], sp_b[k]);
-        (st.3, st.2) = (na, ptr);
-        n_in[k] = na as i64;
-        total += na as i64;
-    }
-    if total as usize > cap {
-        return (1i64 << 40) + total;
-    }
+    let mut total = 0usize;
     let (o0, rest) = out.d.split_at_mut(cap);
     let (o1, o2) = rest.split_at_mut(cap);
     let mut no = 0usize;
-    st = (0, 0, 0, 0);
+    // (one pass: pieces written while they fit, only counted after; a count past the room = nothing kept, as before)
+    let mut st = (0usize, 0usize, 0usize, 0usize); // (row's first piece, its end, next piece to look at, touching)
     for k in 0..ns {
         edge_row(mr, sp_row, k, &mut st);
         let (a, b) = (sp_a[k], sp_b[k]);
         let (na, ptr) = edge_step(ms, me, run, st.3, st.2, st.1, a, b);
         (st.3, st.2) = (na, ptr);
+        n_in[k] = na as i64;
+        total += na;
         let m = na as i64;
-        if m == 0 {
+        if m == 0 || total > cap {
             continue;
         }
         let f0 = no;
@@ -2220,6 +2452,9 @@ pub fn edge_rows(ms: &[i64], me: &[i64], mr: &[i64], run: &mut [i64], full: &[i6
             w += 1;
         }
         no = w;
+    }
+    if total > cap {
+        return (1i64 << 40) + total as i64;
     }
     no as i64
 }

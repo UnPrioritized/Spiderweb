@@ -36,19 +36,33 @@ fn stir_q(x: f64, y: f64, fp: &FP, ip: &IP) -> f64 {
     pmin(pmax(d, 0.0), 1.0)
 }
 
+/// stir_q, reusing the last answer when the spot is the very same (to the bit): kept = (x bits, y bits, q).
+#[inline(always)]
+fn stir_q_kept(x: f64, y: f64, fp: &FP, ip: &IP, kept: &mut Option<(u64, u64, f64)>) -> f64 {
+    if let Some((kx, ky, q)) = *kept {
+        if kx == x.to_bits() && ky == y.to_bits() {
+            return q;
+        }
+    }
+    let q = stir_q(x, y, fp, ip);
+    *kept = Some((x.to_bits(), y.to_bits(), q));
+    q
+}
+
 /// One spot: (x, y) in the colour box -> where the stir looks (before from_unit): Bulge, the more bends, Turn /
 /// Twist (+ the Area's fade), the edges' clip / tile, Squeeze.
 #[inline(always)]
 fn stir_one(mut px: f64, mut py: f64, fp: &FP, ip: &IP) -> (f64, f64) {
     let (cx, cy, rx, ry) = (fp[0], fp[1], fp[2], fp[3]);
     let tau = 2.0 * PI;
+    let mut kept = None; // (the Area's last q: Bulge, the fade and Straight to round often ask for the same spot)
     if ip[9] != 0 {
         // Bulge
         let (mx, my, q);
         if ip[0] != 0 && ip[8] != 0 {
             mx = fp[9];
             my = fp[10];
-            q = stir_q(px, py, fp, ip);
+            q = stir_q_kept(px, py, fp, ip, &mut kept);
         } else {
             mx = cx;
             my = cy;
@@ -69,7 +83,7 @@ fn stir_one(mut px: f64, mut py: f64, fp: &FP, ip: &IP) -> (f64, f64) {
     let mut hard = 0.0;
     if ip[0] != 0 {
         // (the Area's fade, measured where the note is seen)
-        q = stir_q(px, py, fp, ip);
+        q = stir_q_kept(px, py, fp, ip, &mut kept);
         hard = if q < 1.0 { 1.0 } else { 0.0 };
         w = if ip[1] != 0 { hard } else { 1.0 - q * q * (3.0 - 2.0 * q) };
     }
@@ -130,7 +144,7 @@ fn stir_one(mut px: f64, mut py: f64, fp: &FP, ip: &IP) -> (f64, f64) {
         let (mx, my) = if inside { (fp[9], fp[10]) } else { (cx, cy) };
         let (xx, yy) = ((px - mx) * rx, (py - my) * ry);
         let across = (yy.atan2(xx) + PI) / tau;
-        let up = if inside { stir_q(px, py, fp, ip) } else { xx.hypot(yy) / fp[30] };
+        let up = if inside { stir_q_kept(px, py, fp, ip, &mut kept) } else { xx.hypot(yy) / fp[30] };
         let f = fp[29] * (if inside { if ip[18] != 0 { hard } else { w } } else { 1.0 });
         let npx = px + (across - px) * f;
         let npy = py + (up - py) * f;

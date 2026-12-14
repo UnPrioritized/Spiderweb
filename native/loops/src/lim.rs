@@ -55,6 +55,65 @@ pub unsafe extern "C" fn sw_lim_setup(v: *const f64, n: i64) -> i64 {
 #[inline(always)]
 fn live_inner(st: &mut [f64; SIZE], x: &mut [f32], loud: &mut [f64; SLOTS], slot: usize, fall: f64, step: f64,
               ceiling: f64) {
+    // (the frame count a plain whole number that stays exact as a float through the piece: counted as a whole
+    // number, the state in locals, written back once; same sums in the same order. Anything else: the old loop)
+    let n0 = f2i(st[N]);
+    if !(n0 >= 0 && n0 < 1 << 52 && (n0 as f64).to_bits() == st[N].to_bits()) {  // (-0.0 too: the old loop)
+        return live_checked(st, x, loud, slot, fall, step, ceiling);
+    }
+    let on = st[ON] != 0.0;
+    let (mut mix, mut env, mut g0, mut g1, mut peak, mut prev) =
+        (st[MIX], st[ENV], st[G0], st[G1], st[PEAK], st[PREV]);
+    let ring = &mut st[HEAD..HEAD + 2 * RING as usize];
+    let mut n = n0;
+    for fr in x.chunks_exact_mut(2) {
+        let r = 2 * (n & (RING - 1)) as usize;
+        let (left, right) = (fr[0] as f64, fr[1] as f64);
+        ring[r] = left;
+        ring[r + 1] = right;
+        peak = pmax(pmax(peak, left.abs()), right.abs());
+        let d = n - DELAY;
+        if on {
+            if d >= 0 {
+                mix = pmin(1.0, mix + step);
+            }
+        } else {
+            mix = pmax(0.0, mix - step);
+        }
+        if d >= 0 {
+            let t = ((d & (BLOCK - 1)) + 1) as f64 / BLOCK as f64;
+            let gain = g0 * (1.0 - t) + g1 * t;
+            let r = 2 * (d & (RING - 1)) as usize;
+            fr[0] = (left * (1.0 - mix) + ring[r] * gain * mix) as f32;
+            fr[1] = (right * (1.0 - mix) + ring[r + 1] * gain * mix) as f32;
+        } else {
+            fr[0] = (left * (1.0 - mix)) as f32;
+            fr[1] = (right * (1.0 - mix)) as f32;
+        }
+        n += 1;
+        if n & (BLOCK - 1) == 0 {
+            if n >= 2 * BLOCK {
+                env = pmax(pmax(prev, peak), env * fall);
+                loud[slot] = env;
+                // (Numba's sum: one after another from 0)
+                let mut sum = 0.0;
+                for &v in loud.iter() {
+                    sum += v;
+                }
+                g0 = g1;
+                g1 = ceiling / pmax(sum, ceiling);
+            }
+            prev = peak;
+            peak = 0.0;
+        }
+    }
+    (st[N], st[MIX], st[ENV], st[G0], st[G1], st[PEAK], st[PREV]) = (n as f64, mix, env, g0, g1, peak, prev);
+}
+
+/// live_inner's first loop, kept for a frame count that isn't a plain whole number (never in use: N starts at 0).
+#[inline(never)]
+fn live_checked(st: &mut [f64; SIZE], x: &mut [f32], loud: &mut [f64; SLOTS], slot: usize, fall: f64, step: f64,
+                ceiling: f64) {
     for fr in x.chunks_exact_mut(2) {
         let mut n = f2i(st[N]);
         let r = HEAD + 2 * fmodi(n, RING) as usize;

@@ -3,9 +3,10 @@
 //! _fit_blocks_n, ...). The same sums in the same order, the same float32 rounding, as those.
 use crate::maths::{f2i, fdiv, fmodi, imax, imin, pmax, pmin, rint};
 use crate::pyext::{Out, Outs};
-use crate::{filled, need, room, zeros};
+use crate::{filled, need, zeros};
 
 const TOP: i64 = 0xFFFFFF;
+const SMALL: usize = 64;
 
 /// tempo.domino_safe of one value.
 #[inline(always)]
@@ -88,8 +89,16 @@ fn side_next(mut u: i64, way: i64) -> i64 {
 fn near_pair_n(n: i64, target: i64, reach: i64) -> (i64, i64, i64, i64) {
     let q = target as f64 / n as f64;
     let ru = reach.max(0) as usize;
-    let mut downs = vec![0i64; ru]; // (a small search range, not the notes)
-    let mut ups = vec![0i64; ru];
+    // (a small search range, not the notes: on the stack up to SMALL, the usual PAIR_REACH 48)
+    let (mut sd, mut su) = ([0i64; SMALL], [0i64; SMALL]);
+    let (mut hd, mut hu): (Vec<i64>, Vec<i64>);
+    let (downs, ups): (&mut [i64], &mut [i64]) = if ru <= SMALL {
+        (&mut sd[..ru], &mut su[..ru])
+    } else {
+        hd = vec![0i64; ru];
+        hu = vec![0i64; ru];
+        (&mut hd[..], &mut hu[..])
+    };
     let v = side_next(f2i(q.floor()), -1);
     if v < 0 {
         return (2, 0, 0, 0);
@@ -105,11 +114,9 @@ fn near_pair_n(n: i64, target: i64, reach: i64) -> (i64, i64, i64, i64) {
     let (mut found, mut b_far, mut b_ia, mut b_ib, mut b_a, mut b_b, mut b_k) = (false, 0.0f64, 0, 0, 0, 0, 0);
     let (mut ed, mut eu) = (0usize, 0usize);
     loop {
+        // (only the pairs new this round: the old ones were tried; the tie rule names (ia, ib), so order is free)
         for ia in 0..nd {
-            for ib in 0..nu {
-                if ia < ed && ib < eu {
-                    continue;
-                }
+            for ib in (if ia < ed { eu } else { 0 })..nu {
                 let (av, bv) = (downs[ia], ups[ib]);
                 if bv == av {
                     continue;
@@ -242,19 +249,24 @@ fn safe_side_n(start: i64, way: i64, reach: i64, safe_reach: i64, out: &mut [i64
 fn full_pair_n(n: i64, target: i64, reach: i64, safe_reach: i64) -> (i64, i64, i64, i64) {
     let q = target as f64 / n as f64;
     let ru = reach.max(0) as usize;
-    let mut downs = vec![0i64; ru]; // (a small search range, not the notes)
-    let mut ups = vec![0i64; ru];
-    let nd = safe_side_n(f2i(q.floor()), -1, reach, safe_reach, &mut downs);
-    let nu = safe_side_n(f2i(q.ceil()), 1, reach, safe_reach, &mut ups);
+    // (a small search range, not the notes: on the stack up to SMALL, the usual PAIR_REACH 48)
+    let (mut sd, mut su) = ([0i64; SMALL], [0i64; SMALL]);
+    let (mut hd, mut hu): (Vec<i64>, Vec<i64>);
+    let (downs, ups): (&mut [i64], &mut [i64]) = if ru <= SMALL {
+        (&mut sd[..ru], &mut su[..ru])
+    } else {
+        hd = vec![0i64; ru];
+        hu = vec![0i64; ru];
+        (&mut hd[..], &mut hu[..])
+    };
+    let nd = safe_side_n(f2i(q.floor()), -1, reach, safe_reach, downs);
+    let nu = safe_side_n(f2i(q.ceil()), 1, reach, safe_reach, ups);
     if nd == 0 || nu == 0 {
         return (1, 0, 0, 0);
     }
-    for ia in 0..nd {
-        for ib in 0..nu {
-            if ups[ib] == downs[ia] && downs[ia] * n == target {
-                return (0, downs[ia], n, downs[ia]);
-            }
-        }
+    // (downs fall from floor(q), ups rise from ceil(q): they can only meet at [0], [0])
+    if ups[0] == downs[0] && downs[0] * n == target {
+        return (0, downs[0], n, downs[0]);
     }
     let (mut found, mut b_far, mut b_a, mut b_b, mut b_k) = (false, 0.0f64, 0, 0, 0);
     for ia in 0..nd {
@@ -750,22 +762,23 @@ fn gap_rest(a: i64, e: i64, ts: &[i64], drawn: &[i64], was: &[i64], u: i64, most
         note[i] = jj < i1 && ts[jj] == n[i];
     }
     let span = (e - a).max(0) as usize;
-    // (the running sums made as they're worked out: no zeroing first, no check a step; drawn[..span] panics when
-    // too short = Numba's own loop, which reads past it)
-    // (written into the room straight: push + extend on a list made by room() ran 2.3x slower at the plain level,
-    // 2026-11-09 — the compiler no longer saw the room was there)
-    let mut sums: Vec<f64> = need!(room(span + 1));
-    {
-        let spare = &mut sums.spare_capacity_mut()[..span + 1];
-        spare[0].write(0.0);
-        let mut s = 0.0;
-        for (o, &v) in spare[1..].iter_mut().zip(&drawn[..span]) {
-            s += v as f64;
-            o.write(s);
+    // (the running sum of drawn kept only at the anchors: one walk, the same additions in the same order as a full
+    // running-sum list; drawn[..span] panics when too short = Numba's own loop, which reads past it; an anchor past
+    // span panics like that list's index did)
+    let dr = &drawn[..span];
+    let mut sums = need!(zeros::<f64>(c));
+    let (mut s, mut x) = (0.0f64, 0usize);
+    for i in 0..c {
+        let t = (n[i] - a) as usize;
+        if t < x {
+            (s, x) = (0.0, 0); // (anchors not rising: sum again from the start)
         }
+        for &v in &dr[x..t] {
+            s += v as f64;
+        }
+        x = t;
+        sums[i] = s;
     }
-    // SAFETY: all span + 1 places were just written
-    unsafe { sums.set_len(span + 1) };
     let g = c - 1;
     let mut nd = 0usize;
     let (mut run, mut before) = (0.0f64, 0.0f64);
@@ -774,7 +787,7 @@ fn gap_rest(a: i64, e: i64, ts: &[i64], drawn: &[i64], was: &[i64], u: i64, most
         let (x0, x1) = ((n[i] - a) as usize, (n[i + 1] - a) as usize);
         let d = n[i + 1] - n[i];
         let tot = if own { was[x1] - was[x0] } else { d * u };
-        let exact = tot as f64 / ((sums[x1] - sums[x0]) / d as f64);
+        let exact = tot as f64 / ((sums[i + 1] - sums[i]) / d as f64);
         if note[i] && note[i + 1] && exact < 1.0 {
             dense[nd] = n[i];
             nd += 1;

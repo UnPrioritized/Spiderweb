@@ -272,8 +272,8 @@ fn repeat_inner(s: &[f64], e: &[f64], idx: &mut [usize], steps: &mut [f64], star
         return false;
     }
     let steps = &mut steps[..m];
-    steps.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap()); // (all > 0: no NaN)
-    let med = steps[(m - 1) / 2];
+    // (all > 0: no NaN; the value at that sorted place, as a full sort gives)
+    let med = *steps.select_nth_unstable_by((m - 1) / 2, |a, b| a.partial_cmp(b).unwrap()).1;
     out[0] = npmax(end, last + med);
     let (mut m0, mut m1) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut first = true;

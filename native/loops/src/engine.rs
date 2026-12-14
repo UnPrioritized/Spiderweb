@@ -654,14 +654,10 @@ pub fn clash_pairs(items: Nd<i64, 2>, n: i64, most: i64) -> i64 {
         for a in 0..nu {
             for w in 0..words {
                 let mut x = hit[a * words + w];
-                let mut bit = 0i64;
                 while x != 0 {
-                    if x & 1 != 0 {
-                        pa.push(a as i64);
-                        pb.push(((w as i64) << 6) + bit);
-                    }
-                    x >>= 1;
-                    bit += 1;
+                    pa.push(a as i64);
+                    pb.push(((w as i64) << 6) + x.trailing_zeros() as i64);
+                    x &= x - 1;
                 }
             }
         }
@@ -832,6 +828,11 @@ pub fn clash_levels(rows: Nd<i64, 2>, offs: &[i64], out: &mut [i64]) -> i64 {
     let mut ss: Vec<Vec<i64>> = vec![Vec::new()];
     let mut se: Vec<Vec<i64>> = vec![Vec::new()];
     let mut cnt: Vec<i64> = vec![0; 16];
+    let mut hint: Vec<i64> = vec![0; 16];
+    // (made once: a batch's notes, then the same notes level by level in batch order; lvn[lv + 1] = how many at lv)
+    let mut bidx_all: Vec<i64> = need!(zeros(n));
+    let mut by_lv: Vec<usize> = need!(zeros(n));
+    let mut lvn: Vec<usize> = vec![0; 17];
     let mut used;
     for g in 0..nk {
         let (a, b) = (at[g] as usize, at[g + 1] as usize);
@@ -840,8 +841,8 @@ pub fn clash_levels(rows: Nd<i64, 2>, offs: &[i64], out: &mut [i64]) -> i64 {
         }
         used = 0usize;
         let mut i = a;
+        let mut l = 0usize; // (a key's notes come in rising order: its list only moves on)
         while i < b {
-            let mut l = 0usize;
             while offs[l + 1] <= order[i] {
                 l += 1;
             }
@@ -850,8 +851,9 @@ pub fn clash_levels(rows: Nd<i64, 2>, offs: &[i64], out: &mut [i64]) -> i64 {
             while c < b && order[c] < end_list {
                 c += 1;
             }
-            let mut bidx: Vec<i64> = need!(copied(&order[i..c]));
             let m = c - i;
+            let bidx = &mut bidx_all[..m];
+            bidx.copy_from_slice(&order[i..c]);
             let mut srt = true;
             for t in 1..m {
                 if row(bidx[t] as usize, 0) < row(bidx[t - 1] as usize, 0) {
@@ -865,7 +867,7 @@ pub fn clash_levels(rows: Nd<i64, 2>, offs: &[i64], out: &mut [i64]) -> i64 {
                 bidx.sort_unstable_by_key(|&x| (row(x as usize, 0), x));
             }
             let mut top = 0usize;
-            let mut hint: Vec<i64> = need!(zeros(cnt.len()));
+            hint[..used].fill(0);
             for t in 0..m {
                 let x = bidx[t] as usize;
                 let (sx, ex) = (row(x, 0), row(x, 1));
@@ -884,25 +886,44 @@ pub fn clash_levels(rows: Nd<i64, 2>, offs: &[i64], out: &mut [i64]) -> i64 {
                     top = lv;
                 }
             }
+            while cs.len() <= top {
+                need!(grow(&mut cs, Vec::new()));
+                need!(grow(&mut ce, Vec::new()));
+                need!(grow(&mut ss, Vec::new()));
+                need!(grow(&mut se, Vec::new()));
+            }
+            if cnt.len() <= top {
+                let size = 2 * top + 16;
+                if cnt.try_reserve(size - cnt.len()).is_err() || hint.try_reserve(size - hint.len()).is_err() {
+                    return NO_MEMORY;
+                }
+                cnt.resize(size, 0);
+                hint.resize(size, 0);
+            }
+            if lvn.len() < top + 2 {
+                if lvn.try_reserve(2 * top + 18 - lvn.len()).is_err() {
+                    return NO_MEMORY;
+                }
+                lvn.resize(2 * top + 18, 0);
+            }
+            // the batch's notes sorted by level once (keeping their order inside a level)
+            lvn[..top + 2].fill(0);
+            for t in 0..m {
+                lvn[out[bidx[t] as usize] as usize + 1] += 1;
+            }
             for lv in 0..=top {
-                while cs.len() <= lv {
-                    need!(grow(&mut cs, Vec::new()));
-                    need!(grow(&mut ce, Vec::new()));
-                    need!(grow(&mut ss, Vec::new()));
-                    need!(grow(&mut se, Vec::new()));
-                }
-                if cnt.len() <= lv {
-                    if cnt.try_reserve(2 * lv + 16 - cnt.len()).is_err() {
-                        return NO_MEMORY;
-                    }
-                    cnt.resize(2 * lv + 16, 0);
-                }
-                let mut add = 0usize;
-                for t in 0..m {
-                    if out[bidx[t] as usize] == lv as i64 {
-                        add += 1;
-                    }
-                }
+                lvn[lv + 1] += lvn[lv];
+            }
+            for t in 0..m {
+                let x = bidx[t] as usize;
+                let lv = out[x] as usize;
+                by_lv[lvn[lv]] = x;
+                lvn[lv] += 1;
+            }
+            // (lvn[lv] is now level lv's end = level lv + 1's start; level lv starts at lvn[lv - 1], 0 for lv 0)
+            for lv in 0..=top {
+                let (st, en) = (if lv == 0 { 0 } else { lvn[lv - 1] }, lvn[lv]);
+                let add = en - st;
                 let q = if lv < used { cnt[lv] as usize } else { 0 };
                 if q == 0 && add == 0 {
                     continue;
@@ -918,11 +939,7 @@ pub fn clash_levels(rows: Nd<i64, 2>, offs: &[i64], out: &mut [i64]) -> i64 {
                 let (old_s, old_e) = (&cs[lv], &ce[lv]);
                 let (mut p, mut mm) = (0usize, 0usize);
                 let mut run = -(1i64 << 62);
-                for t in 0..m {
-                    let x = bidx[t] as usize;
-                    if out[x] != lv as i64 {
-                        continue;
-                    }
+                for &x in &by_lv[st..en] {
                     let sx = row(x, 0);
                     while p < q && old_s[p] <= sx {
                         if old_e[p] > run {

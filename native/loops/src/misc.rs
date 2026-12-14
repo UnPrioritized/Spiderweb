@@ -33,13 +33,16 @@ fn put_vlq(out: &mut [u8], p: usize, d: i64) -> usize {
     p + k
 }
 
-/// fastloops.midi_events' bytes (note = row rows[i]: (start, end, key, velocity) of nt's nc columns) -> Vec.
+/// fastloops.midi_events' bytes (note = row rows[i]: (start, end, key, velocity) of nt's nc columns; ID: row i,
+/// rows unread) -> Vec.
 #[inline(always)]
-fn events(nt: &[i64], nc: usize, rows: &[i64], order: &[i64], ch: i64, most: i64) -> Option<Vec<u8>> {
+fn events<const ID: bool>(nt: &[i64], nc: usize, rows: &[i64], order: &[i64], ch: i64, most: i64)
+                          -> Option<Vec<u8>> {
     let at = |r: i64, c: usize| nt[r as usize * nc + c];
     let (mut size, mut last) = (0usize, 0i64);
     for &j in order {
-        let mut d = at(rows[(j >> 1) as usize], (j & 1) as usize) - last;
+        let r = if ID { j >> 1 } else { rows[(j >> 1) as usize] };
+        let mut d = at(r, (j & 1) as usize) - last;
         last += d;
         while d > most {
             size += 7;
@@ -50,7 +53,7 @@ fn events(nt: &[i64], nc: usize, rows: &[i64], order: &[i64], ch: i64, most: i64
     let mut out: Vec<u8> = try_zeros(size)?;
     let (mut p, mut last) = (0usize, 0i64);
     for &j in order {
-        let r = rows[(j >> 1) as usize];
+        let r = if ID { j >> 1 } else { rows[(j >> 1) as usize] };
         let mut d = at(r, (j & 1) as usize) - last;
         last += d;
         while d > most {
@@ -80,7 +83,7 @@ fn stash(v: Vec<u8>) -> i64 {
 /// fastloops.midi_events: the bytes stashed (take_bytes) -> how many.
 #[inline(always)]
 pub fn midi_events(notes: Nd<i64, 2>, rows: &[i64], order: &[i64], ch: i64, most: i64) -> i64 {
-    match events(notes.d, notes.sh[1], rows, order, ch, most) {
+    match events::<false>(notes.d, notes.sh[1], rows, order, ch, most) {
         Some(v) => stash(v),
         None => NO_MEMORY,
     }
@@ -95,13 +98,17 @@ fn radix(mut k1: Vec<i64>, bits: i64) -> Result<Vec<i64>, i64> {
     let mut order: Vec<i64> = gathered((0..n).map(|i| i as i64))?;
     let mut o2: Vec<i64> = zeros(n)?;
     let mut k2: Vec<i64> = zeros(n)?;
-    let mut count = [0i64; 2049];
+    // every pass's digit counts in one read of the keys (a pass only reorders them: the same counts as per pass)
+    let passes = if n > 1 && bits > 0 { ((bits + 10) / 11) as usize } else { 0 };
+    let mut counts: Vec<i64> = zeros(passes * 2049)?;
+    for &v in &k1 {
+        for p in 0..passes {
+            counts[p * 2049 + ((v >> (p as i64 * 11)) & 2047) as usize + 1] += 1;
+        }
+    }
     let mut shift = 0i64;
     while shift < bits && n > 1 {
-        count.iter_mut().for_each(|c| *c = 0);
-        for &v in &k1 {
-            count[((v >> shift) & 2047) as usize + 1] += 1;
-        }
+        let count = &mut counts[(shift / 11) as usize * 2049..(shift / 11) as usize * 2049 + 2049];
         if count[((k1[0] >> shift) & 2047) as usize + 1] == n as i64 {
             shift += 11;
             continue;
@@ -137,8 +144,7 @@ pub fn midi_track(notes: Nd<i64, 2>, rows: &[i64], ch: i64, most: i64, bits: i64
         k[2 * i + 1] = own[i * 4 + 1] * 2;
     }
     let order = need!(radix(k, bits));
-    let rows2: Vec<i64> = need!(gathered((0..m).map(|i| i as i64)));
-    match events(&own, 4, &rows2, &order, ch, most) {
+    match events::<true>(&own, 4, &[], &order, ch, most) {
         Some(v) => stash(v),
         None => NO_MEMORY,
     }
@@ -172,9 +178,38 @@ pub fn nearest(lab: Nd<f64, 2>, cen: Nd<f64, 2>, out: &mut [i64]) -> i64 {
     if lab.sh[1] != 3 || cen.sh[1] != 3 {
         return crate::FAILED;
     }
-    let n = lab.sh[0];
-    for (i, o) in out[..n].iter_mut().enumerate() {
-        *o = nearest_one(&lab.d[i * 3..i * 3 + 3], cen.d, cen.sh[0]);
+    let (n, np) = (lab.sh[0], cen.sh[0]);
+    let (out, pal) = (&mut out[..n], &cen.d[..np * 3]);
+    // W colours at once against each palette colour (wide code: no early break); a lane that met a not-a-number
+    // is done again the old way (its first not-a-number wins there)
+    const W: usize = 8;
+    let whole = if np > 0 { n / W * W } else { 0 };
+    for (b, ob) in out[..whole].chunks_exact_mut(W).enumerate() {
+        let c = &lab.d[b * W * 3..b * W * 3 + W * 3];
+        let (mut c0, mut c1, mut c2) = ([0.0f64; W], [0.0f64; W], [0.0f64; W]);
+        for l in 0..W {
+            (c0[l], c1[l], c2[l]) = (c[l * 3], c[l * 3 + 1], c[l * 3 + 2]);
+        }
+        // (+inf: palette colour 0 wins at once, as j == 0 did)
+        let (mut bd, mut best, mut nan) = ([f64::INFINITY; W], [0i64; W], [false; W]);
+        for (j, p) in pal.chunks_exact(3).enumerate() {
+            for l in 0..W {
+                let (d0, d1, d2) = (c0[l] - p[0], c1[l] - p[1], c2[l] - p[2]);
+                let mut d = d0 * d0;
+                d += d1 * d1;
+                d += d2 * d2;
+                nan[l] |= d != d;
+                let less = d < bd[l];
+                bd[l] = if less { d } else { bd[l] };
+                best[l] = if less { j as i64 } else { best[l] };
+            }
+        }
+        for l in 0..W {
+            ob[l] = if nan[l] { nearest_one(&c[l * 3..l * 3 + 3], pal, np) } else { best[l] };
+        }
+    }
+    for (i, o) in out.iter_mut().enumerate().skip(whole) {
+        *o = nearest_one(&lab.d[i * 3..i * 3 + 3], pal, np);
     }
     0
 }

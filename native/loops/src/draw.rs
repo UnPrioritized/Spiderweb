@@ -235,8 +235,8 @@ pub fn order_rects(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i6
                    t_hi: f64, ax: f64, bx: f64, kb: f64, w: f64, shown: &[Flag], clip: bool, c0: f64, c2: f64,
                    left: i64, right: i64, keys: i64, row0: &[i64], row1: &[i64], out: NdMut<i64, 2>) -> i64 {
     // (the blocks found with checks (few); then every note in them read with no checks a step: the blocks lie
-    // inside the lists, out has room for them all, and each note's key is checked once in the first pass (before
-    // its first use), so the second pass, seeing the very same notes, needs none. Odd inputs: the checked loop)
+    // inside the lists, out has room for them all, and each note's key is checked before its first use.
+    // Odd inputs: the checked loop)
     let lim = s.len().min(e.len()).min(key.len()).min(color.len());
     let kmax = shown.len().min(row0.len()).min(row1.len()).min(keys.max(0) as usize) as u64;
     let nb = (b1 - b0).max(0) as usize;
@@ -255,68 +255,56 @@ pub fn order_rects(s: &[i64], e: &[i64], key: &[i16], color: &[i32], first: &[i6
         return order_rects_checked(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2,
                                    left, right, keys, row0, row1, out);
     }
+    // (ONE pass, last note first: a small note (under 4 pixels) is kept when no later one has its pixel, key and
+    // size, i.e. when it's the first of them met going backwards (a bit each, zeroed: far smaller than a table of
+    // places). The kept rows go in from the end of out's room, then move to its start: the same rows, same order)
     let size_all = (right - left + 1) * keys * 4;
-    // (left as it comes, like Numba's np.empty: the second pass only reads the cells the first pass wrote (the very
-    // same notes), so zeroing it first is wasted; only touched through the pointer)
-    let mut room_last: Vec<i64> = Vec::new();
-    if room_last.try_reserve_exact(size_all.max(0) as usize).is_err() {
-        return NO_MEMORY;
-    }
-    let last = room_last.as_mut_ptr();
-    // (one note on screen? its x0 / x1 as order_screen works them out; the key already checked)
-    let place = |i: usize| -> Option<(i64, i64)> {
-        let a = rint(rd(s, i) as f64 * ax + bx);
-        let b = rint(rd(e, i) as f64 * ax + bx);
-        if b < kb || a > w || !rd(shown, rd(key, i) as usize).on() {
-            return None;
-        }
-        if clip && (b < c0 || a >= c2) {
-            return None;
-        }
-        Some((imax(f2i(a), left), imin(f2i(b), right)))
+    let mut seen: Vec<u64> = match try_zeros((size_all.max(0) as usize).div_ceil(64)) {
+        Some(v) => v,
+        None => return NO_MEMORY,
     };
-    let mut j = 0i64;
-    for &(lo, hi) in &ranges {
-        for i in lo.max(0) as usize..hi.max(0) as usize {
-            let k = rd(key, i) as i64;
-            if k as u64 >= kmax {
-                return order_rects_checked(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip,
-                                           c0, c2, left, right, keys, row0, row1, out);
-            }
-            if let Some((x0, x1)) = place(i) {
-                let size = x1 - x0;
-                if (0..4).contains(&size) {
-                    // (x0 >= left and x0 + size <= right, key < keys: inside last)
-                    unsafe { *last.add((((x0 - left) * keys + k) * 4 + size) as usize) = j };
-                }
-                j += 1;
-            }
-        }
-    }
+    let seen = seen.as_mut_ptr();
     let room = out.sh[1];
     let (ra, rest) = out.d.split_at_mut(room);
     let (rb, rest) = rest.split_at_mut(room);
     let (rc, rest) = rest.split_at_mut(room);
     let (rd_, re) = rest.split_at_mut(room);
-    let mut m = 0usize;
-    j = 0;
-    for &(lo, hi) in &ranges {
-        for i in lo.max(0) as usize..hi.max(0) as usize {
-            if let Some((x0, x1)) = place(i) {
-                let size = x1 - x0;
-                j += 1;
-                let k = rd(key, i) as i64;
-                if (0..4).contains(&size)
-                    && unsafe { *last.add((((x0 - left) * keys + k) * 4 + size) as usize) } != j - 1 {
+    let mut p = room; // (the last row written; p >= room - total, so never below 0)
+    for &(lo, hi) in ranges.iter().rev() {
+        for i in (lo.max(0) as usize..hi.max(0) as usize).rev() {
+            let k = rd(key, i) as i64;
+            if k as u64 >= kmax {
+                return order_rects_checked(s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip,
+                                           c0, c2, left, right, keys, row0, row1, out);
+            }
+            let a = rint(rd(s, i) as f64 * ax + bx);
+            let b = rint(rd(e, i) as f64 * ax + bx);
+            if b < kb || a > w || !rd(shown, k as usize).on() || (clip && (b < c0 || a >= c2)) {
+                continue;
+            }
+            let (x0, x1) = (imax(f2i(a), left), imin(f2i(b), right));
+            let size = x1 - x0;
+            if (0..4).contains(&size) {
+                // (x0 >= left and x0 + size <= right, key < keys: inside the bits)
+                let c = (((x0 - left) * keys + k) * 4 + size) as usize;
+                let (word, bit) = unsafe { (seen.add(c >> 6), 1u64 << (c & 63)) };
+                if unsafe { *word } & bit != 0 {
                     continue;
                 }
-                wr(ra, m, x0);
-                wr(rb, m, rd(row0, k as usize));
-                wr(rc, m, imax(x1 - 1, x0));
-                wr(rd_, m, rd(row1, k as usize) - 1);
-                wr(re, m, rd(color, i) as i64);
-                m += 1;
+                unsafe { *word |= bit };
             }
+            p -= 1;
+            wr(ra, p, x0);
+            wr(rb, p, rd(row0, k as usize));
+            wr(rc, p, imax(x1 - 1, x0));
+            wr(rd_, p, rd(row1, k as usize) - 1);
+            wr(re, p, rd(color, i) as i64);
+        }
+    }
+    let m = room - p;
+    if p > 0 {
+        for row in [ra, rb, rc, rd_, re] {
+            row.copy_within(p..room, 0);
         }
     }
     m as i64

@@ -288,6 +288,7 @@ pub fn rewrite(b: &[u8], p: i64, end: i64, _final: bool, bp_n: &[i64], bp_f: &[i
     let mut k = st[RW_INS] as usize;
     let mut si = st[RW_SKIP] as usize;
     let n_ins = ins_t.len();
+    let mut mlo = usize::MAX;
     let room = out.len();
     let at = |q: i64| b[q as usize] as i64;
     while p < end {
@@ -369,7 +370,13 @@ pub fn rewrite(b: &[u8], p: i64, end: i64, _final: bool, bp_n: &[i64], bp_f: &[i
         let t = tick + d;
         let mut nt = t;
         if use_map {
-            let (mut lo, mut hi) = (0usize, bp_n.len());
+            // (ticks only rise here: the last count of anchors <= t is carried; searched only past an anchor)
+            let n = bp_n.len();
+            let (mut lo, mut hi) = if mlo <= n && (mlo == 0 || bp_n[mlo - 1] <= t) {
+                if mlo == n || bp_n[mlo] > t { (mlo, mlo) } else { (mlo + 1, n) }
+            } else {
+                (0usize, n)
+            };
             while lo < hi {
                 let mid = (lo + hi) / 2;
                 if bp_n[mid] <= t {
@@ -378,6 +385,7 @@ pub fn rewrite(b: &[u8], p: i64, end: i64, _final: bool, bp_n: &[i64], bp_f: &[i
                     hi = mid;
                 }
             }
+            mlo = lo;
             let i = (lo as i64 - 1).max(0) as usize;
             nt = bp_f[i] + (t - bp_n[i]);
             let j = (i + 1).min(bp_n.len() - 1);
@@ -602,6 +610,7 @@ pub fn busy_hits(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], t_stop: i6
     let mut tick = st[0];
     let mut run = st[1];
     let mut si = st[3] as usize;
+    let mut mlo = usize::MAX;
     while p < end {
         while si < skip.len() && skip[si] < base + p {
             si += 1;
@@ -612,7 +621,12 @@ pub fn busy_hits(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], t_stop: i6
         let mut nt = t;
         if use_map {
             // (the map, exactly rewrite's: the tick the track walks on stays the file's, the ones compared are shown)
-            let (mut ml, mut mh) = (0usize, bp_n.len());
+            let n = bp_n.len();
+            let (mut ml, mut mh) = if mlo <= n && (mlo == 0 || bp_n[mlo - 1] <= t) {
+                if mlo == n || bp_n[mlo] > t { (mlo, mlo) } else { (mlo + 1, n) }
+            } else {
+                (0usize, n)
+            };
             while ml < mh {
                 let mm = (ml + mh) / 2;
                 if bp_n[mm] <= t {
@@ -621,6 +635,7 @@ pub fn busy_hits(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], t_stop: i6
                     mh = mm;
                 }
             }
+            mlo = ml;
             let mi = (ml as i64 - 1).max(0) as usize;
             nt = bp_f[mi] + (t - bp_n[mi]);
             let mj = (mi + 1).min(bp_n.len() - 1);

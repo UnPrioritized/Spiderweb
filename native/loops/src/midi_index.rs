@@ -404,7 +404,15 @@ pub fn grid(cov: NdMut<i32, 2>, edg: NdMut<u8, 2>, glo: i64, ghi: i64, klo: i64,
     for k in klo..=khi {
         let ku = k as usize;
         let mut c = 0i64;
+        // (fdiv(g - glo, pf) carried along: col counts up every pf cells; pf < 1 = divided as before)
+        let (mut col, mut left) = (0i64, pf);
         for g in glo..=ghi {
+            let cg = col;
+            left -= 1;
+            if left == 0 {
+                left = pf;
+                col += 1;
+            }
             let gu = g as usize;
             let gi = ku * ngu + gu;
             c += cov[gi] as i64;
@@ -421,7 +429,8 @@ pub fn grid(cov: NdMut<i32, 2>, edg: NdMut<u8, 2>, glo: i64, ghi: i64, klo: i64,
                 if track > top[ku * tw + gu] as i64 {
                     top[ku * tw + gu] = track as i32;
                 }
-                pic[(k - klo) as usize * pw + fdiv(g - glo, pf) as usize] = 1;
+                let pc = if pf >= 1 { cg } else { fdiv(g - glo, pf) };
+                pic[(k - klo) as usize * pw + pc as usize] = 1;
             }
         }
     }
@@ -500,6 +509,56 @@ fn px(t: i64, ax: f64, bx: f64, bd: &[i64]) -> i64 {
     }
 }
 
+/// px with bd rising (never falling): carried from the last call's place h (ticks t not falling since: else from
+/// the start) by doubling steps, then halving; the same count of bd <= t as px's halving search.
+#[inline(always)]
+fn px_on(t: i64, bd: &[i64], h: &mut usize, last: &mut i64) -> i64 {
+    let n = bd.len();
+    let mut lo = if t >= *last { *h } else { 0 };
+    let mut hi = lo;
+    let mut step = 1usize;
+    while hi < n && bd[hi] <= t {
+        lo = hi + 1;
+        hi = lo + step;
+        step <<= 1;
+    }
+    if hi > n {
+        hi = n;
+    }
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if bd[mid] <= t {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    *h = lo;
+    *last = t;
+    lo as i64 - 1
+}
+
+/// px, or px_on when bd is up (rising).
+#[inline(always)]
+fn px_c(t: i64, ax: f64, bx: f64, bd: &[i64], up: bool, h: &mut usize, last: &mut i64) -> i64 {
+    if up {
+        px_on(t, bd, h, last)
+    } else {
+        px(t, ax, bx, bd)
+    }
+}
+
+/// bd never falling (px_on can carry its place).
+#[inline(always)]
+fn rising(bd: &[i64]) -> bool {
+    for i in 1..bd.len() {
+        if bd[i] < bd[i - 1] {
+            return false;
+        }
+    }
+    true
+}
+
 /// midi_index.cover's arguments that stay the same between calls (the tables painted into).
 pub struct Paint<'a> {
     pub colour: &'a [i64],
@@ -509,6 +568,7 @@ pub struct Paint<'a> {
     pub filled: &'a mut [i64],
     pub marks: &'a mut [u8],
     pub bd: &'a [i64],
+    pub up: bool, // (bd not empty and never falling: px_on)
     pub nk: i64,
     pub w: i64,
     pub tw: usize,
@@ -527,7 +587,10 @@ fn cover_in(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], st: &mut [i64],
     let mut run = st[C_RUN];
     let mut si = st[C_SKIP] as usize;
     let (nk, ww) = (pt.nk, pt.w);
-    let bd = pt.bd;
+    let (bd, up) = (pt.bd, pt.up);
+    // (px_on's places: note ons / offs as read (rising ticks), spans' starts, spans' ends)
+    let (mut h0, mut ha, mut hb) = (0usize, 0usize, 0usize);
+    let (mut l0, mut la, mut lb) = (i64::MIN, i64::MIN, i64::MIN);
     let room = sq.len();
     let mut n = st[C_SPANS] as usize;
     let byte = |q: i64| b[q as usize] as i64;
@@ -587,7 +650,7 @@ fn cover_in(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], st: &mut [i64],
                         }
                         cnt_q[qq] += 1;
                         let kk = k - k_lo;
-                        let x = px(t, ax, bx, bd);
+                        let x = px_c(t, ax, bx, bd, up, &mut h0, &mut l0);
                         if 0 <= kk && kk < nk && 0 <= x && x < ww {
                             let at = kk as usize * pt.mw + x as usize;
                             pt.marks[at] |= if pt.tab[kk as usize * pt.tw + x as usize] < 0 { 1 } else { 4 };
@@ -602,7 +665,7 @@ fn cover_in(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], st: &mut [i64],
                             n += 1;
                         } else {
                             let kk = k - k_lo;
-                            let x = px(t, ax, bx, bd);
+                            let x = px_c(t, ax, bx, bd, up, &mut h0, &mut l0);
                             if 0 <= kk && kk < nk && 0 <= x && x < ww {
                                 pt.marks[kk as usize * pt.mw + x as usize] |= 4;
                             }
@@ -646,7 +709,18 @@ fn cover_in(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], st: &mut [i64],
         }
         let mut full = n >= room;
         if !full && close_at >= 0 && (p >= end || st[C_STOP] != 0) {
-            for qq in 0..cnt_q.len() {
+            let nq = cnt_q.len();
+            let mut qq = 0usize;
+            while qq < nq {
+                // (8 lanes none open skipped at once: most of the 4096 are)
+                if qq % 8 == 0 && qq + 8 <= nq {
+                    let c = &cnt_q[qq..qq + 8];
+                    if !((c[0] > 0) | (c[1] > 0) | (c[2] > 0) | (c[3] > 0) | (c[4] > 0) | (c[5] > 0) | (c[6] > 0)
+                        | (c[7] > 0)) {
+                        qq += 8;
+                        continue;
+                    }
+                }
                 if cnt_q[qq] > 0 {
                     if n >= room {
                         full = true;
@@ -659,6 +733,7 @@ fn cover_in(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], st: &mut [i64],
                     n += 1;
                     cnt_q[qq] = 0;
                 }
+                qq += 1;
             }
         }
         for i in 0..n {
@@ -667,8 +742,8 @@ fn cover_in(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], st: &mut [i64],
             if kk < 0 || kk >= nk {
                 continue;
             }
-            let mut xa = px(sa[i], ax, bx, bd);
-            let mut xb = px(sb[i], ax, bx, bd);
+            let mut xa = px_c(sa[i], ax, bx, bd, up, &mut ha, &mut la);
+            let mut xb = px_c(sb[i], ax, bx, bd, up, &mut hb, &mut lb);
             if xb <= xa {
                 xb = xa + 1;
             }
@@ -736,7 +811,8 @@ pub fn cover(b: &[u8], p: i64, end: i64, base: i64, skip: &[i64], st: &mut [i64]
              colour: Nd<i64, 2>, tab: NdMut<i64, 2>, nx: NdMut<i64, 2>, filled: &mut [i64], marks: NdMut<u8, 2>,
              sq: &mut [i64], sa: &mut [i64], sb: &mut [i64], sv: &mut [i64], bd: &[i64]) -> i64 {
     let mut pt = Paint { colour: colour.d, cw: colour.sh[1], nk: tab.sh[0] as i64, w, tw: tab.sh[1], nxw: nx.sh[1],
-                         mw: marks.sh[1], tab: tab.d, nx: nx.d, filled, marks: marks.d, bd };
+                         mw: marks.sh[1], tab: tab.d, nx: nx.d, filled, marks: marks.d, bd,
+                         up: !bd.is_empty() && rising(bd) };
     cover_in(b, p, end, base, skip, st, cnt_q, first_q, vel_q, t1, close_at, ax, bx, k_lo, &mut pt, sq, sa, sb, sv)
 }
 
@@ -795,7 +871,7 @@ pub fn cover_many(faint: &[Flag], klo: &[i64], khi: &[i64], starts: &[i64], ends
                   bd: &[i64]) -> i64 {
     let nk = tab.sh[0] as i64;
     let mut pt = Paint { colour: normal.d, cw: normal.sh[1], nk, w, tw: tab.sh[1], nxw: nx.sh[1], mw: marks.sh[1],
-                         tab: tab.d, nx: nx.d, filled, marks: marks.d, bd };
+                         tab: tab.d, nx: nx.d, filled, marks: marks.d, bd, up: !bd.is_empty() && rising(bd) };
     let mut nc = 0usize;
     for i in 0..starts.len() {
         let a = imax(klo[i], k_lo) - k_lo;
@@ -889,6 +965,45 @@ pub fn loaded_pixels(img: NdMut<u8, 3>, x0: i64, y0: i64, tab: Nd<i64, 2>, marks
     0
 }
 
+/// Any of flags a .. e - 1 on.
+#[inline(always)]
+fn any_flag(used: &[Flag], a: i64, e: i64) -> bool {
+    for f in &used[a as usize..e as usize] {
+        if f.on() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Any of bits a .. e - 1 (a < e) set in the packed row at data[rb..] (bit c = byte c / 8, highest bit first), a
+/// byte (8 at once in the middle) at a time instead of bit by bit.
+#[inline(always)]
+fn any_bit(data: &[u8], rb: i64, a: i64, e: i64) -> bool {
+    let (b0, b1) = ((rb + (a >> 3)) as usize, (rb + ((e - 1) >> 3)) as usize);
+    let m0 = 0xFFu8 >> (a & 7);
+    let m1 = 0xFFu8 << (7 - ((e - 1) & 7));
+    if b0 == b1 {
+        return data[b0] & m0 & m1 != 0;
+    }
+    if data[b0] & m0 != 0 {
+        return true;
+    }
+    let mid = &data[b0 + 1..b1];
+    let mut ch = mid.chunks_exact(8);
+    for c in &mut ch {
+        if u64::from_ne_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]) != 0 {
+            return true;
+        }
+    }
+    for &v in ch.remainder() {
+        if v != 0 {
+            return true;
+        }
+    }
+    data[b1] & m1 != 0
+}
+
 /// fastloops.all_tops -> 0.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
@@ -953,15 +1068,7 @@ pub fn all_tops(top: NdMut<i32, 2>, data: &[u8], offs: &[i64], nrows: &[i64], nb
             } else {
                 imax(imin(imax(c1[last as usize], 1), n), a + 1)
             };
-            let u = uoff[r];
-            let mut hit = false;
-            for c in a..e {
-                if used[(u + c) as usize].on() {
-                    hit = true;
-                    break;
-                }
-            }
-            if !hit {
+            if !any_flag(used, uoff[r] + a, uoff[r] + e) {
                 continue;
             }
             for row in 0..nrows[r] {
@@ -969,12 +1076,8 @@ pub fn all_tops(top: NdMut<i32, 2>, data: &[u8], offs: &[i64], nrows: &[i64], nb
                 if key >= span {
                     break;
                 }
-                let rb = o + row * nb;
-                for c in a..e {
-                    if (data[(rb + (c >> 3)) as usize] >> (7 - (c & 7))) & 1 != 0 {
-                        top[key as usize * w + xu] = r as i32;
-                        break;
-                    }
+                if any_bit(data, o + row * nb, a, e) {
+                    top[key as usize * w + xu] = r as i32;
                 }
             }
         }

@@ -52,19 +52,26 @@ fn bar_nudge(have: i64, lengths: &[i64], up: &[i64], down: &[i64], order: &[i64]
         cand[p] = x;
         nc += 1;
     }
+    // (each direction's (sum, top) summed once, on its first try: the same numbers every try)
+    let mut seen = [(0i64, 0i64, false); 2];
     for &want in &cand[..nc] {
         let delta = want - have;
         if delta == 0 {
             return 0;
         }
         let cap = if delta > 0 { up } else { down };
-        let mut sum = 0i64;
-        let mut top = i64::MIN;
-        for &o in &order[..g] {
-            let c = cap[o as usize];
-            sum += c;
-            top = imax(top, c);
+        let side = (delta > 0) as usize;
+        if !seen[side].2 {
+            let mut sum = 0i64;
+            let mut top = i64::MIN;
+            for &o in &order[..g] {
+                let c = cap[o as usize];
+                sum += c;
+                top = imax(top, c);
+            }
+            seen[side] = (sum, top, true);
         }
+        let (sum, top, _) = seen[side];
         let left = delta.abs();
         if sum < left {
             continue;
@@ -290,10 +297,20 @@ fn bar_sigs_core(lines: &[i64], bars: &[i64], stop: i64, own_s: &[i64], own_top:
     let (mut nr, mut nu) = (0usize, 0usize);
     let mut prev = prev0;
     let ls = signature_n(longest, ppq, -1);
+    // (own_at's place carried on: bars rise, so it only steps forward; a bar lower than the last = searched afresh)
+    let (mut i, mut at_x) = (0usize, i64::MIN);
     for m in 0..=stop as usize {
         let (mut f0, f1) = (lines[m], lines[m + 1]);
         // (own_at: the project's signature in effect at this bar)
-        let i = ss(own_s, bars[m], true);
+        let x = bars[m];
+        if x < at_x {
+            i = ss(own_s, x, true);
+        } else {
+            while i < no && own_s[i] <= x {
+                i += 1;
+            }
+        }
+        at_x = x;
         let o = if i == 0 { 0 } else { i - 1 };
         let mine = (own_top[o], own_pow[o]);
         let mut sig = if f1 - f0 == bars[m + 1] - bars[m] { mine } else { signature_n(f1 - f0, ppq, mine.1) };

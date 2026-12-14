@@ -2,7 +2,7 @@
 //! hz_finish. The same sums in the same order as those (floats to whole numbers as Numba does them: f2i).
 use crate::maths::{f2i, fdiv, fmodi, imax, imin, pmax, pmin, rint};
 use crate::pyext::{Out, Outs};
-use crate::{copied, filled, gathered, need, room, zeros, Flag, K_BOOL};
+use crate::{filled, gathered, need, room, zeros, Flag, K_BOOL};
 
 /// A place counted from the end when below 0 (Numba's a[-1]).
 #[inline(always)]
@@ -101,58 +101,48 @@ pub fn bez_solve(x: &[f64], x0: &[f64], c1x: &[f64], c2x: &[f64], x1: &[f64], v0
 pub fn note_ends(s: &[i64], e: &[i64], k: &[i64], stick: bool, mode: i64, beats: f64, pct: f64, pct_int: bool,
                  wv: &[f64], wf: f64, big: i64, res: &mut [i64]) -> i64 {
     let n = s.len();
-    let keyed: Vec<i64> = need!(gathered((0..n).map(|i| k[i].wrapping_mul(big).wrapping_add(s[i]))));
-    let mut j = need!(zeros::<usize>(n));
+    // (one pass for room / last / full / chain / the groups' most, one for the ends: the same sums as the twin's
+    // many passes, 3 lists instead of 12)
+    let (e, k, res) = (&e[..n], &k[..n], &mut res[..n]);
+    let mut full = need!(zeros::<i64>(n));
+    let mut chain = need!(zeros::<bool>(n));
+    let mut gmax = need!(zeros::<i64>(n));
+    let (mut prev_now, mut prev_last, mut g) = (0i64, false, 0usize);
     let mut i = 0;
     while i < n {
-        let mut r = i + 1;
-        while r < n && keyed[r] == keyed[i] {
-            r += 1;
+        let ki = k[i].wrapping_mul(big).wrapping_add(s[i]);
+        let mut jj = i + 1;
+        while jj < n && k[jj].wrapping_mul(big).wrapping_add(s[jj]) == ki {
+            jj += 1;
         }
-        for t in i..r {
-            j[t] = r;
+        for t in i..jj {
+            let now = e[t] - s[t];
+            let (room, last) = if jj < n && k[jj] == k[t] { (s[jj] - s[t], !(s[jj] <= e[t])) } else { (big, true) };
+            let mut f = now;
+            if t > 0 && stick && last && !prev_last && k[t - 1] == k[t] {
+                f = imin(imax(now, prev_now), room);
+            }
+            full[t] = f;
+            let c = t == 0 || k[t] != k[t - 1] || s[t] > s[t - 1] + full[t - 1];
+            chain[t] = c;
+            if t > 0 {
+                g += c as usize;
+            }
+            let v = s[t] + f;
+            if c || v > gmax[g] {
+                gmax[g] = v;
+            }
+            prev_now = now;
+            prev_last = last;
         }
-        i = r;
+        i = jj;
     }
-    let mut room = need!(zeros::<i64>(n));
-    let mut now = need!(zeros::<i64>(n));
-    let mut last = need!(zeros::<bool>(n));
+    let mut reach = 0i64;
+    g = 0;
     for i in 0..n {
-        now[i] = e[i] - s[i];
-        let jj = j[i];
-        if jj < n && k[jj] == k[i] {
-            room[i] = s[jj] - s[i];
-            last[i] = !(s[jj] <= e[i]);
-        } else {
-            room[i] = big;
-            last[i] = true;
+        if i > 0 {
+            g += chain[i] as usize;
         }
-    }
-    let mut full = need!(copied(&now));
-    for i in 1..n {
-        if stick && last[i] && !last[i - 1] && k[i - 1] == k[i] {
-            full[i] = imin(imax(now[i], now[i - 1]), room[i]);
-        }
-    }
-    let mut chain = need!(zeros::<bool>(n));
-    let mut group = need!(zeros::<usize>(n));
-    if n > 0 {
-        chain[0] = true;
-    }
-    for i in 1..n {
-        chain[i] = k[i] != k[i - 1] || s[i] > s[i - 1] + full[i - 1];
-        group[i] = group[i - 1] + chain[i] as usize;
-    }
-    let ng = if n > 0 { group[n - 1] + 1 } else { 0 };
-    let mut gmax = need!(zeros::<i64>(ng));
-    for i in 0..n {
-        let v = s[i] + full[i];
-        if chain[i] || v > gmax[group[i]] {
-            gmax[group[i]] = v;
-        }
-    }
-    let mut want = need!(zeros::<i64>(n));
-    for i in 0..n {
         let ni = match mode {
             0 => imax(f2i(beats.floor()), 1),
             1 => {
@@ -175,26 +165,19 @@ pub fn note_ends(s: &[i64], e: &[i64], k: &[i64], stick: bool, mode: i64, beats:
             }
             _ => imax(full[i], 1),
         };
-        want[i] = imin(s[i].wrapping_add(ni), gmax[group[i]]);
-    }
-    let mut end = need!(zeros::<i64>(n));
-    let mut reach = need!(zeros::<i64>(n));
-    for i in 0..n {
+        let want = imin(s[i].wrapping_add(ni), gmax[g]);
+        let mut end;
         if chain[i] {
-            reach[i] = want[i];
-            end[i] = want[i];
+            reach = want;
+            end = want;
         } else {
-            reach[i] = imax(reach[i - 1], want[i]);
-            end[i] = imax(want[i], reach[i - 1]);
+            end = imax(want, reach);
+            reach = imax(reach, want);
         }
-    }
-    for i in 0..n.saturating_sub(1) {
-        if !chain[i + 1] {
-            end[i] = imin(end[i], s[i + 1]);
+        if i + 1 < n && !chain[i + 1] {
+            end = imin(end, s[i + 1]);
         }
-    }
-    for i in 0..n {
-        res[i] = imax(end[i], s[i] + 1);
+        res[i] = imax(end, s[i] + 1);
     }
     0
 }
@@ -333,10 +316,25 @@ pub fn hz_expand(runs_sel: &[i64], copy_sel: &[i64], scale_c: &[f64], n_run: &[i
             let jb = f2i(j0[p]);
             let lo_b = first[p];
             let hi_b = first[p] + n_p[p] - 1;
+            let mut lo_i = 0i64;
             for t in 0..size[p] {
                 let jj = jb + t;
                 let here = excl[p] + (jj as f64 - head[p]);
-                let (mut lo_i, mut hi_i) = (0i64, m0 as i64);
+                // (ok = ends only rise and here rises with t: the first end past here is at or after the last
+                // one found, so walk on from there; the search finishes a long jump the same way)
+                if !ok || t == 0 {
+                    lo_i = 0;
+                } else {
+                    let mut steps = 0;
+                    while steps < 8 && lo_i < m0 as i64 && !(here < ends[lo_i as usize]) {
+                        lo_i += 1;
+                        steps += 1;
+                    }
+                }
+                let mut hi_i = m0 as i64;
+                if ok && t > 0 && (lo_i == hi_i || here < ends[lo_i as usize]) {
+                    hi_i = lo_i; // (found by the walk)
+                }
                 while lo_i < hi_i {
                     let mid = fdiv(lo_i + hi_i, 2);
                     if here < ends[mid as usize] {
@@ -447,6 +445,8 @@ fn order_of(wg: &[i64]) -> Result<Vec<i64>, i64> {
         return Ok(Vec::new());
     }
     let (mut mn, mut mx) = (wg[0], wg[0]);
+    let mut sorted = true;
+    let mut before = wg[0];
     for &v in wg {
         if v < mn {
             mn = v;
@@ -454,36 +454,52 @@ fn order_of(wg: &[i64]) -> Result<Vec<i64>, i64> {
         if v > mx {
             mx = v;
         }
+        sorted &= v >= before;
+        before = v;
+    }
+    if sorted {
+        return gathered((0..k).map(|i| i as i64)); // (a stable order of rising keys = as they are)
     }
     let span = mx.wrapping_sub(mn);
-    if span >= 8589934592 || k < 256 {
+    if span >= 8589934592 || k < 256 || k >= 1 << 31 {
         let mut order: Vec<i64> = gathered((0..k).map(|i| i as i64))?;
         // (stable as a merge sort: alike ones by their place, the last key; sort_unstable needs no extra memory)
         order.sort_unstable_by_key(|&i| (wg[i as usize], i));
         return Ok(order);
     }
-    let key: Vec<i64> = gathered(wg.iter().map(|&v| v - mn))?;
-    let mut order: Vec<i64> = gathered((0..k).map(|i| i as i64))?;
-    let mut tmp = zeros::<i64>(k)?;
-    let mut cnt = [0i64; 2049];
-    let mut shift = 0;
-    while (span >> shift) > 0 {
-        cnt.iter_mut().for_each(|c| *c = 0);
-        for &v in &key {
-            cnt[((v >> shift) & 2047) as usize + 1] += 1;
-        }
-        for d in 0..2048 {
-            cnt[d + 1] += cnt[d];
-        }
-        for i in 0..k {
-            let d = ((key[order[i] as usize] >> shift) & 2047) as usize;
-            tmp[cnt[d] as usize] = order[i];
-            cnt[d] += 1;
-        }
-        std::mem::swap(&mut order, &mut tmp);
-        shift += 11;
+    // key (< 2^33) above the place (< 2^31) in one word: each pass reads in a row and moves one word
+    let mut cur: Vec<u64> = gathered(wg.iter().enumerate().map(|(i, &v)| ((v.wrapping_sub(mn) as u64) << 31) | i as u64))?;
+    let mut tmp = zeros::<u64>(k)?;
+    let mut cnt = [[0i64; 2048]; 3];
+    let mut passes = 0;
+    while passes < 3 && (span >> (11 * passes)) > 0 {
+        passes += 1;
     }
-    Ok(order)
+    for &v in &cur {
+        let key = v >> 31;
+        for (p, c) in cnt.iter_mut().enumerate().take(passes) {
+            c[((key >> (11 * p)) & 2047) as usize] += 1;
+        }
+    }
+    for (p, c) in cnt.iter_mut().enumerate().take(passes) {
+        if c.iter().any(|&x| x == k as i64) {
+            continue; // (every key has this digit alike: the pass would change nothing)
+        }
+        let mut acc = 0i64;
+        for d in c.iter_mut() {
+            let x = *d;
+            *d = acc;
+            acc += x;
+        }
+        let shift = 31 + 11 * p;
+        for &v in &cur {
+            let d = ((v >> shift) & 2047) as usize;
+            tmp[c[d] as usize] = v;
+            c[d] += 1;
+        }
+        std::mem::swap(&mut cur, &mut tmp);
+    }
+    gathered(cur.iter().map(|&v| (v & 0x7fff_ffff) as i64))
 }
 
 /// lim_f's numbers as floats (Numba takes either kind there).
