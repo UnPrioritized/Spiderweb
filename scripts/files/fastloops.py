@@ -10,6 +10,7 @@ Each gives exactly what that NumPy code gives (dev/tests/fast_loops.py compares 
   order_rects    order_screen + last_on_pixels in one (the notes in between never made)
   last_on_pixels roll_draw.note_rects' end: notes on the very same pixels (only the last shows) left out
   vel_bars       velocity.bar_arrays: the velocity pane's bars of the notes shown (velocity.bars_into after the sums)
+  near_grid      cut_share._nearest_grid: Slice / Lasso's nearest stretch of a line, ring by ring round each point
   liquify_rects  roll_liquify.liquify_paint: a shape's notes on screen in painting order (by their slot's rank) + colours
   note_top       roll_draw.note_pixels: which note is on top at every pixel (and whether it's its outline)
   paint_notes    roll_draw.paint_region: the notes' colours straight into the picture (the last painted wins)
@@ -156,6 +157,44 @@ def vel_bars(s, e, vel, layer, ax, bx, iw, ys, n, half, top, out=None):
             ra[k], rb[k], rc[k], rd[k] = y, max(x0, 0), min(x1, iw - 1), lay
             k += 1
     return ra[:k].copy(), rb[:k].copy(), rc[:k].copy(), rd[:k].copy()
+
+
+@njit(nogil=True)
+def near_grid(p, ab, ln, key, seg, q, qc, g, w, cell, best_i, best_f):
+    """cut_share._nearest_grid's ring by ring search, one point at a time: stretches (start p, step ab, squared
+    length ln; flat x, y pairs), the cells' keys sorted (key, then stretch) with their stretch, points q (flat
+    pairs) in cells qc -> each point's nearest stretch into best_i, its spot into best_f (ties: the earlier)."""
+    nq = len(best_i)
+    for k in range(nq):
+        qx, qy, cx0, cy0 = q[2 * k], q[2 * k + 1], qc[2 * k], qc[2 * k + 1]
+        bd, bi, bf = np.inf, len(ln), 0.0
+        r = 0
+        while True:
+            for dx in range(-r, r + 1):
+                cx = cx0 + dx
+                if cx < 0 or cx > g + 1:
+                    continue
+                for dy in range(-r, r + 1):
+                    if dx != -r and dx != r and dy != -r and dy != r:
+                        continue
+                    cy = cy0 + dy
+                    if cy < 0 or cy > g + 1:
+                        continue
+                    want = cx * w + cy
+                    j = np.searchsorted(key, want)
+                    while j < len(key) and key[j] == want:
+                        sg = seg[j]
+                        px, py, ax, ay, ll = p[2 * sg], p[2 * sg + 1], ab[2 * sg], ab[2 * sg + 1], ln[sg]
+                        f = min(max(((qx - px) * ax + (qy - py) * ay) / ll, 0.0), 1.0) if ll > 0 else 0.0
+                        d = math.hypot(px + f * ax - qx, py + f * ay - qy)
+                        if d < bd or (d == bd and sg < bi):
+                            bd, bi, bf = d, sg, f
+                        j += 1
+            if bd < r * cell or r > g + 2:
+                break
+            r += 1
+        best_i[k], best_f[k] = bi, bf
+    return nq
 
 
 @njit(nogil=True)
@@ -7037,6 +7076,8 @@ def warm():
     order_rects(s, e, key, color, first, 0, 1, f, f, f, f, f, f, b, False, f, f, 0, 0, 1, i1, i1, i1, f)
     last_on_pixels(i1.copy(), i1.copy(), i1.copy(), i1.copy(), 0, 0, 1, i1, i1)
     vel_bars(i1, i1, i1, i1, 1.0, 0.0, 1, np.zeros(128, np.int64), 1, 0, np.full(1, 1 << 30, np.int64))
+    near_grid(np.zeros(2), np.zeros(2), np.zeros(1), i1, i1, np.zeros(2), np.zeros(2, np.int64), 1, 3, 1.0, i1.copy(),
+              np.zeros(1))
     note_top(np.full(1, -1, np.int64), np.zeros(1, np.uint8), 0, 0, 1, 1, i1, i1, i1, i1, i1, False)
     paint_notes(np.zeros((1, 3), np.uint8), 0, 0, 1, 1, i1, i1, i1, i1, i1, np.zeros((1, 2, 3), np.uint8), False)
     overlap_sweep(np.zeros((1, 6), np.int64), i1, i1)

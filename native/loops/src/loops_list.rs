@@ -28,6 +28,9 @@ py_loops! {
     // ---- the velocity pane (vel.rs)
     vel_bars(s: &[i64], e: &[i64], vel: &[i64], layer: &[i64], ax: f64, bx: f64, iw: i64, ys: &[i64], n: i64,
              half: i64, top: &mut [i64], out: NdMut<i64, 2>) => crate::vel::vel_bars;
+    // ---- Slice / Lasso's nearest stretch of a line (near.rs)
+    near_grid(p: &[f64], ab: &[f64], l: &[f64], key: &[i64], seg: &[i64], q: &[f64], qc: &[i64], g: i64, w: i64,
+              cell: f64, best_i: &mut [i64], best_f: &mut [f64]) => crate::near::near_grid;
     // ---- the note engine (engine.rs)
     take2(a: &mut [i64], b: &mut [i64]) => crate::engine::take2;
     overlap_order(notes: Nd<i64, 2>, group: &mut [i64], order: &mut [i64]) => crate::engine::overlap_order;

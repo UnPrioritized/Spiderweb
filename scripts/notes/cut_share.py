@@ -18,6 +18,7 @@ import math
 
 import numpy as np
 
+from files import speed
 from notes.sliced import BIG, beat_on, moved_by, source, spotted_notes, thick_of, tools, wraps
 
 SHARE = [True]  # (always: the old way each piece re-made its notes is gone, PLAN stage E)
@@ -513,6 +514,12 @@ def _nearest_grid(paths, q):
     o = np.lexsort((seg, key))
     key, seg = key[o], seg[o]
     qc = np.floor((q - base) / cell).astype(np.int64)
+    fast = speed.compiled("near_grid")
+    if fast is not None:  # (the same ring search one point at a time, compiled: far points looked 1,000+ rings out)
+        best_i, best_f = np.empty(len(q), np.int64), np.empty(len(q))
+        fast.near_grid(np.ascontiguousarray(P).ravel(), np.ascontiguousarray(AB).ravel(), L, key, seg,
+                       np.ascontiguousarray(q, float).ravel(), qc.ravel(), g, W, cell, best_i, best_f)
+        return U0[best_i] + best_f
     best_d = np.full(len(q), np.inf)
     best_i = np.full(len(q), len(P), np.int64)
     best_f = np.zeros(len(q))

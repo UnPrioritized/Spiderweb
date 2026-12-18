@@ -10,7 +10,7 @@ NO_LONG = np.zeros(0, np.int64)  # (order_screen / order_rects without long note
 NEEDS = {
     "paint_order": ("paint_order",), "order_screen": ("screen_count", "order_screen"),
     "order_rects": ("screen_count", "order_rects"), "last_on_pixels": ("last_on_pixels",), "note_top": ("note_top",),
-    "liquify_rects": ("liquify_rects",), "vel_bars": ("vel_bars",),
+    "liquify_rects": ("liquify_rects",), "vel_bars": ("vel_bars",), "near_grid": ("near_grid",),
     "paint_notes": ("paint_notes",),
     "overlap_order": ("overlap_order",), "overlap_sweep": ("overlap_sweep",), "note_stretches": ("note_stretches",),
     "radix_order": ("radix_order",), "ring_runs": ("ring_runs", "ring_runs_int"), "stop_pieces": ("stop_pieces",),
@@ -123,6 +123,12 @@ class Wraps:
         if m >= 0 or (m := self._again("vel_bars", m, args)) >= 0:
             return rows_of(out, m)
         return self.base.vel_bars(s, e, vel, layer, ax, bx, iw, ys, n, half, top)  # (top's minimums: the same again)
+
+    def near_grid(self, p, ab, ln, key, seg, q, qc, g, w, cell, best_i, best_f):
+        args = (p, ab, ln, key, seg, q, qc, g, w, cell, best_i, best_f)
+        got = self.x.near_grid(*args)
+        if got < 0 and self._again("near_grid", got, args) < 0:
+            self.base.near_grid(*args)
 
     def liquify_rects(self, on, slot, rank, colour, x0, x1, key, vq, out=None):
         n = len(on)  # (out: room (4, at least n) to use again, the caller's; fresh memory faults in page by page)

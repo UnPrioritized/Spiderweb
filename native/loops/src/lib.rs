@@ -76,6 +76,7 @@ mod maths;
 mod midi_index;
 mod midi_scan;
 mod misc;
+mod near;
 mod order;
 mod outline;
 mod pages;
