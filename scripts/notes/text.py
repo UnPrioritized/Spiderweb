@@ -644,9 +644,11 @@ def rejoin_old(shapes, notes_of, ppq):
         try:
             if rebuild(sh, dict(tx), text_axes(sh), notes_of, ppq):
                 done += 1
-        except Exception:  # noqa: BLE001 (a text that can't be laid out again stays as it was saved)
+        except Exception as e:  # noqa: BLE001 (a text that can't be laid out again stays as it was saved; logged)
             sh.clear()
             sh.update(was)
+            from files import errors
+            errors.write_log(type(e), e, e.__traceback__, "(joining an old text's letters)")
     return done
 
 

@@ -131,7 +131,9 @@ def shown_starts(sh, rows, ppq, start, end, shown):
     from notes.custom import block_notes
     try:
         made = block_notes(sh, ppq)
-    except Exception:  # noqa: BLE001 (anything odd: as laid)
+    except Exception as e:  # noqa: BLE001 (anything odd: as laid; logged)
+        from files import errors
+        errors.write_log(type(e), e, e.__traceback__, "(velocity: the notes' shown places)")
         return start, end
     shown = np.asarray(shown)
     if len(made) != len(rows) or not len(shown):
@@ -223,7 +225,9 @@ def heard_places(sh, rows, start, end, way, ppq):
     s, e = start.astype(np.int64), np.maximum(end.astype(np.int64), start.astype(np.int64) + 1)
     try:  # (the very ticks the notes are made on: a tick off here changed a gate flip's runs, sweep 47903102)
         made = block_notes(sh, ppq)
-    except Exception:  # noqa: BLE001 (anything odd: the worked-out places)
+    except Exception as e:  # noqa: BLE001 (anything odd: the worked-out places; logged)
+        from files import errors
+        errors.write_log(type(e), e, e.__traceback__, "(velocity: the notes' own places)")
         made = None
     if made is not None and len(made) == n:
         s, e = made[:, 0].astype(np.int64), np.maximum(made[:, 1].astype(np.int64), made[:, 0].astype(np.int64) + 1)

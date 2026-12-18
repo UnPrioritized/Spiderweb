@@ -4604,8 +4604,22 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         if self.after_end is not None:  # (the code after on_close never runs: started here instead)
             try:
                 self.after_end()
-            except Exception:
-                pass
+            except Exception as e:  # (logged + a plain message box, each in its own try)
+                try:
+                    errors.write_log(type(e), e, e.__traceback__, "(starting after closing)")
+                except Exception:
+                    pass
+                try:  # (the box runs Tk's timers: none left to touch a stuck Kestrel, the window hidden)
+                    for job in self.tk.splitlist(self.tk.call("after", "info")):
+                        self.after_cancel(job)
+                    self.withdraw()
+                except Exception:
+                    pass
+                try:
+                    from files.system import error_box
+                    error_box(tr("project.spiderweb"), tr("app.after_end_failed", why=str(e) or type(e).__name__))
+                except Exception:
+                    pass
         os._exit(0)
 
 

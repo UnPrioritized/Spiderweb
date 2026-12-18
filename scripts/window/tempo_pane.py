@@ -2464,8 +2464,11 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
             def run():
                 try:
                     lm.anchors()
-                except Exception:  # (file changed / gone: no lines, the export says why)
-                    pass
+                except Exception as e:  # (file changed / gone: no lines, the export says why; anything else logged)
+                    from files.midi_read import Cancelled, MidiError
+                    if not isinstance(e, (OSError, MidiError, Cancelled)):
+                        from files import errors
+                        errors.write_log(type(e), e, e.__traceback__, "(reading the loaded MIDI's note ticks)")
                 job["done"] = True
             threading.Thread(target=run, daemon=True, name="loaded note ticks").start()
         if lm._anchor_job["done"]:

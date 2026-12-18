@@ -154,8 +154,8 @@ def _backups(folder_path):
 def back_up(path, keep, most_gb):
     """Before Save replaces the project file at path: a copy of the OLD file into its backups folder, unless keep is
     0, the file isn't there, or the newest backup is the same. Then the oldest ones go: past keep for this
-    project, then (every project's together) past most_gb, never the copy just made. Returns the copy's path or
-    None. Never raises: a backup that fails must not stop the save."""
+    project, then (every project's together) past most_gb, never the copy just made. Returns the copy's path, None
+    (none needed) or False (the copy failed: logged). Never raises: a backup that fails must not stop the save."""
     try:
         keep = int(keep)
         if keep <= 0 or not os.path.isfile(path):
@@ -186,8 +186,10 @@ def back_up(path, keep, most_gb):
             _remove(p)
         trim(most_gb, spare=made)
         return made
-    except OSError:
-        return None
+    except OSError as e:  # (logged; False = the caller says no copy was made)
+        from files import errors
+        errors.write_log(type(e), e, e.__traceback__, "(Save's backup copy)")
+        return False
 
 
 def trim(most_gb, spare=None):

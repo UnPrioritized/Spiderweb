@@ -631,6 +631,12 @@ class ProjectFiles:
         self.file_props = clean_file_props(data.get("file_props"))
         self.loaded_map = loaded_map.clean(data.get("loaded_map"))
         self.rebar = rebar_edit.loaded(data.get("rebar"), self.shapes)
+        # (saved only when not empty: read back empty = damaged, dropped: said + the file kept aside like lost shapes)
+        for raw, kept, key in ((data.get("rebar"), self.rebar.changes, "project.rebar_lost"),
+                               (data.get("loaded_map"), self.loaded_map, "project.loaded_map_lost")):
+            if raw and not kept:
+                self.load_notes.append(tr(key))
+                self.load_lost = True
         nxt =data.get("own_next")  # (ids never used twice in a project: own_tracks.new_id)
         self.own_next = new_id(own, nxt if type(nxt) is int and 0 <= nxt < ID_MOST else 0)
         if not quiet:  # (another project: copies from the one before aren't laid on these tracks)
@@ -1711,8 +1717,9 @@ class ProjectFiles:
                 return False
         if later:
             return self.save_in_background(path)
+        backed = None
         if not self.own_file(path):  # (the old file kept in user\backups\project first, QoL E)
-            recent.back_up(path, self.backup_count.get(), self.backup_gb.get())
+            backed = recent.back_up(path, self.backup_count.get(), self.backup_gb.get())
         renamed = self.name_output_after(path, self.project_file)  # (before the bytes: the file holds the new name)
         try:
             self.write_json(path)
@@ -1721,6 +1728,8 @@ class ProjectFiles:
             messagebox.showerror(tr("project.spiderweb"), couldnt_save(e))
             return False
         self.saved_as(path, self.saved_key(), self.saved_mark_now())
+        if backed is False:
+            self.status.config(text=tr("project.no_backup", name=os.path.basename(path)))
         return True
 
     def name_output_after(self, path, old=None):
@@ -1775,7 +1784,7 @@ class ProjectFiles:
 
         def job():
             if not own:  # (the old file kept in user\backups\project first, QoL E)
-                recent.back_up(path, keep, gb)
+                rec["backed"] = recent.back_up(path, keep, gb)
             write_bytes(path, data)
 
         def done(e):
@@ -1793,6 +1802,8 @@ class ProjectFiles:
                 messagebox.showerror(tr("project.spiderweb"), couldnt_save(e))
             elif same:
                 self.saved_as(path, key, None if rec["spoiled"] else rec["mark"])
+            if e is None and rec.get("backed") is False:  # (saved, but its backup copy failed: logged, said here)
+                self.status.config(text=tr("project.no_backup", name=os.path.basename(path)))
             nxt, self._save_next = getattr(self, "_save_next", None), None
             if nxt and getattr(self, "_save_next_gen", gen) == getattr(self, "_project_gen", 0):
                 c = getattr(self, "companion", None)

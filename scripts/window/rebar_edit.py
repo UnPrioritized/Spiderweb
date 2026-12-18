@@ -1247,5 +1247,7 @@ def loaded(data, shapes=()):
                 made.append(shapes[i] if ok else GONE)
             groups.append(_group([int(r) for r in g["recs"]], before, base, whole, made))
         return Rebar((tuple(chs), tuple(groups)))
-    except Exception:
+    except Exception as e:  # (opening says it; the log keeps why: a damaged file, or a bug)
+        from files import errors
+        errors.write_log(type(e), e, e.__traceback__, "(reading a project's editable time signature changes)")
         return EMPTY
