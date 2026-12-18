@@ -6,6 +6,7 @@ NEEDS: each loop's extension functions (a library without them: fastloops' own l
 import numpy as np
 
 NO_LONG = np.zeros(0, np.int64)  # (order_screen / order_rects without long notes set aside)
+NO_ROWS = np.zeros((0, 5), np.int64)  # (rides_walk: counting only)
 
 NEEDS = {
     "paint_order": ("paint_order",), "order_screen": ("screen_count", "order_screen"),
@@ -370,8 +371,12 @@ class Wraps:
         not run / cut off (rides_of's own walk). Not in NEEDS."""
         if not hasattr(self.x, "rides_walk"):
             return None
-        got = self.x.rides_walk(np.frombuffer(raw, np.uint8))
-        return None if got.__class__ is int else got[0]
+        b = np.frombuffer(raw, np.uint8)
+        n = self.x.rides_walk(b, NO_ROWS)  # (counted first: room for exactly these, hunt 2026-12-18)
+        if n < 0:
+            return None
+        rows = np.empty((n, 5), np.int64)
+        return rows if self.x.rides_walk(b, rows) == n else None
 
     def byte_runs(self, src, start, length, out):
         """domino_clip.with_cc's runs of src into out one after another -> True, or None = not run (with_cc's own

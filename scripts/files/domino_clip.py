@@ -78,6 +78,8 @@ DOMINO_STARTS = [  # (saved value, dropdown text): where copied / pasted notes s
 
 POSITION = struct.pack("<HI", 1001, 4)  # (an event's first item: its tick, u32)
 GATE_MAX = 65535  # Domino's longest gate: anything done to a longer note snaps it back to this
+WALK_FROM = 2048  # (read_notes: a track's items from this many bytes walked compiled; fewer: the Python walk,
+# quicker for a few notes (hunt 2026-12-18: 60,000 tracks of 3 notes 10 % slower; even at ~30 notes))
 
 
 def cut_gates(notes):
@@ -303,13 +305,15 @@ def cc_item(tick, status, one, two):
                 + item(2002, item(0, struct.pack("<f", 0.0))) + item(2003, item(0, struct.pack("<f", float(value)))))
 
 
-def with_cc(rows, events, first=0):
+def with_cc(rows, events, first=0, whole=True):
     """A track's note items (NOTE rows in time order) with its control items (cc_item) put in among them by tick,
     before the notes on their tick: byte pieces. Ticks from first (a message before it: on it). An event with a
     5th part (tag, body) = a pasted passenger written back exactly as Domino had it; False = a MIDI-only message
-    (passengers.midi_messages' bank select before a program change), not written."""
+    (passengers.midi_messages' bank select before a program change), not written. whole=False (Export to Domino's
+    writer, fed piece by piece): views of the rows between the events, never the whole track made at once (hunt
+    2026-12-18: two extra copies of a big track's notes)."""
     starts = rows["tick"].astype(np.int64)
-    runs = getattr(loops(), "byte_runs", None)
+    runs = getattr(loops(), "byte_runs", None) if whole else None
     if runs is not None:
         got = _with_cc_runs(rows, starts, events, first, runs)
         if got is not None:
@@ -613,7 +617,7 @@ def dms_pack(z, notes, ppq, bpm, beats, use10, drums, pad=True, cc=None, tempo=N
             mine_cc = (cc or {}).get(int(was[order[cuts[slot]]]))  # (pasted notes' CC events laid there)
             if mine_cc:
                 part = notes[order[cuts[slot]:cuts[slot + 1]]]
-                pieces = with_cc(note_rows(part), mine_cc)
+                pieces = with_cc(note_rows(part), mine_cc, whole=False)
                 track_head(channel, name, sum(len(p) for p in pieces), port=port)
                 for p in pieces:
                     feed(bytes(p))
@@ -624,7 +628,7 @@ def dms_pack(z, notes, ppq, bpm, beats, use10, drums, pad=True, cc=None, tempo=N
             port = slot_port(slot, use10) if ports else 0
             if (cc or {}).get(slot):  # (a Hz bass's CC messages among its notes: made whole, they're few tracks)
                 part = notes[order[cuts[slot]:cuts[slot + 1]]]
-                pieces = with_cc(note_rows(part), cc[slot])
+                pieces = with_cc(note_rows(part), cc[slot], whole=False)
                 track_head(channel, b"", sum(len(p) for p in pieces), port=port)
                 for p in pieces:
                     feed(bytes(p))
@@ -772,7 +776,7 @@ def read_notes(raw, top=127, conductor=None, passengers=None):
         if tag != 1003:
             continue
         track += 1
-        got = walk(body) if walk is not None else None
+        got = walk(body) if walk is not None and len(body) >= WALK_FROM else None
         if got is not None:  # (the items walked compiled: notes read straight off, CCs all at once)
             track = _walked(body, got, track, runs, odd, passengers, mark)
             continue

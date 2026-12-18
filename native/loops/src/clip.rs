@@ -3,7 +3,7 @@
 //! (domino_clip.NOTE) read straight off, every other item handed back by its place for the Python to read.
 //! NumPy twin: read_notes' own Python walk (notes runs read by note_run).
 use crate::pyext::{Out, Outs};
-use crate::room;
+use crate::{room, NdMut};
 
 const NOTE_LEN: usize = 34; // (domino_clip.NOTE.itemsize - 6)
 
@@ -57,26 +57,34 @@ pub fn byte_runs(src: &[u8], start: &[i64], len: &[i64], out: &mut [u8]) -> i64 
 }
 
 /// fastloops.rides_walk: notes/passengers.py's packed CCs (pack_cc after unzipping: 18-byte heads "<qIHI" = tick,
-/// track, tag, body length, then the body) -> rows (tick, track, tag, body start, body length) in order; a cut-off
-/// head or body = FAILED (the Python walk then raises).
-pub fn rides_walk(raw: &[u8]) -> Outs {
-    let mut rows: Vec<i64> = room(raw.len() / 18 * 5)?;
-    let mut i = 0usize;
+/// track, tag, body length, then the body) -> how many; the first out.sh[0] of them written into out as rows (tick,
+/// track, tag, body start, body length) in order (called once with no room to count, then with room made in Python:
+/// hunt 2026-12-18, room for every possible head + a copy peaked ~50 % over the old walk). A cut-off head or body =
+/// FAILED (the Python walk then raises).
+pub fn rides_walk(raw: &[u8], out: NdMut<i64, 2>) -> i64 {
+    let rows = out.sh[0];
+    if out.sh[1] != 5 || out.d.len() < rows * 5 {
+        return crate::FAILED;
+    }
+    let (mut i, mut k) = (0usize, 0usize);
     while i < raw.len() {
         if raw.len() - i < 18 {
-            return Err(crate::FAILED);
+            return crate::FAILED;
         }
-        let mut tick = [0u8; 8];
-        tick.copy_from_slice(&raw[i..i + 8]);
         let n = u32_at(raw, i + 14) as usize;
         if n > raw.len() - i - 18 {
-            return Err(crate::FAILED);
+            return crate::FAILED;
         }
-        rows.extend_from_slice(&[i64::from_le_bytes(tick), u32_at(raw, i + 8) as i64, u16_at(raw, i + 12) as i64,
-                                 (i + 18) as i64, n as i64]);
+        if k < rows {
+            let mut tick = [0u8; 8];
+            tick.copy_from_slice(&raw[i..i + 8]);
+            out.d[k * 5..k * 5 + 5].copy_from_slice(&[i64::from_le_bytes(tick), u32_at(raw, i + 8) as i64,
+                                                      u16_at(raw, i + 12) as i64, (i + 18) as i64, n as i64]);
+        }
+        k += 1;
         i += 18 + n;
     }
-    Ok(vec![Out::I64(rows, 5)])
+    k as i64
 }
 
 /// fastloops.clip_walk: one track item's body -> (notes in the usual layout as rows (tick, gate, key, velocity,

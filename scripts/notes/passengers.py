@@ -24,6 +24,7 @@ HEAD = struct.Struct("<qIHI")  # tick, track, Domino's event tag, body length
 CONTROL, PROGRAM = 2003, 2002  # (Domino's event tags: a control event (CCM) and a program change)
 PITCH_BEND, PRESSURE = 130, 132  # (CCM numbers; 0..127 = that CC)
 MOST_KEPT = 4_000_000  # (events of all the unpacked texts remembered together: ~1 GB at most)
+EVENTS_AT_ONCE = 1 << 16  # (rides_of: events made from rides_walk's rows this many at a time)
 _unpacked = OrderedDict()
 
 
@@ -31,25 +32,35 @@ class Rides:
     """One shape's passengers unpacked: events ((tick, track, tag, body), ...) + ticks / tracks / tags / ccm
     (control events' CCM number, -1 for the rest) as arrays."""
 
-    def __init__(self, events, rows=None, raw=None):
+    def __init__(self, events, arrays=None):
         self.events = events
-        if rows is None:
-            self.ticks = np.fromiter((e[0] for e in events), np.int64, len(events))
-            self.tracks = np.fromiter((e[1] for e in events), np.int64, len(events))
-            self.tags = np.fromiter((e[2] for e in events), np.int64, len(events))
-            self.ccm = np.fromiter((_ccm(e[2], e[3]) for e in events), np.int64, len(events))
+        if arrays is not None:  # (ticks, tracks, tags, ccm already made: _walked_arrays)
+            self.ticks, self.tracks, self.tags, self.ccm = arrays
             return
-        # (rides_walk's rows over the packed bytes: a control's CCM read straight off when its first item is it)
-        self.ticks, self.tracks, self.tags = rows[:, 0].copy(), rows[:, 1].copy(), rows[:, 2].copy()
-        self.ccm = np.full(len(rows), -1, np.int64)
-        b = np.frombuffer(raw, np.uint8)
-        ctl = np.flatnonzero(self.tags == CONTROL)
-        s = rows[ctl, 3]
-        quick = (rows[ctl, 4] >= 8) & (b[np.minimum(s[:, None] + np.arange(6), len(b) - 1)] == _CCM_HEAD).all(1)
-        q = s[quick]
-        self.ccm[ctl[quick]] = b[q + 6].astype(np.int64) | b[q + 7].astype(np.int64) << 8
-        for j in ctl[~quick].tolist():
-            self.ccm[j] = _ccm(CONTROL, events[j][3])
+        self.ticks = np.fromiter((e[0] for e in events), np.int64, len(events))
+        self.tracks = np.fromiter((e[1] for e in events), np.int64, len(events))
+        self.tags = np.fromiter((e[2] for e in events), np.int64, len(events))
+        self.ccm = np.fromiter((_ccm(e[2], e[3]) for e in events), np.int64, len(events))
+
+
+def _walked_arrays(rows, raw):
+    """Rides' ticks / tracks / tags / ccm from rides_walk's rows over the packed bytes raw: a control's CCM read
+    straight off when its first item is it, else _ccm as Rides does. Made BEFORE the events, rows then let go
+    (hunt 2026-12-18: all together peaked ~50 % over the old walk)."""
+    ticks, tracks, tags = rows[:, 0].copy(), rows[:, 1].copy(), rows[:, 2].copy()
+    ccm = np.full(len(rows), -1, np.int64)
+    b = np.frombuffer(raw, np.uint8)
+    ctl = np.flatnonzero(tags == CONTROL)
+    s = rows[ctl, 3]
+    quick = rows[ctl, 4] >= 8
+    for j in range(6):  # (byte by byte: a 6-wide look-up made two tables of 6 numbers an event)
+        quick &= b[np.minimum(s + j, len(b) - 1)] == _CCM_HEAD[j]
+    q = s[quick]
+    ccm[ctl[quick]] = b[q + 6].astype(np.int64) | b[q + 7].astype(np.int64) << 8
+    for j in ctl[~quick].tolist():
+        a = int(rows[j, 3])
+        ccm[j] = _ccm(CONTROL, raw[a:a + int(rows[j, 4])])
+    return ticks, tracks, tags, ccm
 
 
 def pack_cc(events):
@@ -68,9 +79,16 @@ def rides_of(text):
     walk = getattr(loops(), "rides_walk", None)
     rows = walk(raw) if walk is not None else None
     if rows is not None:  # (walked compiled; cut off = None: the walk below says so)
-        events = tuple(zip(rows[:, 0].tolist(), rows[:, 1].tolist(), rows[:, 2].tolist(),
-                           [raw[s:s + n] for s, n in zip(rows[:, 3].tolist(), rows[:, 4].tolist())]))
-        return _kept(text, Rides(events, rows, raw))
+        arrays = _walked_arrays(rows, raw)
+        starts, sizes = rows[:, 3].copy(), rows[:, 4].copy()
+        del rows
+        ticks, tracks, tags = arrays[:3]
+        events = []  # (in pieces: whole lists at once held four more lists of every event)
+        for a in range(0, len(starts), EVENTS_AT_ONCE):
+            b = slice(a, a + EVENTS_AT_ONCE)
+            events.extend(zip(ticks[b].tolist(), tracks[b].tolist(), tags[b].tolist(),
+                              [raw[s:s + n] for s, n in zip(starts[b].tolist(), sizes[b].tolist())]))
+        return _kept(text, Rides(tuple(events), arrays))
     events, i = [], 0
     while i < len(raw):
         if i + HEAD.size > len(raw):
