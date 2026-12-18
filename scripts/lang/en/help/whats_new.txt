@@ -34,7 +34,7 @@ What's new:
 
 • Kestrel (GPU): when the sound device stops taking sound, Kestrel waits for it and stops with a message after 10 seconds. It says so when its sound can't start, lets go of a dense part's memory once it's played, and no longer freezes in rare moments while closing.
 
-• Maestro: fixed a false "Maestro stopped" after changing Maestro's settings, a rare crash when Maestro closed while notes were being sent, and another program's Maestro library breaking Settings → Sound. Tested with Maestro 0.3.3.
+• Maestro: fixed a false "Maestro stopped" after changing Maestro's settings, a rare crash when Maestro closed while notes were being sent, and another program's Maestro library breaking Settings → Sound. Tested with Maestro 0.3.4.
 
 • Hz bass: a long Arpeggio with a release no longer freezes after each change, edits on a huge Hz bass no longer lag with the preview on, and one damaged Hz bass note or tempo no longer stops a project from opening or loses the whole Hz bass. Closing the synth window in the middle of a knob turn keeps the turn as an undo step.
 
