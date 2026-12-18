@@ -1138,8 +1138,8 @@ class RollDrawing:
             x0, y0 = self.t2x(min(b[0] for b in boxes)), self.p2y(max(b[3] for b in boxes) + 0.5)
             y1 = self.p2y(min(b[2] for b in boxes) - 0.5)
             x, y = x0 + 5, y0 - 6 - th
-            if any(sh.get("picture") for sh in making if any(sh is app.shapes[i] for i in app.sels
-                                                             if i < len(app.shapes))):
+            chosen = {id(app.shapes[i]) for i in app.sels if i < len(app.shapes)}  # (once: was making x sels)
+            if any(sh.get("picture") for sh in making if id(sh) in chosen):
                 y = y1 + 6  # (the picture's own label is above it)
         else:
             x, y = left, top
