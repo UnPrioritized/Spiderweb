@@ -620,6 +620,70 @@ def note_run(body, i):
     return got, i
 
 
+def _conductor_item(t, body, cond, mark):
+    """A tempo (2008) / end (2009) / time (2015) / key signature (2016) item's body into mark (read_notes)."""
+    f = dict(items(body))
+    at = int.from_bytes(f[1001], "little") if len(f.get(1001, b"")) == 4 else None
+    if at is None:
+        return
+    if t == 2009:
+        mark["length"] = max(mark["length"], at)
+    elif t == 2008:
+        bpm = dict(items(f.get(2001, b""))).get(0, b"")
+        if cond and len(bpm) == 4:
+            v = struct.unpack("<f", bpm)[0]
+            if math.isfinite(v) and v > 0:
+                mark["tempo"][at] = v
+    elif cond:
+        a, b = f.get(2001, b"")[:1], f.get(2002, b"")[:1]
+        if t == 2015 and a and b:
+            mark["sigs"][at] = (a[0], b[0])
+        elif t == 2016 and a:
+            mark["keys"][at] = key_of_code(a[0])
+
+
+def _odd_note(body, track, odd):
+    """A note item in some other layout than NOTE (its body) added to odd if it has a tick, key and gate."""
+    f = dict(items(body))
+    if len(f.get(1001, b"")) == 4 and len(f.get(2001, b"")) == 1 and len(f.get(2003, b"")) == 4:
+        vel = f.get(2002, b"")[:1] or bytes([100])
+        odd.append((int.from_bytes(f[1001], "little"), int.from_bytes(f[2003], "little"), f[2001][0], vel[0], track))
+
+
+_POS = np.frombuffer(POSITION, np.uint8)
+
+
+def _walked(body, got, track, runs, odd, passengers, mark):
+    """read_notes' walk of one track's items from clip_walk's lists (notes, other items), the same answers as the
+    item by item walk -> the track count after this track. A Conductor mark: from it on tempos / signatures count,
+    no passengers, and the track count goes one back (items before it keep the old count)."""
+    notes, other = got
+    t, at, n = other[:, 0], other[:, 1], other[:, 2]
+    b = np.frombuffer(body, np.uint8)
+    maybe = np.flatnonzero((t == 1003) & (n == 1))
+    found = maybe[b[at[maybe] + 6] == 1]
+    cut = int(at[found[0]]) if len(found) else len(b) + 1  # (the mark's place)
+    after = track - 1 if len(found) else track
+    if len(notes):  # (the place column becomes the track: the loop's own fresh array)
+        notes[:, 4] = np.where(notes[:, 4] < cut, track, after) if after != track else track
+        runs.append(notes)
+    if passengers is not None:
+        p = np.flatnonzero((t > 2001) & (t != 2008) & (t != 2009) & (at < cut) & (n >= 10))
+        head = b[at[p, None] + np.arange(6, 16)]  # (the position item + its tick)
+        ok = (head[:, :6] == _POS).all(1)
+        p, head = p[ok], head[ok]
+        ticks = np.ascontiguousarray(head[:, 6:]).view("<u4").ravel().tolist()
+        passengers.extend(zip(ticks, [track] * len(p), t[p].tolist(),
+                              [body[s + 16:s + 6 + m] for s, m in zip(at[p].tolist(), n[p].tolist())]))
+    rare = np.flatnonzero((t == 2001) | (t == 2008) | (t == 2009) | (((t == 2015) | (t == 2016)) & (at > cut)))
+    for tt, i, m in other[rare].tolist():
+        if tt == 2001:
+            _odd_note(body[i + 6:i + 6 + m], track if i < cut else after, odd)
+        else:
+            _conductor_item(tt, body[i + 6:i + 6 + m], i > cut, mark)
+    return after
+
+
 def read_notes(raw, top=127, conductor=None, passengers=None):
     """Clipboard bytes -> (notes, ppq): (tick, gate, key, velocity, track) rows of every track's notes, ticks
     counted from the start of the copied stretch, track = which copied track (0 = the first; a Conductor track
@@ -634,13 +698,19 @@ def read_notes(raw, top=127, conductor=None, passengers=None):
         data = zlib.decompress(raw[len(MAGIC) + 4:])
     except zlib.error:
         raise ValueError(tr("domino_clip.domino_s_data_is_damaged")) from None
-    runs, odd, ppq, track, tempo, length, sigs, keys = [], [], None, -1, {}, 0, {}, {}
+    runs, odd, ppq, track = [], [], None, -1
+    mark = {"tempo": {}, "length": 0, "sigs": {}, "keys": {}}
+    walk = getattr(loops(), "clip_walk", None)
     for tag, body in items(data):
         if tag == 1002 and len(body) == 2:
             ppq = struct.unpack("<H", body)[0]
         if tag != 1003:
             continue
         track += 1
+        got = walk(body) if walk is not None else None
+        if got is not None:  # (the items walked compiled: notes read straight off, CCs all at once)
+            track = _walked(body, got, track, runs, odd, passengers, mark)
+            continue
         i, cond = 0, False
         while i + 6 <= len(body):
             t, n = struct.unpack_from("<HI", body, i)
@@ -648,52 +718,34 @@ def read_notes(raw, top=127, conductor=None, passengers=None):
                 cond = True  # (Domino's Conductor track: tempos, no notes; the next track is the first)
                 track -= 1
             elif t in (2008, 2009) and i + 6 + n <= len(body):
-                f = dict(items(body[i + 6:i + 6 + n]))
-                at = int.from_bytes(f[1001], "little") if len(f.get(1001, b"")) == 4 else None
-                if t == 2009 and at is not None:
-                    length = max(length, at)
-                bpm = dict(items(f.get(2001, b""))).get(0, b"")
-                if t == 2008 and cond and at is not None and len(bpm) == 4:
-                    v = struct.unpack("<f", bpm)[0]
-                    if math.isfinite(v) and v > 0:
-                        tempo[at] = v
+                _conductor_item(t, body[i + 6:i + 6 + n], cond, mark)
                 i += 6 + n
                 continue
             if t in (2015, 2016) and cond and i + 6 + n <= len(body):  # (time / key signatures)
-                f = dict(items(body[i + 6:i + 6 + n]))
-                at = int.from_bytes(f[1001], "little") if len(f.get(1001, b"")) == 4 else None
-                a, b = f.get(2001, b"")[:1], f.get(2002, b"")[:1]
-                if at is not None and t == 2015 and a and b:
-                    sigs[at] = (a[0], b[0])
-                elif at is not None and t == 2016 and a:
-                    keys[at] = key_of_code(a[0])
+                _conductor_item(t, body[i + 6:i + 6 + n], cond, mark)
                 i += 6 + n
                 continue
             if t == 2001 and n == NOTE.itemsize - 6:  # notes in the usual layout: all of them at once
                 got, i = note_run(body, i)
-                runs += [(r, track) for r in got]
+                runs += [np.column_stack([r["tick"], r["gate"], r["key"], r["vel"], np.full(len(r), track)])
+                         .astype(np.int64) for r in got]
                 if got and sum(map(len, got)):
                     continue
             if i + 6 + n > len(body):
                 break
             if t == 2001:  # a note in some other layout
-                f = dict(items(body[i + 6:i + 6 + n]))
-                if len(f.get(1001, b"")) == 4 and len(f.get(2001, b"")) == 1 and len(f.get(2003, b"")) == 4:
-                    vel = f.get(2002, b"")[:1] or bytes([100])
-                    odd.append((int.from_bytes(f[1001], "little"), int.from_bytes(f[2003], "little"),
-                                f[2001][0], vel[0], track))
+                _odd_note(body[i + 6:i + 6 + n], track, odd)
             elif t > 2001 and passengers is not None and not cond and n >= 10 and \
                     body[i + 6:i + 12] == POSITION:  # any other event of a note track (CC...): kept as it is
                 passengers.append((int.from_bytes(body[i + 12:i + 16], "little"), track, t, body[i + 16:i + 6 + n]))
             i += 6 + n  # (a track's settings are skipped)
+    tempo, length, sigs, keys = mark["tempo"], mark["length"], mark["sigs"], mark["keys"]
     if conductor is not None:
         conductor.update(tempo=sorted(tempo.items()), length=length,
                          sigs=[(t, *s) for t, s in sorted(sigs.items()) if s[1] in (1, 2, 4, 8, 16, 32, 64, 128)
                                and s[0] >= 1],
                          keys=[(t, *k) for t, k in sorted(keys.items()) if k is not None])
-    rows = np.concatenate([np.column_stack([r["tick"], r["gate"], r["key"], r["vel"],
-                                            np.full(len(r), k)]).astype(np.int64) for r, k in runs]
-                          + [np.array(odd, np.int64).reshape(-1, 5)])
+    rows = np.concatenate(runs + [np.array(odd, np.int64).reshape(-1, 5)])
     rows = rows[rows[:, 2] <= top]
     if len(rows) and int((rows[:, 0] + rows[:, 1]).max()) > LONGEST:
         raise ValueError(tr("domino_clip.domino_s_data_is_damaged"))

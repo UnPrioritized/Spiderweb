@@ -17,6 +17,7 @@ from collections import OrderedDict
 
 import numpy as np
 
+from files.speed import loops
 from files.unzip import unzip
 
 HEAD = struct.Struct("<qIHI")  # tick, track, Domino's event tag, body length
@@ -30,12 +31,25 @@ class Rides:
     """One shape's passengers unpacked: events ((tick, track, tag, body), ...) + ticks / tracks / tags / ccm
     (control events' CCM number, -1 for the rest) as arrays."""
 
-    def __init__(self, events):
+    def __init__(self, events, rows=None, raw=None):
         self.events = events
-        self.ticks = np.fromiter((e[0] for e in events), np.int64, len(events))
-        self.tracks = np.fromiter((e[1] for e in events), np.int64, len(events))
-        self.tags = np.fromiter((e[2] for e in events), np.int64, len(events))
-        self.ccm = np.fromiter((_ccm(e[2], e[3]) for e in events), np.int64, len(events))
+        if rows is None:
+            self.ticks = np.fromiter((e[0] for e in events), np.int64, len(events))
+            self.tracks = np.fromiter((e[1] for e in events), np.int64, len(events))
+            self.tags = np.fromiter((e[2] for e in events), np.int64, len(events))
+            self.ccm = np.fromiter((_ccm(e[2], e[3]) for e in events), np.int64, len(events))
+            return
+        # (rides_walk's rows over the packed bytes: a control's CCM read straight off when its first item is it)
+        self.ticks, self.tracks, self.tags = rows[:, 0].copy(), rows[:, 1].copy(), rows[:, 2].copy()
+        self.ccm = np.full(len(rows), -1, np.int64)
+        b = np.frombuffer(raw, np.uint8)
+        ctl = np.flatnonzero(self.tags == CONTROL)
+        s = rows[ctl, 3]
+        quick = (rows[ctl, 4] >= 8) & (b[np.minimum(s[:, None] + np.arange(6), len(b) - 1)] == _CCM_HEAD).all(1)
+        q = s[quick]
+        self.ccm[ctl[quick]] = b[q + 6].astype(np.int64) | b[q + 7].astype(np.int64) << 8
+        for j in ctl[~quick].tolist():
+            self.ccm[j] = _ccm(CONTROL, events[j][3])
 
 
 def pack_cc(events):
@@ -51,6 +65,12 @@ def rides_of(text):
         _unpacked.move_to_end(text)
         return got
     raw = unzip(base64.b64decode(text, validate=True), key=text)
+    walk = getattr(loops(), "rides_walk", None)
+    rows = walk(raw) if walk is not None else None
+    if rows is not None:  # (walked compiled; cut off = None: the walk below says so)
+        events = tuple(zip(rows[:, 0].tolist(), rows[:, 1].tolist(), rows[:, 2].tolist(),
+                           [raw[s:s + n] for s, n in zip(rows[:, 3].tolist(), rows[:, 4].tolist())]))
+        return _kept(text, Rides(events, rows, raw))
     events, i = [], 0
     while i < len(raw):
         if i + HEAD.size > len(raw):
@@ -61,10 +81,18 @@ def rides_of(text):
             raise ValueError("cut off")
         events.append((t, k, tag, raw[i:i + n]))
         i += n
-    got = _unpacked[text] = Rides(tuple(events))
+    return _kept(text, Rides(tuple(events)))
+
+
+def _kept(text, got):
+    """got remembered as text's Rides (MOST_KEPT events in all: the least used go first) -> got."""
+    _unpacked[text] = got
     while len(_unpacked) > 1 and sum(len(r.events) for r in _unpacked.values()) > MOST_KEPT:
-        _unpacked.popitem(last=False)  # (the least used first)
+        _unpacked.popitem(last=False)
     return got
+
+
+_CCM_HEAD = np.frombuffer(struct.pack("<HI", 2001, 2), np.uint8)  # (a control's first item: its CCM number, u16)
 
 
 def unpack_cc(text):

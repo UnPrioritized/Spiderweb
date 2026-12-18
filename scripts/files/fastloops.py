@@ -6134,6 +6134,81 @@ def _unique_keep_nb(a, kc, keep):
     return kept
 
 
+@njit(nogil=True)
+def _clip_walk_nb(b, notes, other, fill):
+    """clip.rs clip_walk's walk: counts (fill False) or writes (fill True) -> (usual notes, other items)."""
+    nn = no = 0
+    i = 0
+    m = len(b)
+    while i + 6 <= m:
+        t = b[i] | (b[i + 1] << 8)
+        n = b[i + 2] | (b[i + 3] << 8) | (b[i + 4] << 16) | (b[i + 5] << 24)
+        if n > m - i - 6:
+            break
+        note = t == 2001 and n == 34
+        if note:
+            for at, want in ((6, 1001), (16, 2001), (23, 2002), (30, 2003)):
+                if (b[i + at] | (b[i + at + 1] << 8)) != want:
+                    note = False
+            for at, want in ((8, 4), (18, 1), (25, 1), (32, 4)):
+                if (b[i + at] | (b[i + at + 1] << 8) | (b[i + at + 2] << 16) | (b[i + at + 3] << 24)) != want:
+                    note = False
+        if note:
+            if fill:
+                notes[nn, 0] = b[i + 12] | (b[i + 13] << 8) | (b[i + 14] << 16) | (b[i + 15] << 24)
+                notes[nn, 1] = b[i + 36] | (b[i + 37] << 8) | (b[i + 38] << 16) | (b[i + 39] << 24)
+                notes[nn, 2], notes[nn, 3], notes[nn, 4] = b[i + 22], b[i + 29], i
+            nn += 1
+        else:
+            if fill:
+                other[no, 0], other[no, 1], other[no, 2] = t, i, n
+            no += 1
+        i += 6 + n
+    return nn, no
+
+
+def clip_walk(body):
+    """native_wraps.clip_walk: (usual notes as rows (tick, gate, key, velocity, place), other items as rows (tag,
+    place, length)) of one copied track's items."""
+    b = np.frombuffer(body, np.uint8).astype(np.int64)
+    e = np.zeros((0, 5), np.int64)
+    nn, no = _clip_walk_nb(b, e, e, False)
+    notes, other = np.empty((nn, 5), np.int64), np.empty((no, 3), np.int64)
+    _clip_walk_nb(b, notes, other, True)
+    return notes, other
+
+
+@njit(nogil=True)
+def _rides_walk_nb(b, rows):
+    """clip.rs rides_walk's walk -> rows written, -1 = cut off."""
+    m = len(b)
+    i = k = 0
+    while i < m:
+        if m - i < 18:
+            return -1
+        tick = np.int64(0)
+        for j in range(7, -1, -1):
+            tick = (tick << 8) | b[i + j]
+        n = b[i + 14] | (b[i + 15] << 8) | (b[i + 16] << 16) | (b[i + 17] << 24)
+        if n > m - i - 18:
+            return -1
+        rows[k, 0] = tick
+        rows[k, 1] = b[i + 8] | (b[i + 9] << 8) | (b[i + 10] << 16) | (b[i + 11] << 24)
+        rows[k, 2] = b[i + 12] | (b[i + 13] << 8)
+        rows[k, 3], rows[k, 4] = i + 18, n
+        k += 1
+        i += 18 + n
+    return k
+
+
+def rides_walk(raw):
+    """native_wraps.rides_walk: the packed CCs' rows (tick, track, tag, body start, body length), or None = cut off."""
+    b = np.frombuffer(raw, np.uint8).astype(np.int64)
+    rows = np.empty((len(b) // 18, 5), np.int64)
+    k = _rides_walk_nb(b, rows)
+    return None if k < 0 else rows[:k].copy()
+
+
 def unique_keep(a, kc):
     """native_wraps.unique_keep: engine.unique_index's rows kept, or None = not run (its NumPy way)."""
     a = np.ascontiguousarray(a, np.int64)
@@ -7221,7 +7296,9 @@ def warm():
     piece_note_ons(np.array([0, 0x90, 60, 100, 0, 0xFF, 0x2F, 0], np.uint8), 0, 0, 0, 10, i1[:0], 0,
                    np.ones(midi_piece.QS, np.int8), np.zeros(4, np.int64), np.zeros(4, np.int64), np.zeros(4, np.int64))
     unique_keep(np.zeros((2, 3), np.int64), 2)
-    pa = np.array([[0, 10, 60, 100, 0]], np.int64)
+    clip_walk(bytes(46))
+    rides_walk(bytes(36))
+    pa =np.array([[0, 10, 60, 100, 0]], np.int64)
     chop_cut(pa, np.zeros(1), i1 * 0, i1, np.zeros(1), np.ones(1), np.ones(1), 1, 0.0, 4.0, np.zeros((1, 5), np.int64))
     gap, dup = row_gaps(pa, i1 * 0)
     run_mirror(pa, i1 * 0, gap, dup, 0, True)

@@ -28,6 +28,9 @@ py_loops! {
     // ---- the velocity pane (vel.rs)
     vel_bars(s: &[i64], e: &[i64], vel: &[i64], layer: &[i64], ax: f64, bx: f64, iw: i64, ys: &[i64], n: i64,
              half: i64, top: &mut [i64], out: NdMut<i64, 2>) => crate::vel::vel_bars;
+    // ---- Domino's clipboard items (clip.rs; NumPy-twin: domino_clip.read_notes' own walk)
+    clip_walk(body: &[u8]) -> arrays => crate::clip::clip_walk;
+    rides_walk(raw: &[u8]) -> arrays => crate::clip::rides_walk;
     // ---- Slice / Lasso's nearest stretch of a line (near.rs)
     near_grid(p: &[f64], ab: &[f64], l: &[f64], key: &[i64], seg: &[i64], q: &[f64], qc: &[i64], g: i64, w: i64,
               cell: f64, best_i: &mut [i64], best_f: &mut [f64]) => crate::near::near_grid;

@@ -68,6 +68,7 @@ mod bars;
 mod draw;
 mod engine;
 mod block;
+mod clip;
 mod faces;
 mod fills;
 mod hz;

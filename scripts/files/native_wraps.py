@@ -356,6 +356,23 @@ class Wraps:
             return None
         return self._tuple("face_build", (x0, y0, x1, y1, levels, hy, hx0, hx1, eps, len(x0) >= FACES_MANY))
 
+    def clip_walk(self, body):
+        """domino_clip.read_notes' walk of one copied track's items: (usual notes as rows (tick, gate, key,
+        velocity, place), every other item as rows (tag, place, length)), or None = not run (read_notes' own walk).
+        Not in NEEDS (that walk is the twin)."""
+        if not hasattr(self.x, "clip_walk"):
+            return None
+        got = self.x.clip_walk(np.frombuffer(body, np.uint8))
+        return None if got.__class__ is int else got
+
+    def rides_walk(self, raw):
+        """passengers.rides_of's walk of the packed CCs: rows (tick, track, tag, body start, body length), or None =
+        not run / cut off (rides_of's own walk). Not in NEEDS."""
+        if not hasattr(self.x, "rides_walk"):
+            return None
+        got = self.x.rides_walk(np.frombuffer(raw, np.uint8))
+        return None if got.__class__ is int else got[0]
+
     def row_bounds(self, k, a, b, d):
         """recolour.Rows' (keys, np.minimum.at of a, np.maximum.at of b, np.minimum.at of d per key row), or None =
         not run (Rows' NumPy way, the same numbers). Not in NEEDS (NumPy's way is the twin)."""
