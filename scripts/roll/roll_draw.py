@@ -913,6 +913,16 @@ class RollDrawing:
         if carried is not None and not self._hide_sels and w > self.kb_w and h > self.ruler_h:
             self.paint_carried(w, h, rows, cols, fixed, *carried)
             self._note_pic = None
+        elif old is not None and getattr(self, "_size_hold", False):
+            # (the window's edge dragged, notes slow to paint, pianoroll.resized_held: the picture stays; made
+            # bigger, only the new strips are painted (user 2026-12-19: they were blank white until the rest).
+            # Else it keeps its old key, so the redraw at the mouse's rest paints it)
+            grown = self.grow_image(w, h, rows, cols, old, pic)
+            if grown:
+                self._note_pic = grown
+                self._exact = self.after(300, self.paint_exact)  # (whole once it rests, as after panning)
+            else:
+                self.place_tiles(int(self.kb_w), int(self.ruler_h))
         elif old is not None and old[0] is pic[0] and old[1] == pic[1]:
             self.place_tiles(int(self.kb_w), int(self.ruler_h))
         elif (old is not None and old[0] is pic[0] and old[1][:3] == pic[1][:3] and old[1][4:] == pic[1][4:]
@@ -972,7 +982,9 @@ class RollDrawing:
             self.delete("kept")
             lines = {}
         self._lines, order = {}, []
-        at = (self.sx, self.sy, self.view_t, self.view_top, self.kb_w, self.ruler_h, w, h)
+        if not (getattr(self, "_size_hold", False) and self.__dict__.get("_lines_wh")):
+            self._lines_wh = (w, h)  # (resized_held: the lines stay as made for the size before, like the notes)
+        at = (self.sx, self.sy, self.view_t, self.view_top, self.kb_w, self.ruler_h, *self._lines_wh)
 
         def keep(key, sh, draw):
             order.append(self.keep_lines(lines, (key, at, "notes" in sh, sh.get("fill"), bool(sh.get("text"))),
@@ -2250,6 +2262,50 @@ class RollDrawing:
             img[y0 - top:y1 - top, x0 - kb:x1 - kb] = self.paint_region(rows, cols, rects, (x0, y0, x1, y1))
         self._img = img
         self.show_image((dx, dy), [(x0 - kb, y0 - top, x1 - kb, y1 - top) for x0, y0, x1, y1 in strips])
+
+    def grow_image(self, w, h, rows, cols, old, pic):
+        """The piano roll's size changed and nothing else since the picture was painted (old, pic = redraw_all's
+        keys), but for the view sliding by whole pixels with it (made taller at the lowest keys: clamp_view keeps
+        them at the bottom; the picture left in place had the notes off their keys): the picture kept, slid along,
+        only what's new on screen painted. Returns the picture's new key (for _note_pic), or False = not that case,
+        or nothing to do (made smaller, view the same)."""
+        img = self._img
+        if img is None or old[0] is not pic[0]:
+            return False
+        was, now = old[1], pic[1]
+        if was[0][:5] != now[0][:5] or was[0][7:] != now[0][7:] or was[5] != now[5]:  # (all but size + view)
+            return False
+        # (a slide that isn't whole pixels goes to the nearest one: up to half a pixel off until the whole painting
+        # 300 ms after the last step, against notes far off their keys. The view the kept pixels really show is
+        # remembered, so the half pixels of many steps never add up)
+        at = self.__dict__.get("_grow_at")
+        t0, top0 = at[1:] if at and at[0] is old else was[1:3]
+        dx, dy = round((t0 - now[1]) * self.sx), round((now[2] - top0) * self.sy)  # (as pan_pixels)
+        kb, top = int(self.kb_w), int(self.ruler_h)
+        oh, ow = img.shape[:2]
+        nh, nw = h - top, w - kb
+        if nw < 1 or nh < 1 or (nw <= ow and nh <= oh and not dx and not dy):
+            return False
+        # the part of the new picture the old one covers (slid right / down: not its first column / row, which was
+        # under the keyboard / ruler and painted differently, see shift_image)
+        x0, y0 = max(dx + (dx > 0), 0), max(dy + (dy > 0), 0)
+        x1, y1 = min(dx + ow, nw), min(dy + oh, nh)
+        if x1 - x0 < nw // 2 or y1 - y0 < nh // 2:  # (little kept: painted whole at the rest)
+            return False
+        new = np.empty((nh, nw) + img.shape[2:], img.dtype)
+        new[y0:y1, x0:x1] = img[y0 - dy:y1 - dy, x0 - dx:x1 - dx]
+        for a, b, c, d in ((0, 0, x0, nh), (x1, 0, nw, nh), (x0, 0, x1, y0), (x0, y1, x1, nh)):
+            if c > a and d > b:
+                region = (kb + a, top + b, kb + c, top + d)
+                new[b:d, a:c] = self.paint_region(rows, cols, self.note_rects(w, h, clip=region), region)
+        self._img = new
+        t1, top1 = t0 - dx / self.sx, top0 + dy / self.sy  # (the view the kept pixels show)
+        if abs(t1 - now[1]) * self.sx > 1e-6 or abs(top1 - now[2]) * self.sy > 1e-6:
+            pic = (pic[0], pic[1] + ("rough",))  # (no redraw takes it for the picture of this view: painted whole
+            # by the first one that isn't a held step, the rest's or the let go's)
+        self._grow_at = (pic, t1, top1)
+        self.show_image()
+        return pic
 
     def carried(self):
         """While shapes are dragged to another place and their notes are left for later (app.shapes_changed):

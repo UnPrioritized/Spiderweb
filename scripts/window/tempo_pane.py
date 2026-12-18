@@ -48,7 +48,7 @@ from roll.roll_shared import (ALT, BOX_STILL, CTRL, PENCIL_CURSOR, SELECT_CURSOR
                               grab_while_panning,
                               recheck_pointer, set_cursor)
 from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
-from window import look
+from window import look, sizing
 from window.notes_wait import stale_ok
 from window.canvas_keep import KeepsItems
 from window.conductor_marks import ROW, ConductorMarks
@@ -237,7 +237,7 @@ class TempoBox(ttk.Frame):
         b.pack(side="left", padx=(0, 10))
         Tooltip(b, tr("tempo.bars_tip"))
         # second row: what's picked (one of these rows shows) + the hint
-        row2 = ttk.Frame(self, padding=(2, 0, 2, 2))
+        row2 = self.row2 = ttk.Frame(self, padding=(2, 0, 2, 2))
         row2.pack(fill="x")
         tall = max(self.every_box.winfo_reqheight(), self.snap.winfo_reqheight())
         self.tall = ttk.Frame(row2, width=1, height=tall)  # (keeps its height when nothing's picked)
@@ -793,7 +793,8 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
         self.run = None  # Draw: Heard tempo: the Keep timing run whose heard line is edited (its first point)
         self._ed = None  # (first point, its line, the line as a tempo line, the run's points) being edited
         self._runs = (None, [])
-        self.bind("<Configure>", lambda e: self.request_redraw())
+        # (the window's edge dragged: window/sizing.py)
+        self.bind("<Configure>", lambda e: sizing.live(self.app, self.redraw) or self.request_redraw())
         self.bind("<Map>", lambda e: self.request_redraw())
         self.bind("<ButtonPress-1>", self.on_press)
         self.bind("<B1-Motion>", self.on_drag)

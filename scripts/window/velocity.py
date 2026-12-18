@@ -24,7 +24,7 @@ from notes.tumour import LINE_KINDS
 from roll.roll_shared import (ALT, CTRL, DRAFT_COLOR, PENCIL_CURSOR, SELECT_CURSOR, SHIFT, SELECTED_COLOR, SLOT_COLORS,
                               bind_double_right, box_kind, cached_path, draw_boxes, fade, grab_while_panning, note_colours, ruler_boxes,
                               recheck_pointer, set_cursor, slot_colours)
-from window import look
+from window import look, sizing
 from window.notes_wait import stale_ok
 from window.widgets import long_line
 from window.canvas_keep import KeepsItems
@@ -403,7 +403,8 @@ class VelocityPane(KeepsItems, tk.Canvas):
         self._pan = None
         self._redraw_pending = False
 
-        self.bind("<Configure>", lambda e: self.request_redraw())
+        # (the window's edge dragged: window/sizing.py)
+        self.bind("<Configure>", lambda e: sizing.live(self.app, self.redraw) or self.request_redraw())
         self.bind("<Map>", lambda e: self.request_redraw())  # shown again: it skipped redraws while hidden
         self.bind("<ButtonPress-1>", self.on_press)
         self.bind("<B1-Motion>", self.on_drag)

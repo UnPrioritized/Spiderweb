@@ -51,6 +51,7 @@ Files (the scripts live in scripts/, one subfolder per group):
     widgets_wheel.py the mouse wheel rules: click first, Linux / Mac wheel and buttons
     widgets_tips.py  tooltips and list tips
     side_panel.py    the side panel of the main window and the drawer
+    sizing.py        smooth window resizing: parts shown as pictures while the window's edge is dragged
     snap_picker.py   the Snap dropdown (note pictures) and the Customised snap window
     tool_picker.py   the drawing tools' button: the tool picked last, its list and pinned tools
     help_texts.py    every help text: tips, the Help window, tool tooltips, the side panel's help

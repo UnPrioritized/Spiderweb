@@ -40,7 +40,7 @@ from roll.roll_shared import (BOX_STILL, COLOURS_16, MAX_SX, MIN_SX, SELECT_CURS
                               draw_boxes as outline_boxes, grab_while_panning, recheck_pointer, slot_colours)
 from roll.tiles import see_through
 from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
-from window import look
+from window import look, sizing
 from window.notes_wait import stale_ok
 from window.track_windows import AddTracksBox, PropertiesBox
 from window.track_pictures import (MUTED_CODE, SQUARE, TILE, AllJob, BehindWindow, RowJob, all_codes, cut_text,
@@ -196,7 +196,8 @@ class TrackList(tk.Canvas):
         self._names_off = 0  # (how far up the name rows' items are moved now: draw_names)
         self._ahead = None  # (paint_ahead waiting)
         self.tip = Tooltip(self, "")
-        self.bind("<Configure>", lambda e: self.request_redraw())
+        # (the window's edge dragged: window/sizing.py)
+        self.bind("<Configure>", lambda e: sizing.live(self.app, self.redraw) or self.request_redraw())
         # (shown again by Tab at the same size: no <Configure>, and the redraw asked for before it was mapped did
         # nothing: the old picture stayed, user 2026-10-23)
         self.bind("<Map>", lambda e: self.request_redraw())

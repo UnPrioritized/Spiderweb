@@ -32,7 +32,7 @@ from roll.roll_funnel import FunnelEditing
 from roll.roll_gliss import GlissEditing
 from roll.roll_hz import HzStart
 from window.widgets import bind_double, menu_click  # (THE CONTROL SCHEME: double-clicks pair up)
-from window import look
+from window import look, sizing
 from window.load_extract import can_extract, delete_loaded, stop_extract
 from window.widgets import Tooltip
 from roll.roll_live import BOX_TOOLS, LiveDrawing
@@ -166,6 +166,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         self.paint_time = 0.0    # seconds the last whole repaint of the notes took (app.shapes_changed: slow?)
         self._redraw_pending = False
         self._late_redraw = None  # request_redraw(delay)'s timer
+        self._size_hold = False  # resized_held
         self._grid_key = self._frame_key = self._kb_key = self._playhead_x = None  # what the kept canvas items show (redraw)
         self._tempo_key, self.tempo_tips = None, []  # the ruler's tempo marks (draw_tempo_marks): [(x0, x1, tip)]
         self.cc_tips = []  # ... and its CC row's (draw_cc_marks)
@@ -1041,9 +1042,22 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
             self.apply_saved_view()
         elif self.sx is None:
             self.fit_view()
-        else:
+        elif not sizing.live(self.app, self.resized, self.resized_held):  # (the window's edge dragged: window/sizing.py)
             self.clamp_view()
             self.request_redraw()
+
+    def resized(self):
+        self.clamp_view()
+        self.redraw()
+
+    def resized_held(self):
+        """A step of a window drag while painting the notes is slow: their picture stays as it is, the keyboard,
+        ruler, scrollbars and lines follow (redraw_all's hold); the notes are painted once the mouse rests."""
+        self._size_hold = True
+        try:
+            self.resized()
+        finally:
+            self._size_hold = False
 
     # ------------------------------------------------------------ scrollbars and zoom buttons (zoombar.py)
 

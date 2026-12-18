@@ -348,8 +348,8 @@ class ScrollingSide:
         most = self.side_most()
         if most is not None:
             width = min(width, most)
-        if self.side_bar.winfo_ismapped():
-            width += self.side_bar.winfo_reqwidth()
+        if self.side_bar.winfo_manager():  # (not "is mapped": it isn't while the panel is off screen for a moment,
+            width += self.side_bar.winfo_reqwidth()  # window/sizing.py, and the width came back without the bar)
         if int(self.side_box.cget("width")) != width:
             self.side_box.config(width=width)
 

@@ -8,6 +8,8 @@ What's new:
 
 • Draw on Domino snaps to Domino's Quantize box (Custom steps too) instead of Spiderweb's own Snap. If Domino's box can't be read, Spiderweb's Snap is used. See [page:companion|Draw on Domino].
 
+• Resizing the main window is smoother on Windows. While you drag the window's edge, the side panel and the panes' button rows are shown as pictures; they are real again when the mouse rests or you let go. With lots of notes the piano roll paints only the part that came into view until then.
+
 • Fixed: Draw on Domino's preview of a custom shape could miss notes while the project had other shapes (the notes pasted into Domino were right).
 
 • Draw on Domino fixes: leaving while Domino is still pasting a big shape now waits until the paste went through, so the shape no longer ends up both in Domino and in your project. Drawing no longer lags while Domino is busy, and Take on a big shape no longer freezes. A restarted Domino is no longer called an unknown version.

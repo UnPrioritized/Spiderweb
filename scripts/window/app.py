@@ -920,7 +920,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         add_zoom_bars(roll_box, self.roll)
         self.panes.add(roll_box, stretch="always", minsize=int(120 * s))
         self.vel_box = ttk.Frame(self.panes)
-        vbar = ttk.Frame(self.vel_box, padding=(2, 2))
+        vbar = self.vel_bar = ttk.Frame(self.vel_box, padding=(2, 2))
         vbar.pack(fill="x")
         ttk.Label(vbar, text=tr("app.velocity")).pack(side="left", padx=(2, 8))
         b = ttk.Radiobutton(vbar, text=tr("app.select"), value="select", variable=self.vel_tool, style="Toolbutton")
@@ -953,9 +953,16 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.track_box = tk.Frame(self)
         inner = tk.Frame(self.track_box)
         self.track_list = TrackList(inner, self, s)
-        build_strip(self, self.track_box, self.track_list).pack(fill="x")
+        self.track_strip = build_strip(self, self.track_box, self.track_list)
+        self.track_strip.pack(fill="x")
         inner.pack(fill="both", expand=True)
         add_zoom_bars(inner, self.track_list, up="tracks")
+        # (the window's edge dragged: the parts made of many controls shown as one picture each, window/sizing.py)
+        from window.sizing import Sizing
+        # (NOT the toolbar, user 2026-12-19: it stays real so its buttons wrap onto a second line while dragging,
+        # which moves everything under it)
+        self.sizing = Sizing(self, lambda: (self.side_box, self.vel_bar, self.tempo_box.bar,
+                                            self.tempo_box.row2, self.track_strip))
 
     def sync_toolbar_parts(self):
         """Mask preview + its % box only while Mask is ticked or some shape is a mask (user 2026-10-23); the
