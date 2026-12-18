@@ -4056,7 +4056,9 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
     def note_count(self, sh, ppq=None):
         """Notes a shape makes (quick for spam, which can be millions). ppq: another than the project's."""
         ppq = ppq or self.ppq
-        n = None if sh.get("merge") else self.counted_quick(sh, ppq)  # (merged: made again from its shapes)
+        n = (None if sh.get("merge") else  # (turned / slanted: made again from its shapes, merge.py)
+             custom_note_count(sh, ppq) if sh["kind"] == "custom" else
+             funnel_note_count(sh, ppq) if sh["kind"] == "funnel" else None)
         if n is None and sh.get("by_snap") and sh["kind"] in LINE_KINDS:
             # Notes by snap: at most the line's own notes + one per step (never made just to count: a 1-tick step on a
             # long line is millions, hunt 2026-10-28)
@@ -4077,32 +4079,14 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         if sh.get("merge"):
             parts = [self.quick_count(p) for p in sh["merge"]["parts"]]
             return None if None in parts else sum(parts)
-        n = self.counted_quick(sh, self.ppq)
+        n = (custom_note_count(sh, self.ppq) if sh["kind"] == "custom" else
+             funnel_note_count(sh, self.ppq) if sh["kind"] == "funnel" else None)
         if n is not None:
             return n
         if sh.get("by_snap") and sh["kind"] in LINE_KINDS:
             plain = {k: v for k, v in sh.items() if k not in ("by_snap", "by_snap_name", "by_snap_end")}
             return None if self.remembered_count(plain) is None else self.note_count(sh)
         return self.remembered_count(sh)
-
-    def counted_quick(self, sh, ppq):
-        """custom_note_count / funnel_note_count (None for other kinds), remembered by the shape's notes key + PPQ +
-        the top key a Height grows onto (the side panel counted every selected shape at every sync: 4,000 shapes
-        ~0.4 s, 2026-12-18). The same key = the same notes, so the same count."""
-        count = (custom_note_count if sh["kind"] == "custom" else funnel_note_count if sh["kind"] == "funnel"
-                 else None)
-        if count is None:
-            return None
-        from notes import custom_chop
-        key = (shape_key(sh), ppq, custom_chop.KEY_TOP)
-        memo = self.__dict__.setdefault("_counts", {})
-        got = memo.get(key, memo)
-        if got is not memo:
-            return got
-        if len(memo) > max(4096, 2 * len(self.shapes)):  # (old shapes' counts: never kept for long)
-            memo.clear()
-        got = memo[key] = count(sh, ppq)
-        return got
 
     def remembered_count(self, sh):
         """How many notes sh makes, if they're remembered (notes cache), else None."""
