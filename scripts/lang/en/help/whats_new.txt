@@ -16,13 +16,13 @@ What's new:
 
 • Undo fixes: typing on after a save brings the title's star back, the History's Start no longer shows as saved after old steps were cut, and a failed paste, Cancel in an Hz bass window or a refused track move no longer lose Redo.
 
-• Saving: when the direct copy of a save fails (a locked or full drive), the full copy is kept next to it and the message says where. A damaged autosave held by another program is copied aside, and Save after opening a partly read project asks for a new name.
+• Saving: when the direct copy of a save fails (a locked or full drive), the full copy is kept next to it and the message says where. A damaged autosave held by another program is copied aside, and Save after opening a partly read project asks for a new name. Opening a project whose editable time signature changes are damaged now says so (and Save asks for a new name), and Save says when its backup copy couldn't be made.
 
 • Load MIDI and export: MIDIs with thousands of cut-off tracks no longer crash, long new track names fit when exporting a loaded MIDI, and changed exports of RIFF MIDI files no longer come out damaged.
 
 • Files from outside: a shape file, library shape, preset or translation file with impossible numbers or damage is now skipped with "can't be read", instead of breaking the whole list, later drops or Spiderweb's start. Very long formulas say "can't read" too, and Paste colours no longer freezes on long runs of spaces.
 
-• Update and restart and Repair: a file held by another program never leaves the folder without Spiderweb.exe, a stuck Kestrel no longer stops them, a download cut off midway no longer blames the disk, the installer no longer writes over a README or LICENSE of your own, and the restart says so when the old version takes over a minute to close.
+• Update and restart and Repair: a file held by another program never leaves the folder without Spiderweb.exe, a stuck Kestrel no longer stops them, a download cut off midway no longer blames the disk, the installer no longer writes over a README or LICENSE of your own, and the restart says so when the old version takes over a minute to close. If the new version or the repair can't be started once Spiderweb has closed (an antivirus blocking it), a message now says so.
 
 • Piano roll: Esc while holding a shape, point or handle puts it back where it was. A right-click while still drawing no longer throws the shape away. Circle, Polygon and strokes into a Live shape now ask before making lots of notes, like Custom shape. Big Live shapes no longer slow down with every stroke, clicks with thousands of shapes no longer lag, and zooming or scrolling while panning with the middle button no longer jumps.
 
