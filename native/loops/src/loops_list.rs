@@ -25,6 +25,9 @@ py_loops! {
              x1: &[i64], y1: &[i64], color: &[i64], shade: bool) => crate::draw::note_top;
     paint_notes(img: NdMut<u8, 2>, kb: i64, top: i64, w: i64, h: i64, x0: &[i64], y0: &[i64], x1: &[i64],
                 y1: &[i64], color: &[i64], rgb: Nd<u8, 3>, shade: bool) => crate::draw::paint_notes;
+    // ---- the velocity pane (vel.rs)
+    vel_bars(s: &[i64], e: &[i64], vel: &[i64], layer: &[i64], ax: f64, bx: f64, iw: i64, ys: &[i64], n: i64,
+             half: i64, top: &mut [i64], out: NdMut<i64, 2>) => crate::vel::vel_bars;
     // ---- the note engine (engine.rs)
     take2(a: &mut [i64], b: &mut [i64]) => crate::engine::take2;
     overlap_order(notes: Nd<i64, 2>, group: &mut [i64], order: &mut [i64]) => crate::engine::overlap_order;

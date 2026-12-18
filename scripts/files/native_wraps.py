@@ -10,7 +10,7 @@ NO_LONG = np.zeros(0, np.int64)  # (order_screen / order_rects without long note
 NEEDS = {
     "paint_order": ("paint_order",), "order_screen": ("screen_count", "order_screen"),
     "order_rects": ("screen_count", "order_rects"), "last_on_pixels": ("last_on_pixels",), "note_top": ("note_top",),
-    "liquify_rects": ("liquify_rects",),
+    "liquify_rects": ("liquify_rects",), "vel_bars": ("vel_bars",),
     "paint_notes": ("paint_notes",),
     "overlap_order": ("overlap_order",), "overlap_sweep": ("overlap_sweep",), "note_stretches": ("note_stretches",),
     "radix_order": ("radix_order",), "ring_runs": ("ring_runs", "ring_runs_int"), "stop_pieces": ("stop_pieces",),
@@ -115,6 +115,14 @@ class Wraps:
         if m >= 0 or (m := self._again("last_on_pixels", m, args)) >= 0:
             return tuple(out[r, :m] for r in range(5)) if kept else rows_of(out, m)
         return self.base.last_on_pixels(x0, x1, key, color, left, right, keys, row0, row1)
+
+    def vel_bars(self, s, e, vel, layer, ax, bx, iw, ys, n, half, top, out=None):
+        out = np.empty((4, len(s)), np.int64)
+        args = (s, e, vel, layer, ax, bx, iw, ys, n, half, top, out)
+        m = self.x.vel_bars(*args)
+        if m >= 0 or (m := self._again("vel_bars", m, args)) >= 0:
+            return rows_of(out, m)
+        return self.base.vel_bars(s, e, vel, layer, ax, bx, iw, ys, n, half, top)  # (top's minimums: the same again)
 
     def liquify_rects(self, on, slot, rank, colour, x0, x1, key, vq, out=None):
         n = len(on)  # (out: room (4, at least n) to use again, the caller's; fresh memory faults in page by page)

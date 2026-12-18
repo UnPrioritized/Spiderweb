@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from files import speed
 from files.lang import tr
 from notes.envelope import env_at, env_values, paint_env, tidy_env, velocity_env
 from notes.custom import pack_notes, unpack_notes
@@ -37,6 +38,16 @@ FEWEST_PER_LOOP = 4  # (user: a little rougher is fine; 8 made 60,000 points at 
 # Bar colours, lowest first (higher ones are drawn on top): faded slots, normal slots, selected shape, shape being drawn
 LAYERS = ([(fade(f), fade(b, 0.55)) for f, b in SLOT_COLORS] + list(SLOT_COLORS) + [SELECTED_COLOR, DRAFT_COLOR])
 NORMAL, SELECTED, DRAFT = len(SLOT_COLORS), 2 * len(SLOT_COLORS), 2 * len(SLOT_COLORS) + 1
+
+
+def bars_into(top, x0, x1, y, layer, iw, n):
+    """VelocityPane.bar_arrays' bars (image columns x0 / x1, top y, layer; n layers): each column + layer's highest
+    into top (iw * n, kept lowest y) -> their gate caps (y, x0, x1 cut to the picture, layer) of those 2+ px long.
+    fastloops.vel_bars = this for the notes shown, from their ticks."""
+    bar = x0 >= 0
+    np.minimum.at(top, x0[bar] * n + layer[bar], y[bar])
+    long = x1 - x0 >= 2
+    return y[long], np.maximum(x0[long], 0), np.minimum(x1[long], iw - 1), layer[long]
 
 
 def time_span(sh, ppq):
@@ -232,7 +243,9 @@ def heard_places(sh, rows, start, end, way, ppq):
     mine = got[first]
     ps, pe = fs.copy(), fe.copy()
     ps[mine[:, 5]], pe[mine[:, 5]] = mine[:, 0], mine[:, 1]
-    lost = np.setdiff1d(np.arange(n), mine[:, 5])
+    has = np.zeros(n, bool)  # (the notes with no piece of their own, in order: setdiff1d sorted all n, ~0.7 s at 2 M)
+    has[mine[:, 5]] = True
+    lost = np.flatnonzero(~has)
     partner = None
     if len(lost):  # (merged into a note starting with it on its key + track: that one's place, set at the end)
         code = (mine[:, 0] * 256 + mine[:, 2]) * (int(who.max()) + 1) + mine[:, 4]
@@ -947,30 +960,27 @@ class VelocityPane(KeepsItems, tk.Canvas):
             s, e = np.concatenate([s, d[:, 0]]), np.concatenate([e, d[:, 1]])
             vel = np.concatenate([vel, d[:, 3]])
             layer = np.concatenate([layer, np.full(len(d), DRAFT)])
-        # (the same sums as one note at a time, so the same pixels)
-        x0, x1 = np.round(s * ax + bx).astype(np.int64), np.round(e * ax + bx).astype(np.int64)
-        on = ~((x1 < 0) | (x0 >= iw))
-        x0, x1, y, layer = x0[on], x1[on], ys[vel[on]], layer[on]
-        lx, lv, lg = self.loaded_starts(iw)  # (a loaded MIDI's notes: faded, behind, can't be changed)
-        if len(lx):
-            x0, x1 = np.concatenate([x0, lx]), np.concatenate([x1, lx])
-            y, layer = np.concatenate([y, ys[lv]]), np.concatenate([layer, lg])
         # (layers: [0, L) = kept notes, greyed and BEHIND everything; [L, 2L) the usual ones; [2L, 3L) greyed on top
         # (split around's leftovers): a column shows its highest layer's colour)
-        layer = layer + len(LAYERS)
+        n, half = 3 * len(LAYERS), len(LAYERS)
+        top = np.full(iw * n, 1 << 30, np.int64)  # (each bar (column and layer): its highest note)
+        fast = speed.compiled("vel_bars")
+        if fast is not None:  # (the notes in one pass: ~20 NumPy passes over every note shown, 2026-12-18)
+            caps = [fast.vel_bars(*(np.ascontiguousarray(v, np.int64) for v in (s, e, vel, layer)), float(ax),
+                                  float(bx), iw, ys, n, half, top)]
+        else:  # (the same sums as one note at a time, so the same pixels)
+            x0, x1 = np.round(s * ax + bx).astype(np.int64), np.round(e * ax + bx).astype(np.int64)
+            on = ~((x1 < 0) | (x0 >= iw))
+            caps = [bars_into(top, x0[on], x1[on], ys[vel[on]], layer[on] + half, iw, n)]
+        lx, lv, lg = self.loaded_starts(iw)  # (a loaded MIDI's notes: faded, behind, can't be changed)
+        if len(lx):
+            caps.append(bars_into(top, lx, lx, ys[lv], lg + half, iw, n))
         kx0, kx1, ky, kl = self.kept_bars(ax, bx, iw, ys, cols)  # (kept notes: greyed, behind, view only)
         if len(kx0):
-            x0, x1 = np.concatenate([x0, kx0]), np.concatenate([x1, kx1])
-            y, layer = np.concatenate([y, ky]), np.concatenate([layer, kl])
-        # each bar (column and layer): its highest note
-        bar = x0 >= 0
-        n = 3 * len(LAYERS)
-        top = np.full(iw * n, 1 << 30, np.int64)
-        np.minimum.at(top, x0[bar] * n + layer[bar], y[bar])
+            caps.append(bars_into(top, kx0, kx1, ky, kl, iw, n))
         found = np.nonzero(top < 1 << 30)[0]
-        long = x1 - x0 >= 2
-        return ((found // n, found % n, top[found]),
-                (y[long], np.maximum(x0[long], 0), np.minimum(x1[long], iw - 1), layer[long]))
+        caps = [np.concatenate(c) for c in zip(*caps)] if len(caps) > 1 else caps[0]
+        return (found // n, found % n, top[found]), tuple(caps)
 
     @staticmethod
     def off_fade():

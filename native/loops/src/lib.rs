@@ -87,6 +87,7 @@ mod rows;
 mod stir;
 mod tempo;
 mod turn;
+mod vel;
 mod winner;
 pub(crate) mod pyext;
 

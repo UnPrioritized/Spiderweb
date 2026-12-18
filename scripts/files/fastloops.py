@@ -9,6 +9,7 @@ Each gives exactly what that NumPy code gives (dev/tests/fast_loops.py compares 
   order_screen   roll_draw.note_rects' screen(): the notes on screen, their pixels, colours, in painting order
   order_rects    order_screen + last_on_pixels in one (the notes in between never made)
   last_on_pixels roll_draw.note_rects' end: notes on the very same pixels (only the last shows) left out
+  vel_bars       velocity.bar_arrays: the velocity pane's bars of the notes shown (velocity.bars_into after the sums)
   liquify_rects  roll_liquify.liquify_paint: a shape's notes on screen in painting order (by their slot's rank) + colours
   note_top       roll_draw.note_pixels: which note is on top at every pixel (and whether it's its outline)
   paint_notes    roll_draw.paint_region: the notes' colours straight into the picture (the last painted wins)
@@ -127,6 +128,34 @@ def last_on_pixels(x0, x1, key, color, left, right, keys, row0, row1, out=None):
         ra[m], rb[m], rc[m], rd[m], re[m] = x0[i], row0[key[i]], max(x1[i] - 1, x0[i]), row1[key[i]] - 1, color[i]
         m += 1
     return ra[:m].copy(), rb[:m].copy(), rc[:m].copy(), rd[:m].copy(), re[:m].copy()
+
+
+@njit(nogil=True)
+def vel_bars(s, e, vel, layer, ax, bx, iw, ys, n, half, top, out=None):
+    """velocity.bar_arrays' bars of the notes shown, one at a time (velocity.bars_into after the same sums): each
+    image column x n layers' highest bar (lowest y) into top -> the gate caps (y, x0, x1 cut to the picture,
+    layer + half) of the bars 2+ px long, in order. out: the library's room (unused here)."""
+    m = len(s)
+    ra = np.empty(m, np.int64)
+    rb = np.empty(m, np.int64)
+    rc = np.empty(m, np.int64)
+    rd = np.empty(m, np.int64)
+    k = 0
+    for i in range(m):
+        x0 = np.int64(np.rint(s[i] * ax + bx))
+        x1 = np.int64(np.rint(e[i] * ax + bx))
+        if x1 < 0 or x0 >= iw:
+            continue
+        y = ys[vel[i]]
+        lay = layer[i] + half
+        if x0 >= 0:
+            p = x0 * n + lay
+            if y < top[p]:
+                top[p] = y
+        if x1 - x0 >= 2:
+            ra[k], rb[k], rc[k], rd[k] = y, max(x0, 0), min(x1, iw - 1), lay
+            k += 1
+    return ra[:k].copy(), rb[:k].copy(), rc[:k].copy(), rd[:k].copy()
 
 
 @njit(nogil=True)
@@ -7007,6 +7036,7 @@ def warm():
     order_screen(s, e, key, color, first, 0, 1, f, f, f, f, f, f, b, False, f, f, i1, f)
     order_rects(s, e, key, color, first, 0, 1, f, f, f, f, f, f, b, False, f, f, 0, 0, 1, i1, i1, i1, f)
     last_on_pixels(i1.copy(), i1.copy(), i1.copy(), i1.copy(), 0, 0, 1, i1, i1)
+    vel_bars(i1, i1, i1, i1, 1.0, 0.0, 1, np.zeros(128, np.int64), 1, 0, np.full(1, 1 << 30, np.int64))
     note_top(np.full(1, -1, np.int64), np.zeros(1, np.uint8), 0, 0, 1, 1, i1, i1, i1, i1, i1, False)
     paint_notes(np.zeros((1, 3), np.uint8), 0, 0, 1, 1, i1, i1, i1, i1, i1, np.zeros((1, 2, 3), np.uint8), False)
     overlap_sweep(np.zeros((1, 6), np.int64), i1, i1)
