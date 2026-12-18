@@ -40,6 +40,8 @@ What's new:
 
 • Faster, same results: Even band and Outline gate, Nested Blend and deeper steps, Stir Wrap / Bounce, Warp's soft edges, Dice, tempo gaps and bar signatures, loading big MIDIs, the All tracks row and Hz bass note ends. One very long note no longer slows down every redraw of the piano roll.
 
+• Also faster, same results: the velocity pane (drawing, scrolling and letting go on millions of notes), Delete and Cut on a loaded MIDI's track list boxes, edits across thousands of shapes, Slice and Lasso on lines with many moved notes, Paste from Domino and Copy to Domino with lots of CCs, and Rendered ahead pieces of a loaded MIDI with their limiter.
+
 • Closed tool windows (Image, Stir, Warp, Settings and others) now give their memory back. The Conductor row's tempo pane hides again when another track is picked.
 
 ## Version 1.8.3
