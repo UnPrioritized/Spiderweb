@@ -3233,7 +3233,8 @@ class RollDrawing:
         A number that would run into the label before is left out."""
         tempo = self.app.tempo
         sigs, keys = sigs_of(tempo), tempo.get("keysigs") or []
-        lines = bar_lines(sigs, max(0.0, self.x2t(self.kb_w)), self.x2t(w), 40 / self.sx)
+        edge = self.kb_w - 1  # (Even tick columns nudge the view up to 1 px past beat 0: bar 1 still counts)
+        lines = bar_lines(sigs, max(0.0, self.x2t(edge)), self.x2t(w), 40 / self.sx)
         times = {round(s[0], 6): sig_text(s) for s in sigs}
         names = {round(k[0], 6): key_name(k[1], k[2]) for k in keys}
         measure = tkfont.Font(font=look.font(8, fit=True)).measure
@@ -3242,7 +3243,7 @@ class RollDrawing:
             x = self.t2x(b)
             extra = [t for t in (times.get(round(b, 6)), names.get(round(b, 6))) if t]
             label = f"{n + 1} ({', '.join(extra)})" if extra else str(n + 1)
-            if x < self.kb_w or x < end:
+            if x < edge or x < end:
                 continue
             out.append((x, label))
             end = x + 3 + measure(label) + 4
