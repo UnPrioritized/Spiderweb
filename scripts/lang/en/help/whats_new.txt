@@ -24,7 +24,7 @@ What's new:
 
 • Update and restart and Repair: a file held by another program never leaves the folder without Spiderweb.exe, a stuck Kestrel no longer stops them, a download cut off midway no longer blames the disk, the installer no longer writes over a README or LICENSE of your own, and the restart says so when the old version takes over a minute to close. If the new version or the repair can't be started once Spiderweb has closed (an antivirus blocking it), a message now says so.
 
-• Piano roll: Esc while holding a shape, point or handle puts it back where it was. A right-click while still drawing no longer throws the shape away. Circle, Polygon and strokes into a Live shape now ask before making lots of notes, like Custom shape. Big Live shapes no longer slow down with every stroke, clicks with thousands of shapes no longer lag, and zooming or scrolling while panning with the middle button no longer jumps.
+• Piano roll: Esc while holding a shape, point or handle puts it back where it was. A right-click while still drawing no longer throws the shape away. Circle, Polygon and strokes into a Live shape now ask before making lots of notes, like Custom shape. Big Live shapes no longer slow down with every stroke, clicks with thousands of shapes no longer lag, and zooming or scrolling while panning with the middle button no longer jumps. A project opened after one with a different number of keys now opens scrolled where it was saved.
 
 • Tools: the Magnetic lasso no longer lags over dense notes, the Stir and Shares windows no longer lag with many shapes, Stir set to Shape no longer freezes on a paste with one very short note, and a heavily folded Warp grid or a Range with a huge To no longer use gigabytes of memory. Range… stops its work on Cancel.
 

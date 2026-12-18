@@ -646,7 +646,6 @@ class ProjectFiles:
         if hasattr(self, "tempo_pane"):  # (the old project's Select box / picks / catch-up being added go)
             self.tempo_pane.forget()
         self.tempo_changed()
-        self.roll.set_view(data.get("view"))
         self.stop_play()
         self.playhead = max(0.0, playhead) if playhead is not None and math.isfinite(playhead) else 0.0
         self.sel = None
@@ -683,6 +682,7 @@ class ProjectFiles:
             if not quiet:
                 messagebox.showerror(tr("project.spiderweb"), tr("big_ask.out_of_memory"))
             return False
+        self.roll.set_view(data.get("view"))  # (after on_project_change: kept on THIS project's keys, not the last one's)
         self.show_colour_limit()  # (its "Use channel 10" in the open drawer / Image window)
         if hasattr(self, "free_closed_project"):  # (the old project's memory given back: Merlin's devices, its MIDI)
             self.free_closed_project(was_loaded is not None)
