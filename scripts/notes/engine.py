@@ -826,7 +826,12 @@ def _cached(sh):
             return got[1]
         seen[id(sh)] = (sh, _reused(sh) if getattr(_held, "reuse", False) else _keyed(sh))
         return seen[id(sh)][1]
-    return _keyed(sh)
+    # (outside a redraw too: hover / clicks asked every shape's reach, its key's JSON built each time: ~20 s of
+    # the speed groups' 42 min, 2026-12-18)
+    return _reused(sh) if threading.get_ident() == _MAIN else _keyed(sh)
+
+
+_MAIN = threading.main_thread().ident
 
 
 STROKES_MARK = "\0strokes:"  # (a text's strokes in a key: their fingerprint, text.strokes_token)
@@ -1210,8 +1215,10 @@ def known_key(sh):
     their own fingerprint; no pasted notes: big texts stay out of the key's work; no cut piece: its key holds its
     whole's fingerprint, which must be worked out again each time (whole_token: from_key looks it up), and its bytes
     would hold the whole drawing once per piece: hunt 2026-11-25)."""
-    return (type(sh) is dict and sh.get("kind") == "custom" and type(sh.get("strokes")) is list and "text" not in sh
-            and "notes" not in sh and "cut" not in sh)
+    # (every kind, not only drawn custom shapes: curves / lines / funnels wrote their JSON at every key too, ~20 s of
+    # the speed groups, 2026-12-18; a picture's big texts stay out like pasted notes)
+    return (type(sh) is dict and "text" not in sh and "notes" not in sh and "cut" not in sh and "picture" not in sh
+            and (sh.get("kind") != "custom" or type(sh.get("strokes")) is list))
 
 
 def live_shapes(shapes):

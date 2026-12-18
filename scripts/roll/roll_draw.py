@@ -1806,7 +1806,7 @@ class RollDrawing:
         """covered_ends for these notes at this zoom (None: no sustained shape, nothing to save), remembered per notes
         (which = "fast" / "plain": the two ways' arrays, made = the array they came from), tag (what else group()
         depends on) and zoom. group(): each note's painting group."""
-        if not any(sustain_on(sh) for sh in self.app.shapes):
+        if not any("sustain" in sh and sustain_on(sh) for sh in self.app.shapes):  # (key first: every paint)
             return None
         room = math.ceil(3 * self.app.ppq / self.sx) + 1  # (3 px: its edge well inside the note over it)
         got = self._cover.get(which)

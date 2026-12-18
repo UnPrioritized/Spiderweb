@@ -46,8 +46,13 @@ def tags_of(kinds):
     return out
 
 
+_OWN_KEYS = ("glue", "gate_flip", "sustain", "extend", "subtract")  # (what own_steps reads)
+
+
 def own_steps(sh):
     """Which of OWN shape sh has (a set of kinds)."""
+    if not any(k in sh for k in _OWN_KEYS):  # (most shapes: none, without the imports; asked of every shape at
+        return set()  # every change, ~8 s of the speed groups, 2026-12-18)
     from notes.extend import is_extended
     from notes.fx import glue_from
     from notes.gateflip import is_flipped, is_pasted_flipped

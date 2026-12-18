@@ -636,7 +636,8 @@ class JoinSplit:
         them: a held note is never stretched over them, so nothing hangs on their hidden tail, and a cut inside it
         made a piece starting with the held note that Single keeps (same start = no cut; sweep 2026-11-08)."""
         from notes.sustain import sustain_on
-        held = [j for j, s in enumerate(self.shapes) if j != i and (s.get("held") is True or sustain_on(s))]
+        held = [j for j, s in enumerate(self.shapes)  # ("sustain" looked up first: asked per shape per shape)
+                if j != i and (s.get("held") is True or "sustain" in s and sustain_on(s))]
         if not held or not len(out):
             return out
         r = np.asarray(self.rendered[:, :6], np.int64)

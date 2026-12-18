@@ -1009,14 +1009,20 @@ class BetweenGroups:
 
     def shape_rows(self):
         """The Shapes list's rows: each a list of shape numbers (a group's: first, steps, last)."""
-        rows, seen = [], set()
+        # (one pass, every group's members gathered on the way: between.ordered per group went over all shapes
+        # again, groups x shapes, ~3 s of the speed groups, 2026-12-18; the same rows, sorted as ordered sorts)
+        rows, groups = [], {}
         for i, sh in enumerate(self.shapes):
             gid = between.group_of(sh)
             if gid is None:
                 rows.append([i])
-            elif gid not in seen:
-                seen.add(gid)
-                rows.append(between.ordered(self.shapes, gid))
+            elif gid in groups:
+                groups[gid].append(i)
+            else:
+                groups[gid] = [i]
+                rows.append(groups[gid])
+        for row in groups.values():
+            row[:] = between.in_order(self.shapes, row)
         return rows
 
     def row_of(self, i):

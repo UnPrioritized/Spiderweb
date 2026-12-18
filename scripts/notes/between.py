@@ -168,7 +168,11 @@ def members(shapes, gid):
 
 def ordered(shapes, gid):
     """The group's shape numbers from the first shape, through its steps / keys by place, to the last."""
-    got = members(shapes, gid)
+    return in_order(shapes, members(shapes, gid))
+
+
+def in_order(shapes, got):
+    """A group's shape numbers got (in list order) sorted as ordered gives them."""
     rank = {"first": -1.0, "last": 2.0}
     return sorted(got, key=lambda i: rank.get(shapes[i]["between"]["role"], shapes[i]["between"].get("at", 0.5)))
 
