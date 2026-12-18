@@ -18,6 +18,10 @@ def bent_part(u, bend):
     0 = straight, above 0 = bulging towards the next point's value early, below 0 = late. S_CURVE + b = an S: that
     curve on each half, the second turned round (below 0: slow at both ends, like a slide's "double")."""
     bend = np.asarray(bend, float)
+    if not bend.any():  # (straight lines only, no hold (nan counts as set): u itself; most lines, asked ~600 k times
+        # in the speed groups, 2026-12-18)
+        u = np.asarray(u, float)
+        return np.array(np.broadcast_to(u, np.broadcast(u, bend).shape), float)
     double = bend >= S_CURVE - 1.0  # (an S: bend_of's number S_CURVE + b, b's curve on each half)
     if np.any(double):
         b = np.where(double, bend - S_CURVE, bend)
