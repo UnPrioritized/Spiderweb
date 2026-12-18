@@ -9,8 +9,8 @@ from files import system
 from files.lang import tr
 from notes.custom import custom_settings
 from notes.text import (anchor_spot, build, caret_line, caret_snap, caret_step, from_roll, layout, letter_matrix,
-                        line_stops, missing_letters, new_axes, plain_snap, no_joining, onto_anchor, rebuild, restyle, text_axes,
-                        text_font, with_arial)
+                        line_stops, missing_letters, new_axes, no_joining, onto_anchor, plain_snap, plain_stops,
+                        rebuild, restyle, text_axes, text_font, with_arial)
 from roll.roll_gliss import on_canvas
 from roll.roll_shared import CTRL, SHIFT
 from window import look
@@ -99,7 +99,10 @@ class TextTyping:
 
     def word_test(self, text, c):
         """ch -> True when ch is part of a word (double-click, Ctrl+Backspace / Ctrl+Delete)."""
-        marks = line_stops(text, c, self.typing_down())[0] is not None  # (joined lines: marks are part of a word)
+        down = self.typing_down()
+        # (marks are part of a word: joined lines, and plain lines with letter groups (fix check 2026-12-18: Ctrl+
+        # Backspace after "café" typed with a separate accent erased only the accent))
+        marks = line_stops(text, c, down)[0] is not None or plain_stops(text, c, down) is not None
         # (joined lines: the zero-width joiner / non-joiner are inside words too, Persian types them mid-word)
         return lambda ch: (ch.isalnum() or ch == "_"
                            or (marks and (unicodedata.category(ch)[0] == "M" or ch in "‌‍")))
@@ -473,7 +476,12 @@ class TextTyping:
             t = max(0.0, min(1.0, ((em[0] - xa) * dx + (em[1] - ya) * dy) / (dx * dx + dy * dy or 1.0)))
             return math.hypot(em[0] - xa - t * dx, em[1] - ya - t * dy)
         near = min(range(len(places)), key=away)
-        return caret_snap(text, near) if "rtl" in places[near] else plain_snap(text, near, self.typing_down())
+        if "rtl" in places[near]:
+            return caret_snap(text, near)
+        # (a plain line with letter groups: the nearest group edge on screen; snapping back put a click right of an
+        # "a + accent" before it, the accent having no width; fix check 2026-12-18)
+        stops = plain_stops(text, near, self.typing_down())
+        return min(stops, key=lambda j: (away(j), j)) if stops else near
 
     def show_caret(self, on=True):
         """Draw the caret (on) and keep it blinking."""
