@@ -890,6 +890,24 @@ def lim_row(slot):
     return _LIM_ALL[LIM_TOP + slot * LIM_SIZE:LIM_TOP + (slot + 1) * LIM_SIZE]
 
 
+def live_limiter():
+    """live_limit, by the own library when it's loaded (lim.rs, the very same sound and state; ~40x quicker:
+    Rendered ahead's OmniMIDI limiter took ~12 ms a second of sound in NumPy, 2026-12-18), else live_limit. x =
+    contiguous float32 rows (left, right), changed in place, as live_limit; anything else = live_limit."""
+    from files import native, speed
+    dll = getattr(speed.loops(), "dll", None)
+    if dll is None or native.limiter(dll) is None:
+        return live_limit
+
+    def run(st, x, loud, slot):
+        ok = (x.dtype == np.float32 and x.ndim == 2 and x.shape[1] == 2 and x.flags.c_contiguous
+              and st.dtype == np.float64 and st.flags.c_contiguous and len(st) == LIM_SIZE
+              and loud.dtype == np.float64 and loud.flags.c_contiguous and len(loud) >= LIM_SLOTS)
+        if not ok or dll.sw_limit_live(st.ctypes.data, x.ctypes.data, len(x), loud.ctypes.data, slot) != 0:
+            live_limit(st, x, loud, slot)  # (the library refuses only before any change: bad numbers)
+    return run
+
+
 def live_limit(st, x, loud, slot):
     """The limiter without the own loops: x = float32 rows (left, right), changed in place; st = limit_state()'s row,
     loud = every limited stream's loudness lately (slot = this one's)."""

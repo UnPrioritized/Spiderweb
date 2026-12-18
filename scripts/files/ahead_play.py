@@ -145,7 +145,7 @@ class AheadLimiter:
             from files import synth as S
             st = S.limit_state()
             st[S.LIM_ON] = st[S.LIM_MIX] = 1.0  # (on from the start: nothing to fade from)
-            self.omni = (st, np.zeros(S.LIM_SLOTS))
+            self.omni = (st, np.zeros(S.LIM_SLOTS), S.live_limiter())
             self.DELAY = S.LIM_DELAY
             if dc:
                 self.dc = self._own_dc()
@@ -173,8 +173,7 @@ class AheadLimiter:
                 x = self.dc.process(x)
             x = np.array(x, np.float32)
             if len(x):
-                from files.synth import live_limit
-                live_limit(self.omni[0], x, self.omni[1], 0)
+                self.omni[2](self.omni[0], x, self.omni[1], 0)
             return x
         if self.kestrel is not None:
             return self.kestrel.process(x)

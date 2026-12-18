@@ -39,6 +39,8 @@ CARRY_KEPT_MOST = 4096  # ... the latest one before it; 19 bytes a row: ~600 MB 
 LEAD_STEP_S = 0.5  # (a lead-up looks back this far first, doubling; then halves down to within this)
 LEAD_MOST = 4 << 30  # bytes a lead-up's dry part copies at most, less with little free memory (as a counted piece,
 # ahead_pieces.COUNTED_MOST: Shinki's wall in 82 ms parts took 6 x 8 s, each reading the tracks' checkpoints again)
+_QS_CHANS = np.arange(midi_piece.QS) // 256  # (each place's channel, and the places past key 127: made once, not
+_QS_HIGH = np.arange(midi_piece.QS) % 256 > 127  # per track per piece)
 
 
 def _loop():
@@ -306,11 +308,18 @@ class LoadedSong:
         return b"".join(parts)
 
     def _gslots(self, j):
-        """Track j's places (channel x 256 + key) as the synth pairs them: port << 12 | channel played << 8 | key."""
-        q = np.arange(midi_piece.QS, dtype=np.int64)
-        nc = int(self.newch[j])
-        ch = np.full(len(q), nc, np.int64) if nc >= 0 else q >> 8
-        return (np.int64(self.tport[j]) << 12) | (ch << 8) | (q & 255)
+        """Track j's places (channel x 256 + key) as the synth pairs them: port << 12 | channel played << 8 | key.
+        Shared by every track with the same port + channel (only read; a piece asked once per track: 2,000 tracks
+        built 2,000 tables of 65,536, 2026-12-18)."""
+        nc, port = int(self.newch[j]), int(self.tport[j])
+        kept = self.__dict__.setdefault("_gs_kept", {})
+        got = kept.get((nc, port))
+        if got is None:
+            q = np.arange(midi_piece.QS, dtype=np.int64)
+            ch = np.full(len(q), nc, np.int64) if nc >= 0 else q >> 8
+            got = kept[(nc, port)] = (np.int64(port) << 12) | (ch << 8) | (q & 255)
+            got.flags.writeable = False  # (shared: never changed in place)
+        return got
 
     def _merged_copies(self, f, pend, floor, t_pre):
         """(PLAN B3) {track: (ticks, places, velocities)}: the copies sounding at t_pre as a whole render pairs them.
@@ -353,7 +362,9 @@ class LoadedSong:
                     return None
                 if hi <= lo:
                     continue
-                g = gmap.setdefault(j, self._gslots(j))
+                g = gmap.get(j)
+                if g is None:  # (setdefault built the table even when kept)
+                    g = gmap[j] = self._gslots(j)
                 want = want_g[g].astype(np.int8)
                 if not want.any():
                     continue
@@ -813,9 +824,8 @@ class LoadedSong:
                     np.maximum(cnt, 0, out=cnt)
                 mask = int(self.masks[j])
                 if mask:  # (muted channels' notes: not struck)
-                    chans = np.arange(midi_piece.QS) // 256
-                    cnt[((mask >> chans) & 1) == 1] = 0
-                cnt[np.arange(midi_piece.QS) % 256 > 127] = 0
+                    cnt[((mask >> _QS_CHANS) & 1) == 1] = 0
+                cnt[_QS_HIGH] = 0
                 if runs is not None and hi - lo > COUNTED_SLICE:  # (a huge track's stretch: a slice at a time)
                     body = self._walk_sliced(f, j, c, k, t_pre, t_copy, cnt, vel, ontk, t_on, opn, floor, runs, loop,
                                              cancel)
