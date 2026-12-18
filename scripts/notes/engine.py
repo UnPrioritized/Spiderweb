@@ -827,8 +827,10 @@ def _cached(sh):
         seen[id(sh)] = (sh, _reused(sh) if getattr(_held, "reuse", False) else _keyed(sh))
         return seen[id(sh)][1]
     # (outside a redraw too: hover / clicks asked every shape's reach, its key's JSON built each time: ~20 s of
-    # the speed groups' 42 min, 2026-12-18)
-    return _reused(sh) if threading.get_ident() == _MAIN else _keyed(sh)
+    # the speed groups' 42 min, 2026-12-18). The project's own shapes only (live_shapes): short-lived copies (a turn,
+    # a paste, note making's copies) filled _KEPT until it emptied itself, the real shapes lost with it: funnel
+    # edits took twice as long
+    return _reused(sh) if threading.get_ident() == _MAIN and _LIVE.get(id(sh)) is sh else _keyed(sh)
 
 
 _MAIN = threading.main_thread().ident
