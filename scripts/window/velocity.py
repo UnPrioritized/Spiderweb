@@ -106,6 +106,13 @@ def own_places(sh, rows, ppq, way=None, shown=None):
     return start, end
 
 
+def bent_notes(sh):
+    """Is sh a notes shape (pasted / merged) a Shape step bends (a Stir tab, the Warp or the Liquify set to Shape)?
+    Its notes then show elsewhere than they're stored."""
+    from notes.shape_bend import can_bend, has_shape
+    return "notes" in sh and can_bend(sh) and has_shape(sh.get("recolour"))
+
+
 def flip_runs(sh):
     """Is sh's Gate aware flip mirroring its pasted notes' runs now (not switched off in Properties, not skipped while
     an earlier step is edited)? Switched off it showed them unmirrored and a line missed them (sweep 75423057)."""
@@ -643,7 +650,9 @@ class VelocityPane(KeepsItems, tk.Canvas):
             # (notes holding a velocity step already, a merged shape's handed on by Properties' "Make the others like
             # this": that step wins over the notes, so the line goes on as a step too, else it did nothing; 2026-11-26)
             stepped = "notes" in sh and any(st.get("tool") == "vel" for st in fx or ())
-            merged = merged or stepped
+            # (notes bent by a Shape step (Stir tab / Warp / Liquify set to Shape) show elsewhere than stored: the line
+            # goes on as a step after the bend, on the notes where they show; sweep case 90118072)
+            merged = merged or stepped or bent_notes(sh)
             if pages(fx) or merged or whole_paged:
                 # note tool pages: only a velocity step after them, on the notes as they show (user 2026-11-02: a
                 # Chop piece past the line kept its velocity; the notes under the pages are left as they are); a
@@ -1048,7 +1057,7 @@ class VelocityPane(KeepsItems, tk.Canvas):
             try:
                 if sustain_on(sh) or sh.get("held") is True or sh.get("hz") or "picture" in sh:
                     continue
-                if sh.get("own_vel") and "notes" in sh:
+                if sh.get("own_vel") and "notes" in sh and not bent_notes(sh):  # (bent: where they show, below)
                     if notes_resampled(sh):
                         continue
                     rows = unpack_notes(sh["notes"])
