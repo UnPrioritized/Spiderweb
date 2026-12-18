@@ -373,6 +373,13 @@ class Wraps:
         got = self.x.rides_walk(np.frombuffer(raw, np.uint8))
         return None if got.__class__ is int else got[0]
 
+    def byte_runs(self, src, start, length, out):
+        """domino_clip.with_cc's runs of src into out one after another -> True, or None = not run (with_cc's own
+        way). Not in NEEDS."""
+        if not hasattr(self.x, "byte_runs"):
+            return None
+        return True if self.x.byte_runs(src, start, length, out) >= 0 else None
+
     def row_bounds(self, k, a, b, d):
         """recolour.Rows' (keys, np.minimum.at of a, np.maximum.at of b, np.minimum.at of d per key row), or None =
         not run (Rows' NumPy way, the same numbers). Not in NEEDS (NumPy's way is the twin)."""

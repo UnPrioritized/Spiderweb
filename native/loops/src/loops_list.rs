@@ -31,6 +31,7 @@ py_loops! {
     // ---- Domino's clipboard items (clip.rs; NumPy-twin: domino_clip.read_notes' own walk)
     clip_walk(body: &[u8]) -> arrays => crate::clip::clip_walk;
     rides_walk(raw: &[u8]) -> arrays => crate::clip::rides_walk;
+    byte_runs(src: &[u8], start: &[i64], len: &[i64], out: &mut [u8]) => crate::clip::byte_runs;
     // ---- Slice / Lasso's nearest stretch of a line (near.rs)
     near_grid(p: &[f64], ab: &[f64], l: &[f64], key: &[i64], seg: &[i64], q: &[f64], qc: &[i64], g: i64, w: i64,
               cell: f64, best_i: &mut [i64], best_f: &mut [f64]) => crate::near::near_grid;

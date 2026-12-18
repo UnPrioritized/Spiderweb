@@ -38,6 +38,24 @@ fn walk(body: &[u8], mut f: impl FnMut(usize, u16, usize, bool)) {
     }
 }
 
+/// fastloops.byte_runs: runs of src (start, length) one after another into out (Copy to Domino's notes with their
+/// CCs among them: domino_clip.with_cc) -> bytes written; a run outside src / out too small = FAILED.
+pub fn byte_runs(src: &[u8], start: &[i64], len: &[i64], out: &mut [u8]) -> i64 {
+    if len.len() < start.len() {
+        return crate::FAILED;
+    }
+    let mut o = 0usize;
+    for (&s, &n) in start.iter().zip(len) {
+        if s < 0 || n < 0 || s as u64 + n as u64 > src.len() as u64 || n as usize > out.len() - o {
+            return crate::FAILED;
+        }
+        let (s, n) = (s as usize, n as usize);
+        out[o..o + n].copy_from_slice(&src[s..s + n]);
+        o += n;
+    }
+    o as i64
+}
+
 /// fastloops.rides_walk: notes/passengers.py's packed CCs (pack_cc after unzipping: 18-byte heads "<qIHI" = tick,
 /// track, tag, body length, then the body) -> rows (tick, track, tag, body start, body length) in order; a cut-off
 /// head or body = FAILED (the Python walk then raises).

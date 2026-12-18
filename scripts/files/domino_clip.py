@@ -309,6 +309,11 @@ def with_cc(rows, events, first=0):
     5th part (tag, body) = a pasted passenger written back exactly as Domino had it; False = a MIDI-only message
     (passengers.midi_messages' bank select before a program change), not written."""
     starts = rows["tick"].astype(np.int64)
+    runs = getattr(loops(), "byte_runs", None)
+    if runs is not None:
+        got = _with_cc_runs(rows, starts, events, first, runs)
+        if got is not None:
+            return got
     out, at = [], 0
     for e in events:
         raw = e[4] if len(e) > 4 else None  # (a pasted passenger: Domino's own event as it was; False: MIDI only)
@@ -322,6 +327,66 @@ def with_cc(rows, events, first=0):
         out.append(item(raw[0], POSITION + struct.pack("<I", tick) + raw[1]) if raw else cc_item(tick, *e[1:4]))
     out.append(rows[at:].view(np.uint8))
     return out
+
+
+CC_ITEM = np.dtype([("tag", "<u2"), ("len", "<u4"), ("t1", "<u2"), ("l1", "<u4"), ("tick", "<u4"),
+                    ("t2", "<u2"), ("l2", "<u4"), ("ccm", "<u2"),
+                    ("t3", "<u2"), ("l3", "<u4"), ("t3a", "<u2"), ("l3a", "<u4"), ("zero", "<f4"),
+                    ("t4", "<u2"), ("l4", "<u4"), ("t4a", "<u2"), ("l4a", "<u4"), ("value", "<f4")])  # (cc_item's)
+RIDE_HEAD = np.dtype([("tag", "<u2"), ("len", "<u4"), ("t1", "<u2"), ("l1", "<u4"), ("tick", "<u4")])
+
+
+def _with_cc_runs(rows, starts, events, first, runs):
+    """with_cc made whole at once: every cc_item / passenger head built as arrays, then the notes' and events' bytes
+    copied in their order by the compiled byte_runs -> [the track's bytes], or None (with_cc's own way: a tick
+    past 32 bits, which it refuses)."""
+    kept = [e for e in events if not (len(e) > 4 and e[4] is False)]
+    ride = np.fromiter((len(e) > 4 and bool(e[4]) for e in kept), bool, len(kept))
+    ticks = np.maximum(0, np.fromiter((e[0] for e in kept), np.int64, len(kept)) - first)
+    if len(ticks) and int(ticks.max()) > 0xFFFFFFFF:
+        return None
+    at = np.maximum.accumulate(np.searchsorted(starts, ticks, "left")) if len(kept) else np.zeros(0, np.int64)
+    cc = [e for e, r in zip(kept, ride.tolist()) if not r]
+    items = np.zeros(len(cc), CC_ITEM)
+    if cc:
+        status, one, two = (np.fromiter((e[k] for e in cc), np.int64, len(cc)) for k in (1, 2, 3))
+        bend = status == 0xE0
+        items["tag"], items["len"], items["t1"], items["l1"], items["tick"] = 2003, CC_ITEM.itemsize - 6, 1001, 4, \
+            ticks[~ride]
+        items["t2"], items["l2"], items["ccm"] = 2001, 2, np.where(bend, 130, one)
+        items["t3"], items["l3"], items["t3a"], items["l3a"] = 2002, 10, 0, 4
+        items["t4"], items["l4"], items["t4a"], items["l4a"] = 2003, 10, 0, 4
+        items["value"] = np.where(bend, (one | two << 7) - 8192, two).astype(np.float64)
+    rides = [e[4] for e, r in zip(kept, ride.tolist()) if r]
+    bodies = b"".join(r[1] for r in rides)
+    blen = np.fromiter((len(r[1]) for r in rides), np.int64, len(rides))
+    heads = np.zeros(len(rides), RIDE_HEAD)
+    if rides:
+        heads["tag"] = np.fromiter((r[0] for r in rides), np.int64, len(rides))
+        heads["len"], heads["t1"], heads["l1"], heads["tick"] = 10 + blen, 1001, 4, ticks[ride]
+    # (one source: notes, cc items, passenger heads, their bodies; three runs an event: the notes before it, its
+    # item or head, its body)
+    parts = [rows.view(np.uint8).ravel(), items.view(np.uint8).ravel(), heads.view(np.uint8).ravel(),
+             np.frombuffer(bodies, np.uint8)]
+    base = np.cumsum([0] + [len(p) for p in parts])
+    src = np.concatenate(parts)
+    k = len(kept)
+    before = np.concatenate([[0], at[:-1]]) if k else at
+    j_cc = np.cumsum(~ride) - 1
+    j_ride = np.cumsum(ride) - 1
+    boff = np.concatenate([[0], np.cumsum(blen)[:-1]]) if len(blen) else blen
+    start = np.zeros((k, 3), np.int64)
+    length = np.zeros((k, 3), np.int64)
+    start[:, 0], length[:, 0] = before * NOTE.itemsize, (at - before) * NOTE.itemsize
+    start[:, 1] = np.where(ride, base[2] + j_ride * RIDE_HEAD.itemsize, base[1] + j_cc * CC_ITEM.itemsize)
+    length[:, 1] = np.where(ride, RIDE_HEAD.itemsize, CC_ITEM.itemsize)
+    if len(rides):
+        start[ride, 2], length[ride, 2] = base[3] + boff, blen
+    last = int(at[-1]) if k else 0
+    start = np.append(start.ravel(), last * NOTE.itemsize)
+    length = np.append(length.ravel(), (len(rows) - last) * NOTE.itemsize)
+    out = np.empty(int(length.sum()), np.uint8)
+    return [out] if runs(src, start, length, out) else None
 
 
 def key_code(sharps, minor):

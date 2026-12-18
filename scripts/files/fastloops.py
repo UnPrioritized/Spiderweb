@@ -6201,6 +6201,26 @@ def _rides_walk_nb(b, rows):
     return k
 
 
+@njit(nogil=True)
+def _byte_runs_nb(src, start, length, out):
+    """clip.rs byte_runs -> bytes written, -1 = a run outside src / out too small."""
+    o = 0
+    for k in range(len(start)):
+        s, n = start[k], length[k]
+        if s < 0 or n < 0 or s + n > len(src) or n > len(out) - o:
+            return -1
+        out[o:o + n] = src[s:s + n]
+        o += n
+    return o
+
+
+def byte_runs(src, start, length, out):
+    """native_wraps.byte_runs: runs of src into out one after another -> True, or None = not run."""
+    if len(length) < len(start):
+        return None
+    return True if _byte_runs_nb(src, start, length, out) >= 0 else None
+
+
 def rides_walk(raw):
     """native_wraps.rides_walk: the packed CCs' rows (tick, track, tag, body start, body length), or None = cut off."""
     b = np.frombuffer(raw, np.uint8).astype(np.int64)
@@ -7298,6 +7318,7 @@ def warm():
     unique_keep(np.zeros((2, 3), np.int64), 2)
     clip_walk(bytes(46))
     rides_walk(bytes(36))
+    byte_runs(np.zeros(4, np.uint8), np.zeros(2, np.int64), np.ones(2, np.int64), np.zeros(2, np.uint8))
     pa =np.array([[0, 10, 60, 100, 0]], np.int64)
     chop_cut(pa, np.zeros(1), i1 * 0, i1, np.zeros(1), np.ones(1), np.ones(1), 1, 0.0, 4.0, np.zeros((1, 5), np.int64))
     gap, dup = row_gaps(pa, i1 * 0)
