@@ -270,10 +270,33 @@ def line_stops(text, c, down=False):
     return [s + k for k in shaping.caret_stops(line)], shaping.line_rtl(line)
 
 
+def plain_stops(text, c, down=False):
+    """A line that isn't joined: where the caret may stop when it holds marks ("ä" typed as a + accent), emoji skin
+    tones or joiners (each with its letter = one step, as Windows' boxes; shaping.caret_stops), else None (every
+    position). Down = letters one by one (user): None. Sweep seeds 589908 / 589929, 2026-12-18: arrows / Delete split
+    "ä" and 👍🏽, and a joined line typed onto it left the caret inside a group."""
+    s, e = caret_line(text, c)
+    line = text[s:e]
+    if down or line.isascii():  # (plain ASCII: nothing to group, the quick way out)
+        return None
+    from notes import shaping
+    stops = shaping.caret_stops(line)
+    return [s + k for k in stops] if len(stops) < len(line) + 1 else None
+
+
+def plain_snap(text, c, down=False):
+    """c moved back onto its plain line's group start (plain_stops) when it's inside a group."""
+    stops = plain_stops(text, c, down)
+    return c if not stops or c in stops else max(k for k in stops if k < c)
+
+
 def caret_step(text, c, forward, down=False):
-    """The typed position one step on (forward) or back from c. Joined lines step by their caret stops; past a
-    line's end / start the caret goes to the next / last line, one character, as before."""
+    """The typed position one step on (forward) or back from c. Joined lines step by their caret stops, plain lines by
+    their letter groups (plain_stops); past a line's end / start the caret goes to the next / last line, one
+    character, as before."""
     stops, _ = line_stops(text, c, down)
+    if stops is None:
+        stops = plain_stops(text, c, down)
     if stops:
         nxt = [k for k in stops if k > c] if forward else [k for k in stops if k < c]
         if nxt:

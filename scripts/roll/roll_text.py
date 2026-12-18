@@ -9,7 +9,7 @@ from files import system
 from files.lang import tr
 from notes.custom import custom_settings
 from notes.text import (anchor_spot, build, caret_line, caret_snap, caret_step, from_roll, layout, letter_matrix,
-                        line_stops, missing_letters, new_axes, no_joining, onto_anchor, rebuild, restyle, text_axes,
+                        line_stops, missing_letters, new_axes, plain_snap, no_joining, onto_anchor, rebuild, restyle, text_axes,
                         text_font, with_arial)
 from roll.roll_gliss import on_canvas
 from roll.roll_shared import CTRL, SHIFT
@@ -334,7 +334,7 @@ class TextTyping:
         down = self.typing_down()
         if line_stops(text, c, down)[0] is None and line_stops(text, start, down)[0] is None:
             col = c - (text.rfind("\n", 0, c) + 1)
-            return start + min(col, len(lines[m]))
+            return plain_snap(text, start + min(col, len(lines[m])), down)  # (never inside a letter group)
         tx = self.typing_state()[0]
         places = self.typing_places(tx)
         along = 1 if tx.get("direction", "roll") == "across" else 0  # (the letters run along x, or up the keys)
@@ -473,7 +473,7 @@ class TextTyping:
             t = max(0.0, min(1.0, ((em[0] - xa) * dx + (em[1] - ya) * dy) / (dx * dx + dy * dy or 1.0)))
             return math.hypot(em[0] - xa - t * dx, em[1] - ya - t * dy)
         near = min(range(len(places)), key=away)
-        return caret_snap(text, near) if "rtl" in places[near] else near
+        return caret_snap(text, near) if "rtl" in places[near] else plain_snap(text, near, self.typing_down())
 
     def show_caret(self, on=True):
         """Draw the caret (on) and keep it blinking."""
