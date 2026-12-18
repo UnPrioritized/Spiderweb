@@ -1,6 +1,7 @@
 """Piano roll: the Text tool. Click to put a blinking caret there and type straight onto the roll; click a text to
 retype it. The text is a custom shape with sh["text"] (notes/text.py); it's rebuilt on every key."""
 
+import bisect
 import json
 import math
 import unicodedata
@@ -87,25 +88,30 @@ class TextTyping:
             return self.on_press(e)
         text, c = self.typing_state()[0]["text"], self.caret_at(e)
         word = self.word_test(text, c)
-        kind = word(text[c]) if c < len(text) else word(text[c - 1]) if c else False
+        kind = word(c) if c < len(text) else word(c - 1) if c else False
         a = c
-        while a > 0 and text[a - 1] != "\n" and word(text[a - 1]) == kind:
+        while a > 0 and text[a - 1] != "\n" and word(a - 1) == kind:
             a -= 1
         b = c
-        while b < len(text) and text[b] != "\n" and word(text[b]) == kind:
+        while b < len(text) and text[b] != "\n" and word(b) == kind:
             b += 1
         self.typing["anchor"], self.typing["caret"] = a, b
         self.show_caret()
 
     def word_test(self, text, c):
-        """ch -> True when ch is part of a word (double-click, Ctrl+Backspace / Ctrl+Delete)."""
+        """i -> True when the character at i is part of a word (double-click, Ctrl+Backspace / Ctrl+Delete), on c's
+        line. A plain line with letter groups (plain_stops): each character answers as its group's first one, so
+        an accent, a skin tone or a joined emoji goes with what it belongs to (fix checks 2026-12-18: Ctrl+Backspace
+        erased only "café"'s accent, then only the last person of a family emoji)."""
         down = self.typing_down()
-        # (marks are part of a word: joined lines, and plain lines with letter groups (fix check 2026-12-18: Ctrl+
-        # Backspace after "café" typed with a separate accent erased only the accent))
-        marks = line_stops(text, c, down)[0] is not None or plain_stops(text, c, down) is not None
+        marks = line_stops(text, c, down)[0] is not None  # (joined lines: marks are part of a word)
         # (joined lines: the zero-width joiner / non-joiner are inside words too, Persian types them mid-word)
-        return lambda ch: (ch.isalnum() or ch == "_"
+        test = lambda ch: (ch.isalnum() or ch == "_"  # noqa: E731
                            or (marks and (unicodedata.category(ch)[0] == "M" or ch in "‌‍")))
+        stops = None if marks else plain_stops(text, c, down)
+        if not stops:
+            return lambda i: test(text[i])
+        return lambda i: test(text[stops[bisect.bisect_right(stops, i) - 1]] if stops[0] <= i < stops[-1] else text[i])
 
     def word_end(self, text, c, forward):
         """Where Ctrl+Delete (forward) / Ctrl+Backspace (back) erase up to, as in Windows' boxes: back = over the
@@ -117,8 +123,8 @@ class TextTyping:
                 return c
             if text[c] == "\n":
                 return c + 1
-            kind = word(text[c])
-            while c < len(text) and text[c] not in " \n" and word(text[c]) == kind:
+            kind = word(c)
+            while c < len(text) and text[c] not in " \n" and word(c) == kind:
                 c += 1
             while c < len(text) and text[c] == " ":
                 c += 1
@@ -130,8 +136,8 @@ class TextTyping:
         while c > 0 and text[c - 1] == " ":
             c -= 1
         if c > 0 and text[c - 1] != "\n":
-            kind = word(text[c - 1])
-            while c > 0 and text[c - 1] not in " \n" and word(text[c - 1]) == kind:
+            kind = word(c - 1)
+            while c > 0 and text[c - 1] not in " \n" and word(c - 1) == kind:
                 c -= 1
         return c
 
@@ -343,7 +349,9 @@ class TextTyping:
         along = 1 if tx.get("direction", "roll") == "across" else 0  # (the letters run along x, or up the keys)
         spot = lambda j: (places[j]["caret"][0][along] + places[j]["caret"][1][along]) / 2
         here = spot(c)
-        stops = line_stops(text, start, down)[0] or range(start, start + len(lines[m]) + 1)
+        # (a plain target line: its letter groups too; Down from a joined line split 👍🏽, sweep seed 594096)
+        stops = (line_stops(text, start, down)[0] or plain_stops(text, start, down)
+                 or range(start, start + len(lines[m]) + 1))
         return min(stops, key=lambda j: (abs(spot(j) - here), j))
 
     def insert_text(self, s):

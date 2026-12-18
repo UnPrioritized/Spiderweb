@@ -1311,6 +1311,8 @@ class PropertiesWindow(tk.Toplevel):
         if v is None:
             return
         v = int(round(v))
+        # (the same number = nothing, even with a line / own velocities kept: Enter on an untouched box must never
+        # flatten a paste's own velocities; fix check 2026-12-18, typing over goes through the panel's keystrokes)
         shapes = [sh for _, sh in self.picks() if sh.get(key, 100) != v or sh.get("vel_env")]
         if not shapes:
             return self.sync(follow=False)
