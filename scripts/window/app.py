@@ -37,7 +37,7 @@ from notes.paths import MakingStopped, stoppable
 from files.own_tracks import FILE0, HAND, file_order, key_track, free_channel, full_plan, into_ids, new_id, with_port
 from notes.loaded import port_numbers
 from notes.funnel import FUNNEL_DEFAULTS, funnel_note_count, funnel_strokes
-from notes.fx import glue_after, tidy_glue, with_velocity
+from notes.fx import glue_after, tidy_glue, typed_velocity
 from notes.gateflip import all_flipped, offered as gate_offered, turn_velocities, why_not as gate_why_not
 from notes.glue import added as glue_added, glue_box, to_shares as glue_shares
 from notes.app_layout import (Stopped, can_go_in, recolour_alone, colours_apart, placed_on, Known, entry_slot,
@@ -1640,8 +1640,10 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             t[key] = value
             t.pop("vel_env", None)
             t.pop("own_vel", None)  # pasted notes: their own velocities are replaced
-            if t.get("fx"):  # (and those of its note tool pages, fx.py)
-                t["fx"] = with_velocity(t["fx"], [[0.0, t["vel0"]], [1.0, t["vel1"]]])
+            if t.get("fx"):  # (and those of its note tool pages; a line kept as a step goes: fx.typed_velocity)
+                t["fx"] = typed_velocity(t["fx"], t["vel0"], t["vel1"])
+                if t["fx"] is None:
+                    del t["fx"]
         self.env_note.pack_forget()
         self.shapes_changed()
 

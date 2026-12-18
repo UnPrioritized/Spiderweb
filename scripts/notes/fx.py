@@ -345,6 +345,16 @@ def norm_deg(deg):
     return deg - 360 if deg > 180 else deg + 0.0
 
 
+def typed_velocity(fx, v0, v1):
+    """The steps after a velocity typed for the whole shape (side panel / Properties: it replaces all): with note
+    tool pages a velocity step after them (with_velocity); without, the velocity steps lines left are dropped (a bent
+    paste or merged shape keeps a drawn line as a step: typing kept the notes under it, fix check 2026-12-18).
+    None = no steps left."""
+    if pages(fx):
+        return with_velocity(fx, [[0.0, v0], [1.0, v1]])
+    return [st for st in fx or () if st.get("tool") != "vel"] or None
+
+
 def with_velocity(fx, pts, always=False):
     """The steps after velocities pts ([[u, v]], u across the shape's time) were drawn: a velocity step on top (one
     that covers the last one replaces it), or nothing when there's no page (the drawing's own velocities do).

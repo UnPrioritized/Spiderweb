@@ -1314,14 +1314,16 @@ class PropertiesWindow(tk.Toplevel):
         shapes = [sh for _, sh in self.picks() if sh.get(key, 100) != v or sh.get("vel_env")]
         if not shapes:
             return self.sync(follow=False)
-        from notes.fx import with_velocity
+        from notes.fx import typed_velocity
         self.begin(tr("app.velocity"))
         for sh in shapes:
             sh[key] = v
             sh.pop("vel_env", None)
             sh.pop("own_vel", None)
-            if sh.get("fx"):
-                sh["fx"] = with_velocity(sh["fx"], [[0.0, sh.get("vel0", 100)], [1.0, sh.get("vel1", 100)]])
+            if sh.get("fx"):  # (a line kept as a step goes: fx.typed_velocity)
+                sh["fx"] = typed_velocity(sh["fx"], sh.get("vel0", 100), sh.get("vel1", 100))
+                if sh["fx"] is None:
+                    del sh["fx"]
         self.done()
 
     # ---- Add ▾ / Hz bass settings…
