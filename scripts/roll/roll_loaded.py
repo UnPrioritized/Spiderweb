@@ -411,7 +411,11 @@ class LoadedNotes:
         if timer:
             self.after_cancel(timer)
         self._loaded_job = self._loaded_timer = self._loaded_over = self._loaded_now = self._pics_wide = None
-        self._loaded_exact = []
+        scrub = getattr(self, "_scrub_job", None)
+        if scrub is not None:
+            scrub.stop = True
+        self._scrub_job = None
+        self._loaded_exact, self._scrub_pics = [], []
         self._loaded_rough = True
         self.loaded_version = getattr(self, "loaded_version", 0) + 1
         # (nothing kept that still holds the old one, so its memory goes: hunt 2026-10-29, a "Keep in memory" MIDI
@@ -774,48 +778,104 @@ SCRUB_S = 0.04  # ... exactly when that's guessed this quick, else from the over
 _GROUP_CH = np.argsort(COLOURS_16)  # (channel colour group -> channel)
 
 
-def scrub_notes(lm, order, lo, hi, at, loud=False, only=(), chain=None, grid=None):
+SCRUB_AHEAD = 4  # beats round the mouse read on a thread when no exact picture holds a heavy sweep
+SCRUB_AHEAD_COLS = 8192  # ... one column a tick, wider columns past this many
+
+
+def scrub_notes(roll, lm, lo, hi, at, seen=True):
     """Right-drag listening on a loaded MIDI (user 2026-10-25): {(channel, key): (start, velocity)} of what's drawn
     on top: the keys sounding at tick `at` (start None) and notes starting in ticks lo..hi (start = about their
-    tick; the latest per key). order = the tracks shown (shown_tracks; faint ones too unless Faint is 0 %), None = all; loud =
-    louder notes on top (Settings → Look). Velocity
-    as drawn (to within 4); the overview (where reading exactly is slow) has no starts nor velocities (100).
+    tick; the latest per key). The tracks the piano roll shows (shown_tracks; faint ones unless seen is False =
+    Faint 0 %), Louder on top, the one channel shown: like the roll. Velocity as drawn (to within 4).
+    WHAT YOU SEE IS WHAT YOU HEAR (user 2026-12-19, Shinki all tracks played everything at 100): read off an exact
+    picture already made (the roll's own, or the scrub's: _scrub_ahead) when one holds the sweep; else read now when
+    that's quick, else the overview (no starts, velocity 100) while _scrub_ahead reads the place on a thread.
     Returns (that, rough): rough = from the overview (the status line says so). lo / hi / at are SHOWN ticks (the
-    file's moved by Change visual time signature, chain = loaded_view.chain_of(app); none = the file's own)."""
+    file's moved by Change visual time signature)."""
     lo, hi = int(lo), int(hi)
-    if order == () or getattr(lm, "changed", False) or hi < lo:
+    order, faint = shown_tracks(roll.app, lm)
+    shown = order if seen or order is None else tuple(n for n in order if n not in faint)
+    if shown == () or getattr(lm, "changed", False) or hi < lo:
         return {}, False
+    style = roll.loaded_style(lm, order, faint)
+    job = getattr(roll, "_scrub_job", None)
+    if job is not None and job.made:
+        roll._scrub_pics = [job.made.pop()]
+    best = None
+    for e in list(getattr(roll, "_loaded_exact", ())) + list(getattr(roll, "_scrub_pics", ())):
+        if (e.style == style and round(min(lo, at) * e.ax + e.bx) >= 0 and round(max(hi, at) * e.ax + e.bx) < e.W
+                and (best is None or e.ax > best.ax)):  # (the finest one)
+            best = e
+    if best is not None:
+        return _scrub_read(best.tab, best.marks, best.ax, best.bx, lo, hi, at, False, seen), False
+    chain = LS.chain_of(roll.app)
     W = int(min(SCRUB_COLS, hi - lo + 1))
     ax = W / (hi - lo + 1)
     bx = -lo * ax
-    slow = speed.loops() is None or guess_bytes(lm, order, ax, bx, W, chain) / rate_of(lm) > SCRUB_S
+    slow = speed.loops() is None or guess_bytes(lm, shown, ax, bx, W, chain) / rate_of(lm) > SCRUB_S
     try:
         if not slow:
-            tab, marks = exact_tab(lm, ax, bx, W, 0, lm.keys, tracks=order, loud=loud, only=dict(only) or None,
-                                   chain=chain)
-        elif order is None:
-            tab, marks = overview_tab(lm, ax, bx, W, 0, lm.keys, chain, grid)
+            tab, marks = exact_tab(lm, ax, bx, W, 0, lm.keys, tracks=order, faint=faint, loud=style[-1],
+                                   only=style_only(style), chain=chain)
         else:
-            tab, marks = pictures_tab(lm, order, frozenset(), ax, bx, W, 0, lm.keys, chain)
+            if speed.loops() is not None:
+                _scrub_ahead(roll, lm, style, order, faint, chain, lo, hi)
+            if shown is None:
+                tab, marks = overview_tab(lm, ax, bx, W, 0, lm.keys, chain, shown_overview(roll.app, lm))
+            else:
+                tab, marks = pictures_tab(lm, shown, frozenset(), ax, bx, W, 0, lm.keys, chain)
     except Exception:  # (a file that changed / went: silent, told when drawing / exporting)
         write_log_now()
         return {}, False
     if tab is None:
         return {}, False
+    return _scrub_read(tab, marks, ax, bx, lo, hi, at, slow, seen), slow
+
+
+def _scrub_read(tab, marks, ax, bx, lo, hi, at, rough, seen):
+    """scrub_notes' answer from a (tab, marks) whose column of tick t is round(t * ax + bx): rough = no starts,
+    velocity 100; seen False = faint tracks' codes left out."""
+    W = tab.shape[1]
+    ghost = GHOST_BASE * 32
 
     def note(code):
         group, shade = divmod(int(code), 32)
-        return int(_GROUP_CH[group % 16]), 100 if slow else min(127, shade * 4 + 2)
+        if group >= GHOST_BASE:  # (a faint track: its channel's colour faded)
+            group -= GHOST_BASE
+        return int(_GROUP_CH[group % 16]), 100 if rough else min(127, shade * 4 + 2)
+
+    def live(t):
+        return (t >= 0) if seen else (t >= 0) & (t < ghost)
     out = {}
     c = int(min(W - 1, max(0, round(at * ax + bx))))
-    for k in np.flatnonzero(tab[:, c] >= 0).tolist():
-        out[note(tab[k, c])[0], k] = (None, note(tab[k, c])[1])
-    if not slow:
-        ks, cs = np.nonzero((marks & 1) & (tab >= 0))
-        for k, col in zip(ks.tolist(), cs.tolist()):  # (columns in order: the latest start per key wins)
-            ch, v = note(tab[k, col])
-            out[ch, k] = (lo + int(col / ax), v)
-    return out, slow
+    col = tab[:, c]
+    for k in np.flatnonzero(live(col)).tolist():
+        out[note(col[k])[0], k] = (None, note(col[k])[1])
+    if not rough:
+        c0, c1 = max(0, round(lo * ax + bx)), min(W - 1, round(hi * ax + bx))
+        part = tab[:, c0:c1 + 1]
+        ks, cs = np.nonzero((marks[:, c0:c1 + 1] & 1) & live(part))
+        for k, cc in zip(ks.tolist(), cs.tolist()):  # (columns in order: the latest start per key wins)
+            ch, v = note(part[k, cc])
+            out[ch, k] = (math.floor((cc + c0 - bx) / ax), v)
+    return out
+
+
+def _scrub_ahead(roll, lm, style, order, faint, chain, lo, hi):
+    """A heavy sweep no exact picture holds: SCRUB_AHEAD beats round it read on a thread (roll._scrub_job); the
+    next moves read it (scrub_notes), rough only till then."""
+    job = getattr(roll, "_scrub_job", None)
+    if job is not None and not job.stop and job.style == style:
+        b, w = job.parts[0]
+        if round(lo * job.ax + b) >= 0 and round(hi * job.ax + b) < w:
+            return  # (already reading this place)
+        job.stop = True
+    span = max(SCRUB_AHEAD * lm.ppq, 2 * (hi - lo + 1))
+    t0 = (lo + hi) // 2 - span // 2
+    W = int(min(SCRUB_AHEAD_COLS, span))
+    ax = W / span
+    job = roll._scrub_job = ExactJob(lm, style, ax, [(-t0 * ax, W)], order, faint, chain)
+    threading.Thread(target=job.run, daemon=True, name="scrub notes").start()
 
 
 def loaded_pixels(img, x0, y0, tab, marks, c0, c1, kb, row0, row1, rgb):
