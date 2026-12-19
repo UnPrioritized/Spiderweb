@@ -637,6 +637,90 @@ def cc_before(ccs, tick):
     return [m for _, m in out]
 
 
+class CcState:
+    """Right-drag listening's controllers (user 2026-12-19): each row's (channel's) last CC value (0-119),
+    instrument, pitch bend (14 bits) and channel pressure at or before a tick, like Play's catch-up (cc_before),
+    from messages in tick order. Snapshots every SNAP events keep a look-up quick over a loaded MIDI's millions.
+    Rows: channels 0-15 + DRUMS (Built-in BASSMIDI's drum channel, filled by the caller)."""
+    SNAP = 4096
+    PROGRAM, BEND, PRESSURE, COLS = 128, 129, 130, 131
+    DRUMS, ROWS = 16, 17
+
+    def __init__(self, ticks, codes):
+        """codes = status | channel | data 1 << 8 | data 2 << 16."""
+        code = np.asarray(codes, np.int64).reshape(-1)
+        st, d1, d2 = code & 0xF0, code >> 8 & 127, code >> 16 & 127
+        kind = np.select([(st == 0xB0) & (d1 < 120), st == 0xC0, st == 0xE0, st == 0xD0],
+                         [d1, self.PROGRAM, self.BEND, self.PRESSURE], -1)  # (120-127: one-off, never caught up)
+        keep = kind >= 0
+        self.t = np.asarray(ticks, np.int64).reshape(-1)[keep]
+        self.key = ((code & 15) * self.COLS + kind)[keep]
+        self.val = np.where(st == 0xB0, d2, np.where(st == 0xE0, d1 | d2 << 7, d1))[keep].astype(np.int32)
+        size = self.ROWS * self.COLS
+        m = len(self.t) // self.SNAP
+        self.snap_v = np.full((m + 1, size), -1, np.int32)
+        self.snap_t = np.full((m + 1, size), -1, np.int64)
+        for j in range(1, m + 1):
+            self.snap_v[j], self.snap_t[j] = self.snap_v[j - 1], self.snap_t[j - 1]
+            self._apply(self.snap_v[j], self.snap_t[j], (j - 1) * self.SNAP, j * self.SNAP)
+
+    def __len__(self):
+        return len(self.t)
+
+    def _apply(self, v, t, a, b):
+        if b <= a:
+            return
+        u, first = np.unique(self.key[a:b][::-1], return_index=True)
+        at = b - 1 - first  # (each one's last)
+        v[u], t[u] = self.val[at], self.t[at]
+
+    def at(self, tick):
+        """(values, ticks set) of every row x kind at tick (-1 = none yet), rows x COLS each."""
+        i = int(np.searchsorted(self.t, tick, "right"))
+        j = i // self.SNAP
+        v, t = self.snap_v[j].copy(), self.snap_t[j].copy()
+        self._apply(v, t, j * self.SNAP, i)
+        return v.reshape(self.ROWS, self.COLS), t.reshape(self.ROWS, self.COLS)
+
+
+# where right-drag listening puts a controller back (none before the mouse / the drag let go): as players start
+# them (CC_RESET, play_loaded.START), banks 0; others are left as they are
+SCRUB_START = {0: 0, 32: 0, 2: 0, 4: 0, 7: 100, 8: 64, 10: 64, 11: 127, 64: 0, 68: 0, 69: 0, 74: 64, 79: 64, 94: 0,
+               95: 0, **dict(CC_RESET)}
+_SCRUB_RANGE = (101, 100, 6, 38)
+_SCRUB_ORDER = [0, 32] + [k for k in range(120) if k not in (0, 32) + _SCRUB_RANGE] + list(_SCRUB_RANGE)
+
+
+def control_messages(ch, now, was):
+    """The messages taking a channel's controllers from was to now (CcState.at rows; -1 = none: put back, SCRUB_START)
+    in a safe order: banks, the CCs, the bend range's steps together, then the instrument (after its bank), bend,
+    pressure. ch = the channel part of a message (Built-in's drum channel: LIVE_DRUMS_CODE)."""
+    changed = now != was
+    if changed[[0, 32]].any():  # (a bank takes effect with the next program change)
+        changed[CcState.PROGRAM] = True
+    rng = list(_SCRUB_RANGE)
+    out = []
+    for k in _SCRUB_ORDER:
+        if not changed[k] or k in rng:
+            continue
+        v = int(now[k]) if now[k] >= 0 else SCRUB_START.get(k)
+        if v is not None:
+            out.append(0xB0 | ch | k << 8 | v << 16)
+    if changed[rng].any():
+        if (now[rng] >= 0).all():
+            out += [0xB0 | ch | k << 8 | int(now[k]) << 16 for k in rng]
+        else:  # (none / part of it before the mouse: back to 2 keys)
+            out += [0xB0 | ch | n << 8 | v << 16 for n, v in RANGE_RESET]
+    if changed[CcState.PROGRAM] and (now[CcState.PROGRAM] >= 0 or was[CcState.PROGRAM] >= 0):
+        out.append(0xC0 | ch | max(0, int(now[CcState.PROGRAM])) << 8)
+    if changed[CcState.BEND]:
+        b = int(now[CcState.BEND]) if now[CcState.BEND] >= 0 else 8192
+        out.append(0xE0 | ch | (b & 127) << 8 | (b >> 7) << 16)
+    if changed[CcState.PRESSURE]:
+        out.append(0xD0 | ch | max(0, int(now[CcState.PRESSURE])) << 8)
+    return out
+
+
 def _cc_kind(m):
     """(channel, CC number / "bend") of a message cc_list made, for Player.stop's putting back; None: one of the
     bend range's (put back with the pitch bend)."""

@@ -1684,6 +1684,7 @@ class Playback:
                 self.status.config(text=tr("app.scrub_rough"))
         if out.edo and out.name != BUILTIN and now and not held:
             self.status.config(text=tr("app.edo31_audio_builtin_only"))
+        self.scrub_controls(out, t_to)  # (before the notes: they sound with the channel's settings there)
         for k in [k for k in held if k not in now]:
             scrub_note(out, *k, 0)
             del held[k]
@@ -1739,11 +1740,80 @@ class Playback:
         side.edo_drums = self.out.edo_drums
         return side
 
+    def scrub_controls(self, out, t_to):
+        """Right-drag listening's controllers (user 2026-12-19): each channel's CCs, instrument, bend and pressure as
+        they stand at the mouse (tick t_to), like Play's catch-up: a loaded MIDI's unmuted tracks', pasted notes' and
+        Hz basses' own (the later change wins a channel's control); only what changed is sent, put back at
+        scrub_end. Not in 31-EDO (its channels are laid out apart)."""
+        if out.tuned:
+            return
+        got = getattr(self, "_scrub_cc", None)
+        if got is None:
+            got = self._scrub_cc = self._scrub_states()
+        if not got:
+            return
+        v = t = None
+        for state, scale, loaded in got:
+            sv, st = state.at(int(t_to * scale))
+            if loaded and out.name == BUILTIN:  # (its channel 10 on Built-in's drum channel, as its notes)
+                sv, st = sv.copy(), st.copy()
+                sv[state.DRUMS], st[state.DRUMS] = sv[9], st[9]
+                sv[9], st[9] = -1, -1
+            st = np.where(sv >= 0, st / scale, -1.0)
+            if v is None:
+                v, t = sv.copy(), st
+            else:  # (the later change wins; on the same tick your own)
+                win = (sv >= 0) & (st >= t)
+                v[win], t[win] = sv[win], st[win]
+        sent = getattr(self, "_scrub_sent", None)
+        if sent is None:
+            sent = self._scrub_sent = np.full_like(v, -1)
+        self._send_controls(out, v, sent)
+
+    @staticmethod
+    def _send_controls(out, v, sent):
+        """control_messages for every row of v (CcState.at's) differing from sent; sent updated."""
+        from files.playback import CcState, control_messages
+        for r in np.flatnonzero((v != sent).any(axis=1)).tolist():
+            ch = LIVE_DRUMS_CODE if r == CcState.DRUMS else r
+            for m in control_messages(ch, v[r], sent[r]):
+                out.send(m)
+            sent[r] = v[r]
+
+    def _scrub_states(self):
+        """[(CcState, its ticks a project tick, a loaded MIDI's)] for scrub_controls: the loaded MIDI's (kept on it)
+        and the pasted notes' + Hz basses' own (made once a drag)."""
+        from files.playback import CcState
+        got = []
+        if self.loaded is not None:
+            from notes.loaded import scrub_ccs
+            try:
+                state = scrub_ccs(self.loaded, self.track_list.loaded_mutes(), self.loaded_map)
+                if len(state):
+                    got.append((state, self.loaded.ppq / self.ppq, True))
+            except Exception:  # (a file that changed / went: no controllers, the notes still sound)
+                import sys
+                errors.write_log(*sys.exc_info(), "(right-drag listening: a loaded MIDI's controllers)")
+        mine = {i for i, sh in enumerate(self.shapes) if "cc" in sh or has_cc(sh.get("hz") or {})}
+        if mine:
+            try:
+                _, bpm, _ = self.read_project()
+            except ValueError:  # (a project number being typed)
+                return got
+            msgs = cc_list(self.cc_messages(self.ppq, bpm, mine), self.picture_use10)
+            if msgs:
+                got.append((CcState([t for t, _ in msgs], [m & 0xFFFFFF for _, m in msgs]), 1.0, False))
+        return got
+
     def scrub_end(self):
         out = self.scrub_out()
         for ch, p in self._scrub_held:
             scrub_note(out, ch, p, 0)
         self._scrub_held.clear()
+        sent = getattr(self, "_scrub_sent", None)
+        if sent is not None and out.handle:  # (every channel's controllers back as players start them)
+            self._send_controls(out, np.full_like(sent, -1), sent)
+        self._scrub_sent = self._scrub_cc = None
         if self.roll.scrub_t is not None:
             self.roll.scrub_t = None
             self.roll.draw_playhead()

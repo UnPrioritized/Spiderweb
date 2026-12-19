@@ -1002,6 +1002,48 @@ def edo_events(lm, muted, ppq, saved=None):
     return out
 
 
+def scrub_ccs(lm, muted, saved=None):
+    """lm's controllers / instruments / bends / pressure for right-drag listening (user 2026-12-19) as a
+    playback.CcState in SHOWN ticks (lm's ppq; saved = app.loaded_map): every unmuted track like Play, each track's
+    channel as Track Properties set it. Tracks with more than the index keeps (cc_over) left out. Kept on lm."""
+    from files.playback import CcState
+    from notes.loaded_shown import map_key, shown
+    moved = lm.rechannel
+    key = (lm.gone, tuple(muted), map_key(saved), None if moved is None else tuple(moved))
+    got = getattr(lm, "_scrub_ccs", None)
+    if got is not None and got[0] == key:
+        return got[1]
+    ticks, codes, trks = [], [], []
+    for n, t in enumerate(lm.tracks):
+        c_tick = getattr(t, "c_tick", None)
+        if n in lm.gone or c_tick is None or not len(c_tick):
+            continue
+        ticks.append(np.asarray(c_tick, np.int64))
+        codes.append(np.asarray(t.c_code, np.int64)[:len(c_tick)])
+        trks.append(np.full(len(c_tick), n, np.int64))
+    tick = code = np.zeros(0, np.int64)
+    if ticks:
+        tick, code, trk = (np.concatenate(a) for a in (ticks, codes, trks))
+        o = np.argsort(tick, kind="stable")
+        tick, code, trk = tick[o], code[o], trk[o]
+        if len(muted):
+            from files.play_loaded import mute_masks
+            mask = mute_masks(muted, len(lm.tracks)).astype(np.int64)
+            keep = ((mask[trk] >> (code & 15)) & 1) == 0
+            tick, code, trk = tick[keep], code[keep], trk[keep]
+        if moved is not None and len(moved):
+            mv = np.full(len(lm.tracks), -1, np.int64)
+            mv[:min(len(moved), len(mv))] = np.asarray(moved, np.int64)[:len(mv)]
+            to = mv[trk]
+            code = np.where(to >= 0, code & ~15 | to, code)
+        chain = loaded_map.links(saved)
+        if chain:  # (where the screen shows them)
+            tick = shown(chain, tick)
+    state = CcState(tick, code)
+    lm._scrub_ccs = (key, state)
+    return state
+
+
 def set_boxes(lm, boxes, found=None, chain=None):
     """The loaded notes hidden = the ones these Extract boxes took (the shapes holding them now, in order); a box
     not seen before is gathered (found = {box_key: gather_box's} made already). The overview loses them too."""
