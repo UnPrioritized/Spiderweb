@@ -1682,6 +1682,8 @@ class Playback:
                     now[k] = (held.get(k, -1) if s is None else -2 - s, v)
             if rough:  # (too many notes to read in time: every key drawn, one loudness; user 2026-10-25)
                 self.status.config(text=tr("app.scrub_rough"))
+            else:  # (exact again: the read-ahead came, hunt 2026-12-19)
+                self.scrub_rough_gone()
         if out.edo and out.name != BUILTIN and now and not held:
             self.status.config(text=tr("app.edo31_audio_builtin_only"))
         self.scrub_controls(out, t_to)  # (before the notes: they sound with the channel's settings there)
@@ -1739,6 +1741,11 @@ class Playback:
         side.edo = self.out.edo  # (31-EDO's sound works there)
         side.edo_drums = self.out.edo_drums
         return side
+
+    def scrub_rough_gone(self):
+        """The "listening roughly" status taken away while it's still the one shown."""
+        if self.status.cget("text") == tr("app.scrub_rough"):
+            self.status.config(text="")
 
     def scrub_controls(self, out, t_to):
         """Right-drag listening's controllers (user 2026-12-19): each channel's CCs, instrument, bend and pressure as
@@ -1814,6 +1821,7 @@ class Playback:
         if sent is not None and out.handle:  # (every channel's controllers back as players start them)
             self._send_controls(out, np.full_like(sent, -1), sent)
         self._scrub_sent = self._scrub_cc = None
+        self.scrub_rough_gone()
         if self.roll.scrub_t is not None:
             self.roll.scrub_t = None
             self.roll.draw_playhead()

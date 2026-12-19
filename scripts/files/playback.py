@@ -641,9 +641,12 @@ class CcState:
     """Right-drag listening's controllers (user 2026-12-19): each row's (channel's) last CC value (0-119),
     instrument, pitch bend (14 bits) and channel pressure at or before a tick, like Play's catch-up (cc_before),
     from messages in tick order. Snapshots every SNAP events keep a look-up quick over a loaded MIDI's millions.
-    Rows: channels 0-15 + DRUMS (Built-in BASSMIDI's drum channel, filled by the caller)."""
+    Rows: channels 0-15 + DRUMS (Built-in BASSMIDI's drum channel, filled by the caller). The RPN / NRPN steps
+    (STEPS) are followed per channel as a synth does: only data meant for the bend range (RPN 0 0 selected) counts,
+    kept as RANGE (semitones) / RANGE_C (cents); other settings' data left out (hunt 2026-12-19: a file setting 12
+    with CC 6 alone was heard at 2, a value meant for another setting was taken as the range)."""
     SNAP = 4096
-    PROGRAM, BEND, PRESSURE, COLS = 128, 129, 130, 131
+    PROGRAM, BEND, PRESSURE, RANGE, RANGE_C, COLS = 128, 129, 130, 131, 132, 133
     DRUMS, ROWS = 16, 17
 
     def __init__(self, ticks, codes):
@@ -652,6 +655,19 @@ class CcState:
         st, d1, d2 = code & 0xF0, code >> 8 & 127, code >> 16 & 127
         kind = np.select([(st == 0xB0) & (d1 < 120), st == 0xC0, st == 0xE0, st == 0xD0],
                          [d1, self.PROGRAM, self.BEND, self.PRESSURE], -1)  # (120-127: one-off, never caught up)
+        steps = np.flatnonzero((st == 0xB0) & np.isin(d1, STEPS))
+        if len(steps):
+            kind[steps] = -1
+            sel = {}  # channel -> (RPN MSB, LSB), None = an NRPN picked
+            for i, c, n, v in zip(steps.tolist(), (code[steps] & 15).tolist(), d1[steps].tolist(),
+                                  d2[steps].tolist()):
+                if n in (101, 100):
+                    was = sel.get(c) or (127, 127)
+                    sel[c] = (v, was[1]) if n == 101 else (was[0], v)
+                elif n in (99, 98):
+                    sel[c] = None
+                elif n in (6, 38) and sel.get(c) == (0, 0):  # (+1 / -1 steps (96 / 97): left out)
+                    kind[i] = self.RANGE if n == 6 else self.RANGE_C
         keep = kind >= 0
         self.t = np.asarray(ticks, np.int64).reshape(-1)[keep]
         self.key = ((code & 15) * self.COLS + kind)[keep]
@@ -687,30 +703,29 @@ class CcState:
 # them (CC_RESET, play_loaded.START), banks 0; others are left as they are
 SCRUB_START = {0: 0, 32: 0, 2: 0, 4: 0, 7: 100, 8: 64, 10: 64, 11: 127, 64: 0, 68: 0, 69: 0, 74: 64, 79: 64, 94: 0,
                95: 0, **dict(CC_RESET)}
-_SCRUB_RANGE = (101, 100, 6, 38)
-_SCRUB_ORDER = [0, 32] + [k for k in range(120) if k not in (0, 32) + _SCRUB_RANGE] + list(_SCRUB_RANGE)
+_SCRUB_ORDER = [0, 32] + [k for k in range(120) if k not in (0, 32) + STEPS]
 
 
 def control_messages(ch, now, was):
     """The messages taking a channel's controllers from was to now (CcState.at rows; -1 = none: put back, SCRUB_START)
-    in a safe order: banks, the CCs, the bend range's steps together, then the instrument (after its bank), bend,
-    pressure. ch = the channel part of a message (Built-in's drum channel: LIVE_DRUMS_CODE)."""
+    in a safe order: banks, the CCs, the bend range as one whole setting (picked, semitones, cents, unpicked; none
+    = 2 keys), then the instrument (after its bank), bend, pressure. ch = the channel part of a message (Built-in's
+    drum channel: LIVE_DRUMS_CODE)."""
     changed = now != was
     if changed[[0, 32]].any():  # (a bank takes effect with the next program change)
         changed[CcState.PROGRAM] = True
-    rng = list(_SCRUB_RANGE)
     out = []
     for k in _SCRUB_ORDER:
-        if not changed[k] or k in rng:
+        if not changed[k]:
             continue
         v = int(now[k]) if now[k] >= 0 else SCRUB_START.get(k)
         if v is not None:
             out.append(0xB0 | ch | k << 8 | v << 16)
-    if changed[rng].any():
-        if (now[rng] >= 0).all():
-            out += [0xB0 | ch | k << 8 | int(now[k]) << 16 for k in rng]
-        else:  # (none / part of it before the mouse: back to 2 keys)
-            out += [0xB0 | ch | n << 8 | v << 16 for n, v in RANGE_RESET]
+    if changed[[CcState.RANGE, CcState.RANGE_C]].any():
+        semi = int(now[CcState.RANGE]) if now[CcState.RANGE] >= 0 else 2
+        cents = max(0, int(now[CcState.RANGE_C]))
+        out += [0xB0 | ch | n << 8 | v << 16 for n, v in ((101, 0), (100, 0), (6, semi), (38, cents), (101, 127),
+                                                           (100, 127))]
     if changed[CcState.PROGRAM] and (now[CcState.PROGRAM] >= 0 or was[CcState.PROGRAM] >= 0):
         out.append(0xC0 | ch | max(0, int(now[CcState.PROGRAM])) << 8)
     if changed[CcState.BEND]:
