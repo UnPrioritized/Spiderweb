@@ -1668,14 +1668,6 @@ class RollDrawing:
         # (a pixel more each side, the ones off the picture dropped at the end: a line just past the edge can still
         # be rounded onto it, and panning moved that edge into view without the line until painted whole)
         b_lo, b_hi = self.x2t(self.kb_w - 1), self.x2t(w + 1)
-        sb = self.app.snap_beats()
-        if sb and sb < 1 and sb * self.sx >= 8:
-            i = math.ceil(b_lo / sb)
-            while i * sb <= b_hi:
-                b = i * sb
-                if abs(b - round(b)) > 1e-9:
-                    cols.append((round(self.t2x(b)), look.GRID_SNAP))
-                i += 1
         sigs = sigs_of(self.app.tempo)  # (bars and beats by the time signatures: 6/8 = a line each eighth)
         cols += [(round(self.t2x(b)), look.GRID_BEAT) for b in beat_lines(sigs, max(0.0, b_lo), b_hi, 5 / self.sx)]
         cols += [(round(self.t2x(b)), look.GRID_BAR) for b, _ in bar_lines(sigs, max(0.0, b_lo), b_hi, 6 / self.sx)]
@@ -1696,6 +1688,14 @@ class RollDrawing:
                 elif beat * self.sx >= 5 and b <= b_hi:
                     cols.append((round(self.t2x(b)), look.GRID_BEAT))
                 k += 1
+        sb = self.app.snap_beats()
+        if sb and sb * self.sx >= 8:  # (snap lines wherever no beat / bar line is: 4/2's beat is a half note)
+            taken, i = {x for x, _ in cols}, math.ceil(b_lo / sb)
+            while i * sb <= b_hi:
+                x = round(self.t2x(i * sb))
+                if x not in taken:
+                    cols.append((x, look.GRID_SNAP))
+                i += 1
         ppq = self.app.ppq
         by = self.tick_by()
         if by is not None:  # zoomed far in: a line each tick, fading in (first: a snap / beat / bar line wins)
