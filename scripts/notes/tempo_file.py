@@ -1191,8 +1191,9 @@ def file_plan(tempo, base, ppq, beats=4, ticks=(), starts=(), hz=None, loose=(),
                 pos = (starts[r] - fa) + (want - clock[r]) / vals[r]  # (file ticks from the part's start)
                 share[on] = fa + np.ceil(pos - 0.5).astype(np.int64)  # (the nearer tick, the earlier on a tie)
             # (on the note before = written before its note-on: a tick on, the next anchor's tick when that's all
-            # the room there is (hunt 2026-10-23))
-            share = np.clip(share, bp_f[i] + np.minimum(fd, 1), bp_f[j])
+            # the room there is (hunt 2026-10-23); never on the next anchor's tick when a tick before it is free:
+            # own tracks write note-offs before CCs there, so a pedal down just before a note's end missed it)
+            share = np.clip(share, bp_f[i] + np.minimum(fd, 1), bp_f[j] - (fd >= 2))
             out = np.where(mid, share, out)
         return out
 
