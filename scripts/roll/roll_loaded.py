@@ -782,7 +782,7 @@ SCRUB_AHEAD = 4  # beats round the mouse read on a thread when no exact picture 
 SCRUB_AHEAD_COLS = 8192  # ... one column a tick, wider columns past this many
 
 
-def scrub_notes(roll, lm, lo, hi, at, seen=True):
+def scrub_notes(roll, lm, lo, hi, at, seen=True, d=0):
     """Right-drag listening on a loaded MIDI (user 2026-10-25): {(channel, key): (start, velocity)} of what's drawn
     on top: the keys sounding at tick `at` (start None) and notes starting in ticks lo..hi (start = about their
     tick; the latest per key). The tracks the piano roll shows (shown_tracks; faint ones unless seen is False =
@@ -791,27 +791,36 @@ def scrub_notes(roll, lm, lo, hi, at, seen=True):
     picture already made (the roll's own, or the scrub's: _scrub_ahead) when one holds the sweep; else read now when
     that's quick, else the overview (no starts, velocity 100) while _scrub_ahead reads the place on a thread.
     Returns (that, rough): rough = from the overview (the status line says so). lo / hi / at are SHOWN ticks (the
-    file's moved by Change visual time signature)."""
+    file's moved by Change visual time signature); d = the drag's way (+1 right, -1 left, 0 still). roll._scrub_src
+    = (the picture read, its ticks a column): App.scrub knows a switch of picture by it."""
     lo, hi = int(lo), int(hi)
     order, faint = shown_tracks(roll.app, lm)
     shown = order if seen or order is None else tuple(n for n in order if n not in faint)
     if shown == () or getattr(lm, "changed", False) or hi < lo:
         return {}, False
     style = roll.loaded_style(lm, order, faint)
+    chain = LS.chain_of(roll.app)
     job = getattr(roll, "_scrub_job", None)
-    if job is not None and job.made:
-        roll._scrub_pics = [job.made.pop()]
+    if job is not None and job.made:  # (the newest two kept: the one in use + the next ahead)
+        roll._scrub_pics = (list(getattr(roll, "_scrub_pics", ())) + [job.made.pop()])[-2:]
     best = None
-    for e in list(getattr(roll, "_loaded_exact", ())) + list(getattr(roll, "_scrub_pics", ())):
+    own = list(getattr(roll, "_scrub_pics", ()))
+    for e in list(getattr(roll, "_loaded_exact", ())) + own:
         if (e.style == style and round(min(lo, at) * e.ax + e.bx) >= 0 and round(max(hi, at) * e.ax + e.bx) < e.W
                 and (best is None or e.ax > best.ax)):  # (the finest one)
             best = e
     if best is not None:
+        roll._scrub_src = (id(best), 1 / best.ax)
+        if any(e is best for e in own) and d and speed.loops() is not None:  # (the next read started a beat early)
+            left = (best.W - (hi * best.ax + best.bx)) / best.ax if d > 0 else (lo * best.ax + best.bx) / best.ax
+            if left < lm.ppq:
+                edge = hi if d > 0 else lo
+                _scrub_ahead(roll, lm, style, order, faint, chain, edge, edge, d, early=True)
         return _scrub_read(best.tab, best.marks, best.ax, best.bx, lo, hi, at, False, seen), False
-    chain = LS.chain_of(roll.app)
     W = int(min(SCRUB_COLS, hi - lo + 1))
-    ax = W / (hi - lo + 1)
+    ax = (W - 1) / (hi - lo) if hi > lo else 1.0  # (hi on the last column: hunt 2026-12-19, its notes were lost)
     bx = -lo * ax
+    roll._scrub_src = (None, 1 / ax)
     slow = speed.loops() is None or guess_bytes(lm, shown, ax, bx, W, chain) / rate_of(lm) > SCRUB_S
     try:
         if not slow:
@@ -819,7 +828,7 @@ def scrub_notes(roll, lm, lo, hi, at, seen=True):
                                    only=style_only(style), chain=chain)
         else:
             if speed.loops() is not None:
-                _scrub_ahead(roll, lm, style, order, faint, chain, lo, hi)
+                _scrub_ahead(roll, lm, style, order, faint, chain, lo, hi, d)
             if shown is None:
                 tab, marks = overview_tab(lm, ax, bx, W, 0, lm.keys, chain, shown_overview(roll.app, lm))
             else:
@@ -855,26 +864,43 @@ def _scrub_read(tab, marks, ax, bx, lo, hi, at, rough, seen):
         c0, c1 = max(0, round(lo * ax + bx)), min(W - 1, round(hi * ax + bx))
         part = tab[:, c0:c1 + 1]
         ks, cs = np.nonzero((marks[:, c0:c1 + 1] & 1) & live(part))
-        for k, cc in zip(ks.tolist(), cs.tolist()):  # (columns in order: the latest start per key wins)
-            ch, v = note(part[k, cc])
-            out[ch, k] = (math.floor((cc + c0 - bx) / ax), v)
+        if len(ks):  # (the latest start per channel + key, worked out at once: a fling's thousands, hunt 2026-12-19)
+            code = part[ks, cs].astype(np.int64)
+            group = code // 32
+            group = np.where(group >= GHOST_BASE, group - GHOST_BASE, group)
+            chs = _GROUP_CH[group % 16].astype(np.int64)
+            pair = chs * 4096 + ks
+            o = np.lexsort((cs, pair))  # (by channel + key, then column)
+            pair, cs, code, chs, ks = pair[o], cs[o], code[o], chs[o], ks[o]
+            last = np.r_[pair[1:] != pair[:-1], True]
+            starts = np.floor((cs[last] + c0 - bx) / ax).astype(np.int64)
+            vels = np.minimum(127, (code[last] % 32) * 4 + 2)
+            for ch, k, s, v in zip(chs[last].tolist(), ks[last].tolist(), starts.tolist(), vels.tolist()):
+                out[ch, k] = (s, v)
     return out
 
 
-def _scrub_ahead(roll, lm, style, order, faint, chain, lo, hi):
-    """A heavy sweep no exact picture holds: SCRUB_AHEAD beats round it read on a thread (roll._scrub_job); the
-    next moves read it (scrub_notes), rough only till then."""
+def _scrub_ahead(roll, lm, style, order, faint, chain, lo, hi, d=0, early=False):
+    """A heavy sweep no exact picture holds: SCRUB_AHEAD beats read on a thread (roll._scrub_job), one beat behind
+    the drag's way and the rest ahead (d; still: round it); the next moves read it (scrub_notes), rough only till
+    then. ONE READ AT A TIME (hunt 2026-12-19: a fast drag started one a move, each holding its tables till its
+    track was done: 1.6 GB with Louder on top): a read for a place left behind is told to stop and the next starts
+    only once it ended (App.scrub_wait asks again meanwhile); none while the mouse moves a beat or more a move."""
     job = getattr(roll, "_scrub_job", None)
-    if job is not None and not job.stop and job.style == style:
+    if job is not None and not job.done:
         b, w = job.parts[0]
-        if round(lo * job.ax + b) >= 0 and round(hi * job.ax + b) < w:
-            return  # (already reading this place)
-        job.stop = True
-    span = max(SCRUB_AHEAD * lm.ppq, 2 * (hi - lo + 1))
-    t0 = (lo + hi) // 2 - span // 2
+        covers = round(lo * job.ax + b) >= 0 and round(hi * job.ax + b) < w
+        if job.style != style or not (covers or job.early):
+            job.stop = True  # (not wanted any more)
+        return
+    if hi - lo >= lm.ppq:  # (a fling: read once the mouse slows)
+        return
+    span = SCRUB_AHEAD * lm.ppq
+    t0 = lo - lm.ppq if d > 0 else hi + lm.ppq - span if d < 0 else (lo + hi) // 2 - span // 2
     W = int(min(SCRUB_AHEAD_COLS, span))
     ax = W / span
     job = roll._scrub_job = ExactJob(lm, style, ax, [(-t0 * ax, W)], order, faint, chain)
+    job.early = early  # (started a beat before the drag needs it: never stopped for not holding the mouse yet)
     threading.Thread(target=job.run, daemon=True, name="scrub notes").start()
 
 

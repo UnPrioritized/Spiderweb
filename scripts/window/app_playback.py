@@ -26,6 +26,7 @@ from window.widgets import bad, good, read_number
 
 STUCK_PLAY_S = 5.0  # Kestrel made no new sound this long while playing: stopped and said (its driver stuck)
 QUIET_S = 3.0  # (a question nobody asked for waits this long after the last key / click: quiet_now)
+SCRUB_POLL_MS = 50  # rough right-drag listening held still: listened to again this often till exact
 # the red "Overloaded" text kept steady (user 2026-10-29: it flashed): on this long after the last overload, its
 # number changing at most this often, a loaded MIDI's notes left out averaged over this long
 MAESTRO_LATE = 100.0  # (Maestro's render load: above = its sound falls behind)
@@ -1668,12 +1669,24 @@ class Playback:
         now.update(swept_keys(near[((lo <= s_) & (s_ <= hi)) | ((s_ <= t_to) & (t_to < e_))], tuned,
                               self.picture_use10))
         held = self._scrub_held
+        vels = self.__dict__.setdefault("_scrub_vels", {})  # (each held key's velocity as struck)
+        restrike, near_tol = False, 0
         # (a loaded MIDI's notes drawn on top there; Spiderweb's own win a key both sound; 31-EDO: its notes played
         # as written, like playback plays them, Spiderweb's own rows tuned beside them; Loaded MIDI ticked: tuned too)
         if self.loaded is not None:
             from roll.roll_loaded import scrub_notes
             ppq_lm = self.loaded.ppq / self.ppq  # (its own ticks; faint tracks at 0 %: not shown, not heard)
-            got, rough = scrub_notes(self.roll, self.loaded, lo * ppq_lm, hi * ppq_lm, t_to * ppq_lm, seen)
+            got, rough = scrub_notes(self.roll, self.loaded, lo * ppq_lm, hi * ppq_lm, t_to * ppq_lm, seen,
+                                     (t_to > t_from) - (t_to < t_from))
+            # (read off another picture than the last move: a start within its column is the same note, hunt
+            # 2026-12-19: zooming while dragging struck one twice)
+            src, was = getattr(self.roll, "_scrub_src", None), getattr(self, "_scrub_src_was", None)
+            if src and was and src[0] != was[0]:
+                near_tol = max(src[1], was[1])
+            self._scrub_src_was = src
+            # (exact after rough: keys still sounding at the rough loudness struck again as shown, hunt 2026-12-19)
+            restrike = getattr(self, "_scrub_was_rough", False) and not rough
+            self._scrub_was_rough = rough
             drums = out.name == BUILTIN  # (its channel 10 = drums, as playback plays it: Built-in BASSMIDI's
             edo = tuned and self.edo_loaded()  # own drum channel; other MIDI outs' channel 10 is drums already;
             for (ch, p), (s, v) in got.items():  # 31-EDO's Loaded MIDI tick: rows, like playback plays them)
@@ -1682,6 +1695,7 @@ class Playback:
                     now[k] = (held.get(k, -1) if s is None else -2 - s, v)
             if rough:  # (too many notes to read in time: every key drawn, one loudness; user 2026-10-25)
                 self.status.config(text=tr("app.scrub_rough"))
+                self.scrub_wait(t_to)  # (asked again while held still: exact as soon as it's read)
             else:  # (exact again: the read-ahead came, hunt 2026-12-19)
                 self.scrub_rough_gone()
         if out.edo and out.name != BUILTIN and now and not held:
@@ -1690,12 +1704,17 @@ class Playback:
         for k in [k for k in held if k not in now]:
             scrub_note(out, *k, 0)
             del held[k]
-        for (ch, p), (s, v) in now.items():
-            if held.get((ch, p)) != s:  # a new note on this key (back-to-back spam notes each sound)
-                if (ch, p) in held:
-                    scrub_note(out, ch, p, 0)
-                scrub_note(out, ch, p, v)
-                held[(ch, p)] = s
+            vels.pop(k, None)
+        for k, (s, v) in now.items():
+            h = held.get(k)
+            same = h == s or (near_tol and h is not None and s is not None and h < -1 and s < -1
+                              and abs(h - s) < near_tol)
+            if not same or (restrike and vels.get(k) != v):  # a new note on this key (back-to-back spam notes
+                if k in held:                                # each sound)
+                    scrub_note(out, *k, 0)
+                scrub_note(out, *k, v)
+                vels[k] = v
+            held[k] = s
         self.roll.scrub_t = t_to / self.ppq  # (a line of its own: the play line stays where it is, user)
         self.roll.draw_playhead()
         return True
@@ -1741,6 +1760,19 @@ class Playback:
         side.edo = self.out.edo  # (31-EDO's sound works there)
         side.edo_drums = self.out.edo_drums
         return side
+
+    def scrub_wait(self, t):
+        """Rough listening at tick t: listened to again there every SCRUB_POLL_MS while the drag holds still, so the
+        exact notes are heard (and the next read started) as soon as they're read (hunt 2026-12-19: held still it
+        stayed rough for good)."""
+        self._scrub_at = t
+        if getattr(self, "_scrub_poll", None) is None:
+            self._scrub_poll = self.after(SCRUB_POLL_MS, self._scrub_again)
+
+    def _scrub_again(self):
+        self._scrub_poll = None
+        if self.roll.scrub_t is not None:  # (the drag still on)
+            self.scrub(self._scrub_at, self._scrub_at)
 
     def scrub_rough_gone(self):
         """The "listening roughly" status taken away while it's still the one shown."""
@@ -1822,6 +1854,15 @@ class Playback:
             self._send_controls(out, np.full_like(sent, -1), sent)
         self._scrub_sent = self._scrub_cc = None
         self.scrub_rough_gone()
+        poll = getattr(self, "_scrub_poll", None)
+        if poll is not None:
+            self.after_cancel(poll)
+        self._scrub_poll = self._scrub_src_was = None
+        self._scrub_was_rough = False
+        self.__dict__.get("_scrub_vels", {}).clear()
+        job = getattr(self.roll, "_scrub_job", None)
+        if job is not None and not job.done:  # (let go: its read stopped, hunt 2026-12-19; the roll reads its own)
+            job.stop = True
         if self.roll.scrub_t is not None:
             self.roll.scrub_t = None
             self.roll.draw_playhead()
