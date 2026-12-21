@@ -80,7 +80,7 @@ The loaded MIDI plays with your shapes: every track that isn't muted in the trac
 
 No synth can play every note of the busiest walls of notes. Where there are too many, the quietest notes are left out (with their note-off), the play line keeps real time and "Overloaded" shows at the status line's right end.
 
-Right-drag listens to the loaded notes too. On very dense parts it listens roughly (every key drawn, one loudness) and the status line says so.
+Right-drag listens to the loaded notes too, at the velocity shown and with the file's instruments, controllers and pitch bends. On very dense parts it may listen roughly for a moment (every key drawn, one loudness) while it reads the notes there; the status line says so.
 
 ## Limits
 

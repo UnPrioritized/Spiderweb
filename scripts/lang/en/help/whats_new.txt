@@ -8,6 +8,8 @@ What's new:
 
 • Draw on Domino snaps to Domino's Quantize box (Custom steps too) instead of Spiderweb's own Snap. If Domino's box can't be read, Spiderweb's Snap is used. See [page:companion|Draw on Domino].
 
+• Right-drag listening on a loaded MIDI now sounds like what you see: notes play at the velocity shown, on very dense parts too (before, everything there played at one loudness), and with the file's own instruments, controllers and pitch bends. See [page:load_midi|Load MIDI].
+
 • Resizing the main window is smoother on Windows. While you drag the window's edge, the side panel and the panes' button rows are shown as pictures; they are real again when the mouse rests or you let go. With lots of notes the piano roll paints only the part that came into view until then.
 
 • Fixed: Draw on Domino's preview of a custom shape could miss notes while the project had other shapes (the notes pasted into Domino were right).
@@ -20,15 +22,19 @@ What's new:
 
 • Saving: when the direct copy of a save fails (a locked or full drive), the full copy is kept next to it and the message says where. A damaged autosave held by another program is copied aside, and Save after opening a partly read project asks for a new name. Opening a project whose editable time signature changes are damaged now says so (and Save asks for a new name), and Save says when its backup copy couldn't be made.
 
-• Load MIDI and export: MIDIs with thousands of cut-off tracks no longer crash, long new track names fit when exporting a loaded MIDI, and changed exports of RIFF MIDI files no longer come out damaged.
+• Load MIDI and export: MIDIs with thousands of cut-off tracks no longer crash, long new track names fit when exporting a loaded MIDI, and changed exports of RIFF MIDI files no longer come out damaged. In Keep timing parts, a pedal pressed just before a note's end now holds that note.
 
 • Files from outside: a shape file, library shape, preset or translation file with impossible numbers or damage is now skipped with "can't be read", instead of breaking the whole list, later drops or Spiderweb's start. Very long formulas say "can't read" too, and Paste colours no longer freezes on long runs of spaces.
 
 • Update and restart and Repair: a file held by another program never leaves the folder without Spiderweb.exe, a stuck Kestrel no longer stops them, a download cut off midway no longer blames the disk, the installer no longer writes over a README or LICENSE of your own, and the restart says so when the old version takes over a minute to close. If the new version or the repair can't be started once Spiderweb has closed (an antivirus blocking it), a message now says so.
 
-• Piano roll: Esc while holding a shape, point or handle puts it back where it was. A right-click while still drawing no longer throws the shape away. Circle, Polygon and strokes into a Live shape now ask before making lots of notes, like Custom shape. Big Live shapes no longer slow down with every stroke, clicks with thousands of shapes no longer lag, and zooming or scrolling while panning with the middle button no longer jumps. A project opened after one with a different number of keys now opens scrolled where it was saved.
+• Piano roll: Esc while holding a shape, point or handle puts it back where it was. A right-click while still drawing no longer throws the shape away. Circle, Polygon and strokes into a Live shape now ask before making lots of notes, like Custom shape. Big Live shapes no longer slow down with every stroke, clicks with thousands of shapes no longer lag, and zooming or scrolling while panning with the middle button no longer jumps. A project opened after one with a different number of keys now opens scrolled where it was saved. Snap lines no longer go missing in time signatures with long beats (like 4/2), and the first bar number no longer hides with Even tick columns on.
 
 • Tools: the Magnetic lasso no longer lags over dense notes, the Stir and Shares windows no longer lag with many shapes, Stir set to Shape no longer freezes on a paste with one very short note, and a heavily folded Warp grid or a Range with a huge To no longer use gigabytes of memory. Range… stops its work on Cancel.
+
+• Velocities: a velocity line now also reaches pasted notes bent by Stir, Warp or Liquify, and typing a velocity for bent or merged notes replaces the line drawn on them.
+
+• Text tool: the caret, Delete, Ctrl+arrows and double-click no longer split accented letters or emoji made of several parts (skin tones, families).
 
 • Note making: fixed an error at every edit with more than 512 sliced shapes, a custom shape with area colours and a one-point line making no notes, a negative Grow making text letters bigger, and a Glissando past the top key. Fill with many open lines or thousands of interlocking teeth, Multi channel with thousands of sliced pieces, Fold tracks, Even steps and cutting a looping line are much faster.
 
@@ -36,7 +42,7 @@ What's new:
 
 • Kestrel (GPU): when the sound device stops taking sound, Kestrel waits for it and stops with a message after 10 seconds. It says so when its sound can't start, lets go of a dense part's memory once it's played, and no longer freezes in rare moments while closing.
 
-• Maestro: fixed a false "Maestro stopped" after changing Maestro's settings, a rare crash when Maestro closed while notes were being sent, and another program's Maestro library breaking Settings → Sound. Tested with Maestro 0.3.4.
+• Maestro: fixed a false "Maestro stopped" after changing Maestro's settings, a rare crash when Maestro closed while notes were being sent, and another program's Maestro library breaking Settings → Sound. Tested with Maestro 0.3.5.
 
 • Hz bass: a long Arpeggio with a release no longer freezes after each change, edits on a huge Hz bass no longer lag with the preview on, and one damaged Hz bass note or tempo no longer stops a project from opening or loses the whole Hz bass. Closing the synth window in the middle of a knob turn keeps the turn as an undo step.
 
