@@ -155,8 +155,9 @@ forward buttons) go back and forth.
   version starts, it packs the older version's settings, palettes, shapes and presets into a zip in `user/backups/settings/`
   first.
 - If Spiderweb runs into an error, the details go to `spiderweb-error.log` next to it. If it closes by itself,
-  `spiderweb-crash.log` there says where (it's written the next time Spiderweb starts). Please include these files
-  when you [report a problem](https://github.com/UnPrioritized/Spiderweb/issues).
+  `spiderweb-crash.log` there says where (it's written the next time Spiderweb starts). If it stops answering
+  for 10 seconds or more, that file records where it got stuck. Please include these files when you
+  [report a problem](https://github.com/UnPrioritized/Spiderweb/issues).
 
 ## Running from source
 
@@ -223,7 +224,7 @@ small Spiderweb.exe for the release page.
 
 ## About this program
 
-All of the code was written by an AI model (Claude Opus 5.5, by Anthropic). Kanade Tachibana directed the project:
+All of the code was written by AI models (several Claude models, by Anthropic). Kanade Tachibana directed the project:
 decided what it should do, tested it and asked for changes. Released under the [MIT License](LICENSE).
 
 Ideas borrowed from osu! mapping: arcs through three points work like osu!'s "perfect curve" sliders, and tumours

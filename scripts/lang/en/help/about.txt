@@ -19,7 +19,7 @@ The first time a new version starts, it packs the older version's settings, pale
 
 A small window says so (Open folder shows the zip), then What's new opens. Every backup is kept, so you can always go back to how things were. Your projects and autosave aren't copied: they stay where they are.
 
-All of the code was written by an AI model (Claude Opus 5.5, by Anthropic). Kanade Tachibana directed the project: decided what it should do, tested it and asked for changes.
+All of the code was written by AI models (several Claude models, by Anthropic). Kanade Tachibana directed the project: decided what it should do, tested it and asked for changes.
 
 Spiderweb's folder holds the MIDI files you export (output) and the user folder: your autosave (and autosave-backup), settings, your saved presets (presets: one folder per list, one file per preset, so you can hand one to someone or bring a deleted one back from the Recycle Bin), and your shape library (shapes). If something goes wrong, spiderweb-error.log and spiderweb-crash.log sit right next to Spiderweb.
 

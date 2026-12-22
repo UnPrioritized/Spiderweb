@@ -42,19 +42,20 @@ What it can do
 - Image to notes: turn an image into notes in up to 15 colours (16 with
   channel 10).
 - Note tools: Claw machine, Strum and Chop pages that change the notes of a
-  shape, Add between (shapes that step from one shape to another), Copy
-  along a path (copies that grow, shrink and turn as they go), Recolour, Stir, Warp and Liquify (swirl, bend with a grid, or brush the
-  colours you drew, or the shape itself), Trim shape (with Wrapped
-  slices), Gate extend, Fill gaps, Fold tracks (many tracks onto fewer),
-  slicing (with a line, a Lasso loop or another shape) and merging. The Properties window lists every step done to a shape:
-  drag to change their order.
-- Draw on Domino (Experimental, Windows): Spiderweb's drawing tools right
-  on Domino's piano roll; each finished shape goes into Domino's current
-  track by itself. Take brings Domino's selected notes (several tracks,
-  and with a tick in Settings the tracks onion skin shows) into
-  Spiderweb to change, and Send puts them back into their own tracks.
-  Snapping follows Domino's Quantize box. Real Windows only: the button isn't there on Linux or macOS, or under
-  Wine / Bottles / Proton.
+  shape, Add between (shapes that step from one shape to another), Copy along
+  a path (copies that grow, shrink and turn as they go), Recolour, Stir, Warp
+  and Liquify (swirl, bend with a grid, or brush the colours you drew, or the
+  shape itself), Trim shape (with Wrapped slices), Gate extend, Fill gaps,
+  Fold tracks (many tracks onto fewer), slicing (with a line, a Lasso loop or
+  another shape) and merging. The Properties window lists every step done to
+  a shape: drag to change their order.
+- Draw on Domino (Experimental, Windows): Spiderweb's drawing tools right on
+  Domino's piano roll; each finished shape goes into Domino's current track
+  by itself. Take brings Domino's selected notes (several tracks, and with a
+  tick in Settings the tracks onion skin shows) into Spiderweb to change, and
+  Send puts them back into their own tracks. Snapping follows Domino's
+  Quantize box. Real Windows only: the button isn't there on Linux or macOS,
+  or under Wine / Bottles / Proton.
 - Load MIDI: open a MIDI file, even a huge dense one, draw on top of it,
   change its tempo or time signature, reorder or draw into its tracks; the
   export changes only what you changed.
@@ -201,18 +202,19 @@ Autosave and problems
   wrong. The first time a new version starts, it packs the older
   version's settings, palettes, shapes and presets into a zip in
   user/backups/settings/ first.
-- If Spiderweb runs into an error, the details go to spiderweb-error.log
-  next to it. If it closes by itself, spiderweb-crash.log there says where
-  (it's written the next time Spiderweb starts). Please include these files
-  when you report a problem (on the website's Issues page).
+- If Spiderweb runs into an error, the details go to spiderweb-error.log next
+  to it. If it closes by itself, spiderweb-crash.log there says where (it's
+  written the next time Spiderweb starts). If it stops answering for 10
+  seconds or more, that file records where it got stuck. Please include these
+  files when you report a problem (on the website's Issues page).
 
 
 Running from source
 -------------------
 You need:
-- Windows or Linux. A Linux user reports it works; copying notes to and
-  from Domino is tested on Windows only, and Draw on Domino is Windows only. macOS is untested: start it with
-  "python3 spiderweb.py" (Python from python.org, not Apple's: its Tk is
+- Windows or Linux. A Linux user reports it works; copying notes to and from
+  Domino and Draw on Domino work on Windows only. macOS is untested: start it
+  with "python3 spiderweb.py" (Python from python.org, not Apple's: its Tk is
   old). If macOS blocks the sound files, run this once:
     xattr -d com.apple.quarantine scripts/bass/mac/*.dylib
 - Python 3.10 or newer (python.org; tested with 3.14; Tkinter comes with
@@ -278,7 +280,7 @@ for the release page.
 
 About this program
 ------------------
-All of the code was written by an AI model (Claude Opus 5.5, by Anthropic).
+All of the code was written by AI models (several Claude models, by Anthropic).
 Kanade Tachibana directed the project: decided what it should do, tested it
 and asked for changes. Released under the MIT License (see LICENSE).
 
@@ -288,11 +290,11 @@ Mapping Tools by OliBomby (github.com/OliBomby/Mapping_Tools), written anew
 here for the piano roll.
 
 The Hz bass preview and the Built-in BASSMIDI playback use BASS, BASSMIDI and
-BASSmix by Un4seen Developments (un4seen.com; the DLLs, Linux .so and macOS .dylib
-files in scripts/bass, the DLLs also in the Windows version's data folder). They are NOT covered by
-Spiderweb's MIT License: they are free for non-commercial use only. Anyone
-selling or otherwise making money from a copy of Spiderweb needs a BASS
-licence from Un4seen.
+BASSmix by Un4seen Developments (un4seen.com; the DLLs, Linux .so and macOS
+.dylib files in scripts/bass, the DLLs also in the Windows version's data
+folder). They are NOT covered by Spiderweb's MIT License: they are free for
+non-commercial use only. Anyone selling or otherwise making money from a copy
+of Spiderweb needs a BASS licence from Un4seen.
 
 Kestrel (GPU) playback uses Kestrel, the GPU MIDI synth by thtstickyboi
 (github.com/thtstickyboi/kestrel-midi), with the live playing interface by
