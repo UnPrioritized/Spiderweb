@@ -64,7 +64,7 @@ from files.midi_read import M_CUT, M_RMID, Cancelled, FileChanged, MidiError
 from files.safefile import write_bytes
 from files import recent
 from files.recent import file_stamp
-from files.settings import SPACE_BARS, SPACE_KEYS, save_app_settings, with_app_settings
+from files.settings import SPACE_BARS, SPACE_KEYS, old_keep_colours, save_app_settings, with_app_settings
 from files.snap import clean_snap
 from files.unzip import allowance
 from files.update_check import version_tuple
@@ -432,7 +432,7 @@ class ProjectFiles:
             **({"loaded": dict(link)} if link else {}),
             "ppq": self.pvar["ppq"].get(), "bpm": self.pvar["bpm"].get(),
             "output": self.pvar["output"].get(), "channel_mode": self.channel_mode.get(), "channel_split": self.channel_split,
-            "use_ch10": bool(self.use_ch10.get()), "ch10_order": bool(self.ch10_order.get()), "new_rounds": bool(self.new_rounds.get()), "pad_rounds": bool(self.pad_rounds.get()),"keys": self.keys, "edo31": bool(self.edo31.get()), "edo31_audio": bool(self.edo31_audio.get()), "edo31_loaded": bool(self.edo31_loaded.get()), "edo31_lanes": bool(self.edo31_lanes.get()),
+            "use_ch10": bool(self.use_ch10.get()), "ch10_order": bool(self.ch10_order.get()), "new_rounds": bool(self.new_rounds.get()), "keep_colours": bool(self.keep_colours.get()), "pad_rounds": bool(self.pad_rounds.get()),"keys": self.keys, "edo31": bool(self.edo31.get()), "edo31_audio": bool(self.edo31_audio.get()), "edo31_loaded": bool(self.edo31_loaded.get()), "edo31_lanes": bool(self.edo31_lanes.get()),
             # (overlap fixing, user 2026-11-06: only when on, so files without them stay as they were)
             **{k: True for k, v in (("single_split", self.single_split), ("multi_cut", self.multi_cut),
                                     ("multi_later", self.multi_later), ("multi_stretch", self.multi_stretch))
@@ -596,6 +596,8 @@ class ProjectFiles:
         self.use_ch10.set(data.get("use_ch10") is True)
         self.ch10_order.set(data.get("ch10_order") is True)
         self.new_rounds.set(data.get("new_rounds") is True)
+        keep = data.get("keep_colours")  # (none: saved by 1.8.3 or older, one tick for every project)
+        self.keep_colours.set(keep if isinstance(keep, bool) else old_keep_colours())
         self.pad_rounds.set(data.get("pad_rounds") is not False)
         for k in ("single_split", "multi_cut", "multi_later", "multi_stretch"):
             getattr(self, k).set(data.get(k) is True)
@@ -824,7 +826,7 @@ class ProjectFiles:
                               "domino_remember": self.domino_remember.get(),
                               "domino_onion": self.domino_onion.get(),
                               "copy_notes": self.copy_notes.get(), "default_pins": self.default_pins.get(),
-                              "keep_colours": self.keep_colours.get(), "stacked_notes": self.stack_order.get(),
+                              "stacked_notes": self.stack_order.get(),
                               "loud_on_top": self.stack_order.get() == "loud",
                               "hidden_shade": self.hidden_shade.get(),
                               "space_keys": self.space_keys.get(), "space_bars": self.space_bars.get(),
@@ -1138,7 +1140,6 @@ class ProjectFiles:
             self.copy_domino.set(win.get("copy_domino") is True)
             self.copy_notes.set(win.get("copy_notes") is True)
             self.default_pins.set(win.get("default_pins") is not False)
-            self.keep_colours.set(win.get("keep_colours") is True)
             stack = win.get("stacked_notes")  # (none yet: the old "Louder notes on top" tick's)
             self.stack_order.set(stack if stack in STACK_MODES else "loud" if win.get("loud_on_top") is True
                                  else STACK_MODES[0])
@@ -1377,8 +1378,8 @@ class ProjectFiles:
             self.channel_mode.set(saved["channel_mode"])
         if saved.get("channel_split") in SPLITS:
             self.split_box.current(SPLITS.index(saved["channel_split"]))
-        for k in ("use_ch10", "ch10_order", "new_rounds", "pad_rounds", "single_split", "multi_cut", "multi_later",
-                  "multi_stretch", "edo31", "edo31_audio", "edo31_lanes"):
+        for k in ("use_ch10", "ch10_order", "new_rounds", "keep_colours", "pad_rounds", "single_split", "multi_cut",
+                  "multi_later", "multi_stretch", "edo31", "edo31_audio", "edo31_lanes"):
             if k in saved:
                 getattr(self, k).set(saved[k])
         if saved.get("keys") in KEYS:
@@ -1619,8 +1620,8 @@ class ProjectFiles:
         zoom, scrolling and the play line don't count, user)."""
         return (tuple(v.get() for k, v in sorted(self.pvar.items())), self.keys_var.get(), self.edo31.get(),
                 self.channel_mode.get(), str(self.channel_split), self.use_ch10.get(), self.ch10_order.get(),
-                self.new_rounds.get(), self.pad_rounds.get(), self.single_split.get(), self.multi_cut.get(),
-                self.multi_later.get(), self.multi_stretch.get())
+                self.new_rounds.get(), self.keep_colours.get(), self.pad_rounds.get(), self.single_split.get(),
+                self.multi_cut.get(), self.multi_later.get(), self.multi_stretch.get())
 
     def is_dirty(self):
         """Changed since the last save / open: another newest undo step (undo back to it = saved again) or other

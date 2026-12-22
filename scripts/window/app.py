@@ -108,6 +108,7 @@ from files.domino_clip import DOMINO_STARTS
 from files.clipboard import RAW, get_text
 from files.share import made_by, shapes_line
 from files.project import AUTOSAVE, OUTPUT_DIR, ProjectFiles
+from files.settings import old_keep_colours
 from files.snap import DEFAULT_SNAP, snap_beats
 from notes.tempo import changed as tempo_edited, drop_loose, empty as empty_tempo, watch as watch_tempo
 from notes.meter import DEFAULT as DEFAULT_SIG, first_bar_beats, sigs_of, where
@@ -351,8 +352,6 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.copy_domino = tk.BooleanVar(self, value=False)  # Settings → General: Ctrl+C also copies for Domino
         self.copy_notes = tk.BooleanVar(self, value=False)  # ... and as Spiderweb Notes (files/notes_clip.py)
         self.default_pins = tk.BooleanVar(self, value=True)  # Settings → User set defaults: show the pins (default_pin)
-        self.keep_colours = tk.BooleanVar(self, value=False)  # Settings → General: overlapping shapes move whole to
-        # the next row of channels (render keep)
         # Settings → Look "Stacked notes": which of the notes on top of each other shows (roll_draw.stack_rule; a
         # loaded MIDI's painter too: "loud" = roll_loaded.loud_on)
         self.stack_order = tk.StringVar(self, value=STACK_MODES[0])
@@ -583,6 +582,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.use_ch10 = tk.BooleanVar(value=False)  # Multi channel uses channel 10 too: 16 colours (all16)
         self.ch10_order = tk.BooleanVar(value=False)  # with Use channel 10: channels 1-16 in order (in_order)
         self.new_rounds = tk.BooleanVar(value=False)  # each Colours round on channels of its own (rounds_apart)
+        self.keep_colours = tk.BooleanVar(value=old_keep_colours())  # overlapping shapes move whole to the next row
+        # of channels (render keep)
         self.pad_rounds = tk.BooleanVar(value=True)  # with it: empty tracks for a round's unused channels (pad_tracks)
         # (overlap fixing, user 2026-11-06: overlap_rule; saved with the project, no undo step like the ticks above)
         self.single_split = tk.BooleanVar(value=False)  # Single channel: split around instead of cut + stretch
@@ -1322,6 +1323,10 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.rounds_tick = ttk.Checkbutton(ch, text=tr("app.new_rounds"), variable=self.new_rounds,
                                            command=self.on_channel_mode)
         Tooltip(self.rounds_tick, tr("app.new_rounds_tip"))
+        # (user 2026-12-23: here and saved with the project; before, in Settings for every project)
+        self.keep_tick = ttk.Checkbutton(ch, text=tr("app.keep_colours"), variable=self.keep_colours,
+                                         command=self.on_channel_mode)
+        Tooltip(self.keep_tick, tr("app.keep_colours_tip"))
         # (user 2026-10-18: shown only while it's ticked; off = only tracks with notes are written, channels kept)
         self.pad_tick = ttk.Checkbutton(ch, text=tr("app.pad_rounds"), variable=self.pad_rounds,
                                         command=self.on_pad_rounds)
@@ -1872,6 +1877,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 words.append(tr("app.ch_short_order"))
             if self.rounds_apart():
                 words.append(tr("app.ch_short_rounds"))
+            if self.rows_apart():
+                words.append(tr("app.ch_short_keep"))
             if self.blocks_apart() and self.pad_rounds.get():
                 words.append(tr("app.ch_short_pad"))
             if self.multi_cut.get():
@@ -1953,7 +1960,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
 
     def pad_tracks(self):
         """True if the saved MIDI / .dms gets a track for every channel up to the last one used, empty ones too
-        (midi_out.track_slots); False only with the rounds tick (or Settings' "Overlapping shapes keep their
+        (midi_out.track_slots); False only with the rounds tick (or "Overlaps keep their
         colours", rows_apart) and "Keep empty tracks" off."""
         return not (self.blocks_apart() and not self.pad_rounds.get())
 
@@ -1971,7 +1978,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         return np.union1d(got, np.asarray(sorted(self.cut_emptied), np.int64)) if self.cut_emptied else got
 
     def rows_apart(self):
-        """True while overlapping shapes move to the next row of channels (Settings → General, Multi channel only)."""
+        """True while overlapping shapes move to the next row of channels (their tick, Multi channel only)."""
         return self.keep_colours.get() and self.channel_mode.get() == "auto"
 
     def blocks_apart(self):
@@ -2456,17 +2463,19 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 self.split_box.pack(anchor="w", padx=(18, 0), pady=(1, 0))
                 self.ch10_tick.pack(anchor="w", padx=(18, 0), pady=(2, 0))
                 self.rounds_tick.pack(anchor="w", padx=(18, 0), pady=(2, 0))
-                self.multi_rows.pack(anchor="w", padx=(18, 0), pady=(2, 0), after=self.rounds_tick)
+                self.keep_tick.pack(anchor="w", padx=(18, 0), pady=(2, 0), after=self.rounds_tick)
+                self.multi_rows.pack(anchor="w", padx=(18, 0), pady=(2, 0), after=self.keep_tick)
             else:
                 self.split_box.pack_forget()
                 self.ch10_tick.pack_forget()
                 self.rounds_tick.pack_forget()
+                self.keep_tick.pack_forget()
                 self.multi_rows.pack_forget()
         self.sync_overlap_rows()
         self.sync_edo_lanes()
         # (only shown with Use channel 10 / with the rounds tick / rows, user)
         pack_shown(self.order_tick, self.all16(), anchor="w", padx=(36, 0), pady=(2, 0), before=self.rounds_tick)
-        pack_shown(self.pad_tick, self.blocks_apart(), anchor="w", padx=(36, 0), pady=(2, 0), after=self.rounds_tick)
+        pack_shown(self.pad_tick, self.blocks_apart(), anchor="w", padx=(36, 0), pady=(2, 0), after=self.keep_tick)
         self.sync_channels_fold()  # (", empty tracks" comes and goes with Channel per strip, hunt 10-27)
         if any("into_ch" in sh for sh in self.shapes):  # (a track's own channel gone with its shapes: it takes one it
             tidy_tracks(self)                           # still holds, PLAN #11 C; found by the track sweep)

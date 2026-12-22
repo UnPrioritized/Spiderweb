@@ -59,6 +59,12 @@ def get(section, key, default=None):
     return found
 
 
+def old_keep_colours():
+    """"Overlapping shapes keep their colours" as 1.8.3 and older saved it here, for every project (now saved with
+    each project): what a project without its own answer opens with, so it looks as it did."""
+    return _read_value(get("channels", "keep_colours", "no"), bool) is True
+
+
 def put(section, key, value):
     """Saves one value (OSError when the file can't be written)."""
     lines = _lines(writing=True)
@@ -185,7 +191,6 @@ APP_KEYS = {
     "copy_domino": ("domino", "with_ctrl_c", bool),
     "copy_notes": ("copying", "spiderweb_notes", bool),
     "default_pins": ("defaults", "show_use_as_default_pins", bool),  # (window/default_pin.py)
-    "keep_colours": ("channels", "keep_colours", bool),
     "loud_on_top": ("look", "louder_notes_on_top", bool),  # (old tick: read when stacked_notes isn't there yet)
     "stacked_notes": ("look", "stacked_notes", str),  # (roll_draw.STACK_MODES)
     "hidden_shade": ("look", "hidden_note_shade", bool),

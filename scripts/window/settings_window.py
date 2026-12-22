@@ -251,6 +251,8 @@ class SidePages(ttk.Frame):
         self.shown.append(page)
         self.names.append(text)
         self.list.insert("end", " " + text)
+        font = tkfont.Font(self, font=self.list.cget("font"))  # (as wide as its longest name, translated ones too)
+        self.list.config(width=max(self.list.cget("width"), font.measure(" " + text + " ") // font.measure("0") + 1))
         page.grid(in_=self.area, row=0, column=0, sticky="nsew")  # (all kept in the cell: the biggest sets its size)
         self.select(self._now if self.shown[:-1] else 0)
 
@@ -332,7 +334,6 @@ class SettingsWindow(tk.Toplevel):
         f = page("colours", tr("settings.cat_colours"))
         self.build_palettes(f)
         self.build_stacked(f)
-        self.build_keep_colours(f)
         self.build_sound(page("sound", tr("settings.sound_tab")))
         f = page("copying", tr("settings.cat_copying"))
         self.build_copying(f)
@@ -638,12 +639,6 @@ class SettingsWindow(tk.Toplevel):
             b.state(["disabled"])
         greyed_why(b, tr("settings.link_windows_only_short"))
         show()
-
-    def build_keep_colours(self, f):
-        """Multi channel: a shape overlapping an earlier one moves whole to the next row of channels (render keep)."""
-        f.head(tr("settings.head_channels"))
-        f.row(None, self.tick(f.page, "settings.keep_colours", self.app.keep_colours, self.app.shapes_changed),
-              tip=tr("settings.keep_colours_hint"))
 
     def build_stacked(self, f):
         """"Stacked notes" (user 2026-10-31: ONE setting for every note in the piano roll): which of the notes on top
@@ -956,12 +951,7 @@ class SettingsWindow(tk.Toplevel):
     def build_sound(self, f):
         """MIDI out (the same choice as the side panel's) and, while Built-in BASSMIDI is picked, its settings."""
         app, page = self.app, f.page
-        f.head(tr("settings.head_midi_out"))
-        dev = self.midi_box = f.row(tr("settings.row_midi_out"), ttk.Combobox(page, textvariable=app.midi_device,
-                                                                     state="readonly", values=devices(), width=30))
-        keep_width(dev)
-        letter_jump(dev)
-        dev.configure(postcommand=lambda: dev.configure(values=devices()))  # (re-listed when it opens)
+        f.head(tr("settings.head_playback"))
         from window.app_playback import STOP_MODES  # ("When playback stops", user 2026-11-23: like Domino's)
         stop_names = {k: tr("settings.stop_" + k) for k in STOP_MODES}
         self.stop_var = tk.StringVar(value=stop_names.get(app.stop_mode.get(), stop_names["stay"]))
@@ -969,6 +959,13 @@ class SettingsWindow(tk.Toplevel):
                                                            values=list(stop_names.values())), tip=tr("settings.stop_tip"))
         stop.bind("<<ComboboxSelected>>", lambda e: (  # (read by place: translations)
             app.stop_mode.set(STOP_MODES[max(0, stop.current())]), app.schedule_autosave()))
+        # (MIDI out under it, user 2026-12-23: right above the picked one's own settings)
+        f.head(tr("settings.head_midi_out"))
+        dev = self.midi_box = f.row(tr("settings.row_midi_out"), ttk.Combobox(page, textvariable=app.midi_device,
+                                                                     state="readonly", values=devices(), width=30))
+        keep_width(dev)
+        letter_jump(dev)
+        dev.configure(postcommand=lambda: dev.configure(values=devices()))  # (re-listed when it opens)
         self.builtin_off = f.note(tr("settings.builtin_off"), under=True)
         self.builtin_title = f.head(tr("bs.title"))
         self.sound_sep = page.grid_slaves(row=f.r - 1, column=0)[0]  # (the heading's line: hidden with it)

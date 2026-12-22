@@ -17,6 +17,7 @@ FIELDS = {
     "use_ch10": ("use_channel_10", bool),
     "ch10_order": ("channel_10_in_order", bool),
     "new_rounds": ("repeated_colours_new_channels", bool),
+    "keep_colours": ("overlapping_keep_colours", bool),
     "pad_rounds": ("empty_tracks_between", bool),
     "single_split": ("single_split_around", bool),
     "multi_cut": ("multi_no_overlaps", bool),
@@ -58,6 +59,8 @@ def read():
             value = _usable(key, value)
         if value is not None:
             out[key] = value
+    if out and "keep_colours" not in out:  # (saved by 1.8.3 or older)
+        out["keep_colours"] = settings.old_keep_colours()
     return out or None
 
 

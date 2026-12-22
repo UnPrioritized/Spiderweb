@@ -42,7 +42,7 @@ def assign_slots(note_lists, split="key", apart=(), first=None, taken=None, shap
     first: per list None, or the tick to count it as starting at instead (a gate aware flip's colours: where they
     start unflipped).
     taken: {list number: its slot}, lists whose slot is set already (the others clashing with them step round it).
-    shape_of: per list the shape it belongs to (Settings → General "Overlapping shapes keep their colours"): each shape
+    shape_of: per list the shape it belongs to (Project panel "Overlaps keep their colours"): each shape
     gets its slots as if alone, and one clashing with an earlier shape moves WHOLE by step slots (15, 16 with channel
     10 used) until nothing clashes: the same colours on the next row of channels (user 2026-10-18). A taken list of
     the same shape stays and its colour counts as used. loose: shapes whose slots are moved again after (Colours

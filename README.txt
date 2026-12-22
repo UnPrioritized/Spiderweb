@@ -159,8 +159,8 @@ Copying to Domino
   The tempo, signatures, CC, pitch bend and program changes come along too.
 
 Copying to other programs (Spiderweb Notes)
-- With Settings > Copying > "Ctrl+C also copies as Spiderweb Notes" ticked,
-  Ctrl+C also puts the finished music on the clipboard in a format any
+- With Settings > Copying and Domino >
+  "Ctrl+C also copies as Spiderweb Notes" ticked, Ctrl+C also puts the finished music on the clipboard in a format any
   program can read. If you make a MIDI program and want to paste from
   Spiderweb, SPIDERWEB-NOTES-FORMAT.md describes it (free to use).
 

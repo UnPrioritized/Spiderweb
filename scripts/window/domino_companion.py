@@ -319,7 +319,7 @@ class Companion(DominoBar, DominoSettings):
 
     def sync_box_watch(self):
         """Domino's drags watched only while its mouse is picked AND Take reaches onion-skinned tracks (the boxes
-        are only used there; Settings → Copying, user 2026-11-20). Each tick too: the tick may change meanwhile."""
+        are only used there; Settings → Copying and Domino, user 2026-11-20). Each tick too: the tick may change meanwhile."""
         self.box_watch.sync(not self.drawing() and self.app.domino_onion.get())
 
     def sync_keys(self):
@@ -1251,7 +1251,7 @@ class Companion(DominoBar, DominoSettings):
         return [r for r in self.records if r.get("song") == song and (song or r.get("pid") == d.pid)]
 
     def remembering(self):
-        """Settings → Copying "Remember shapes inside Domino" (user 2026-11-20, off by default). Off = no records
+        """Settings → Copying and Domino "Remember shapes inside Domino" (user 2026-11-20, off by default). Off = no records
         made, shown, lifted by Take, read or written (.spiderweb files left as they are); records made while it
         was on stay in memory, unused, until it's on again."""
         return REMEMBER_ON and self.app.domino_remember.get()
@@ -1514,7 +1514,7 @@ class Companion(DominoBar, DominoSettings):
         # PLAN.md stage D). The flips on Domino's selection never reach onion tracks (user 2026-11-12: like
         # Domino's own flip, only what's selected)
         self._onion_hint = False
-        # (Settings → Copying "Take also takes onion-skinned notes", user 2026-11-20, off by default: off = the
+        # (Settings → Copying and Domino "Take also takes onion-skinned notes", user 2026-11-20, off by default: off = the
         # current track only, as when Domino's onion skin is off)
         self._onion = self.onion_plan(d) if dl.alive(d) and then is None and self.app.domino_onion.get() else None
         self.busy, self.was_front, self._then, self.job = True, dl.front_window(), then, d

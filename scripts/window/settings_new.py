@@ -17,8 +17,8 @@ from notes.paths import KEYS
 from window import look
 from window.widgets import Tooltip
 
-BOOLS = ("use_ch10", "ch10_order", "new_rounds", "pad_rounds", "single_split", "multi_cut", "multi_later",
-         "multi_stretch", "edo31", "edo31_audio", "edo31_lanes")
+BOOLS = ("use_ch10", "ch10_order", "new_rounds", "keep_colours", "pad_rounds", "single_split", "multi_cut",
+         "multi_later", "multi_stretch", "edo31", "edo31_audio", "edo31_lanes")
 
 
 def build(win, f):
@@ -136,6 +136,7 @@ def build(win, f):
     ch10 = tick(multi, "use_ch10", "app.use_ch10", "app.use_ch10_tip")
     order = tick(multi, "ch10_order", "app.ch10_order", "app.ch10_order_tip")
     rounds = tick(multi, "new_rounds", "app.new_rounds", "app.new_rounds_tip")
+    keeps = tick(multi, "keep_colours", "app.keep_colours", "app.keep_colours_tip")
     pad = tick(multi, "pad_rounds", "app.pad_rounds", "app.pad_rounds_tip")
     cut = tick(multi, "multi_cut", "app.multi_cut", "app.multi_cut_tip")
     more = ttk.Frame(multi)
@@ -145,7 +146,8 @@ def build(win, f):
     win_box.bind("<<ComboboxSelected>>", lambda e: (v["multi_later"].set(win_box.current() == 1), save()))
     Tooltip(win_box, tr("app.multi_win_tip"))
     tick(more, "multi_stretch", "app.multi_stretch", "app.multi_stretch_tip").pack(anchor="w", pady=(2, 0))
-    multi_rows = [(lanes, None), (ch10, None), (order, None), (rounds, None), (pad, None), (cut, None), (more, 18)]
+    multi_rows = [(lanes, None), (ch10, None), (order, None), (rounds, None), (keeps, None), (pad, 18), (cut, None),
+                  (more, 18)]
 
     names = [name for _, name in DOMINO_STARTS]
     domino_box = keep(ttk.Combobox(page, state="readonly", values=names))
@@ -167,7 +169,7 @@ def build(win, f):
         elif m == "auto":
             multi.pack(anchor="w", padx=(18, 0))
         shown = {lanes: tall and v["edo31"].get(), ch10: True, order: v["use_ch10"].get(), rounds: True,
-                 pad: v["new_rounds"].get(), cut: True, more: v["multi_cut"].get()}
+                 keeps: True, pad: v["new_rounds"].get() or v["keep_colours"].get(), cut: True, more: v["multi_cut"].get()}
         for w, pad_x in multi_rows:
             w.pack_forget()
         for w, pad_x in multi_rows:

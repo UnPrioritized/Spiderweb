@@ -376,8 +376,8 @@ def all_notes(shapes, ppq, keys, mode, split, all16, notes_tracks, quiet=False, 
     their own channel per note (render voice_slots)). all16: the project's "Use channel 10" (every
     shape may use it, not only pictures). Touches no Tk: also made in a background thread (App.notes_rested).
     quiet: every mask's own notes left out (what the masks show: App.pattern). rounds: the project's "New channels
-    each Colours round" (App.rounds_apart). order: its "Channels 1-16 in order" (App.in_order). keep: Settings →
-    General "Overlapping shapes keep their colours" (render keep). busy: per shape the times its CC lines are
+    each Colours round" (App.rounds_apart). order: its "Channels 1-16 in order" (App.in_order). keep: Project panel
+    "Overlaps keep their colours" (render keep). busy: per shape the times its CC lines are
     sent (App.cc_busy: render busy). own: {id: channel} of the tracks added by hand. A shape laid on tracks
     (placed_on: drawn / pasted with a track highlighted) has its notes on them (colour k on the k-th, colours in
     its tracks' order; more colours than tracks: the last one's) in every mode, its own overlaps fixed as if alone

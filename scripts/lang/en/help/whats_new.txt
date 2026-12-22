@@ -6,6 +6,10 @@ What's new:
 
 • Draw on Domino: "Remember shapes inside Domino" is switched off for now. It didn't work reliably (outlines sometimes missing), so its tick is gone from Settings and Take brings back plain notes. Nothing is written into or read from .spiderweb files; the ones beside your Domino songs stay as they are.
 
+• "Overlapping shapes keep their colours" moved from Settings to the Project panel, under Multi channel. It's called "Overlaps keep their colours" there and is now saved with each project, so a project exports the same everywhere. Older projects open with the tick as you had it. Settings → New projects sets it for new ones. See [page:channels#Overlaps keep their colours|Channels].
+
+• Settings: the Copying page is now called Copying and Domino.
+
 • Draw on Domino snaps to Domino's Quantize box (Custom steps too) instead of Spiderweb's own Snap. If Domino's box can't be read, Spiderweb's Snap is used. See [page:companion|Draw on Domino].
 
 • Right-drag listening on a loaded MIDI now sounds like what you see: notes play at the velocity shown, on very dense parts too (before, everything there played at one loudness), and with the file's own instruments, controllers and pitch bends. See [page:load_midi|Load MIDI].
