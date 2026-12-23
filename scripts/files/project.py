@@ -2460,27 +2460,10 @@ class ProjectFiles:
         else:
             (show or messagebox.showinfo)(tr("project.spiderweb"), text, parent=self)
 
-    def write_out(self, path, busy, write):
-        """write() makes the file at path (its folder made first), with the busy text key showing. False when it
-        couldn't (said in plain words)."""
-        self.busy(tr(busy))
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            write()
-        except OSError as e:
-            messagebox.showerror(tr("project.spiderweb"), couldnt_save(e))
-            return False
-        except MemoryError:
-            messagebox.showerror(tr("project.spiderweb"), tr("big_ask.out_of_memory"))
-            return False
-        finally:
-            self.busy(None)
-        return True
-
     def write_out_later(self, path, busy, write, done):
-        """write_out on a helper thread: write() must only put the file together and write it (no window reading;
-        say what it needs first). The busy text shows on the status line, the window stays usable. done() runs on
-        the window's thread once it worked; a failure is said in plain words like write_out's."""
+        """write() makes the file at path on a helper thread: it must only put the file together and write it (no
+        window reading; say what it needs first). The busy text shows on the status line, the window stays usable.
+        done() runs on the window's thread once it worked; a failure is said in plain words."""
         if self.writing("export"):  # (an export right after another: its turn comes when that one is written)
             self.__dict__.setdefault("_export_queue", []).append((path, busy, write, done))
             self.status.config(text=tr("project.export_queued"))

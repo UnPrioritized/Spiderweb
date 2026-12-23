@@ -706,14 +706,6 @@ def _dense(st, d, step=0.004, marked=False):
     return (p, own) if marked else p
 
 
-def cut_outside(st, area):
-    """A bent stroke cut off at the area's line (PLAN.md "Never escape" stage C, user 2026-11-24: the Deform area's own
-    line is the boundary): [st] when wholly inside, [] when wholly outside, else the inside runs as fine lines (each
-    keeps the stroke's role / colour / layer / group; a closed line cut becomes open runs, the run over its start
-    joined). Crossings found to ~1e-7 of the board by halving each crossing piece."""
-    return cut_many([st], area)[0]
-
-
 ON_LINE = 1e-4  # (a point this share of the way from the area's middle to its line, or nearer the line, counts as
 # on it = inside: a stroke drawn on the area's line stays, hunt 2026-11-24)
 
@@ -746,8 +738,12 @@ def reached(sts, area):
 
 
 def cut_many(sts, area):
-    """cut_outside for many strokes at once: the area asked once for all their points and once per halving for all
-    their crossings (one stroke at a time asked it ~25 times each: 0.75 ms a stroke, Deform's Copies make hundreds)."""
+    """Bent strokes cut off at the area's line (PLAN.md "Never escape" stage C, user 2026-11-24: the Deform area's own
+    line is the boundary), a list per stroke: [st] when wholly inside, [] when wholly outside, else the inside runs as
+    fine lines (each keeps the stroke's role / colour / layer / group; a closed line cut becomes open runs, the run
+    over its start joined). Crossings found to ~1e-7 of the board by halving each crossing piece. All strokes at once:
+    the area asked once for all their points and once per halving for all their crossings (one stroke at a time asked
+    it ~25 times each: 0.75 ms a stroke, Deform's Copies make hundreds)."""
     from notes.custom import stroke_points
     out = [None] * len(sts)
     dense, owner, owns = [], [], []

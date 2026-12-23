@@ -39,7 +39,7 @@ from roll.roll_shared import NOTE_NAMES
 from window.hz_dials import COUNTS, KINDS, PERCENTS, UPDOWN, Dial, UpDown, knob_of, shown, value_of  # (moved)
 from window.hz_effects import AMOUNT, FX_COLOR
 from window.hz_steps import StepEditor
-from window.synth_look import DIM, EDGE, ENTRY, MID, PIC, Box, bright, dark_list, mix
+from window.synth_look import DIM, EDGE, ENTRY, MID, PIC, Box, bright, dark_list
 from window.widgets import Scrub, Tooltip, grid_shown, read_number, unit_word
 
 PLURAL_UNITS = ("hz.synth_beats", "hz.synth_keys", "hz.synth_cents")  # (their "_one" key: for 1)

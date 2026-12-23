@@ -8,7 +8,7 @@ from files.lang import tr
 from files.mathexpr import calc, fmt
 from window import look
 from window.widgets_place import placed, fit_screen, set_least, PLACE, remember_place, centre_over  # (moved)
-from window.widgets_wheel import (set_glide, took, wheel_widget, can_change, wheel_ready, wheel_turns, click_first,
+from window.widgets_wheel import (set_glide, took, can_change, wheel_ready, wheel_turns, click_first,
                                   mac_buttons, wheel_unit)  # (moved)
 from window.widgets_tips import Tooltip, ListTip, greyed_why  # (moved)
 

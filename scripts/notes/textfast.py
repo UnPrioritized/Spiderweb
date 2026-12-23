@@ -81,13 +81,8 @@ def points_of(curves):
     return P, off
 
 
-def flatten_curves(curves, tol=0.004):
-    """[text.flatten(c, tol) for c in curves], as (all points (M, 2), how many each curve gave)."""
-    return flatten_many(*points_of(curves), tol)
-
-
 def split_points(pts, counts):
-    """flatten_curves' result as one list of [x, y] points per curve (equal to text.flatten's tuples)."""
+    """flatten_many's result as one list of [x, y] points per curve (equal to text.flatten's tuples)."""
     allp, out, a = pts.tolist(), [], 0
     for b in np.cumsum(counts).tolist():
         out.append(allp[a:b])

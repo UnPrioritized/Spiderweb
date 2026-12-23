@@ -32,7 +32,7 @@ from window.track_channels import tidy_tracks
 from notes.steps import after_change as steps_after_change, signature as steps_signature
 from notes.engine import (BEATS_FAR, aligned_ch, rest_ch, KINDS, NO_NOTES, SHAPE_DEFAULTS, as_made, cached_arrays,
                           from_key, live_shapes, keep_wholes, fx_notes, point_names, one_voice, shape_key,
-                          slot_track_channel, heard_way, track_ids, PORTS, pasted_notes, edge_made, past_edges)
+                          slot_track_channel, heard_way, track_ids, PORTS, edge_made, past_edges)
 from notes.paths import MakingStopped, stoppable
 from files.own_tracks import FILE0, HAND, file_order, key_track, free_channel, full_plan, into_ids, new_id, with_port
 from notes.loaded import port_numbers
@@ -41,9 +41,9 @@ from notes.fx import glue_after, tidy_glue, typed_velocity
 from notes.gateflip import all_flipped, offered as gate_offered, turn_velocities, why_not as gate_why_not
 from notes.glue import added as glue_added, glue_box, to_shares as glue_shares
 from notes.app_layout import (Stopped, can_go_in, recolour_alone, colours_apart, placed_on, Known, entry_slot,
-                              laid_slots_of, own_chs, put_rest_ch, keep_home, Channels, wrap_landing, landing_clashes,
+                              laid_slots_of, own_chs, put_rest_ch, keep_home, Channels, landing_clashes,
                               wrapped_in, all_notes, lay_again, as_heard, fix_rows, cc_busy, cc_texts)  # (moved)
-from notes import engine, hz_cc, tempo_ramp
+from notes import engine, tempo_ramp
 from notes.hzbass import fit_length, own_channels
 from notes.mask import (MASK_DEFAULTS, can_mask, is_mask, mask_view, picture_like, silent, slot_pal, slot_rule,
                         tidy_groups)
@@ -106,7 +106,7 @@ from files.slow_down import SlowDown
 from files.midi_out import PPQ_WARN, track_slots
 from files.domino_clip import DOMINO_STARTS
 from files.clipboard import RAW, get_text
-from files.share import made_by, shapes_line
+from files.share import shapes_line
 from files.project import AUTOSAVE, OUTPUT_DIR, ProjectFiles
 from files.settings import old_keep_colours
 from files.snap import DEFAULT_SNAP, snap_beats

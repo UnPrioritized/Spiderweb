@@ -20,7 +20,6 @@ import os
 import struct
 import sys
 import threading
-import time
 from collections import deque
 
 import numpy as np

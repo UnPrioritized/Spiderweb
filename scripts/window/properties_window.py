@@ -11,7 +11,6 @@ with a drag grip, an on / off tick, its name (click = its own window, on that ta
 Every change is one undo step; typing a step's number = editing that step (the steps after it are hidden until the
 user leaves it: PLAN.md stage C, App.colour_edit). Add ▾ opens the existing tool windows."""
 
-import copy
 import importlib
 import threading
 import time

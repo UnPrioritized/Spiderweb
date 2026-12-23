@@ -441,45 +441,6 @@ def in_whole(sh):
     return {k for k, _ in _lengths_inside(got[0])} if got else set()
 
 
-def whole_steps(sh):
-    """A sliced piece's whole sh's note tool steps as engine.whole_tools runs them: (its fx, with a "glue0" entry
-    where its glue before the pages runs when its order puts that later, and its Sustain / Gate extend / subtract
-    ordered before a page as entries there (in_whole); does that glue run first, before them all? (False: put in, or
-    switched off)."""
-    fx = list(sh.get("fx") or [])
-    first = True
-    if runs_own_way(sh) and GLUE in own_steps(sh):
-        if (GLUE, 0) in off_tags(sh):
-            first = False
-        else:
-            tags = [t for t in order_of(sh) if t[0] in (FX, GLUE)]
-            k = tags.index((GLUE, 0))
-            # (the glue ordered AFTER a Sustain / Gate extend / subtract with no page before it: glue0 stays in the
-            # list, so the hold goes in before it (_lengths_inside) and the glue gets the notes as the hold left
-            # them, as the whole did; else it glued first and the held notes came back, case 571275071)
-            full = order_of(sh)
-            held = any(t[0] in LENGTHS and t[0] in sh and t not in off_tags(sh) for t in full[:full.index((GLUE, 0))])
-            if k or held:
-                n = sum(1 for t in tags[:k] if t[0] == FX)
-                fx = fx[:n] + [{"tool": "glue0"}] + fx[n:]
-                first = False
-    inside = _lengths_inside(sh)
-    if inside:
-        out, n = [], 0
-        put = {}
-        for k, at in inside:
-            put.setdefault(at, []).append({"tool": k, "cfg": sh[k]})
-        for st in fx:
-            out += put.pop(n, [])
-            out.append(st)
-            if st["tool"] != "glue0":
-                n += 1
-        for rest in put.values():  # (held after every page: the whole's Glue comes after it)
-            out += rest
-        fx = out
-    return fx, first
-
-
 def moved(sh, a, b):
     """A copy of shape sh with the step at place a of order_of(sh) moved to place b (the Properties window's drag,
     stage D), or None when that order can't be kept (a flip / turn / velocity line / glue place put before every

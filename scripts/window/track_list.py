@@ -22,7 +22,7 @@ from files.colours import rgb_loose as hex_rgb
 from files.lang import tr, trn
 from files.midi_out import track_slots
 from files.own_tracks import (HAND, ID_MOST, PART, add_tracks, key_part, key_track, part_key, part_keys, among_file,
-                              clean_file_order, clean_name, file_order, from_rows, full_plan, into_ids, move_rows,
+                              clean_file_order, clean_name, from_rows, full_plan, into_ids, move_rows,
                               ordered, new_id, plan, port_letter, with_port)
 from files.snap import clean_snap, snap_beats
 from files.speed import Photo

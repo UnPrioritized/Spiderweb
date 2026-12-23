@@ -28,7 +28,7 @@ from notes.smooth import clean_level, smooth_path
 from notes.pen import THICK_MIN, band_of, clean_pen, clean_thick, clean_ink, joined_rows, pen_k
 from notes.paths import (ROW_EDGE, top_key, dedupe, keep_longest, line_notes, loop_from_left, parts_notes, pitch_of,
                          stop_point, stretch_ends)
-from notes.hzbass import HZ_DEFAULTS, KeyGrid, heard_layers, left_edge, own_channels, shifted_hz, squares, threshold  # (Hz bass: hzbass.py)
+from notes.hzbass import HZ_DEFAULTS, KeyGrid, heard_layers, left_edge, own_channels, shifted_hz, squares  # (Hz bass: hzbass.py)
 from notes.shrink import (SAMPLES, inner_rows, merge as shrink_merge, minus as shrink_minus, near_lines as shrink_near,
                           proportion as shrink_proportion, segments as shrink_segments)  # (the outline gate's even band)
 from notes import textfast

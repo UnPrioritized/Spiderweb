@@ -3166,7 +3166,7 @@ def run_steps(a, fx, sh, ppq, m=(), pre=()):
     flipped along the axes m). A turn step turns the notes back, not the drawing (close, not exact). A flip / turn with
     no page switched on before it does nothing (before_step)."""
     up = []  # (the steps, last first: from the end down to the notes, then back up; no recursion: lists can be long)
-    put_in = ("glue0", "sustain", "extend", "subtract")  # (put in by whole_steps: not sh's own fx entries)
+    put_in = ("glue0", "sustain", "extend", "subtract")  # (put in by steps.expanded: not sh's own fx entries)
     extra = sum(1 for st in fx if st["tool"] in put_in)
     while fx:
         last, fx = fx[-1], fx[:-1]
