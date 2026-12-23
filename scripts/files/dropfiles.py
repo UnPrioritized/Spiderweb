@@ -11,7 +11,7 @@ so every widget inside takes the drop without registering anything of its own.
 OLE calls the target from inside Tk's event loop, while _tkinter has let go of Python and holds Tcl's lock. Calling
 into Tk from there (even after) leaves _tkinter without its thread state, and the next Tk callback aborts the
 process with no message. So the callbacks here touch no widget: a drop goes on a queue, which an after poll on Tk's
-side hands to on_drop.
+side hands to on_drop. Python's garbage collector can run in them too: tk_threads holds its Tk deletions back.
 
 Windows only. Elsewhere accept_drops returns False, and there, or where OLE refuses the registration, the window
 simply takes no drops.
@@ -147,6 +147,8 @@ def accept_drops(window, wanted, on_drop):
             dropped.put(paths)  # (no Tk call in here: see the top)
         return S_OK
 
+    from window import tk_threads
+    tk_threads.called_by_windows(query_interface, add_ref, drag_enter, drag_over, drag_leave, drop)
     vtbl = _Vtbl(_QueryInterface(query_interface), _AddRef(add_ref), _AddRef(add_ref), _DragEnter(drag_enter),
                  _DragOver(drag_over), _DragLeave(drag_leave), _DragEnter(drop))
     target = _Target(ctypes.pointer(vtbl))
