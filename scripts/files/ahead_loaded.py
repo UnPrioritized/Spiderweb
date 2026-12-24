@@ -379,7 +379,8 @@ class LoadedSong:
                 want = (lit[g >> 8] & ((g & 255) < 128)).astype(np.int8)
                 if not t.notes or t.first >= f_to or t.last_tick < self._f_lo(w0) or not want.any():
                     continue
-                m = max(0, int(np.searchsorted(t.cp_tick, self._f_hi(w0), "right")) - 1)
+                # (the checkpoint BEFORE w0: one on it can sit amid that tick's notes, as in _merged_copies)
+                m = max(0, int(np.searchsorted(t.cp_tick, self._f_hi(w0), "left")) - 1)
                 c = max(0, int(np.searchsorted(t.cp_tick, self._f_hi(t_pre), "right")) - 1)
                 lo, hi = int(t.cp_off[m]), int(t.cp_off[c + 1]) if c + 1 < len(t.cp_off) else int(t.limit)
                 read += hi - lo
@@ -440,7 +441,9 @@ class LoadedSong:
                 t = lm.tracks[j]
                 if not t.notes or t.first >= f_to or t.last_tick < f_from:
                     continue
-                m0 = max(0, int(np.searchsorted(t.cp_tick, f_from_hi, "right")) - 1)
+                # (the checkpoint BEFORE w_from, as midi's own walk: one on it can sit amid that tick's chord, whose
+                # first notes were then never read = struck at the floor, ~30 s early and long died away)
+                m0 = max(0, int(np.searchsorted(t.cp_tick, f_from_hi, "left")) - 1)
                 c = max(0, int(np.searchsorted(t.cp_tick, f_to_hi, "right")) - 1)
                 lo = int(t.cp_off[m0])
                 hi = int(t.cp_off[c + 1]) if c + 1 < len(t.cp_off) else int(t.limit)
@@ -489,6 +492,8 @@ class LoadedSong:
             tk, gs, qq, vv, tr = tk[o], gs[o], qq[o], vv[o], tr[o]
             keep = np.arange(len(gs)) - np.searchsorted(gs, gs, "left") < limit[gs]
             tk, gs, qq, vv, tr = tk[keep], gs[keep], qq[keep], vv[keep], tr[keep]
+            if not len(tr):  # (only copies on slots that need none: nothing taken; the cut below read tr_s[0])
+                return np.zeros(1 << 16, np.int64)
             o = np.argsort(tr, kind="stable")  # (by track, one sort: not each track against all)
             tr_s = tr[o]
             cut = np.flatnonzero(np.diff(tr_s)) + 1
@@ -848,7 +853,8 @@ class LoadedSong:
                 return False
         return True
 
-    def _walk_group(self, group, runs, t_pre, t_copy, t_on, floor, f_pre, f_copy, f_on, use, cancel, from_file):
+    def _walk_group(self, group, runs, t_pre, t_copy, t_on, floor, f_pre, f_copy, f_on, use, cancel, from_file,
+                    tally):
         """(midi's part, maybe on a thread of its own) The tracks of `group` (midi's todo rows, neighbours in the
         song's order) walked for the piece: (got rows [track, body, None x 4], pend, held copies counted), None
         when stopped. runs = where their counted notes go (a _Batches of this group's own), None = a plain piece."""
@@ -908,10 +914,10 @@ class LoadedSong:
                 if not w and not len(held):
                     continue
                 copies += int(cnt[held].sum())
-                # (each copy at its own note-on, PLAN B1: while the piece stays under HELD_EXACT_MOST; counted here
-                # over this group only: a piece over it in all doesn't use them)
+                # (each copy at its own note-on, PLAN B1: while the PIECE stays under HELD_EXACT_MOST, all its
+                # groups counted together: each group for itself worked out up to 64 x as many, for nothing)
                 own = None
-                if copies <= HELD_EXACT_MOST:
+                if tally.add(int(cnt[held].sum())) <= HELD_EXACT_MOST:
                     own = self._held_copies(f, j, c, b, lo, None if b is None else sk, cnt, held, vel, floor, t_pre,
                                             mask)
                 if body is None:  # (its own small copy: the walk's buffer (1.67x the read) and the read let go, M1)
@@ -982,18 +988,27 @@ class LoadedSong:
             c = max(0, int(np.searchsorted(t.cp_tick, f_pre, "left")) - 1)
             k = int(np.searchsorted(t.cp_tick, f_copy, "right"))
             todo.append((j, c, k, int(t.cp_off[c]), int(t.cp_off[k]) if k < len(t.cp_off) else int(t.limit)))
-        at = (t_pre, t_copy, t_on, floor, f_pre, f_copy, f_on, use, cancel, from_file)
+        stop = _Stop(cancel)  # (the piece's own: set too when a walk or a merge fails, the others end)
+        at = (t_pre, t_copy, t_on, floor, f_pre, f_copy, f_on, use, stop, from_file, _Tally())
         # (counted: the tracks walked on several cores, each group of neighbours into batches of its own, joined in
         # the tracks' order = the same notes in the same order; Shinki's 457 s: one core walked 9 s of the piece's 15)
         groups = _groups(todo, WALK_GROUPS * WALK_WORKERS) if runs is not None and WALK_WORKERS > 1 else [todo]
         if len(groups) > 1:
             parts = runs.fork(len(groups), t_pre, t_copy, sum(e[4] - e[3] for e in todo))
+            once = [_Once(self._walk_group, g, p, *at) for g, p in zip(groups, parts)]
+            walks = []
             try:
-                walks = [_walk_pool().submit(self._walk_group, g, p, *at) for g, p in zip(groups, parts)]
-            except RuntimeError:  # (the program is closing: its pool won't take more)
-                return None, 0
-            walked = runs.join(parts, walks)
-            del parts, walks
+                for o in once:
+                    walks.append(_walk_pool().submit(o))
+            except RuntimeError as e:
+                if _closing(e):  # (the program is closing: its pool won't take more)
+                    stop.set()
+                    return None, 0
+                # (no new thread to be had, memory nearly full: the rest walked here. The refused one may still
+                # sit in the pool's queue: _Once runs it once only, whoever comes first)
+                walks += [_ran(o) for o in once[len(walks):]]
+            walked = runs.join(parts, walks, stop)
+            del parts, walks, once
         else:
             walked = [self._walk_group(todo, runs, *at)]
         if any(w is None for w in walked):  # (stopped)
@@ -1200,6 +1215,68 @@ def _walk_pool():
     return _WALKERS[0]
 
 
+class _Stop:
+    """A piece's stop sign for its walking threads: the caller's cancel (a threading.Event or None), or set here
+    when one of them fails (the others end at their next track / slice instead of walking a dead piece)."""
+
+    def __init__(self, cancel):
+        self.cancel, self.own = cancel, threading.Event()
+
+    def is_set(self):
+        return self.own.is_set() or (self.cancel is not None and self.cancel.is_set())
+
+    def set(self):
+        self.own.set()
+
+
+class _Tally:
+    """A count shared by a piece's walking threads."""
+
+    def __init__(self):
+        self.n, self.lock = 0, threading.Lock()
+
+    def add(self, n):
+        with self.lock:
+            self.n += n
+            return self.n
+
+
+class _Once:
+    """A job run once, whoever calls it (a pool that refused it may still hold it in its queue and run it later,
+    beside the caller doing it itself): a second call waits for the first and gives its answer."""
+
+    def __init__(self, fn, *args):
+        self.fn, self.args, self.lock, self.got = fn, args, threading.Lock(), None
+
+    def __call__(self, *more):
+        with self.lock:
+            if self.got is None:
+                try:
+                    self.got = (self.fn(*self.args, *more), None)
+                except BaseException as e:
+                    self.got = (None, e)
+                self.args = None
+        if self.got[1] is not None:
+            raise self.got[1]
+        return self.got[0]
+
+
+def _ran(job):
+    """job() run here, as a finished pool job (its answer or its error inside)."""
+    from concurrent.futures import Future
+    f = Future()
+    try:
+        f.set_result(job())
+    except BaseException as e:
+        f.set_exception(e)
+    return f
+
+
+def _closing(e):
+    """Whether a pool's RuntimeError says it is shut (the program closing), not that no thread could be started."""
+    return "shutdown" in str(e)
+
+
 def _groups(todo, most):
     """midi's todo rows cut into at most about `most` groups of neighbours, each about as many bytes to walk (never
     under WALK_SLICE: a group has batches of its own)."""
@@ -1306,6 +1383,7 @@ class _Batches:
             m = sort(k, s, c, n, np.empty(n, np.int64), np.empty(n, np.uint8), np.empty(n, np.int64), bits)
             return k[:m].copy(), s[:m].copy(), c[:m].copy()
         # (PLAN E3: sorted on the other cores while the walk goes on; Shinki's 432 s, 137 batches = 9 s on one)
+        job = _Once(job)  # (sorted in place: never twice, were it refused yet still run by the pool)
         try:
             self.stack.append(_sort_pool().submit(job))
         except RuntimeError:  # (the program is closing: its pool won't take more, hunt 11-04: errors.log at close)
@@ -1350,8 +1428,11 @@ def _settled(st):
     waited for, neighbours merged as they come (_tier), the rest one after another from the newest, smallest ones
     (all pairs at once held every list twice)."""
     from concurrent.futures import FIRST_COMPLETED, wait
-    while _tier(st):
-        wait([f for f in st if not isinstance(f, tuple)], None, FIRST_COMPLETED)
+    while True:
+        busy = _tier(st)
+        if not busy:
+            break
+        wait(busy, None, FIRST_COMPLETED)  # (only the jobs still running: with finished ones too it never slept)
     parts = [f if isinstance(f, tuple) else f.result() for f in st]
     while len(parts) > 1:
         b = parts.pop()
@@ -1554,7 +1635,24 @@ class _Runs(_Batches):
             parts.append(part)
         return parts
 
-    def join(self, parts, walks):
+    def join(self, parts, walks, stop):
+        """_join, and on any error (a walk's read, a merge out of memory): the other walks stopped and waited for,
+        every list let go, then the error passed on (they walked the dead piece to its end and its lists stayed)."""
+        from concurrent.futures import wait
+        try:
+            return self._join(parts, walks)
+        except BaseException:
+            stop.set()
+            wait(walks)
+            for p in parts:
+                p.slabs = p.k = p.s = p.c = p.t = None
+            for chain in self.chains or ():
+                for e in chain:
+                    e.stack = None
+            self.chains, self.stack = None, []
+            raise
+
+    def _join(self, parts, walks):
         """The walking jobs' notes (parts, each with its walk's job, in the tracks' order) put before whatever comes
         after them. While they walk, in every slab the neighbouring groups that are past it become one stack and
         are merged down (_tier): the same stacks of notes come from track after track, and kept apart to the end a
@@ -1563,6 +1661,9 @@ class _Runs(_Batches):
         from concurrent.futures import FIRST_COMPLETED, wait
         while True:
             left = [w for w in walks if not w.done()]
+            for w in walks:
+                if w.done() and w.exception() is not None:  # (said at once, not after the others' walks)
+                    raise w.exception()
             with self.lock:
                 for chain in self.chains:
                     k = 0
@@ -1733,7 +1834,7 @@ class _Runs(_Batches):
         base, zero = self.base, self.zero
 
         def turn(a):
-            k = ak[a:a + self.TURN]
+            k = ak[a:a + self.TURN]  # (changed in place: never twice, _Once)
             fr = k >> 16
             fr += base
             fr = rt.frames_at(fr)
@@ -1744,11 +1845,13 @@ class _Runs(_Batches):
             ports = np.bincount(k >> 12, minlength=16)
             k |= fr
             return ports
-        spots = range(0, len(ak), self.TURN)
+        jobs = [_Once(turn, a) for a in range(0, len(ak), self.TURN)]
         try:
-            ports = sum(_sort_pool().map(turn, spots))
-        except RuntimeError:  # (closing)
-            ports = sum(turn(a) for a in spots)
+            for j in jobs:
+                _sort_pool().submit(j)
+        except RuntimeError:  # (closing, or no new thread to be had: the rest done here)
+            pass
+        ports = sum(j() for j in jobs)  # (each one's answer: waited for, or done here when no thread took it yet)
         self._acc = ak, asg, ac
         return np.flatnonzero(ports).tolist()
 

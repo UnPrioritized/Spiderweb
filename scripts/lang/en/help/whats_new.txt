@@ -16,6 +16,8 @@ What's new:
 
 • Fixed: Rendered ahead forgot things where its pieces meet: a "reset all controllers" (the old pedal, expression or bend came back, so notes could go silent, ring on or play off key), notes held only by the pedal in pasted notes (they stopped), and glides between notes. Loaded MIDIs with lots of controllers are also prepared faster, most of all far into the song.
 
+• Fixed: Rendered ahead, playing from the middle of a loaded MIDI: notes of a chord still held there could be missing (they were struck far too early and had died away), and in rare cases playback stopped with an error. Held notes now sound from where they began.
+
 • Fixed: Kestrel (GPU) playback: playing from the middle of a big MIDI uses its bend range and tuning, nothing of the last Play or the last MIDI stays on (bend range, tuning, filter, attack, tremolo), your own shapes always play as the piano beside a loaded MIDI, and the first Play after the PC slept starts right.
 
 • Settings: the Copying page is now called Copying and Domino.
