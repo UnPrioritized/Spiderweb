@@ -12,6 +12,8 @@ What's new:
 
 • Kestrel (GPU) playback and Rendered ahead now use Kestrel 1.5.0. It needs a graphics card with Vulkan or DirectX 12: cards that only have OpenGL no longer work with it.
 
+• Rendered ahead with Merlin is faster on very dense parts of a loaded MIDI: about 1.7 times as fast in a heavy wall (one that fell behind real time on the test PC now keeps up), with about half the extra memory there. The notes are the same; the sound differs only by rounding far below anything you can hear.
+
 • Fixed: Rendered ahead forgot things where its pieces meet: a "reset all controllers" (the old pedal, expression or bend came back, so notes could go silent, ring on or play off key), notes held only by the pedal in pasted notes (they stopped), and glides between notes. Loaded MIDIs with lots of controllers are also prepared faster, most of all far into the song.
 
 • Fixed: Kestrel (GPU) playback: playing from the middle of a big MIDI uses its bend range and tuning, nothing of the last Play or the last MIDI stays on (bend range, tuning, filter, attack, tremolo), your own shapes always play as the piano beside a loaded MIDI, and the first Play after the PC slept starts right.
