@@ -165,17 +165,71 @@ pub(crate) fn pool_for(many: bool, n: usize, times: usize) -> Option<&'static ra
     }
 }
 
-/// Runs f; a panic (a bad index, ...) -> STOPPED instead of ending the program. Panics say nothing.
+/// Runs f; a panic (a bad index, ...) -> STOPPED instead of ending the program. Panics print nothing: their text
+/// is kept for sw_panic_text (the program's error log).
 fn guard(f: impl FnOnce() -> i64) -> i64 {
-    QUIET.call_once(|| std::panic::set_hook(Box::new(|_| {})));
+    QUIET.call_once(|| std::panic::set_hook(Box::new(keep_panic)));
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(STOPPED)
 }
 static QUIET: Once = Once::new();
 
 /// guard for loops handing back a result (Err(STOPPED) on a panic).
 pub(crate) fn guard_with<R>(f: impl FnOnce() -> Result<R, i64>) -> Result<R, i64> {
-    QUIET.call_once(|| std::panic::set_hook(Box::new(|_| {})));
+    QUIET.call_once(|| std::panic::set_hook(Box::new(keep_panic)));
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err(STOPPED))
+}
+
+/// The last panic's own words ("panicked at <our file>:<line>: <what>"), cut to PANIC_ROOM bytes, and how many
+/// panics there were so far. A fixed room: nothing is asked for while panicking.
+const PANIC_ROOM: usize = 480;
+static PANIC_TEXT: std::sync::Mutex<([u8; PANIC_ROOM], usize)> = std::sync::Mutex::new(([0; PANIC_ROOM], 0));
+static PANICS: AtomicU64 = AtomicU64::new(0);
+
+struct Room<'a>(&'a mut [u8; PANIC_ROOM], usize);
+impl std::fmt::Write for Room<'_> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let take = s.len().min(PANIC_ROOM - self.1);
+        self.0[self.1..self.1 + take].copy_from_slice(&s.as_bytes()[..take]);
+        self.1 += take;
+        Ok(())
+    }
+}
+
+fn keep_panic(info: &std::panic::PanicHookInfo<'_>) {
+    use std::fmt::Write;
+    // (try_lock: a second thread panicking meanwhile just isn't kept; a poisoned lock is still ours to write)
+    let held = match PANIC_TEXT.try_lock() {
+        Ok(g) => Some(g),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(_) => None,
+    };
+    if let Some(mut g) = held {
+        let mut room = Room(&mut g.0, 0);
+        let _ = write!(room, "{info}");
+        g.1 = room.1;
+    }
+    PANICS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The last caught panic's words copied into out (cap bytes of room, cut there) -> how many panics so far; its
+/// length goes to len. Never panics itself.
+///
+/// # Safety
+/// out must have room for cap bytes, len for one i64 (either may be null: nothing written).
+#[no_mangle]
+pub unsafe extern "C" fn sw_panic_text(out: *mut u8, cap: i64, len: *mut i64) -> i64 {
+    let held = match PANIC_TEXT.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let n = held.1.min(cap.max(0) as usize);
+    if !out.is_null() && n > 0 {
+        std::ptr::copy_nonoverlapping(held.0.as_ptr(), out, n);
+    }
+    if !len.is_null() {
+        *len = n as i64;
+    }
+    PANICS.load(Ordering::Relaxed) as i64
 }
 
 /// Reads / writes without a check a step: ONLY where the loop checked its sizes / indices once before (the fast

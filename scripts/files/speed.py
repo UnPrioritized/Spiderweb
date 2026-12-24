@@ -62,6 +62,8 @@ def _load():
     if _loops is None:
         _failed = True
     errors.note("speed-ups", f"own loops {own}{second}, Pillow {'on' if pillow() else 'off'}")
+    if native.load() is not None:  # (a loop that stops part way without its caller noticing: logged + said once)
+        errors.every_poll(native.panic_poll)
     report = os.environ.get("SPIDERWEB_SPEED_REPORT")  # (the exe test asks how it went)
     if report:
         with open(report, "w", encoding="utf-8") as f:

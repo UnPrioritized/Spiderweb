@@ -23,6 +23,7 @@ import ctypes
 import os
 import platform
 import struct
+import threading
 
 import numpy as np
 
@@ -48,6 +49,7 @@ def kind_masks():
     return [sum(1 << n for n in nums.get((k, size), ()) if n < 63) for k, size, _ in KIND_TYPES]
 LEVELS = {1: "plain", 2: "SSE4.2", 3: "AVX2", 4: "AVX-512"}  # (sw_level: the builds in use)
 CORES_LEAST = 20000  # (rows: fewer = one core, sharing out costs more than it saves; as fastloops.CORES_LEAST)
+FAILED = -1
 NEED_COPY = -3
 NO_MEMORY = -2  # (a loop couldn't get its memory: Python's MemoryError, as NumPy's code gives; never the plain twin,
 # which would need as much and run minutes)
@@ -119,6 +121,11 @@ def load():
                            ("sw_key_order", [o] * 5 + [i64])):
             f = getattr(d, name)
             f.argtypes, f.restype = args, i64
+        try:  # (a failed loop's own words for the error log; an older library hasn't got it)
+            d.sw_panic_text.argtypes = [ctypes.c_void_p, i64, ctypes.POINTER(i64)]
+            d.sw_panic_text.restype = i64
+        except AttributeError:
+            pass
         if d.sw_abi() != ABI:
             _why = "another version (%d)" % d.sw_abi()
             return None
@@ -325,11 +332,101 @@ def _in(a, dtype):
     return np.ascontiguousarray(a, dtype)
 
 
-def _failed_once(name, code):
-    if name not in _failed:
-        _failed.add(name)
-        from files import errors
-        errors.note("own loops", "%s refused a call (%d): its twin or the NumPy way did it (slower)" % (name, code))
+MISSING = -9  # (not a library answer: this library hasn't got the loop at all, an older one than the program)
+WHY = {STOPPED: "it stopped part way (a mistake inside the loop)",
+       MISSING: "this library doesn't have it (the library is older than the program)"}
+_panic_lock = threading.Lock()
+_panics_seen = 0  # (the library's panics already written to the log)
+_panics_waiting = 0  # (panic_poll: a count it saw one poll ago and left for the failing call's own entry)
+
+
+def panic_text(take=True):
+    """The library's last caught panic in its own words ("panicked at <file>:<line>: <what>"), if there was one
+    since the last take; else "". An older library without sw_panic_text: ""."""
+    global _panics_seen
+    f = getattr(_dll, "sw_panic_text", None) if _dll is not None else None
+    if f is None:
+        return ""
+    buf, n = ctypes.create_string_buffer(512), ctypes.c_int64(0)
+    with _panic_lock:
+        count = f(buf, 512, ctypes.byref(n))
+        if count <= _panics_seen:
+            return ""
+        if take:
+            _panics_seen = count
+    return " ".join(buf.raw[:n.value].decode("utf-8", "replace").split())
+
+
+def panic_poll():
+    """(the window's thread, every errors.POLL_MS) A panic no failing call wrote up (a loop whose caller quietly
+    takes its NumPy way, a sound thread's): written to the log + said once. Left alone for one poll first, so the
+    failing call's own fuller entry gets it."""
+    global _panics_waiting
+    f = getattr(_dll, "sw_panic_text", None) if _dll is not None else None
+    if f is None:
+        return
+    count = f(None, 0, None)
+    if count <= _panics_seen:
+        _panics_waiting = 0
+    elif _panics_waiting != count:
+        _panics_waiting = count
+    else:
+        said = panic_text()
+        if said:
+            from files import errors
+            errors.loop_failed("A fast loop stopped part way (a mistake inside the loop).\n"
+                               "The loop said: %s\n"
+                               "What Spiderweb did instead: used the slower way for that part; the result is the "
+                               "same.\n" % said)
+
+
+def _given(args):
+    """What a loop was handed, as sizes and kinds only (never the notes themselves)."""
+    out = []
+    for a in args or ():
+        if isinstance(a, np.ndarray):
+            shape = "" if a.ndim == 1 else " (%s)" % " x ".join(str(n) for n in a.shape)
+            out.append("%s %s%s" % (format(a.size, ","), a.dtype, shape))
+        elif isinstance(a, (bytes, bytearray, memoryview)):
+            out.append("%s bytes" % format(len(a), ","))
+        elif isinstance(a, bool):
+            out.append("yes" if a else "no")
+        elif isinstance(a, (int, float, np.integer, np.floating)):
+            out.append("the number %r" % (a.item() if isinstance(a, np.generic) else a))
+        else:
+            out.append("a %s" % type(a).__name__)
+    return "; ".join(out)
+
+
+def _failed_once(name, code, args=None, tell=True, did=None):
+    """A loop failed a call: written to the error log once a session per loop (what failed, why, the loop's own
+    words, what it was given as sizes, who asked for it, what was done instead) and the user told once a start
+    (user 2026-12-24). tell False: logged only (the caller raises its own error)."""
+    if name in _failed:
+        return
+    _failed.add(name)
+    import traceback
+    from files import errors
+    errors.note("own loops", "%s failed a call (%d): the slower way did it" % (name, code))
+    if code not in (STOPPED, MISSING):
+        # (FAILED / NEED_COPY = a loop saying "not for this input" on purpose (a NaN point, a kind of number it
+        # can't take safely): its slower way is the plan, not a failure. The state line above still shows it
+        # beside any later error)
+        return
+    said = panic_text() if code == STOPPED else ""
+    here = os.path.dirname(os.path.abspath(__file__))
+    stack = [f for f in traceback.extract_stack()[:-1]
+             if not (os.path.dirname(os.path.abspath(f.filename)) == here
+                     and os.path.basename(f.filename) in ("native.py", "native_wraps.py"))][-10:]
+    lines = ['Fast loop "%s" failed: %s.' % (name, WHY.get(code, "it gave %d" % code))]
+    if said:
+        lines.append("The loop said: %s" % said)
+    if args:
+        lines.append("It was given: %s" % _given(args))
+    lines.append("What Spiderweb did instead: %s" % (
+        did or "used the slower way for this part; the result is the same."))
+    lines.append("Asked for by:\n%s" % "".join(traceback.format_list(stack)).rstrip("\n"))
+    errors.loop_failed("\n".join(lines) + "\n", tell)
 
 
 def arg_kinds(f):
@@ -498,7 +595,7 @@ class Loops(Wraps):
         for name, needs in NEEDS.items():  # (a loop the library hasn't got: fastloops' own)
             if ext is None or not all(hasattr(ext, x) for x in needs):
                 if base is not None and hasattr(base, name):
-                    self.__dict__[name] = getattr(self._plain, name)
+                    self.__dict__[name] = self._missing(name) if ext is not None else getattr(self._plain, name)
         self.dll = dll
         self.x = ext
         if ext is not None:  # (the extension's functions take the same arguments as the ctypes ones)
@@ -509,6 +606,14 @@ class Loops(Wraps):
         self.__dict__["limit_dsp"] = limiter(dll)
         self.__dict__["clip_dsp"] = clipper(dll)  # (... and its cut at full volume after it: synth._Limited._clip_on)
         self.__dict__["stage_dsp"] = stager(dll)  # (... and Kestrel's Balanced / Brickwall on it: synth._Limited)
+
+    def _missing(self, name):
+        """The slower loop for one this library hasn't got (an older library than the program), written to the log
+        + said the first time it's used."""
+        def twin(*args):
+            _failed_once(name, MISSING, args)
+            return getattr(self._plain, name)(*args)
+        return twin
 
     @property
     def base(self):
@@ -536,8 +641,10 @@ class Loops(Wraps):
             if got == NO_MEMORY:
                 _out_of_memory(name)
             if got == STOPPED and name.startswith(STATE_LOOPS):
+                _failed_once(name, got, args, tell=False, did="stopped this action (the loop keeps its place in "
+                             "what it was given, so the slower way couldn't take over).")
                 raise RuntimeError("own loop %s stopped part way" % name)
-            _failed_once(name, got)
+            _failed_once(name, got, args)
         return got
 
     def _stir_again(self, got, x, y, fp, ip, ox, oy, many, fallback):
@@ -551,7 +658,7 @@ class Loops(Wraps):
         if got < 0:
             if got == NO_MEMORY:
                 _out_of_memory("stir_spots")
-            _failed_once("stir_spots", got)
+            _failed_once("stir_spots", got, (x, y, fp, ip, ox, oy))
             fallback(x, y, fp, ip, ox, oy)
 
     def stir_spots(self, x, y, fp, ip, ox, oy):
@@ -577,7 +684,7 @@ class Loops(Wraps):
         if m < 0:
             if m == NO_MEMORY:
                 _out_of_memory("winner_pieces")
-            _failed_once("winner_pieces", m)
+            _failed_once("winner_pieces", m, (group, s, e, rank, order))
             return self.base.winner_pieces(group, s, e, rank, order)
         return note, ps, pe, m
 
@@ -589,7 +696,7 @@ class Loops(Wraps):
         if got < 0:
             if got == NO_MEMORY:
                 _out_of_memory("key_order")
-            _failed_once("key_order", got)
+            _failed_once("key_order", got, (key, a, b, c))
             return fallback(key, a, b, c)
         return out
 

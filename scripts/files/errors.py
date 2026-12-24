@@ -28,7 +28,10 @@ _app = None
 _crash_file = None  # (kept open the whole run: faulthandler writes into it)  # the window, once there is one
 _told = False
 _told_memory = False  # (out of memory said once too, apart from other errors)
-_pending = collections.deque()  # (saved, memory) notes from other threads, shown by the window's thread (_poll)
+_told_loop = False  # (a fast loop failed: said once too, apart from other errors; user 2026-12-24)
+_pending = collections.deque()  # (saved, memory) notes from other threads, shown by the window's thread (_poll);
+# memory = "loop" for a failed fast loop's note
+_polls = []  # (functions the window's thread calls every POLL_MS: every_poll)
 POLL_MS = 250
 _seen = {}  # error text -> times it happened this session (an error on every mouse move would flood the log)
 # What this PC and session use (PC, screen, MIDI out, soundfont, Hz preview...): topic -> text. Each change is a
@@ -175,7 +178,19 @@ def move_old_logs():
 
 
 def tell_user(saved, fatal=False, memory=False):
-    global _told, _told_memory
+    global _told, _told_memory, _told_loop
+    if memory == "loop":  # (a fast loop failed: the work went on the slower way; once a start, user 2026-12-24)
+        if _told_loop or _app is None:  # (no window: a script or a check; the log has it)
+            return
+        _told_loop = True
+        where = (tr("errors.the_details_were_saved_to", LOG=LOG) if saved else
+                 tr("errors.the_details_couldn_t_be_saved", LOG=LOG))
+        from tkinter import messagebox
+        try:
+            messagebox.showwarning(tr("errors.spiderweb"), tr("errors.a_fast_part_failed", where=where), parent=_app)
+        except Exception:  # noqa: BLE001 (the window is closing)
+            pass
+        return
     if memory and not fatal:  # (out of memory: said in plain words, once, apart from other errors)
         if _told_memory:
             return
@@ -213,6 +228,32 @@ def report(exc_type, exc, tb, where="", fatal=False):
     tell_user(saved, fatal, memory)
 
 
+def loop_failed(text, tell=True):
+    """A fast compiled loop failed (files/native.py): text (what failed, why, what it was given, who asked) goes to
+    the error log under the usual heading; tell = the user is told once a start, from the window's thread."""
+    head = (f"==== {time.strftime('%Y-%m-%d %H:%M:%S')}   Spiderweb {VERSION}   Python {platform.python_version()}"
+            f"   {system_text()}   a fast loop failed")
+    lines = _state_lines()
+    if lines:
+        head += "\n" + lines.rstrip("\n")
+    text = hide_folders(text)
+    if sys.stderr:  # started from a console: show it there too
+        print(head, text, sep="\n", file=sys.stderr)
+    saved = append(LOG, OLD_LOG, f"{head}\n{text}\n")
+    if not tell:
+        return
+    if threading.current_thread() is not threading.main_thread() and _app is not None:
+        _pending.append((saved, "loop"))  # (never Tk from another thread: the window's own poll shows it)
+        return
+    tell_user(saved, memory="loop")
+
+
+def every_poll(f):
+    """f() called by the window's thread every POLL_MS from now on (once per f)."""
+    if f not in _polls:
+        _polls.append(f)
+
+
 def drain():
     """(window's thread) Shows the notes other threads left in _pending."""
     while True:
@@ -226,6 +267,11 @@ def drain():
 def _poll():
     """(window's thread) Looks for notes from other threads every POLL_MS, as long as the window lives."""
     try:
+        for f in list(_polls):
+            try:
+                f()
+            except Exception:  # noqa: BLE001 (a watcher must never stop the notes)
+                pass
         drain()
         _app.after(POLL_MS, _poll)
     except Exception:  # noqa: BLE001 (window closed)
