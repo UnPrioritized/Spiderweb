@@ -193,6 +193,7 @@ class TrackList(tk.Canvas):
         # redraw's parts (layer): name -> what was drawn last time; while one is drawn, its items are written down
         # here instead of sent (_rec), the names drawn this redraw (_drawn)
         self._layers, self._rec, self._drawn, self._moved = {}, None, set(), False
+        self._grey_key = self._line_key = None  # (the grey + play line as drawn last: draw_playhead)
         self._names_off = 0  # (how far up the name rows' items are moved now: draw_names)
         self._ahead = None  # (paint_ahead waiting)
         self.tip = Tooltip(self, "")
@@ -3101,6 +3102,7 @@ class TrackList(tk.Canvas):
         if self._moved:  # (a part drawn again lands on top: every part back in drawing order)
             for tag in LAYER_ORDER:
                 self.tag_raise(tag)
+            self._grey_key = self._line_key = None  # (the grey and the play line go back on top of them)
         self.draw_playhead()
         for bar in self.bars:
             bar.refresh()
@@ -4329,18 +4331,34 @@ class TrackList(tk.Canvas):
         self.draw_playhead()
 
     def draw_playhead(self):
-        self.delete("playhead")
+        """The play line and Rendered ahead's grey; each touched only when it moved by a pixel (the grey made again
+        every play tick repainted the whole list: constant CPU)."""
         if self.sx is None or not self.winfo_ismapped():
+            self.delete("playhead")
+            self._grey_key = self._line_key = None
             return
         w, h = self.winfo_width(), self.winfo_height()
         ahead = getattr(self.app, "ahead_play", None)
+        spans = []
         if ahead is not None and w > self.name_w:  # (M4: Rendered ahead's faint grey, as on the piano roll)
             for a, b in ahead.grey_beats(self.x2t(self.name_w), self.x2t(w)):
                 a, b = max(self.name_w, round(self.t2x(a))), min(w, round(self.t2x(b)))
                 if b > a:
-                    self.create_rectangle(a, self.ruler_h, b, h, fill=look.AHEAD_UNMADE, outline="",
-                                          stipple="gray12", tags=("playhead", "ahead"))
+                    spans.append((a, b))
+        key = (spans, self.ruler_h, h)
+        if key != self._grey_key:
+            self._grey_key = key
+            self.delete("ahead")
+            for a, b in spans:
+                self.create_rectangle(a, self.ruler_h, b, h, fill=look.AHEAD_UNMADE, outline="",
+                                      stipple="gray12", tags=("playhead", "ahead"))
+            self._line_key = None  # (the play line stays over the grey)
         x = self.t2x(self.app.playhead)  # (beat 0 on a name_w part way into a pixel: never rounded under the names)
         x = max(round(x), math.ceil(self.name_w)) if x >= self.name_w - 1 else round(x)
+        key = (x, w, h, self.name_w)
+        if key == self._line_key:
+            return
+        self._line_key = key
+        self.delete("playhead&&!ahead")
         if self.name_w <= x <= w:
             self.create_line(x, 0, x, h, fill=look.PLAY_LINE, width=max(1, round(self.scale)), tags="playhead")
