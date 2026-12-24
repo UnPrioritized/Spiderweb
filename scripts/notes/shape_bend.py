@@ -421,10 +421,11 @@ class StirBend:
                                                                 self.rr))
         return got[1]
 
-    def home(self, qx, qy):
+    def home(self, qx, qy, fold=None):
         """Unit-box points -> (the points look() brings back to them, how far the worst stayed from home): a first
         guess, then Newton's way. Many points: one compiled loop for both (files/fastloops.stir_home, each point on
-        its own: the very same numbers), which leaves only the points it couldn't settle to solve's rescues."""
+        its own: the very same numbers), which leaves only the points it couldn't settle to solve's rescues.
+        fold: rescued's (the caller drops the answer when the worst is farther than this)."""
         if self._seed is None:
             self._seed = searcher(self.look)
         fast = self._compiled(self.plain, len(qx))
@@ -437,7 +438,7 @@ class StirBend:
             return x, y, 0.0
         if not (err > 1e-6).any():  # (nothing to rescue: err is already look(x, y)'s distance from home)
             return x, y, float(err.max())
-        x, y = rescued(self.look, qx, qy, x, y, err, self._seed)
+        x, y = rescued(self.look, qx, qy, x, y, err, self._seed, fold)
         lx, ly = self.look(x, y)
         return x, y, float(np.hypot(lx - qx, ly - qy).max())
 
@@ -529,7 +530,7 @@ class StirBend:
     def forward_unit(self, qx, qy):
         """Unit-box points -> the points look() brings back to them (Newton's way from guess)."""
         qx, qy = np.array(qx, np.float64, ndmin=1), np.array(qy, np.float64, ndmin=1)
-        x, y, worst = self.home(qx, qy)
+        x, y, worst = self.home(qx, qy, FOLD)
         if len(x):  # (how far the worst point stayed from home: a fold = the lines can't show it, pulled() can)
             self.worst = max(self.worst, worst)
             if self.worst > FOLD:
@@ -2209,11 +2210,15 @@ def newton(look, qx, qy, x, y):
     return x, y, err
 
 
-def rescued(look, qx, qy, x, y, err, seed=None):
-    """solve's rescues of the points newton left far from home (x, y, err: its answer, changed in place)."""
+def rescued(look, qx, qy, x, y, err, seed=None, fold=None):
+    """solve's rescues of the points newton left far from home (x, y, err: its answer, changed in place).
+    fold: the caller gives up on the whole answer when any point stays farther from home than this (forward_unit's
+    FOLD), so the fine search first tries a few of the lost points and stops there when one of them stays lost
+    (it stays in x, y as it was: the caller sees it)."""
     bad = np.nonzero(err > 1e-6)[0]
-    if len(bad) and len(bad) < len(x):  # (from a found neighbour: along a line, the next point is near)
-        good = np.nonzero(err <= 1e-6)[0]
+    good = np.nonzero(err <= 1e-6)[0]
+    # (len(good): NaN points count as neither, so there may be no found neighbour at all)
+    if len(bad) and len(bad) < len(x) and len(good):  # (from a found neighbour: along a line, the next point is near)
         for _ in range(2):
             near = good[np.clip(np.searchsorted(good, bad), 0, len(good) - 1)]
             gx, gy = x[near] + (qx[bad] - qx[near]), y[near] + (qy[bad] - qy[near])
@@ -2227,6 +2232,16 @@ def rescued(look, qx, qy, x, y, err, seed=None):
                 break
             good = np.nonzero(err <= 1e-6)[0]
     if len(bad) and seed is not None:  # (still lost: started again from the nearest spot a fine search found)
+        if fold is not None and len(bad) > PROBE:
+            # (a fold usually leaves many lost points with nowhere to go; the fine search costs SEARCH x SEARCH
+            # looks a point, all thrown away then. A point lost here is lost in the whole search too: with one
+            # never settling, solve_plain runs every step either way, each point on its own)
+            some = bad[:: len(bad) // PROBE][:PROBE]
+            gx, gy = seed(qx[some], qy[some])
+            sx_, sy_ = solve_plain(look, qx[some], qy[some], gx, gy)
+            tx, ty = look(sx_, sy_)
+            if (np.minimum(np.hypot(tx - qx[some], ty - qy[some]), err[some]) > fold).any():
+                return x, y
         gx, gy = seed(qx[bad], qy[bad])
         sx_, sy_ = solve_plain(look, qx[bad], qy[bad], gx, gy)
         tx, ty = look(sx_, sy_)
@@ -2236,6 +2251,7 @@ def rescued(look, qx, qy, x, y, err, seed=None):
     return x, y
 
 
+PROBE = 256  # (rescued: lost points the fine search tries first when a fold ends the attempt anyway)
 SEARCH = 241  # (the fine search's spots each way, over SEARCH_SPAN of the box)
 SEARCH_SPAN = (-1.0, 2.0)
 CELLS_MOST = 8_000_000  # (LiquifyBend._seeded: bucket entries of the moved cells at most (memory); past it the

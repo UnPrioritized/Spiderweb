@@ -49,6 +49,8 @@ BIG_GAPS = 4096  # (gap_ticks: anchors past this = written into arrays made in P
 FACES_MANY = 2048  # (face_build: lines from which its slabs are shared out on half the cores)
 BLOCK_MANY = 20000  # (block_notes: notes from which they're shared out on half the cores)
 ROWS_MANY = 20000  # (row_bounds / key_wrap: notes from which they're shared out on half the cores)
+HOME_SLICE = 32768  # (stir_home: points a call, so other loops get the pool's threads in between; past the
+# library's 20,000 from which a call is shared out on the cores: smaller slices ran on one core, 7x slower)
 
 
 def rows_of(out, m):
@@ -278,8 +280,19 @@ class Wraps:
         if f is None:
             return None
         qx, qy = np.ascontiguousarray(qx, np.float64), np.ascontiguousarray(qy, np.float64)
-        ox, oy, err = np.empty(len(qx)), np.empty(len(qx)), np.empty(len(qx))
-        return (ox, oy, err) if f(qx, qy, fp, ip, int(steps), float(eps), ox, oy, err, True) >= 0 else None
+        n = len(qx)
+        ox, oy, err = np.empty(n), np.empty(n), np.empty(n)
+        steps, eps = int(steps), float(eps)
+        # (in slices: the piano roll's painting shares the pool's threads and gets its turn between them; one call
+        # for a strong stir on a big shape held it up for seconds. Each point on its own: the very same numbers)
+        a = 0
+        while True:
+            b = a + HOME_SLICE if n - a >= 2 * HOME_SLICE else n  # (the rest joins the last slice: never a small one)
+            if f(qx[a:b], qy[a:b], fp, ip, steps, eps, ox[a:b], oy[a:b], err[a:b], True) < 0:
+                return None
+            if b >= n:
+                return ox, oy, err
+            a = b
 
     def liquify_sample(self, a, x, y, out):
         self._run("liquify_sample", (a, x, y, out, True), "liquify_sample")

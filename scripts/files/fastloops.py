@@ -7449,6 +7449,7 @@ def warm():
                    np.ones(midi_piece.QS, np.int8), np.zeros(4, np.int64), np.zeros(4, np.int64), np.zeros(4, np.int64))
     unique_keep(np.zeros((2, 3), np.int64), 2)
     stir_home(e0, e0, fp, ip, 40, 1e-10)
+    _stir_home_cores(e0, e0, fp, ip, 40, 1e-10, e0.copy(), e0.copy(), e0.copy())
     clip_walk(bytes(46))
     rides_walk(bytes(36))
     byte_runs(np.zeros(4, np.uint8), np.zeros(2, np.int64), np.ones(2, np.int64), np.zeros(2, np.uint8))
