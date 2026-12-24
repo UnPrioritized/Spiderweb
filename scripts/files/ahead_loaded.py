@@ -318,6 +318,8 @@ class LoadedSong:
             parts.append(out[:w].tobytes())
             del b
             a = e
+            if runs.last_track and runs.slabs is not None and e < n_cp:  # (the notes still to come: from there on)
+                runs.passed(int(t.cp_tick[e]))
         return b"".join(parts)
 
     def _gslots(self, j):
@@ -858,6 +860,8 @@ class LoadedSong:
             for j, c, k, lo, hi in group:
                 if cancel is not None and cancel.is_set():  # (stopped: let go now, hunt 11-04)
                     return None
+                if runs is not None:
+                    runs.last_track = j == group[-1][0]
                 t = lm.tracks[j]
                 skip = lm.skip_of(j)
                 cnt, vel = np.zeros(midi_piece.QS, np.int64), np.full(midi_piece.QS, 64, np.int64)
@@ -915,9 +919,8 @@ class LoadedSong:
                 del out, b
                 got.append([j, body, None, None, None, None])
                 pend[j] = (c, held, cnt[held], vel[held], ontk[held], ends[held], own)
-        if runs is not None and runs.busy_most is None:  # (a walking thread's own batches: the last one sorted here,
-            runs.flush()                                   # its lists let go)
-            runs.k = runs.s = runs.c = runs.t = None
+        if runs is not None and runs.slabs is not None:  # (a walking thread's own batches)
+            runs.done()
         return got, pend, copies
 
     def midi(self, f0, f1, counted=False, dry=False, cancel=None):
@@ -984,7 +987,7 @@ class LoadedSong:
         # the tracks' order = the same notes in the same order; Shinki's 457 s: one core walked 9 s of the piece's 15)
         groups = _groups(todo, WALK_GROUPS * WALK_WORKERS) if runs is not None and WALK_WORKERS > 1 else [todo]
         if len(groups) > 1:
-            parts = [runs.fork() for _ in groups]
+            parts = runs.fork(len(groups), t_pre, t_copy, sum(e[4] - e[3] for e in todo))
             try:
                 walks = [_walk_pool().submit(self._walk_group, g, p, *at) for g, p in zip(groups, parts)]
             except RuntimeError:  # (the program is closing: its pool won't take more)
@@ -1180,8 +1183,10 @@ def _sort_pool():
 
 WALK_BATCH = 1 << 20  # notes a walking thread gathers before it sorts them (each thread has lists that long)
 WALK_SLICE = 2 << 20  # ... and the bytes of a big track it walks at a time (so a slice's notes fit a batch)
+SLAB_BYTES = 64 << 20  # a time slab of a counted piece: about this many bytes of the tracks (_Runs.fork)
+SLABS_MOST = 256
 WALK_GROUPS = 8  # groups of tracks a walking thread (walked in the song's order: the ones done are merged into one
-# list while the rest are walked; 2 a thread held every group's list to the end, ~6 GB in Shinki's wall)
+# list while the rest are walked, so only the groups being walked hold their notes unfolded)
 WALK_WORKERS = max(1, min(8, (os.cpu_count() or 2) // 2))  # threads walking a counted piece's tracks (half the cores:
 # the walk, its reads and the sorting let go of Python's lock; the card's own piece runs beside them)
 _WALKERS = []
@@ -1235,6 +1240,9 @@ class _Batches:
         self.stack = []  # (folded lists or their jobs, oldest first: flush)
         self.t = None  # (the sort's own lists, kept by a walking thread's batches)
         self.sysex = False
+        self.slabs = None  # (a walking thread's: its own entry in each time slab, _Runs.fork)
+        self.passed_to = 0  # (... the slabs it has said are whole)
+        self.last_track = False  # (... walking its group's last track: slabs behind it are whole)
 
     def _new(self):
         # (nothing filled in: the walk writes keys + velocities, took() / held() the counts)
@@ -1283,8 +1291,15 @@ class _Batches:
             if self.t is None or len(self.t[0]) < n:
                 self.t = np.empty(self.cap, np.int64), np.empty(self.cap, np.uint8), np.empty(self.cap, np.int64)
             m = sort(k, s, c, n, *self.t, bits)
-            self.stack.append((k[:m].copy(), s[:m].copy(), c[:m].copy()))
-            _tier(self.stack)
+            # (cut at the slabs' ticks, each stretch onto this group's stack in its slab: _Runs.join)
+            at = [0] + np.searchsorted(k[:m], self.cuts).tolist() + [m]
+            with self.lock:
+                for e, a, b in zip(self.slabs, at, at[1:]):
+                    if b > a:
+                        if e.whole:
+                            raise RuntimeError("counted notes for a slab said whole")
+                        e.stack.append((k[a:b].copy(), s[a:b].copy(), c[a:b].copy()))
+                        _tier(e.stack)
             return
 
         def job():
@@ -1300,6 +1315,50 @@ class _Batches:
         busy = [f for f in self.stack if not isinstance(f, tuple) and not f.done()]
         if len(busy) > self.busy_most:  # (batches waiting to be sorted held at most this many: memory)
             busy[0].result()
+
+
+    def passed(self, tick):
+        """(a walking thread's, on its group's last track) Every note still to come is on `tick` or later: the
+        slabs wholly before it are whole for this group (merged with its neighbours' right away, _Runs.join)."""
+        upto = int(np.searchsorted(self.bounds, tick, "right"))
+        if upto > self.passed_to:
+            self.flush()
+            with self.lock:
+                for e in self.slabs[self.passed_to:upto]:
+                    e.whole = True
+            self.passed_to = upto
+
+    def done(self):
+        """(a walking thread's) Its group is walked: the last batch sorted, every slab whole, its lists let go."""
+        self.flush()
+        with self.lock:
+            for e in self.slabs:
+                e.whole = True
+        self.k = self.s = self.c = self.t = None
+
+
+class _Slab:
+    """One group's sorted batches inside one time slab (oldest first), and whether more can still come."""
+    __slots__ = ("whole", "stack")
+
+    def __init__(self):
+        self.whole, self.stack = False, []
+
+
+def _settled(st):
+    """A stack of sorted batches (lists or their jobs) as one list (None when empty): what is being sorted / merged
+    waited for, neighbours merged as they come (_tier), the rest one after another from the newest, smallest ones
+    (all pairs at once held every list twice)."""
+    from concurrent.futures import FIRST_COMPLETED, wait
+    while _tier(st):
+        wait([f for f in st if not isinstance(f, tuple)], None, FIRST_COMPLETED)
+    parts = [f if isinstance(f, tuple) else f.result() for f in st]
+    while len(parts) > 1:
+        b = parts.pop()
+        parts[-1] = _merged(parts[-1], b)
+        del b
+    st[:] = parts
+    return parts[0] if parts else None
 
 
 def _tier(st):
@@ -1479,42 +1538,58 @@ class _Runs(_Batches):
         self.dry = False  # (a lead-up's piece: only the hand-over, no tracks written)
         _Batches.__init__(self, self.bars, self.bar_ch, int(t_copy - base_t + 1).bit_length() + 16, 2 * SORT_WORKERS)
 
-    def fork(self):
-        """Batches of their own for one of several walking threads (join() takes them back)."""
-        part = _Batches(self.bars, self.bar_ch, self.bits, None)
-        part.cap = WALK_BATCH
-        return part
+    def fork(self, groups, t_lo, t_hi, size):
+        """Batches of their own for each of `groups` walking jobs (join() takes them back). The piece's ticks t_lo ..
+        t_hi (`size` bytes to walk) are cut into SLAB_BYTES time slabs: each job files its sorted notes by slab, and
+        a slab is merged across neighbouring groups as soon as they are past it."""
+        n = int(min(SLABS_MOST, max(1, size // SLAB_BYTES)))
+        bounds = np.unique(np.linspace(t_lo, t_hi, n + 1)[1:-1].astype(np.int64))  # (where a slab ends, the next starts)
+        self.lock = threading.Lock()
+        self.chains = [[_Slab() for _ in range(groups)] for _ in range(len(bounds) + 1)]
+        parts = []
+        for g in range(groups):
+            part = _Batches(self.bars, self.bar_ch, self.bits, None)
+            part.cap, part.lock, part.bounds, part.cuts = WALK_BATCH, self.lock, bounds, (bounds - self.base) << 16
+            part.slabs = [chain[g] for chain in self.chains]
+            parts.append(part)
+        return parts
 
     def join(self, parts, walks):
-        """The walking threads' batches (parts, each with its walk's job, in the tracks' order) put before whatever
-        comes after them. Neighbouring groups both walked become one stack right away and are merged down (_tier)
-        while the others still walk: all kept to the end, a wall's piece held ~6 GB of lists at once. Returns what
-        the walks gave."""
+        """The walking jobs' notes (parts, each with its walk's job, in the tracks' order) put before whatever comes
+        after them. While they walk, in every slab the neighbouring groups that are past it become one stack and
+        are merged down (_tier): the same stacks of notes come from track after track, and kept apart to the end a
+        wall's piece held ~6 GB of lists (a giant track's own notes fold only against the other tracks'). The
+        slabs don't share a tick, so at the end they are put one after another. Returns what the walks gave."""
         from concurrent.futures import FIRST_COMPLETED, wait
-        chain = [[w, p, None] for w, p in zip(walks, parts)]  # (walk's job or None once taken, part, its stack)
-        gave = {}
         while True:
-            busy = []
-            for e in chain:
-                if e[0] is not None and e[0].done():
-                    gave[id(e[1])] = e[0].result()  # (its error raised here)
-                    e[0], e[2] = None, e[1].stack
-                    self.sysex |= e[1].sysex
-            k = 0
-            while k < len(chain):
-                e = chain[k]
-                if e[0] is None:
-                    while k + 1 < len(chain) and chain[k + 1][0] is None:
-                        e[2] += chain.pop(k + 1)[2]
-                    busy += _tier(e[2])
-                else:
-                    busy.append(e[0])
-                k += 1
-            if len(chain) == 1 and chain[0][0] is None:
+            left = [w for w in walks if not w.done()]
+            with self.lock:
+                for chain in self.chains:
+                    k = 0
+                    while k < len(chain):
+                        e = chain[k]
+                        if e.whole:
+                            while k + 1 < len(chain) and chain[k + 1].whole:
+                                gone = chain.pop(k + 1)  # (its walking job still holds it: its lists not kept there)
+                                e.stack += gone.stack
+                                gone.stack = None
+                            _tier(e.stack)
+                        k += 1
+            if not left:
                 break
-            wait(busy, 0.2, FIRST_COMPLETED)
-        self.stack = chain[0][2] + self.stack
-        return [gave[id(p)] for p in parts]
+            wait(left, 0.1, FIRST_COMPLETED)
+        gave = [w.result() for w in walks]  # (a walk's error raised here)
+        if any(len(chain) != 1 or not chain[0].whole for chain in self.chains):  # (a walk stopped half-way)
+            return [None]
+        self.sysex |= any(p.sysex for p in parts)
+        for chain in self.chains:  # (every slab's last merges started, then each waited for)
+            _tier(chain[0].stack)
+        lists = [x for x in (_settled(chain[0].stack) for chain in self.chains) if x is not None]
+        self.chains = None
+        if lists:
+            self.stack = [lists[0] if len(lists) == 1 else tuple(np.concatenate(col) for col in zip(*lists))] + self.stack
+        del lists
+        return gave
 
     def held(self, j, start, qs, vel, cnt):
         """Track j's held copies (start ticks, channel x 256 + key, velocities, counts or None = one each), in the
@@ -1627,17 +1702,8 @@ class _Runs(_Batches):
         """Everything folded so far as one list: the sorted batches merged, neighbours only (the earlier tracks'
         runs first)."""
         self.flush()
-        while _tier(self.stack):  # (what is being sorted / merged: waited for, neighbours merged as they come)
-            from concurrent.futures import FIRST_COMPLETED, wait
-            wait([f for f in self.stack if not isinstance(f, tuple)], None, FIRST_COMPLETED)
-        parts = [f if isinstance(f, tuple) else f.result() for f in self.stack]
-        # (the rest one after another from the newest, smallest ones: all pairs at once held every list twice)
-        while len(parts) > 1:
-            b = parts.pop()
-            parts[-1] = _merged(parts[-1], b)
-            del b
-        self.stack = parts
-        return self.stack[0] if self.stack else (np.zeros(0, np.int64), np.zeros(0, np.uint8), np.zeros(0, np.int64))
+        got = _settled(self.stack)
+        return got if got is not None else (np.zeros(0, np.int64), np.zeros(0, np.uint8), np.zeros(0, np.int64))
 
     ROWS = 1 << 22  # (counted notes written at a time)
     TURN = 1 << 19  # (... turned into frames at a time, on each core: a few lists that long each)
