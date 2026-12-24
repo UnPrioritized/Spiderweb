@@ -375,7 +375,7 @@ class Preview:
             chans = c + (c >= 9)
         msgs = [(t, s | c & 15 | a << 8 | b << 16 | (c >> 4) << 24) for t, s, a, b, c in raw]
         engine = mode[0]
-        if engine == "merlin" and merlin_gap(msgs, font_list(self.cfg)):
+        if engine == "merlin" and merlin_gap(font_list(self.cfg)):
             engine = "kestrel"
         return engine, Song.on_channels(notes, chans, msgs, ppq, bpm, tempo)
 

@@ -34,36 +34,11 @@ START_S = 5.0  # seconds made from the play line before playing starts (the firs
 START_LOWER_S = 3.0  # a start waiting longer than this (first piece back): Lower it by itself may lower
 
 
-def merlin_gap(ccs, fonts):
-    """Why Merlin can't make this song yet (a key of "ra.kestrel_*"), or None: more than one soundfont ("fonts"),
-    any CC line but pitch bends + their bend range ("cc"): its README says CC7 / CC11 aren't applied properly yet,
-    and a pan line (measured, R8: dev/scratch/r8_seams.py) came out different depending on where a piece starts
-    (-45 dB, the same every run); bends (31-EDO, Hz bass) measured exact."""
-    if len(fonts) > 1:
-        return "fonts"
-    if any((m & 0xF0) not in (0xE0, 0xB0) or (m & 0xF0) == 0xB0 and (m >> 8) & 0x7F not in _BEND_RANGE
-           for _, m in ccs or ()):
-        return "cc"
-    return None
-
-
-_BEND_RANGE = (101, 100, 6, 38)  # (RPN 0 = the bend range: its controllers)
-
-
-def loaded_gap(lm):
-    """merlin_gap for a loaded MIDI: "cc" when any of its tracks has a controller other than the bend range (its
-    counts per channel x kind, midi_index c_kinds: nothing read). Measured 2026-11-03: a volume + pan line made
-    Merlin's piece differ from its whole render by -59 dB."""
-    from files.midi_index import CC_KINDS
-    for t in lm.tracks:
-        kinds = getattr(t, "c_kinds", None)
-        if kinds is None or not len(kinds):
-            continue
-        kinds = np.asarray(kinds).reshape(-1, 2)
-        kind = kinds[:, 0] % CC_KINDS
-        if ((kind < 128) & ~np.isin(kind, _BEND_RANGE) & (kinds[:, 1] > 0)).any():
-            return "cc"
-    return None
+def merlin_gap(fonts):
+    """Why Merlin can't make this song (a key of "ra.kestrel_*"), or None: more than one soundfont ("fonts"). (CC lines
+    went to Kestrel too, or by a tick "exact", until Kestrel 1.5.0's Merlin followed them: 2026-12-24 within 0.1 dB of
+    Kestrel, the same whatever the piece, dev/scratch/k150_pieces.py; tick removed, user.)"""
+    return "fonts" if len(fonts) > 1 else None
 
 
 class DcCompiled:
@@ -264,22 +239,15 @@ class AheadPlay:
         return (engine, tuple(sorted(opts.items())), tuple(font_list(app.hz_preview)), app.kestrel_opts.get("card", ""),
                 playback.edo_shift if app.out.edo else 0.0)
 
-    def engine_for(self, ccs):
-        """(the engine the song is made with, why Kestrel stands in for Merlin or None). R6: what Merlin can't do yet
-        goes to Kestrel by itself: channel volume / expression lines (CC7 / CC11: Merlin doesn't apply them yet),
-        more than one soundfont (refused). While playing: the Engine picked at Play (a change waits for the next Play,
-        like every other setting; it switched mid-song at the next edit, hunt 2026-11-03)."""
+    def engine_for(self):
+        """(the engine the song is made with, why Kestrel stands in for Merlin or None): more than one soundfont goes
+        to Kestrel by itself (Merlin refuses it). While playing: the Engine picked at Play (a change waits for the
+        next Play, like every other setting; it switched mid-song at the next edit, hunt 2026-11-03)."""
         from window.hz_preview import font_list
         from files.render_ahead import engine_used
         engine = self.picked if self.audio is not None and self.picked else engine_used(self.app.ahead_engine.get())
-        lm = self._loaded()
-        if engine != "merlin":  # (BASSMIDI with a loaded MIDI: the card's piece files read by BASSMIDI, L4)
-            return engine, None
-        # (31-EDO's per-note-name tuning: Merlin plays it since our Kestrel fork's per-note tuning, measured equal
-        # to Kestrel 2026-11-13, dev/scratch/hear_edo_merlin.py)
-        why = merlin_gap(ccs, font_list(self.app.hz_preview)) or (loaded_gap(lm) if lm is not None else None)
-        if why == "cc" and not self.app.ahead_opts.get("exact"):  # (user 2026-11-03: speed first unless ticked)
-            why = None
+        # (BASSMIDI with a loaded MIDI: the card's piece files read by BASSMIDI, L4)
+        why = merlin_gap(font_list(self.app.hz_preview)) if engine == "merlin" else None
         return ("kestrel", why) if why else (engine, None)
 
     def song(self, rendered, ccs, ports, ppq, bpm, tempo, engine, at=None):
@@ -391,7 +359,7 @@ class AheadPlay:
         if self.maker is not None:
             lm = getattr(self.maker.song, "lm", None)
             if lm is not None:  # (the hand-overs kept on the loaded MIDI let go too: up to ~600 MB, hunt 11-04)
-                lm._ahead_carries = None
+                lm._ahead_carries = lm._ahead_past = None
             self.maker.close()
         self.maker, self.key = None, None
         self._edo_part = None  # (31-EDO's loaded part: made again when needed)
@@ -408,7 +376,7 @@ class AheadPlay:
         self.stop()  # (the Engine dropdown read anew: engine_for keeps it while playing)
         self.idle_anchor = None  # (made while stopped: kept, played from)
         self.picked = engine_used(self.app.ahead_engine.get())
-        engine, why = self.engine_for(ccs)
+        engine, why = self.engine_for()
         err = self._ensure_maker(engine)
         if err:
             return err
@@ -445,7 +413,7 @@ class AheadPlay:
         again (R5); playing goes on."""
         if self.maker is None:
             return
-        engine, why = self.engine_for(ccs)
+        engine, why = self.engine_for()
         if engine != self.maker.engine:  # (a CC7 / CC11 line drawn or gone: the other engine, all made again)
             err = self._ensure_maker(engine)
             if err:  # (the play waits for a maker that never comes: tick hands this back, the play stops + says it)
@@ -576,7 +544,7 @@ class AheadPlay:
             if parts is None:
                 return True
             rendered, ccs, ports, ppq, bpm, tempo = parts
-            engine, why = self.engine_for(ccs)
+            engine, why = self.engine_for()
             err = self._ensure_maker(engine)
             if err:
                 self._failed_at = seen

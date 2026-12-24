@@ -24,9 +24,7 @@ The Engine row picks what makes the sound:
 
 • Kestrel (graphics card): the same synth as Kestrel (GPU) playback, with its own settings here. Exact, but much slower than Merlin.
 
-Merlin doesn't play controllers exactly yet: volume, expression, pan, sustain pedal and CC lines other than pitch bends (for example an Hz bass's volume or pan lines, or a loaded MIDI's). Unticked (at first), "Use Kestrel where Merlin isn't exact" lets Merlin make them anyway: fast, but a little off. Ticked, songs with them are made with Kestrel, and the status line says so.
-
-Merlin can't use more than one soundfont yet either: with several in the list, Kestrel always makes the sound, and a line under the tick says so.
+Merlin can't use more than one soundfont yet: with several in the list, Kestrel always makes the sound, and a line under Engine says so.
 
 • BASSMIDI (processor): works on any PC. Slower to make in busy parts.
 
@@ -60,4 +58,4 @@ Render ahead, Slow down to keep up and Lower it by itself work at once, even whi
 
 The [page:hz_preview|Hz bass preview] has an Engine choice of its own (Hz settings… → Preview): with Merlin or Kestrel picked there, it uses Rendered ahead's settings.
 
-Merlin is part of Kestrel 1.4.0, by thtstickyboi (see [page:kestrel|Kestrel (GPU) playback]).
+Merlin is part of Kestrel 1.5.0, by thtstickyboi (see [page:kestrel|Kestrel (GPU) playback]).

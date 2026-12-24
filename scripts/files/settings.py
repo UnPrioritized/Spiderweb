@@ -164,7 +164,6 @@ APP_KEYS = {
     "ahead_ceiling_db": ("sound", "rendered_ahead_limiter_ceiling_db", float),
     "ahead_bass_voices": ("sound", "rendered_ahead_voice_limit", int),
     "ahead_lower": ("sound", "rendered_ahead_lower_by_itself", bool),
-    "ahead_exact": ("sound", "rendered_ahead_kestrel_where_merlin_not_exact", bool),
     "ahead_while_stopped": ("sound", "rendered_ahead_make_while_stopped", bool),
     "ahead_dc_blocker": ("sound", "rendered_ahead_dc_blocker", bool),
     "ahead_omni_linked": ("sound", "rendered_ahead_omnimidi_both_sides_together", bool),  # (user 2026-11-30)

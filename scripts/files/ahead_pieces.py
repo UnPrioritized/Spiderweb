@@ -36,6 +36,7 @@ class PieceMidi(bytearray):
     def __init__(self, data=b"", clock_seed=0.0):
         super().__init__(data)
         self.clock_seed = clock_seed
+        self.lfo_phases = None  # (a function: Kestrel's block, 0 = Merlin -> swings at the piece's start)
 
 
 # PIECES RUN ON THE REAL TEMPO (user 2026-11-22, picked A): a piece's file has ONE tempo and one tick = one frame.
@@ -46,6 +47,70 @@ class PieceMidi(bytearray):
 FRAME_PPQ = 960
 FRAME_US = FRAME_PPQ * 1_000_000 // RATE  # (20000 at 48 kHz: 960 ticks a beat of 1/50 s = 48000 ticks a second)
 assert FRAME_US * RATE == FRAME_PPQ * 1_000_000
+
+
+def pedal_moves(tick, code):
+    """The sustain / sostenuto changes among controller messages (ticks, codes = status | data 1 << 8 | data 2 << 16 |
+    port << 24, in time) for pedal_since: (ticks, (port x 16 + channel) x 2 + 1 for sostenuto, down?). A reset all
+    controllers (CC 121) lets both go."""
+    cc, d1 = (code & 0xF0) == 0xB0, (code >> 8) & 127
+    pc = ((code >> 24) & 15) * 16 + (code & 15)
+    at = [np.flatnonzero(cc & ((d1 == n) | (d1 == 121))) for n in (64, 66)]
+    t = np.concatenate([tick[a] for a in at])
+    o = np.argsort(t, kind="stable")
+    return (t[o], np.concatenate([pc[a] * 2 + i for i, a in enumerate(at)])[o],
+            np.concatenate([(d1[a] != 121) & ((code[a] >> 16) & 127 >= 64) for a in at])[o])
+
+
+def porta_moves(tick, code):
+    """The portamento switch (CC 65) of the port x 16 + channels that ever turn it on, among controller messages in
+    time: {port x 16 + channel: (ticks, on?)}."""
+    tick, code = np.asarray(tick, np.int64), np.asarray(code, np.int64)
+    at = np.flatnonzero(((code & 0xF0) == 0xB0) & np.isin(code >> 8 & 127, (65, 121)))
+    pc, on = (code[at] >> 24 & 15) * 16 + (code[at] & 15), ((code[at] >> 8 & 127) == 65) & (code[at] >> 16 & 127 >= 64)
+    return {c: (tick[at[pc == c]], on[pc == c]) for c in np.unique(pc[on]).tolist()}
+
+
+def vibrato_speeds(frames, code):
+    """{port x 16 + channel: (frames, swings a second from there)} of the vibrato speed changes (CC 76) among
+    controller messages in time."""
+    at = np.flatnonzero(((code & 0xF0) == 0xB0) & (code >> 8 & 127 == 76))
+    f = np.asarray(frames, np.int64)[at]
+    pc, rate = (code[at] >> 24 & 15) * 16 + (code[at] & 15), 5.0 * 2.0 ** (((code[at] >> 16 & 127) - 64) / 32)
+    return {c: (f[pc == c], rate[pc == c]) for c in np.unique(pc).tolist()}
+
+
+def swings(speeds, frame, block=0):
+    """Where in its swing (0..1) each port x 16 + channel's vibrato / tremolo is at a song frame (vibrato_speeds; 5 a
+    second until set): a piece's goes on from there. As the synth takes a change: Merlin (block 0) from its next TILE,
+    Kestrel for the whole block it's in (pieces start on whole ones: Retime.STEP). Started over, or worked out at the speed
+    set last, a held vibrato note clicked at a join (hunt 2026-12-24)."""
+    out = np.full(256, frame * 5.0 / RATE % 1.0)
+    for c, (f, rate) in speeds.items():
+        f = f // block * block if block else -(-f // Retime.TILE) * Retime.TILE
+        k = int(np.searchsorted(f, frame, "left"))
+        if k:  # (several in a block: the last one counts, the others last 0 frames)
+            ends = np.append(f[1:k], frame)
+            out[c] = (f[0] * 5.0 + float(((ends - f[:k]) * rate[:k]).sum())) / RATE % 1.0
+    return out
+
+
+def pedal_since(moves, tick, heard):
+    """The earliest tick a pedal still down at tick went down (pedal_moves; Merlin's down: >= 64), None = none.
+    heard(port x 16 + channel, tick it went down) = whether notes there may ring under it."""
+    t, slot, on = moves
+    k = int(np.searchsorted(t, tick, "left"))
+    slot, on = slot[:k], on[:k]
+    best = None
+    for s in np.unique(slot).tolist():
+        idx = np.flatnonzero(slot == s)
+        if not on[idx[-1]]:
+            continue
+        ups = idx[~on[idx]]
+        d = int(t[idx[np.searchsorted(idx, ups[-1], "right")] if len(ups) else idx[0]])
+        if (best is None or d < best) and heard(s // 2, d):
+            best = d
+    return best
 
 
 class Retime:
@@ -59,10 +124,15 @@ class Retime:
     POST_S, never heard. The grid is at most 64 beats, so even that last stretch stays well under 4-byte waits."""
 
     ANCHOR_GRID = 1 << 20  # (ticks at most; 64 beats when that's less)
+    STEP = 8192  # (frames: the biggest render_ahead.BLOCKS; Merlin moves controllers every TILE, Kestrel some every block)
+    TILE = 32  # (Kestrel's Config::gate_frames)
     FLAT = 1 << 50  # (the last anchor's frame held this many ticks on: no event comes later)
 
     def __init__(self, song, origin, t_end):
-        self.zero = song.frame(origin)
+        # (on a whole STEP: Kestrel moves controllers in steps of that many frames counted from the file's start, so a
+        # piece off that grid bent and faded up to a step off the pieces beside it)
+        self.zero = song.frame(origin) // self.STEP * self.STEP
+        self.before = song.frame(origin) - self.zero  # (frames before its first message)
         ticks = np.asarray([t for t, _ in song.tempo], np.int64)
         t_end = max(t_end, origin)
         g = max(1, min(self.ANCHOR_GRID, 64 * int(song.ppq)))
@@ -81,6 +151,12 @@ class Retime:
         f = song.frames(self.bp_n[:-1]) - self.zero
         self.bp_f = np.append(f, f[-1]).astype(np.int64)
         self.origin, self.end = origin, song.frame(t_end) - self.zero
+
+    def lfo_phases(self, at, block):
+        """Where the vibratos start in the piece's file: at(frame, block) = the song's swings. Before the first message
+        (its vibrato speeds) they run at 5 a second: taken off again."""
+        n = self.before // block * block if block else -(-self.before // self.TILE) * self.TILE
+        return (at(self.zero + n, block) - n * 5.0 / RATE) % 1.0
 
     def tempo_track(self):
         """The one tempo, running to the piece's end (t_end): a file ends at its last event, and notes held there
@@ -148,6 +224,7 @@ PRE = 1.0  # seconds a piece starts early (dropped)
 POST_S = 0.3  # ... and its events go this far past its end: Merlin looks ahead (vs its render of the whole file,
 # Cats Dance 2026-11-03: 0.1 s = -43 dB in the last 10 ms, 0.3 s = -126 dB, 1 s = the same to the bit)
 HELD_PRE = 30.0  # ... at most, for a note still held there (8 s: an 18 s held note was -14 dB off at 12 s)
+PEDAL_MOST = 1 << 20  # ... notes under a pedal still down a piece starts early for at most (a dense wall: not)
 # (far into a huge-tick song a Song's frames count from an origin this many seconds before where it plays:
 # playback.TimeMap near / back; pieces reach back HELD_PRE + hand-overs, far less)
 ORIGIN_BACK_S = 3600.0
@@ -494,6 +571,8 @@ class Song:
         self.last = self.frame(int(self.end.max())) if n else 0  # the frame the last note ends at
         self._bass = None  # (BASSMIDI's event list, made once: pieces made at once wait for the first to make it)
         self._bass_lock = threading.Lock()
+        self._speeds = None  # (vibrato_speeds of the ccs, made once: swings_at)
+        self._pedals = self._porta = None  # (pedal_moves / porta_moves of the ccs, made once: piece_start)
 
     def __len__(self):
         return len(self.start)
@@ -517,19 +596,35 @@ class Song:
             t += 1
         return t
 
-    def piece_start(self, f0, last=None, pre=PRE):
+    def piece_start(self, f0, last=None, pre=PRE, pedal=True):
         """(the tick a piece from frame f0 starts at, the tick notes count from: ones ending after it sound in it).
         PRE early; a note still held there = from its own start (at most HELD_PRE early: only the held notes come
         from that far back, so it costs little). Past the last note: held notes looked for PRE before the last end,
         so the song's ring after it is made too (a piece starting there would be silence otherwise). last = the
         whole song's last frame when this Song is only a part of it (a loaded MIDI's LoadedSong); pre = seconds
-        early (a LoadedSong's dense walls: less)."""
+        early (a LoadedSong's dense walls: less); pedal = False: a pedal down there left out."""
         last = self.last if last is None else last
-        t_pre = t0 = self.tick_at(max(0, min(f0, last) - int(pre * RATE)))
+        t_pre = self.tick_at(max(0, min(f0, last) - int(pre * RATE)))
+        floor = self.tick_at(max(0, min(f0, last) - int(HELD_PRE * RATE)))
+        # (a pedal down there: from where it went down, the notes let go under it still ring; as LoadedSong's: they
+        # stopped dead at the next piece, hunt 2026-12-24)
+        if self._pedals is None:
+            code = np.array([m for _, m in self.ccs], np.int64)
+            self._pedals, self._porta = pedal_moves(np.asarray(self.cc_ticks), code), porta_moves(self.cc_ticks, code)
+        if len(self._pedals[0]):
+            def heard(pc, d):
+                a, b = np.searchsorted(self.start, (d - self.longest, t_pre), "left").tolist()
+                return bool(((self.port[a:b].astype(np.int64) % 16 * 16 + self.chan[a:b] == pc) & (self.end[a:b] > d)).any())
+            down = pedal_since(self._pedals, t_pre, heard)
+            if down is not None and pedal:
+                d = max(down, floor)
+                if d < t_pre and int(np.diff(np.searchsorted(self.start, (d, t_pre)))[0]) <= PEDAL_MOST:
+                    t_pre = d
+        t0 = t_pre
         lo = int(np.searchsorted(self.start, t0 - self.longest, "left"))
         held = lo + np.flatnonzero((self.start[lo:] < t0) & (self.end[lo:] > t0))
         if len(held):
-            t0 = max(min(int(self.start[held].min()), t0), self.tick_at(max(0, min(f0, last) - int(HELD_PRE * RATE))))
+            t0 = max(min(int(self.start[held].min()), t0), floor)
         return t0, t_pre
 
     def pre_frames(self, f0):
@@ -549,9 +644,18 @@ class Song:
                         + FRAME_PPQ.to_bytes(2, "big") + rt.tempo_track())
         for c in tracks:
             rt.append(buf, memoryview(c)[8:])
+        buf.lfo_phases = lambda block: rt.lfo_phases(self.swings_at, block)
         return buf, f0 - rt.zero
 
-    def tracks(self, t0, t_pre, t_end, file_ports=()):
+    def swings_at(self, frame, block):
+        """swings of this song's own controllers at a frame."""
+        if self._speeds is None:
+            at = [i for i, (_, m) in enumerate(self.ccs) if m & 0x7FF0 == 0xB0 | 76 << 8]
+            self._speeds = vibrato_speeds(self.frames(np.asarray(self.cc_ticks)[at]) if at else [],
+                                          np.array([self.ccs[i][1] for i in at], np.int64))
+        return swings(self._speeds, frame, block)
+
+    def tracks(self, t0, t_pre, t_end, file_ports=(), moved=None):
         """The notes + CC lines of a piece from tick t0 (its tick 0; notes ending after t_pre sound in it) to t_end
         as MTrk chunks, one per port ([] = nothing there). file_ports = ports a loaded MIDI uses: their channel 10
         stays drums (its own, as live play has it)."""
@@ -565,7 +669,7 @@ class Song:
         # tick, order on a shared tick (ends 0, CC lines 1, starts 2), status, data 1, data 2, port
         n = len(idx)
         from files.playback import cc_before
-        cc = [(0, m) for m in cc_before(self.ccs, t0)] + [(t - t0, m) for t, m in self.ccs[c0:c1]]
+        cc = [(0, m) for m in cc_before(self.ccs, t0)] + self._glides(idx, t0) + [(t - t0, m) for t, m in self.ccs[c0:c1]]
         cm = np.array([m for _, m in cc], np.int64)
         tick = np.concatenate([self.end[idx] - t0, np.maximum(self.start[idx], t0) - t0,
                                np.array([t for t, _ in cc], np.int64)])
@@ -578,7 +682,7 @@ class Song:
         del cm, ch
         tracks = []
         used = np.unique(port).tolist()
-        moved = {}
+        moved = {} if moved is None else moved  # (handed back: the port each of these plays on)
         if file_ports and self.edo_first is None:
             # (a loaded MIDI's ports: your shapes moved to ports it leaves free, so they never take its instruments /
             # volume / drums and sound as in Built-in BASSMIDI: piano, channel 10 melodic; hunt 2026-11-03. All 16
@@ -597,6 +701,27 @@ class Song:
             head += [(0, s) for s in getattr(self, "sysex", {}).get(q, ())]  # (31-EDO's channel tunings)
             tracks.append(_track(head, _messages(tick[sel], st[sel], d1[sel], d2[sel])))
         return tracks
+
+    def _glides(self, idx, t0):
+        """[(tick from t0, message)]: for each of the piece's notes (idx) struck with portamento on whose note before
+        it on the channel isn't in the piece, the key it glides from (CC 84), else a held gliding note jumped to its
+        end pitch at the next piece (hunt 2026-12-24)."""
+        if not self._porta or not len(idx):  # (piece_start made it)
+            return []
+        pc = self.port.astype(np.int64) % 16 * 16 + self.chan
+        out = []
+        for c, (t, on) in self._porta.items():
+            on_c = np.flatnonzero(pc == c)
+            at = np.searchsorted(on_c, idx[pc[idx] == c])
+            at = at[at > 0]
+            was = on_c[at - 1]
+            now = on_c[at]
+            k = np.searchsorted(t, self.start[now], "right") - 1
+            for i, w in zip(now[(k >= 0) & on[k] & ~np.isin(was, idx)].tolist(),
+                            was[(k >= 0) & on[k] & ~np.isin(was, idx)].tolist()):
+                out.append((max(int(self.start[i]), t0) - t0,
+                            0xB0 | int(self.chan[i]) | 84 << 8 | int(self.key[w]) << 16 | int(self.port[i]) << 24))
+        return out
 
     def bass_events(self):
         """The whole song as BASSMIDI's event list (synth.events' order; each port's channels as the stream's
@@ -752,7 +877,8 @@ def _card_one(song, engine, opts, fonts, card, f0, f1, cancel, progress, plain=F
             return None
         loaded = kestrel.loaded_for(fonts, card)
         _clean_old_pieces()  # (files older Spiderwebs left: pieces go to the connector as bytes now, user 11-03)
-        o = {"block": opts["block"], "clock_seed": getattr(data, "clock_seed", 0.0)}
+        o = {"block": opts["block"], "clock_seed": getattr(data, "clock_seed", 0.0),
+             "lfo_phases": data.lfo_phases(opts["block"] if engine == "kestrel" else 0)}
         if engine == "kestrel":
             o.update(voices=opts["voices"], interpolation=opts["interpolation"], min_velocity=opts["min_velocity"])
         piece = kestrel.Piece(loaded, data, engine, skip, f1 - f0, **o)

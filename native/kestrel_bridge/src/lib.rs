@@ -72,6 +72,9 @@ pub struct KbOptions {
     /// (0.10.4) Omni (limiter 3) turns both sides down together (Kestrel's Config::omni_linked, our fork); 0 = each
     /// side on its own, as OmniConverter's (a busy mix drifts left and right).
     pub omni_linked: u32,
+    /// (0.11.0) Where in its swing (0..1) each port x 16 + channel's vibrato / tremolo starts in a piece (Kestrel's
+    /// Config::lfo_phase, our fork): it goes on there instead of starting over at every join.
+    pub lfo_phases: [f64; 256],
 }
 
 impl Default for KbOptions {
@@ -100,6 +103,7 @@ impl Default for KbOptions {
             mod_env: 1,
             clock_seed: 0.0,
             omni_linked: 0,
+            lfo_phases: [0.0; 256],
         }
     }
 }
@@ -325,6 +329,7 @@ fn bank_config(sample_rate: u32, filter: bool) -> Config {
 /// inside the NVIDIA driver while the Vulkan start runs there too: the driver's thread-end waits on its own lock
 /// held by the Vulkan start, which waits on Windows' DLL loader lock held by the thread-end = hung for good
 /// (Spiderweb PLAN E, 2026-11-04: 3 programs starting at once hung 9 of 30; dev/scratch/hang_start.py).
+/// Kestrel 1.5.0 has no OpenGL in it any more; the name stays so an older Kestrel can't bring the hang back.
 fn own_pick() -> Option<&'static str> {
     cfg!(windows).then_some("no-gl")
 }
@@ -1176,7 +1181,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.10.5; Kestrel 1.4.0 (mbms0/kestrel-midi 844b002 moved onto 1.4.0 + Spiderweb's changes UnPrioritized/kestrel-midi 1e9549c)";
+    static V: &CStr = c"0.11.0; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi fbcf9fe)";
     V.as_ptr()
 }
 

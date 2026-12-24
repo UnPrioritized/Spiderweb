@@ -270,6 +270,8 @@ class Playback:
         self.player._clock = None  # (the loaded MIDI's feeder waits for the new line, never the last play's)
         self.player.map = None  # (its reader waits for this play's tempo: Player.start sets it)
         self.piano_back()
+        if self.out.name == KESTREL and self.out.handle:
+            self.out.handle.fresh()
         if along:  # (first: the play line waits until its first notes are read)
             self.start_loaded(int(round(self.playhead * ppq)))
         elif self.edo_loaded() and self.out.name == BUILTIN:  # (31-EDO's: its instruments loaded before playing)
@@ -358,6 +360,8 @@ class Playback:
         # 2026-10-29: on its ports they played as drums / bent its notes), else the last ones put back
         from files.playback import edo_ports
         self.out.tune_edo(edo_ports(files_ports | kit) if self.out.tuned else False)
+        if files_ports and not self.out.tuned:  # (31-EDO's: on free ports already)
+            self.out.handle.own_apart(files_ports)
 
     def play_end(self, ppq, beats, start):
         """Where playing stops: one beat after the last note ends (a loaded MIDI's too; or after the play line if
@@ -900,7 +904,7 @@ class Playback:
         """(A Windows MIDI device / OmniMIDI: the loaded MIDI and the shapes share its 16 channels) bank 0 + the
         piano on every channel, at every play's start and stop: a loaded MIDI's instruments never stay on for the
         shapes (hunt 2026-10-25; user: own shapes always the piano). Built-in BASSMIDI plays a loaded MIDI on synths
-        of its own."""
+        of its own; Kestrel: KestrelOut.fresh."""
         if self.out.handle is None or self.out.name in (BUILTIN, KESTREL):
             return
         # (Maestro: the loaded MIDI's tracks on their own ports, the shapes on the first LIVE_PORTS: all 16 ports)

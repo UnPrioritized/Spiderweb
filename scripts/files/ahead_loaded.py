@@ -12,13 +12,15 @@ over that stretch (-113..-164 dB), Shinki 4.5 s of music made in ~2 s."""
 
 import os
 import re
+import threading
 from collections import OrderedDict
 
 import numpy as np
 
 from files import midi_piece, play_map
 from files.midi_bytes import vlq as _vlq
-from files.ahead_pieces import FRAME_PPQ, HELD_PRE, PIECE_MOST, POST_S, PRE, PieceMidi, Retime, Song
+from files.ahead_pieces import (FRAME_PPQ, HELD_PRE, PIECE_MOST, POST_S, PRE, PieceMidi, Retime, Song, pedal_moves,
+                                pedal_since, porta_moves, swings, vibrato_speeds)
 from files.synth import RATE, SynthError
 
 
@@ -30,6 +32,7 @@ SPAN_LEAST = RATE // 20  # (50 ms: a piece is never cut shorter, however dense: 
 HELD_EXACT_MOST = 1 << 24  # held copies a piece strikes EACH AT ITS OWN NOTE-ON (PLAN B1, 2026-11-04: all of a key's
 # copies struck at one tick = a burst of that key at block edges, +15..+27 dB, Shinki 442 s); over it (Shinki's end
 # holds 788 M copies = 12 GB of starts) the rest go the old way: one tick a key
+GLIDE_READ_MOST = 32 << 20  # bytes _glides reads at most (~20 bytes of memory for each)
 MERGED_READ_MOST = 512 << 20  # bytes read again to find the copies sounding as all tracks pair them (PLAN B3); more
 # = each track's own copies (B1)
 MERGED_STEPS_S = (0.25, 2.0)  # ... over these stretches before the early start, the slots still short only in the
@@ -88,6 +91,7 @@ class LoadedSong:
         # the early ticks of a piece = file_start / _f_hi, the ticks read = shown, the copied bytes = _moved)
         self.shown = play_map.Shown(chain)
         self.counts_notes = not self.shown.on
+        self._porta_kept = self._speeds = None  # (_porta; vibrato_speeds of the file: midi)
         self._starts = {}  # (piece_start per frame: asked again by bytes_in / spans / midi)
         self._led = set()  # (ticks a lead-up was tried for, PLAN E: once each)
         self.ppq, self.tempo, self.map, self.edo_first = own.ppq, own.tempo, own.map, own.edo_first
@@ -321,6 +325,78 @@ class LoadedSong:
             got.flags.writeable = False  # (shared: never changed in place)
         return got
 
+    def _porta(self):
+        """porta_moves of the playing tracks, made once ({}: no track turns portamento on)."""
+        if self._porta_kept is None:
+            self._porta_kept = porta_moves(*self._controls(-1, FAR)) if self._has(65) else {}
+        return self._porta_kept
+
+    def _swings_at(self, frame, block, moved):
+        """swings of a piece starting at frame; moved = the ports your own shapes play on in it (Song.tracks)."""
+        out = swings(self._speeds, frame, block)
+        if len(self.own):
+            mine = self.own.swings_at(frame, block).reshape(16, 16)
+            for p in range(16):
+                if p not in self.file_ports or p in moved:
+                    q = moved.get(p, p)
+                    out[q * 16:q * 16 + 16] = mine[p]
+        return out
+
+    def _has(self, cc):
+        """Whether a playing track holds controller cc anywhere (the index's counts: nothing read)."""
+        from files.midi_index import CC_KINDS
+        kinds = (getattr(self.lm.tracks[j], "c_kinds", None) for j in self.playing)
+        return any((np.asarray(k).reshape(-1, 2)[:, 0] % CC_KINDS == cc).any() for k in kinds if k is not None and len(k))
+
+    def _glides(self, t_pre, struck):
+        """{port: [(tick, status, data 1, data 2)]}: as Song._glides, for the loaded MIDI: the key (CC 84) each note
+        begun before the piece's early start t_pre glides from when the note before it on its channel isn't among
+        them (struck = [(ticks, gslots)]), and the first note from t_pre on. Looked for HELD_PRE back at most, in
+        GLIDE_READ_MOST bytes (else none: the glide lost as before)."""
+        lm, porta = self.lm, self._porta()
+        tk = np.concatenate([np.asarray(a, np.int64) for a, _ in struck]) if struck else np.zeros(0, np.int64)
+        gs = np.concatenate([np.asarray(b, np.int64) for _, b in struck]) if struck else np.zeros(0, np.int64)
+        lit = np.zeros(256, bool)
+        lit[list(porta)] = True
+        mine = lit[gs >> 8]
+        tk, gs = tk[mine], gs[mine]
+        w0 = self.tick_at(max(0, self.frame(int(min(tk.min() if len(tk) else t_pre, t_pre))) - int(HELD_PRE * RATE)))
+        f_to, rows, read = self._f_lo(t_pre), [], 0
+        with open(lm.path, "rb") if any(lm.tracks[j].data is None for j in self.playing) else _NoFile() as f:
+            for n, j in enumerate(self.playing):
+                t, g = lm.tracks[j], self._gslots(j)
+                want = (lit[g >> 8] & ((g & 255) < 128)).astype(np.int8)
+                if not t.notes or t.first >= f_to or t.last_tick < self._f_lo(w0) or not want.any():
+                    continue
+                m = max(0, int(np.searchsorted(t.cp_tick, self._f_hi(w0), "right")) - 1)
+                c = max(0, int(np.searchsorted(t.cp_tick, self._f_hi(t_pre), "right")) - 1)
+                lo, hi = int(t.cp_off[m]), int(t.cp_off[c + 1]) if c + 1 < len(t.cp_off) else int(t.limit)
+                read += hi - lo
+                if read > GLIDE_READ_MOST:
+                    return {}
+                b, skip = self._read(f, j, lo, hi), lm.skip_of(j)
+                a, q, v = (np.zeros(len(b) // 3 + 1, np.int64) for _ in range(3))
+                k = _note_ons_loop()(b, lo, int(t.cp_tick[m]), int(t.cp_run[m]), f_to,
+                                     skip[(skip >= lo) & (skip < hi)], int(self.masks[j]), want, a, q, v)
+                a = self.shown.shown(a[:k]) if self.shown.on else a[:k]
+                rows.append((a, np.full(k, n, np.int64), g[q[:k]]))
+        out = {}
+        if not rows:
+            return out
+        a, n, g = (np.concatenate(x) for x in zip(*rows))
+        o = np.lexsort((np.arange(len(a)), n, a))  # (as a synth merges the tracks)
+        a, g = a[o], g[o]
+        there = np.isin(a << 16 | g, tk << 16 | gs)
+        for c, (moves, on) in porta.items():
+            i = np.flatnonzero(g >> 8 == c)
+            if not len(i):
+                continue
+            at, key, here = np.append(a[i], t_pre), g[i] & 127, np.append(there[i], True)  # (the last: whatever
+            k = np.searchsorted(moves, at, "right") - 1  # comes from t_pre on)
+            for p in np.flatnonzero(here[1:] & ~here[:-1] & (k[1:] >= 0) & on[k[1:]]).tolist():
+                out.setdefault(c >> 4, []).append((int(at[p + 1]), 0xB0 | c & 15, 84, int(key[p])))
+        return out
+
     def _merged_copies(self, f, pend, floor, t_pre):
         """(PLAN B3) {track: (ticks, places, velocities)}: the copies sounding at t_pre as a whole render pairs them.
         The synth pairs ALL tracks together (an off ends its port + channel + key's OLDEST copy, whichever track:
@@ -450,7 +526,7 @@ class LoadedSong:
         track). Order kept where it matters: the bank as it was at the last instrument, then the bank now; pitch
         bend range / other RPN / NRPN as whole select + value groups, then the selection in force; "reset all
         controllers" drops what it resets. Muted channels left out, Track Properties' channel / port followed."""
-        _, code = self._controls(-1, t_pre)
+        code = self._past(t_pre)[0]
         if not len(code):
             return {}
         out = {}
@@ -460,6 +536,35 @@ class LoadedSong:
             if rows:
                 out.setdefault(pc >> 4, []).extend(rows)
         return out
+
+    def _past(self, t_to):
+        """(codes, pedal, release) of the controllers before t_to, for _setup and _Runs: only the events that still
+        matter there (_still_matters, in order: the same _channel_rows as all of them), the port + channels (bools)
+        with one that pairs offs oddly (_pairs_oddly), CC 72's highest value (64 at least). Summed up on from the
+        nearest place asked before (all of them again for every piece took longer the further into the song, 0.7 s a
+        piece a minute into 4 M controllers, 2026-12-24); kept on the LoadedMidi, so an edit doesn't start over."""
+        with _PAST_LOCK:  # (two pieces may be prepared at once)
+            kept = getattr(self.lm, "_ahead_past", None)
+            if kept is None or kept[0] != self.key:
+                kept = self.lm._ahead_past = (self.key, {})
+            at = kept[1]
+            got = at.get(t_to)
+            t0 = max((t for t in at if t <= t_to), default=None)
+            old, pedal, top = at[t0] if t0 is not None else (np.zeros(0, np.int64), np.zeros(256, bool), 64)
+        if got is None:
+            _, code = self._controls(-1 if t0 is None else t0, t_to)
+            pc = ((code >> 24) & 15) * 16 + (code & 15)
+            pedal = pedal.copy()
+            pedal[np.unique(pc[_pairs_oddly(code)])] = True
+            r72 = ((code & 0xF0) == 0xB0) & ((code >> 8 & 127) == 72)
+            top = max(top, int((code[r72] >> 16 & 127).max())) if r72.any() else top
+            code = np.concatenate([old, code])
+            got = (code[_still_matters(code)], pedal, top)
+            with _PAST_LOCK:
+                while len(at) >= PASTS_KEPT:  # (the oldest asked for)
+                    del at[next(iter(at))]
+                at[t_to] = got
+        return got
 
     def _controls(self, t_from, t_to):
         """(ticks, codes) of ALL the playing tracks' controller / instrument / bend / pressure events from t_from to
@@ -597,6 +702,10 @@ class LoadedSong:
             if self._span_bytes(self.tick_at(a), self.tick_at(at)) <= PRE_MOST:
                 break
         got = self.own.piece_start(f0, self.last, pre)
+        # (your own pedal: the loaded notes since then are copied again too, so not in a dense stretch, as its own
+        # pedal below: a wall was cut in tiny parts copying 30 s each, 16 s for one, hunt 2026-12-24)
+        if self._span_bytes(got[1], self.tick_at(max(0, at - int(pre * RATE)))) > PRE_MOST:
+            got = self.own.piece_start(f0, self.last, pre, pedal=False)
         down = self._pedal_since(got[1])
         if down is not None:  # (PLAN E4: from where the pedal went down: the notes let go under it still sound)
             # (one tick inside HELD_PRE: on it the floor = the early start, and the piece couldn't go counted: hunt
@@ -617,9 +726,6 @@ class LoadedSong:
         ev = getattr(self, "_pedals", None)
         if ev is None:  # (every pedal change of the playing tracks + each port + channel's tracks' note spans, once)
             t, code = self._controls(-1, FAR)
-            d1 = (code >> 8) & 127
-            keep = ((code & 0xF0) == 0xB0) & ((d1 == 64) | (d1 == 66))
-            slot = (((code >> 24) & 15) * 16 + (code & 15)) * 2 + (d1 == 66)
             spans = {}  # port + channel -> [(first note tick, last note end)] of its tracks
             for j in self.playing:
                 tr = self.lm.tracks[j]
@@ -632,24 +738,9 @@ class LoadedSong:
                     spans.setdefault(int(self.tport[j]) * 16 + ch, []).append(
                         (int(self.shown.shown(int(tr.first))), int(self.shown.shown(int(tr.end)))))
             self._pc_spans = spans
-            ev = self._pedals = (t[keep], slot[keep], ((code >> 16) & 127)[keep] >= 64)
-        t, slot, on = ev
-        k = int(np.searchsorted(t, tick, "left"))
-        if not k:
-            return None
-        t, slot, on = t[:k], slot[:k], on[:k]
-        best = None
-        for s in np.unique(slot).tolist():
-            idx = np.flatnonzero(slot == s)
-            if not on[idx[-1]]:
-                continue
-            ups = idx[~on[idx]]
-            first = idx[np.searchsorted(idx, ups[-1], "right")] if len(ups) else idx[0]
-            d = int(t[first])
-            if not any(a < tick and b > d for a, b in self._pc_spans.get(s // 2, ())):
-                continue  # (no notes on its channel meanwhile: nothing let go under it)
-            best = d if best is None else min(best, d)
-        return best
+            ev = self._pedals = pedal_moves(t, code)
+        # (no notes on its channel meanwhile: nothing let go under it)
+        return pedal_since(ev, tick, lambda pc, d: any(a < tick and b > d for a, b in self._pc_spans.get(pc, ())))
 
     def pre_frames(self, f0):
         return f0 - self.frame(self.piece_start(f0)[0])
@@ -908,6 +999,13 @@ class LoadedSong:
         origin = min([t0] + [int(g[2].min()) for g in got if len(g[2])])
         if carry is not None and len(carry["tick"]):
             origin = min(origin, max(floor, int(carry["tick"].min())))
+        glides = {}
+        if self._porta():
+            struck = [(e[2], self._gslots(e[0])[e[3]]) for e in got if len(e[2])]
+            if carry is not None:
+                pk = carry["pk"].astype(np.int64)
+                struck.append((carry["tick"], (pk >> 7) << 8 | pk & 127))
+            glides = self._glides(t_pre, struck)
         counted_tracks = []
         if runs is not None:
             # (a SysEx copied, or a held copy on t_pre itself whose order there matters (a controller on its
@@ -934,7 +1032,10 @@ class LoadedSong:
                 return None, 0
         rows = self._setup(origin)  # (the state where the piece begins, then every change up to t_pre: PLAN B3)
         replay = self._replay(origin, t_pre)
-        own = self.own.tracks(origin, t_pre, t_copy, self.file_ports)
+        for port, evs in glides.items():  # (theirs first: a glide the file names wins)
+            replay[port] = sorted(evs + replay.get(port, []), key=lambda e: e[0])
+        moved = {}
+        own = self.own.tracks(origin, t_pre, t_copy, self.file_ports, moved)
         if not got and not own and not counted_tracks:
             return None, 0
         ports = sorted(set(rows) | set(sysex) | set(replay))
@@ -989,6 +1090,13 @@ class LoadedSong:
             rt.append(buf, memoryview(counted_tracks.pop(0))[8:])
         for c in own:
             rt.append(buf, memoryview(c)[8:])
+        if self._speeds is None:
+            self._speeds = {}
+            if self._has(76):
+                tick, code = self._controls(-1, FAR)
+                at = np.flatnonzero(((code & 0xF0) == 0xB0) & (code >> 8 & 127 == 76))
+                self._speeds = vibrato_speeds(self.own.frames(tick[at]), code[at])
+        buf.lfo_phases = lambda block: rt.lfo_phases(lambda at, b: self._swings_at(at, b, moved), block)
         return buf, f0 - rt.zero
 
     def bass_events(self):
@@ -1033,6 +1141,109 @@ RELEASE_SPARE_S = 0.1  # carried past the soundfonts' longest release too (piece
 
 
 _PAIRING_CCS = np.array([64, 66, 120, 123, 124, 125, 126, 127])  # (sustain, sostenuto, all sound / notes off, modes)
+_PAST_LOCK = threading.Lock()
+PASTS_KEPT = 64  # places a song's controllers are kept summed up at (LoadedSong._past)
+
+
+def _pairs_oddly(code):
+    """Which controller events pair offs in ways counting can't follow (_Runs.__init__, bit 2)."""
+    d1 = (code >> 8) & 127
+    pressed = ~np.isin(d1, (64, 66)) | (((code >> 16) & 127) >= 64)
+    return ((code & 0xF0) == 0xB0) & np.isin(d1, _PAIRING_CCS) & pressed
+
+
+def _rpn_walk(n, v):
+    """One channel's RPN / NRPN events (_RPN controllers n, their values v, in time): which of them put a parameter's
+    value in force = its last (places, each parameter's together, the newest set last), each one's selection (kind:
+    True = RPN, MSB, LSB), the places of the two events that selected it, and the end's selection (kind or None, the
+    places of its MSB / LSB or -1, the last selection of the other kind before it or -1)."""
+    pos = np.arange(len(n))
+    picks = np.isin(n, (98, 99, 100, 101))
+    rpn = n >= 100
+
+    def latest(where):  # (each event's last one in `where` up to it, -1 = none)
+        return np.maximum.accumulate(np.where(where, pos, -1)) if len(pos) else pos
+    pick = latest(picks)
+    kind = np.where(pick >= 0, rpn[pick], False)
+    before = latest(picks & (np.r_[False, kind[:-1]] != rpn) | picks & (np.r_[-1, pick[:-1]] < 0))  # (where the run of
+    # selections of one kind began: picking the other kind forgets the MSB and LSB)
+    msb, lsb = latest(picks & (n % 2 == 1)), latest(picks & (n % 2 == 0))
+    msb, lsb = np.where(msb >= before, msb, -1), np.where(lsb >= before, lsb, -1)
+    ok = ~picks & (pick >= 0) & (msb >= 0) & (lsb >= 0)
+    ok &= ~((v[msb] == 127) & (v[lsb] == 127))
+    at = np.flatnonzero(ok)
+    param = (kind[at].astype(np.int64) << 14 | v[msb[at]] << 7 | v[lsb[at]])
+    _, k = np.unique((param << 1 | (n[at] == 38))[::-1], return_index=True)
+    k = np.sort(len(at) - 1 - k)
+    at, param = at[k], param[k]
+    if len(at):
+        u, inv = np.unique(param, return_inverse=True)
+        newest = np.zeros(len(u), np.int64)
+        np.maximum.at(newest, inv, at)
+        o = np.lexsort((at, newest[inv]))
+        at = at[o]
+    end = (None, -1, -1, -1)
+    if len(pos) and pick[-1] >= 0:
+        first = int(before[-1])
+        end = (bool(kind[-1]), int(msb[-1]), int(lsb[-1]), int(pick[first - 1]) if first > 0 else -1)
+    return at, kind[at], msb[at], lsb[at], end
+
+
+def rpn_settings(ch, n, v):
+    """One channel's RPN / NRPN events (as _rpn_walk) -> [(the place it was set at, rows)] that put it in the same
+    state, rows = (status, controller, value): each parameter's last values with its own selection, the newest set
+    last, then the selection in force."""
+    if not len(n):
+        return []
+    pick = lambda k, a, b: [(0xB0 | ch, 101 if k else 99, a), (0xB0 | ch, 100 if k else 98, b)]
+    at, kind, msb, lsb, (now, m, l, _) = _rpn_walk(n, v)
+    out, was = [], None
+    for i, k, a, b in zip(at.tolist(), kind.tolist(), v[msb].tolist(), v[lsb].tolist()):
+        if (k, a, b) != was:
+            was = (k, a, b)
+            out.append((i, pick(k, a, b)))
+        out[-1] = (i, out[-1][1] + [(0xB0 | ch, int(n[i]), int(v[i]))])
+    if now is not None and m >= 0 and l >= 0:
+        out.append((max(m, l), pick(now, int(v[m]), int(v[l]))))
+    elif out:
+        out.append((len(n) - 1, pick(True, 127, 127)))  # (as GM advises after setting one)
+    return out
+
+
+def rpn_rows(ch, n, v):
+    """rpn_settings' rows alone."""
+    return [r for _, rows in rpn_settings(ch, n, v) for r in rows]
+
+
+def _still_matters(code):
+    """The events (LoadedSong._controls' codes, in time) that _channel_rows can still read whatever comes after them,
+    as places in code, in order: each port + channel's last of every controller / bend / pressure / instrument, the
+    banks before that instrument, each RPN / NRPN parameter's last values with the selections they went to, and the
+    selection in force."""
+    if not len(code):
+        return np.zeros(0, np.int64)
+    st, d1 = code & 0xF0, (code >> 8) & 127
+    cc = st == 0xB0
+    chan = code >> 24 << 4 | (code & 15)
+    pos = np.arange(len(code))
+    rpn = cc & np.isin(d1, _RPN)
+
+    def last(where):
+        i = pos[where]
+        _, k = np.unique((chan[i] << 8 | np.where(cc[i], d1[i], 200 + (st[i] >> 4)))[::-1], return_index=True)
+        return i[len(i) - 1 - k]
+    keep = [last(~rpn)]
+    r = pos[rpn]
+    for c in np.unique(chan[r]).tolist():
+        i = r[chan[r] == c]
+        at, _, msb, lsb, end = _rpn_walk(d1[i], code[i] >> 16 & 127)
+        keep.append(i[np.unique(np.concatenate([at, msb, lsb, [p for p in end[1:] if p >= 0]])).astype(np.int64)])
+    prog = keep[0][st[keep[0]] == 0xC0]
+    if len(prog):
+        before = np.full(int(chan.max()) + 1, -1, np.int64)
+        before[chan[prog]] = prog
+        keep.append(last(cc & np.isin(d1, _BANK) & (pos < before[chan])))
+    return np.unique(np.concatenate(keep))
 
 
 def _counted_loops():
@@ -1068,16 +1279,9 @@ class _Runs:
         # midi_piece.order_ok. A pedal only LET GO (value < 64: Merlin's down is >= 64, and up then changes nothing)
         # doesn't count: Shinki lets go of it on 11 channels at 1.5 s, which left them out of the carried notes and
         # rang a tail on after the end)
-        _, every = song._controls(-1, t_copy + 1)
-        d1 = (every >> 8) & 127
-        pressed = ~np.isin(d1, (64, 66)) | (((every >> 16) & 127) >= 64)
-        odd = ((every & 0xF0) == 0xB0) & np.isin(d1, _PAIRING_CCS) & pressed
-        self.pedal = np.zeros(256, bool)  # (port + channels pairing in ways counting can't follow: never carried)
-        self.pedal[np.unique(((every[odd] >> 24) & 15) * 16 + (every[odd] & 15))] = True
+        _, self.pedal, top = song._past(t_copy + 1)  # (port + channels never carried)
         self.bar_ch[self.pedal] |= 2
         # (CC 72 Release time above 64 lengthens every release: Kestrel adds 6e-5 s x (value - 64)^3, bank.rs TimeMod)
-        rt = ((every & 0xF0) == 0xB0) & (d1 == 72)
-        top = int(((every[rt] >> 16) & 127).max()) if rt.any() else 64
         self.release_add = 6e-5 * max(0, top - 64) ** 3
         if not reorder:
             self.bar_ch |= 2
@@ -1331,8 +1535,8 @@ def _channel_rows(code):
     for b in _BANK:
         if len(bank_now[b]) and (not len(prog) or bank_now[b][-1] > prog[-1]):
             rows.append((0xB0 | ch, b, int(d2[bank_now[b][-1]])))
-    # plain controllers, bend, pressure: the last of each still in force
-    plain = live & ((cc & ~np.isin(d1, _RPN + _BANK)) | (st == 0xE0) | (st == 0xD0))
+    # plain controllers, bend, pressure: the last of each still in force (84 = the key the next note glides from: spent)
+    plain = live & ((cc & ~np.isin(d1, _RPN + _BANK + (84,))) | (st == 0xE0) | (st == 0xD0))
     idx = np.flatnonzero(plain)
     if len(idx):
         key = np.where(cc[idx], d1[idx], 200 + (st[idx] >> 4))
@@ -1342,35 +1546,12 @@ def _channel_rows(code):
             rows.append((s | ch, int(d1[i]), 0 if s == 0xD0 else int(d2[i])))
     # RPN / NRPN: each parameter's last values, sent with its own selection; then the selection in force
     idx = np.flatnonzero(cc & np.isin(d1, _RPN))
-    if len(idx):
-        sel = [None, None, None]  # (kind "r" / "n", MSB, LSB)
-        vals = {}
-        for i in idx.tolist():
-            n, v = int(d1[i]), int(d2[i])
-            if n in (101, 99):
-                sel = ["r" if n == 101 else "n", v, sel[2] if sel[0] == ("r" if n == 101 else "n") else None]
-            elif n in (100, 98):
-                sel = ["r" if n == 100 else "n", sel[1] if sel[0] == ("r" if n == 100 else "n") else None, v]
-            elif sel[0] is not None and sel[1] is not None and sel[2] is not None and (sel[1], sel[2]) != (127, 127):
-                p = vals.setdefault(tuple(sel), {})
-                p.pop(n, None)
-                p[n] = v
-                vals[tuple(sel)] = vals.pop(tuple(sel))  # (the newest set last)
-        for (kind, msb, lsb), p in vals.items():
-            a, b = (101, 100) if kind == "r" else (99, 98)
-            rows += [(0xB0 | ch, a, msb), (0xB0 | ch, b, lsb)]
-            rows += [(0xB0 | ch, n, v) for n, v in p.items()]
-        if sel[0] is not None and sel[1] is not None and sel[2] is not None:
-            a, b = (101, 100) if sel[0] == "r" else (99, 98)
-            rows += [(0xB0 | ch, a, sel[1]), (0xB0 | ch, b, sel[2])]
-        elif vals:
-            rows += [(0xB0 | ch, 101, 127), (0xB0 | ch, 100, 127)]  # (as GM advises after setting one)
-    return rows
+    return rows + rpn_rows(ch, d1[idx], d2[idx])
 
 
 # GM System On / Off (7E <dev> 09 01..03) and GS Reset (41 <dev> 42 12 40 00 7F) as a file stores them (F0, a
 # one-byte length, the data): the resets a synth's scale tuning goes with (Kestrel's sysex_event: ResetParts)
-_RESETS = re.compile(rb"\xf0([\x00-\x7f])(?:\x7e[\x00-\x7f]\x09[\x01-\x03]|\x41[\x00-\x7f]\x42\x12\x40\x00\x7f)")
+_SYSEX_RESETS = re.compile(rb"\xf0([\x00-\x7f])(?:\x7e[\x00-\x7f]\x09[\x01-\x03]|\x41[\x00-\x7f]\x42\x12\x40\x00\x7f)")
 
 
 def _retuned(body, port, sysex):
@@ -1379,7 +1560,7 @@ def _retuned(body, port, sysex):
     track's own port): a GM / GS reset mid-song wiped the tuning of the rows played in 31-EDO until the next piece
     (hunt 2026-11-13; the user's rule: our tuning sent again after a reset). Bytes looking like a reset that aren't
     one only send the same tuning again (harmless)."""
-    found = list(_RESETS.finditer(body))
+    found = list(_SYSEX_RESETS.finditer(body))
     if not found:
         return body
     again = bytearray()

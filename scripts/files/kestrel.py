@@ -21,7 +21,7 @@ import weakref
 import numpy as np
 
 from files.about import HERE, PARTS
-from files.synth import RATE, SynthError, _ATTRIB_BUFFER, _SAMPLE_FLOAT, _STREAMPROC
+from files.synth import LIVE_PORTS, RATE, SynthError, _ATTRIB_BUFFER, _SAMPLE_FLOAT, _STREAMPROC
 from files.system import WINDOWS
 
 DLL_NAME = "kestrel_bridge.dll"
@@ -372,19 +372,23 @@ class _Options(ctypes.Structure):
                 ("max_steal_percent", ctypes.c_uint32), ("max_layers", ctypes.c_uint32), ("filter", ctypes.c_uint32),
                 ("lfo", ctypes.c_uint32), ("mod_env", ctypes.c_uint32),
                 ("clock_seed", ctypes.c_double),  # (0.9.0 on; older connectors read only the fields before it)
-                ("omni_linked", ctypes.c_uint32)]  # (0.10.4 on)
+                ("omni_linked", ctypes.c_uint32),  # (0.10.4 on)
+                ("lfo_phases", ctypes.c_double * 256)]  # (0.11.0 on)
 
 
 def _options(block=BLOCK, ahead=AHEAD, voices=MAX_VOICES, lower=True, limiter=2, ceiling_db=0.0, dc_blocker=True,
              dc_blocker_hz=0.0, interpolation=1, steal=2, release_floor=-100, min_velocity=0, admit=0, max_steal=25,
-             max_layers=16, filter=True, lfo=True, mod_env=True, card="", clock_seed=0.0, omni_linked=False):
+             max_layers=16, filter=True, lfo=True, mod_env=True, card="", clock_seed=0.0, omni_linked=False,
+             lfo_phases=None):
     """The connector's options from Kestrel's keywords (App.kestrel_opts; card = Loaded's, not a synth's).
     clock_seed = a piece's tempo clock starts with this carried (0: pieces have one tempo since 2026-11-22,
-    ahead_pieces.Retime)."""
+    ahead_pieces.Retime). lfo_phases = where in its swing (0..1) each port x 16 +
+    channel's vibrato starts in a piece (ahead_pieces.swings; None = all at its start)."""
     limiter = int(limiter) if int(limiter) in (0, 1, 2, OMNI) else 0
     return _Options(ctypes.sizeof(_Options), RATE, block, ahead, voices, int(lower), limiter, float(ceiling_db),
                     int(dc_blocker), dc_blocker_hz, interpolation, steal, release_floor, min_velocity, admit, max_steal,
-                    max_layers, int(filter), int(lfo), int(mod_env), float(clock_seed), int(bool(omni_linked)))
+                    max_layers, int(filter), int(lfo), int(mod_env), float(clock_seed), int(bool(omni_linked)),
+                    (ctypes.c_double * 256)(*(lfo_phases if lfo_phases is not None else ())))
 
 
 class _Stats(ctypes.Structure):
@@ -1338,6 +1342,7 @@ class KestrelOut:
     (flush): a busy block's note-ons ranked together. track = the channel + port (the note budget shares by it)."""
 
     lead = LEAD
+    own_ports = None  # (own_apart: the port each of our own ports plays on; None = as sent)
     _pulled, _pulled_at, _stall_from = None, 0.0, None  # (frames the device took: waited; set by resync)
 
     def __init__(self, synth, fonts, loaded=None, **kw):
@@ -1353,6 +1358,23 @@ class KestrelOut:
         self._own = []  # (frame, msg, length) pushed ahead: taken back and pushed again at a new tempo (retime)
         self.late = 0  # messages that came for a frame already made (send() = now: Stop's, mostly)
         self.resync()
+
+    def fresh(self):
+        """Every channel of every port as players start it, for a new Play (hunt 2026-12-24: the last play's or the
+        last MIDI's instrument, tuning, filter stayed on, for own shapes too). The clock lined up first: after the PC
+        slept the messages went far into the future."""
+        from files.play_loaded import ALL_BACK, on_ports
+        self.own_ports = None
+        self.resync()
+        ms = on_ports(ALL_BACK, range(16))
+        self.k.push([self.frame_at(time.perf_counter())] * len(ms), ms, [0] * len(ms))
+
+    def own_apart(self, used):
+        """Own shapes on ports the loaded MIDI (used: its ports) leaves free, so they never take its instruments /
+        volume, as in Rendered ahead; no port free = shared."""
+        spare = [p for p in range(LIVE_PORTS, 16) if p not in used]
+        self.own_ports = [p if p not in used or not spare else spare.pop(0) for p in range(LIVE_PORTS)] + \
+            list(range(LIVE_PORTS, 16))
 
     def resync(self):
         """Frames against the clock again (each play's start: the sound card's clock drifts from perf_counter)."""
@@ -1410,6 +1432,8 @@ class KestrelOut:
     def send_at(self, msg, when, length=None):
         """msg sounds at perf_counter time `when`; length = a note-on's length in seconds (None: not known)."""
         f = self.frame_at(when)
+        if self.own_ports is not None:
+            msg = msg & 0xF0FFFFFF | self.own_ports[msg >> 24 & 15] << 24
         with self._lock:
             self._frames.append(f)
             self._msgs.append(msg)

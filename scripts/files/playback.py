@@ -613,25 +613,38 @@ def cc_list(messages, use10, ports=0):
     return out
 
 
+# what a reset all controllers (CC 121) puts back, as messages on channel 1: modulation, expression, pedals, bend, pressure
+RESET_BACK = (0xB0 | 1 << 8, 0xB0 | 11 << 8 | 127 << 16, *(0xB0 | n << 8 for n in (64, 65, 66, 67)), 0xE0 | 64 << 16, 0xD0)
+
+
 def cc_before(ccs, tick):
     """The messages of ccs (cc_list) before tick a player starting there sends first: each CC's and the pitch
     bend's last value on each channel (RPN / NRPN steps all), IN THE ORDER THEY CAME (a bank select stays before its
     program, an NRPN's data after its selection: hunt 2026-11-13). Sounds / notes off, reset controllers and the
     mode messages (CC 120-127) are one-off: only heard when the line passes them (an edit while playing sent a
-    file's "all notes off" again and cut what sounded, hunt 2026-11-13)."""
+    file's "all notes off" again and cut what sounded, hunt 2026-11-13). But a reset controllers (CC 121) puts what it
+    resets back to where a channel starts here too: a fade-out, pedal or bend before it came back (hunt 2026-12-24)."""
     last, out = {}, []
+
+    def key(m):  # (its port + channel + kind)
+        return m & (0xFF007FFF if m & 0xF0 == 0xB0 else 0xFF0000FF)
     for i, (t, m) in enumerate(ccs):
         if t >= tick:
             break
         kind = m & 0xF0
         if kind == 0xB0:
             n = (m >> 8) & 0x7F
-            if n >= 120:
+            if n == 121:
+                for r in RESET_BACK:
+                    r |= m & 0xFF00000F
+                    if key(r) in last:
+                        last[key(r)] = (i, r)
+            if n >= 120 or n == 84:  # (84 = the key the NEXT note glides from: the note it was for took it)
                 continue
             if n in STEPS:
                 out.append((i, m))
                 continue
-        last[(m & 0x7FFF if kind == 0xB0 else m & 0xFF) | m & 0xFF000000] = (i, m)  # (its port too)
+        last[key(m)] = (i, m)
     out += last.values()
     out.sort()
     return [m for _, m in out]
@@ -655,6 +668,7 @@ class CcState:
         st, d1, d2 = code & 0xF0, code >> 8 & 127, code >> 16 & 127
         kind = np.select([(st == 0xB0) & (d1 < 120), st == 0xC0, st == 0xE0, st == 0xD0],
                          [d1, self.PROGRAM, self.BEND, self.PRESSURE], -1)  # (120-127: one-off, never caught up)
+        kind[(st == 0xB0) & (d1 == 84)] = -1  # (the next note's glide: spent by it, as in cc_before)
         steps = np.flatnonzero((st == 0xB0) & np.isin(d1, STEPS))
         if len(steps):
             kind[steps] = -1
@@ -668,8 +682,20 @@ class CcState:
                     sel[c] = None
                 elif n in (6, 38) and sel.get(c) == (0, 0):  # (+1 / -1 steps (96 / 97): left out)
                     kind[i] = self.RANGE if n == 6 else self.RANGE_C
+        t = np.asarray(ticks, np.int64).reshape(-1)
+        reset = np.flatnonzero((st == 0xB0) & (d1 == 121))
+        if len(reset):  # (a reset all controllers puts back what it resets, as cc_before: hunt 2026-12-24)
+            back = np.array(RESET_BACK, np.int64)
+            n = np.ones(len(code), np.int64)
+            n[reset] = len(back)
+            first = (np.cumsum(n) - n)[reset]
+            t, code, st, d1, d2, kind = (np.repeat(a, n) for a in (t, code, st, d1, d2, kind))
+            at = (first[:, None] + np.arange(len(back))).ravel()
+            b = np.tile(back, len(reset))
+            st[at], d1[at], d2[at] = b & 0xF0, b >> 8 & 127, b >> 16 & 127
+            kind[at] = np.where(st[at] == 0xB0, d1[at], np.where(st[at] == 0xE0, self.BEND, self.PRESSURE))
         keep = kind >= 0
-        self.t = np.asarray(ticks, np.int64).reshape(-1)[keep]
+        self.t = t[keep]
         self.key = ((code & 15) * self.COLS + kind)[keep]
         self.val = np.where(st == 0xB0, d2, np.where(st == 0xE0, d1 | d2 << 7, d1))[keep].astype(np.int32)
         size = self.ROWS * self.COLS
@@ -922,6 +948,7 @@ class Player:
         self.shared = False  # (set before start: overlapping notes may share a channel, a key sounds until its last)
         self.along = False  # (set before start: a loaded MIDI plays along, its feeder re-times Kestrel's pushes)
         self.ports = False  # (see start)
+        self.cc_again = False  # (set by a loaded MIDI's feeder: LoadedPlayer._jumped)
         self._clock = None
         self.map = None  # the tempo as a TimeMap (start; None until the first start), slowed down by speed
         self.speed = 1.0  # (13f: under 1 = the song plays that much slower, every tempo's beat longer; set_speed)
@@ -1254,6 +1281,12 @@ class Player:
                 if busy >= PACE_EVERY:
                     busy = 0
                     pace()
+            if self.cc_again:  # (a loaded MIDI's jump put every channel back: the CC lines' values here sent again)
+                self.cc_again = False
+                t_now, sec_now, tmap = self._clock
+                for m in cc_before(ccs, done + 1):
+                    if not emit(m, t_now + tmap.sec(done) - sec_now):
+                        return
             if self._swap is not None:
                 was, was_ports = ccs, ons.ports
                 (ons, ccs), self._swap = self._swap, None

@@ -8,6 +8,14 @@ What's new:
 
 • "Overlapping shapes keep their colours" moved from Settings to the Project panel, under Multi channel. It's called "Overlaps keep their colours" there and is now saved with each project, so a project exports the same everywhere. Older projects open with the tick as you had it. Settings → New projects sets it for new ones. See [page:channels#Overlaps keep their colours|Channels].
 
+• Rendered ahead with Merlin now follows volume, expression, pan, sustain pedal, vibrato and the other controllers while a note sounds, almost exactly like Kestrel. The tick "Use Kestrel where Merlin isn't exact" isn't needed any more, so it's gone. Songs packed with pitch bends can take a little longer to make than before. See [page:ahead#Engine|Rendered ahead playback].
+
+• Kestrel (GPU) playback and Rendered ahead now use Kestrel 1.5.0. It needs a graphics card with Vulkan or DirectX 12: cards that only have OpenGL no longer work with it.
+
+• Fixed: Rendered ahead forgot things where its pieces meet: a "reset all controllers" (the old pedal, expression or bend came back, so notes could go silent, ring on or play off key), notes held only by the pedal in pasted notes (they stopped), and glides between notes. Loaded MIDIs with lots of controllers are also prepared faster, most of all far into the song.
+
+• Fixed: Kestrel (GPU) playback: playing from the middle of a big MIDI uses its bend range and tuning, nothing of the last Play or the last MIDI stays on (bend range, tuning, filter, attack, tremolo), your own shapes always play as the piano beside a loaded MIDI, and the first Play after the PC slept starts right.
+
 • Settings: the Copying page is now called Copying and Domino.
 
 • Draw on Domino snaps to Domino's Quantize box (Custom steps too) instead of Spiderweb's own Snap. If Domino's box can't be read, Spiderweb's Snap is used. See [page:companion|Draw on Domino].

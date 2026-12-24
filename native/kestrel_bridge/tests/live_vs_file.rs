@@ -58,6 +58,10 @@ fn mixed_midi(dir: &Path) -> PathBuf {
         a.push((100 + i * 50, vec![0xE1, 0, (64 + i * 2) as u8]));
     }
     a.push((2000, vec![0x81, 60, 0]));
+    // CC 120 cuts a held note dead, mid-block
+    a.push((2100, vec![0x91, 55, 110]));
+    a.push((3001, vec![0xB1, 120, 0]));
+    a.push((4000, vec![0x81, 55, 0]));
     w.raw_track(a);
     // port 1: a fast run
     let mut b: Vec<(u64, Vec<u8>)> = vec![(0, MidiWriter::port_event(1))];

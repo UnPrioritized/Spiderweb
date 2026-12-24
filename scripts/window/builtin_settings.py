@@ -335,18 +335,13 @@ class BuiltinPanel(ttk.Frame):
             r = make(r)
             self.a_keyed[key] = [w for w in box.grid_slaves() if w not in had]
 
-        def exact_row(r):
-            """(Merlin only, user 2026-11-03) Kestrel where Merlin isn't exact (off = speed first) + a warning line
-            while several soundfonts are stacked (those go to Kestrel either way)."""
-            c = ttk.Checkbutton(box, text=tr("ra.exact"), variable=app.ahead_vars["exact"],
-                                command=lambda: app.on_ahead_opt("exact"), takefocus=False)
-            c.grid(row=r, column=1, columnspan=2, sticky="w", pady=3)
-            Tooltip(c, tr("ra.exact_tip"))
+        def fonts_row(r):
+            """(Merlin only) A warning line while several soundfonts are stacked: those go to Kestrel."""
             note = self.ahead_fonts_note = ttk.Label(box, text=tr("ra.fonts_note"), foreground=look.WARN,
                                                      wraplength=round(320 * app.scale), justify="left")
-            note.grid(row=r + 1, column=1, columnspan=2, sticky="w", pady=(0, 3))
-            return r + 2
-        keyed("exact", exact_row)
+            note.grid(row=r, column=1, columnspan=2, sticky="w", pady=(0, 3))
+            return r + 1
+        keyed("fonts_note", fonts_row)
         self.fonts.on_put = self.sync_fonts_note
 
         lb = ttk.Label(box, text=tr("ra.seconds"))
@@ -575,7 +570,7 @@ class BuiltinPanel(ttk.Frame):
                     else c.grid_remove()
 
     def sync_fonts_note(self):
-        """The "several soundfonts: Kestrel makes it" line under Merlin's tick: shown only while it's true."""
+        """The "several soundfonts: Kestrel makes it" line under Merlin: shown only while it's true."""
         note = getattr(self, "ahead_fonts_note", None)
         if note is None or not note.winfo_exists():
             return
@@ -583,7 +578,7 @@ class BuiltinPanel(ttk.Frame):
         from files.render_ahead import ROWS, engine_used
         from window.hz_preview import font_list
         app = self.app
-        on = app.midi_device.get() == AHEAD and "exact" in ROWS[engine_used(app.ahead_engine.get())] and \
+        on = app.midi_device.get() == AHEAD and "fonts_note" in ROWS[engine_used(app.ahead_engine.get())] and \
             len(font_list(app.hz_preview)) > 1
         note.grid() if on else note.grid_remove()
 

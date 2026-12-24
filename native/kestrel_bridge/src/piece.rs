@@ -72,8 +72,8 @@ struct Fonts {
 }
 
 /// The piece's Kestrel settings: Spiderweb's options + what Kestrel's `render` command sets on top of a library's
-/// defaults (coalescing on; Merlin = the per-key render on the card, filters on a 400-cent grid, notes follow a
-/// moving bend), fitted to the bank as a render is.
+/// defaults (coalescing on; Merlin = the per-key render on the card, filters on a 400-cent grid, notes follow
+/// their channel's controllers as they move), fitted to the bank as a render is.
 fn piece_config(opts: &KbOptions, f: &Fonts, engine: Engine, midi: &Path) -> Result<Config> {
     let mut cfg = Config {
         filter_enabled: f.filter,
@@ -81,6 +81,7 @@ fn piece_config(opts: &KbOptions, f: &Fonts, engine: Engine, midi: &Path) -> Res
         gpu_adapter: f.card.clone(),
         coalesce: true,
         tempo_seed: opts.clock_seed,
+        lfo_phase: Some(Arc::from(opts.lfo_phases.map(|p| if p.is_finite() { p.rem_euclid(1.0) } else { 0.0 }).as_slice())),
         ..config(opts)?
     };
     // (limiter off = the raw mix, unclamped: Spiderweb's own limiter runs over the joined pieces; Kestrel's render
@@ -91,7 +92,18 @@ fn piece_config(opts: &KbOptions, f: &Fonts, engine: Engine, midi: &Path) -> Res
         cfg.merlin_key_major_gpu = true;
         cfg.merlin_key_parse = true;
         cfg.merlin_filter_cents = 400.0;
+        // (all off in the library, on in Kestrel's own `--backend merlin`)
         cfg.merlin_km_warp = true;
+        cfg.merlin_km_gain = true;
+        cfg.merlin_km_lfo = true;
+        cfg.merlin_km_filter = true;
+        cfg.merlin_km_porta = true;
+        cfg.merlin_km_release = true;
+        cfg.merlin_km_envelope = true;
+        cfg.merlin_km_early_release = true;
+        // (on in the library: a note-off would end only its own track's note. Our pieces' tracks aren't the song's,
+        // and Kestrel, BASSMIDI and live play all pair per channel)
+        cfg.merlin_km_track_pairing = false;
     }
     if !f.bank.uses_lfo {
         cfg.lfo_enabled = false;
@@ -99,7 +111,7 @@ fn piece_config(opts: &KbOptions, f: &Fonts, engine: Engine, midi: &Path) -> Res
     if !f.bank.uses_mod_env {
         cfg.mod_env_enabled = false;
     }
-    if !cfg.edo31 && kestrel::midi::uses_extended_keys(midi).unwrap_or(false) {
+    if !cfg.edo31 && kestrel::midi::scan_extended_keys(midi).is_ok_and(|k| k.template()) {
         cfg.edo31 = true;
     }
     if engine == Engine::Merlin {

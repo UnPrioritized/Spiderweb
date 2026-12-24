@@ -70,6 +70,15 @@ RESET = (1, 11, 64, 65, 66, 67, K_BEND, K_PRESSURE)  # (what a reset all control
 # a controller as a channel starts (a muted track's put back where no track left on set it; none here = left)
 START = {1: 0, 2: 0, 4: 0, 5: 0, 7: 100, 8: 64, 10: 64, 11: 127, 64: 0, 65: 0, 66: 0, 67: 0, 68: 0, 69: 0,
          **{c: 64 for c in range(71, 80)}, 84: 0, 91: 40, 93: 0, 94: 0, 95: 0}
+# every sound stopped: the pedals let go, then all notes off (Kestrel 1.5.0's leaves notes held by sostenuto too, hunt
+# 2026-12-24); ALL_BACK = a channel as players start it, for a Play: what a reset all controllers leaves on (volume,
+# pan, sound controllers, tremolo..., their fine halves), bend range 2 + tunings centred, the piano
+HUSH = ((0xB0, 64, 0), (0xB0, 66, 0), (0xB0, 123, 0))
+ALL_BACK = HUSH + ((0xB0, 121, 0),) + tuple((0xB0, n, v) for n, v in START.items() if n not in RESET) + \
+    tuple((0xB0, n, 0) for n in (33, 37, 39, 42, 43, 92)) + ((0xE0, 0, 64),) + \
+    tuple((0xB0, n, v) for n, v in ((101, 0), (100, 0), (6, 2), (38, 0), (101, 0), (100, 1), (6, 64), (38, 0),
+                                    (101, 0), (100, 2), (6, 64), (38, 0), (101, 127), (100, 127), (0, 0), (32, 0))) + \
+    ((0xC0, 0),)
 POOL = 12  # windows' arrays kept for use again at most
 POOL_LONGEST = 1 << 23  # ... each this long at most (a wall's big ones go)
 POOL_FIT = 4  # ... and at most this many times longer than the window they last held
@@ -202,6 +211,12 @@ def mute_masks(muted, n):
         if 0 <= t < n:
             m[t] |= bit
     return m
+
+
+def on_ports(msgs, ports):
+    """msgs (HUSH / ALL_BACK) on every channel of ports as Kestrel's messages (the port in the top byte)."""
+    return [m[0] | ch | m[1] << 8 | (m[2] if len(m) > 2 else 0) << 16 | port << 24
+            for port in ports for ch in range(16) for m in msgs]
 
 
 class LoadedPlayer:
@@ -527,8 +542,9 @@ class LoadedPlayer:
         got = self._last_ctl(sh, cp[sh] + 1, file=True)
         if got is not None:
             k = got[3] % CC_KINDS
-            own = ~np.isin(k, (0, 32, K_PROGRAM) + RPN)  # (instruments: above; RPN steps: only as read)
-            before = tuple(np.concatenate([a, b[own]]) for a, b in zip(before, got[:3]))
+            own = ~np.isin(k, (0, 32, K_PROGRAM) + RPN)  # (instruments: above; RPN steps: whole settings)
+            rpn = self._rpn_before(sh, cp[sh] + 1)
+            before = tuple(np.concatenate([a, b[own], r]) for a, b, r in zip(before, got[:3], rpn))
         if self.chans is not None:  # (notes sounding at t0 counted on their tracks' new channels: offs skipped there)
             live = np.flatnonzero(opened)
             ch = self.chans[self.num[live // 2048]]
@@ -583,6 +599,8 @@ class LoadedPlayer:
         uk, ut = self._newest(now)[:2] if now is not None else ((),) * 2
         if len(uk) and len(ms):
             key = self._keys(ms, ks)
+            # (a bend range / tuning goes or stays whole: by its channel's newest value (CC 6))
+            key = np.where(np.isin(key % CC_KINDS, RPN) & (key >= 0), key // CC_KINDS * CC_KINDS + 6, key)
             j = np.minimum(np.searchsorted(uk, key), len(uk) - 1)
             older = (key >= 0) & (uk[j] == key) & (chase[0][keep] <= ut[j])
             ms, ks = ms[~older], ks[~older]
@@ -680,7 +698,8 @@ class LoadedPlayer:
         """The last CC-type event of each channel x kind of each slot before tick upto (one, or one per slot), from
         the index's kept ones (TrackInfo.c_tick / c_code): (ticks, messages as played, track numbers, keys =
         place x CC_KINDS + kind, place = port x 16 + channel), in tick order. A CC 121 (reset all controllers)
-        drops the ones it puts back before it; 120-127 (sounds off, modes) and key pressure left out. None = not
+        drops the ones it puts back before it; 120-127 (sounds off, modes), key pressure and CC 84 (the
+        next note's glide: spent by it) left out. None = not
         kept (the MIDI has too many). upto = a SHOWN tick (file = True: the file's own, a checkpoint's); the ticks
         come back shown."""
         lm, P = self.lm, 16 if self.kind == "kestrel" else 64
@@ -708,7 +727,7 @@ class LoadedPlayer:
             k, c = u_ % CC_KINDS, u_ // CC_KINDS
             reset = np.full(16, -1, np.int64)
             reset[c[k == 121]] = at[k == 121]
-            ok = ((k < 120) | (k == K_PROGRAM) | (k == K_BEND) | (k == K_PRESSURE)) & \
+            ok = ((k < 120) & (k != 84) | (k == K_PROGRAM) | (k == K_BEND) | (k == K_PRESSURE)) & \
                 ~(np.isin(k, RESET) & (at < reset[c]))
             at, c, k = at[ok], c[ok], k[ok]
             msg = code[at]
@@ -725,6 +744,33 @@ class LoadedPlayer:
             got[0] = self.shown.shown(got[0])
         o = np.argsort(got[0], kind="stable")
         return tuple(a[o] for a in got)
+
+    def _rpn_before(self, slots, upto):
+        """The RPN / NRPN settings (bend range, tunings) of each slot before file tick upto (one per slot), from the
+        kept controllers: (shown ticks, messages as played, track numbers), whole ones in tick order, each parameter
+        at its last value's tick, the selection in force last. They were left out: a bend range set at a big track's
+        start was lost playing from mid-song (hunt 2026-12-24)."""
+        from files.ahead_loaded import rpn_settings
+        out = [], [], []
+        for s, u in zip(slots.tolist(), upto.tolist()):
+            n = int(self.num[s])
+            t = self.lm.tracks[n]
+            i = int(np.searchsorted(t.c_tick, u, "left"))
+            code = t.c_code[:i].astype(np.int64)
+            at = np.flatnonzero(((code & 0xF0) == 0xB0) & np.isin(code >> 8 & 127, (6, 38, 98, 99, 100, 101)))
+            ch = code[at] & 15
+            for c in np.unique(ch).tolist():
+                k = at[ch == c]
+                to = int(self.chans[n]) if self.chans is not None and self.chans[n] >= 0 else c
+                for j, rows in rpn_settings(to, code[k] >> 8 & 127, code[k] >> 16 & 127):
+                    out[0].extend([int(t.c_tick[k[j]])] * len(rows))
+                    out[1].extend(a | b << 8 | v << 16 for a, b, v in rows)
+                    out[2].extend([n] * len(rows))
+        ts = np.array(out[0], np.int64)
+        if self.shown.on and len(ts):
+            ts = self.shown.shown(ts)
+        o = np.argsort(ts, kind="stable")
+        return ts[o], np.array(out[1], np.int32)[o], np.array(out[2], np.int32)[o]
 
     def _newest(self, now):
         """_last_ctl's events, the newest of each key (banks + instrument together: K_PROGRAM) over every track:
@@ -758,7 +804,7 @@ class LoadedPlayer:
                 free = int(self.every[s]) & ~int(taken[self.tport[n] % P])
                 for ch in range(16):
                     if free >> ch & 1:
-                        out += [(0xB0 | ch | 64 << 8, n), (0xE0 | ch | 64 << 16, n)]
+                        out += [(0xB0 | ch | 64 << 8, n), (0xB0 | ch | 66 << 8, n), (0xE0 | ch | 64 << 16, n)]
         else:
             uk, ut, um, un = self._newest(now)
             kinds = self._keys(mine[1], mine[2])
@@ -1150,10 +1196,7 @@ class LoadedPlayer:
         """Every sound of the file stopped (sustain let go, all notes off: their release still rings); reset = the
         controllers back to where players start (before playing from a new place), the piano on every channel (the
         instruments in effect there come with the controllers: _place)."""
-        msgs = [(0xB0, 64, 0), (0xB0, 123, 0)]
-        if reset:
-            msgs += [(0xB0, 121, 0), (0xB0, 7, 100), (0xB0, 10, 64), (0xE0, 0, 64), (0xB0, 0, 0), (0xB0, 32, 0),
-                     (0xC0, 0)]
+        msgs = ALL_BACK if reset else HUSH
         if self.sinks:
             raw = bytes(b for ch in range(16) for m in msgs for b in (m[0] | ch,) + m[1:])
             buf = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)
@@ -1182,10 +1225,16 @@ class LoadedPlayer:
                     self.out.send(m[0] | ch | m[1] << 8 | (m[2] if len(m) > 2 else 0) << 16)
             self.sending = False
 
-    def _kestrel_silence(self, msgs=((0xB0, 64, 0), (0xB0, 123, 0))):
+    def _jumped(self):
+        """(A feeder) reading goes on from a new place: every channel put back first, then your own shapes' CC lines
+        sent again where they share its channels (an Hz bass lost its bend range there, hunt 2026-12-24)."""
+        self.silence(reset=True)
+        if not self.sinks:  # (Built-in BASSMIDI: your shapes have a synth of their own)
+            self.player.cc_again = True
+
+    def _kestrel_silence(self, msgs=HUSH):
         """silence's messages for Kestrel: on every port the file uses (its port in the top byte)."""
-        return [m[0] | ch | m[1] << 8 | (m[2] if len(m) > 2 else 0) << 16 | port << 24
-                for port in range(min(self.ports, 16)) for ch in range(16) for m in msgs]
+        return on_ports(msgs, range(min(self.ports, 16)))
 
     def _feeder(self):
         hist, emit = _loops()[2], _loops()[3]
@@ -1291,7 +1340,7 @@ class LoadedPlayer:
             # (sent after letting go of the lock: a device hanging in this send kept Stop waiting on the lock for
             # good, the window frozen, audit 2026-12-06 row 7)
             if hush and not self._stop.is_set():
-                self.silence(reset=True)
+                self._jumped()
             elif wall_hush and not self._stop.is_set():
                 self.silence()
             if cur is None:
@@ -1444,7 +1493,7 @@ class LoadedPlayer:
                 horizon = getattr(self, "_horizon", None)
             if hush and not self._stop.is_set():  # (after letting go of the lock: Stop never waits on it)
                 kout.cancel()
-                self.silence(reset=True)
+                self._jumped()
             if tm_of is not None and tmap is not tm_of:  # (the tempo changed while playing: see _retime)
                 new = _tm_arrays(tmap)
                 if not all(np.array_equal(a, b) for a, b in zip(tm, new)):
