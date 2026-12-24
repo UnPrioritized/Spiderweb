@@ -44,6 +44,10 @@ fn main() -> anyhow::Result<()> {
             Some(f) => format!("same as the first: {}", f == &audio),
         };
         println!("piece: state {state}, {} frames, {took:.2} s, {same}", st.frames);
+        if let Some(out) = std::env::var_os("KB_OUT") {
+            let bytes: Vec<u8> = audio.iter().flat_map(|x| x.to_le_bytes()).collect();
+            std::fs::write(out, bytes)?;
+        }
         if first.is_none() {
             first = Some(audio);
         }
