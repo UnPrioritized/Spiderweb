@@ -243,7 +243,9 @@ def parallel_warm(n):
         todo.put(k)
     deadline = time.monotonic() + WARM_MOST_S
     atexit.register(_end_helpers)
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    # (OPENBLAS_NUM_THREADS: NumPy's maths library sets aside memory for every core as it loads, ~1 GB a helper on
+    # 16 cores, never used: helpers only compile. 8 helpers asked Windows for ~9 GB at once and some died of it)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", OPENBLAS_NUM_THREADS="1")
     env.pop("SPIDERWEB_NUMBA", None)
 
     def helper():
