@@ -7357,6 +7357,22 @@ def warm():
     for kind, g in ((0, 2), (1, 2), (2, 4)):
         warp_bend(np.zeros((g, g, 2)), kind, np.zeros(0), np.zeros(0), np.full(1, 0.5), np.full(1, 0.5), np.zeros(1),
                   np.zeros(1))
+    # (the Warp's other loops, and every several-cores version: no spots, the kinds of values the program hands
+    # them; they used to be compiled by the first Warp that needed them)
+    _warp_bend_cores(np.zeros((2, 2, 2)), 0, e0, e0, e0, e0, e0.copy(), e0.copy())
+    wP, wmap, wnear, wat = np.zeros((3, 3, 2)), np.zeros((2, 2, 2)), np.zeros(0, np.uint8), np.zeros((0, 3), np.int64)
+    wmap.flags.writeable = False  # (a kept map is read-only: its own kind of value for Numba)
+    wc, wfp, wring = np.zeros(10), np.zeros(8), np.zeros((13, 3))
+    for fn in (warp_newton_one, _warp_newton_cores):
+        fn(wP, e0, e0, 0, e0, e0, e0, e0, np.zeros((1, 4)), False, 25, 6, 0.02, e0.copy(), e0.copy(), e0.copy())
+    for fn in (warp_exact_one, _warp_exact_cores):
+        fn(wP, 0, e0, e0, wmap, wnear, e0, e0, 25, e0.copy(), e0.copy())
+    for fn in (warp_soft_one, _warp_soft_cores):
+        fn(wat, i0e, e0, e0, e0, e0, wmap, wc, wfp, wring, i0e, e0, e0, i0e, i0e, i0e, e0, e0, i0e, 0.0, 1.0, 1.0,
+           i0e, i0e.copy())
+    for fn in (warp_soft2_one, _warp_soft2_cores):
+        fn(wat, i0e, e0, e0, wmap, wc, wfp, wring, i0e, e0, e0, i0e, i0e, i0e, e0, e0, i0e, 0.0, 1.0, 1.0, i0e, wP, 0,
+           e0, e0, wnear, 25, 1e-6, i0e.copy())
     sq = np.array([0.0, 1.0])
     rows_fill(sq, np.array([0.0, 3.0]), sq, np.array([3.0, 0.0]), np.zeros(2, np.int64), 0, 3, 960, False)
     rows_fill(sq, np.array([0.0, 3.0]), sq, np.array([3.0, 0.0]), np.zeros(2, np.int64), 0, 3, 960, True)
