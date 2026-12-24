@@ -1023,6 +1023,7 @@ class Playback:
             return
         self._device_was = self.midi_device.get()
         self.stop_play()
+        self.scrub_back()
         self.out.close()
         self.close_unused_made()
         side, self._scrub_side = getattr(self, "_scrub_side", None), None  # (Kestrel / Rendered ahead's listening
@@ -1727,6 +1728,7 @@ class Playback:
         """A piano key pressed while picking Glissando keys: it sounds until the button is let go (tap_end; user
         11-02: as long as it's held) on the MIDI out right-drag listening uses."""
         self.tap_end()
+        self.scrub_back()
         self.fresh_builtin()
         out = self.scrub_out()
         if not out.handle:
@@ -1786,14 +1788,15 @@ class Playback:
     def scrub_controls(self, out, t_to):
         """Right-drag listening's controllers (user 2026-12-19): each channel's CCs, instrument, bend and pressure as
         they stand at the mouse (tick t_to), like Play's catch-up: a loaded MIDI's unmuted tracks', pasted notes' and
-        Hz basses' own (the later change wins a channel's control); only what changed is sent, put back at
-        scrub_end. Not in 31-EDO (its channels are laid out apart)."""
+        Hz basses' own (the later change wins a channel's control); only what changed is sent, put back by
+        scrub_back. Not in 31-EDO (its channels are laid out apart)."""
         if out.tuned:
             return
         got = getattr(self, "_scrub_cc", None)
         if got is None:
             got = self._scrub_cc = self._scrub_states()
         if not got:
+            self.scrub_back()  # (the last drag's may still stand)
             return
         v = t = None
         for state, scale, loaded in got:
@@ -1808,9 +1811,10 @@ class Playback:
             else:  # (the later change wins; on the same tick your own)
                 win = (sv >= 0) & (st >= t)
                 v[win], t[win] = sv[win], st[win]
-        sent = getattr(self, "_scrub_sent", None)
-        if sent is None:
+        sent, on = getattr(self, "_scrub_sent", None), (out, out.handle, out.route)
+        if sent is None or self._scrub_on != on:  # (another synth, or opened anew: it has none of them)
             sent = self._scrub_sent = np.full_like(v, -1)
+            self._scrub_on = on
         self._send_controls(out, v, sent)
 
     @staticmethod
@@ -1848,15 +1852,33 @@ class Playback:
                 got.append((CcState([t for t, _ in msgs], [m & 0xFFFFFF for _, m in msgs]), 1.0, False))
         return got
 
-    def scrub_end(self):
+    def scrub_back(self):
+        """Every channel's controllers right-drag listening changed back as players start them (SCRUB_START): before
+        anything else sounds on that MIDI out."""
+        sent, self._scrub_sent = getattr(self, "_scrub_sent", None), None
+        if sent is None:
+            return
+        out = self._scrub_on[0]
+        if out.handle and self._scrub_on == (out, out.handle, out.route):
+            self._send_controls(out, np.full_like(sent, -1), sent)
+        self._scrub_on = None
+
+    def scrub_end(self, ring=False):
+        """Right-drag listening over. ring = the mouse let go: the notes fade out with their controllers still as they
+        were (user 2026-12-25: a very low volume put back at once made the fade-out loud), scrub_back later; only the
+        pedals go up now (their notes would never end). While playing: all back now, the song shares the channels."""
         out = self.scrub_out()
         for ch, p in self._scrub_held:
             scrub_note(out, ch, p, 0)
         self._scrub_held.clear()
         sent = getattr(self, "_scrub_sent", None)
-        if sent is not None and out.handle:  # (every channel's controllers back as players start them)
-            self._send_controls(out, np.full_like(sent, -1), sent)
-        self._scrub_sent = self._scrub_cc = None
+        if not ring or self.player.running:
+            self.scrub_back()
+        elif sent is not None and self._scrub_on == (out, out.handle, out.route):
+            up = sent.copy()
+            up[:, [64, 66, 69]] = -1  # (sustain, sostenuto, hold 2)
+            self._send_controls(out, up, sent)
+        self._scrub_cc = None
         self.scrub_rough_gone()
         poll = getattr(self, "_scrub_poll", None)
         if poll is not None:

@@ -29,6 +29,7 @@ class HzSound:
         self.hush()
         if not play:
             return
+        app.scrub_back()  # (right-drag listening's controllers may still stand)
         from files.playback import AHEAD
         # (Rendered ahead can't make what the mouse decides ahead: Built-in BASSMIDI's listening synth, user 11-03)
         out = self.key_out = app.scrub_out() if app.midi_device.get() == AHEAD else app.out

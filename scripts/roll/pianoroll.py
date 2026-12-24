@@ -2092,7 +2092,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
                 if not self.kept_box():  # (a Select box / ruler band stays with what it selected: user, like
                     self.app.select(None)  # many MIDI programs; a left click on empty space drops it)
         else:
-            self.app.scrub_end()
+            self.app.scrub_end(ring=True)
 
     def in_kept(self, x, y):
         """(x, y) inside the kept Select boxes or on a ruler band's black part."""

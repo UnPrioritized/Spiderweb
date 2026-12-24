@@ -4601,6 +4601,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             self.end_hard()
         self.stop_play()
         self.close_ringing()  # (a stopped loaded MIDI's releases: cut now, before BASS goes)
+        self.scrub_back()  # (a hardware synth would keep right-drag listening's quiet volume)
         self.out.close()  # (a Kestrel not making sound / a busy card queue: closed on a thread, never waited for)
         # (a close sent apart: a healthy one ends in a moment; one still running after the wait, or a stuck piece =
         # ending normally could hang on it: same as above)
