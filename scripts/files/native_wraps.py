@@ -271,6 +271,16 @@ class Wraps:
     def stir_bounce_one(self, keys, a, b, mid, key, out):
         self._run("stir_bounce", (keys, a, b, mid, key, out, False), "stir_bounce_one")
 
+    def stir_home(self, qx, qy, fp, ip, steps, eps):
+        """shape_bend.StirBend's way back for every point (its guess + solve's Newton steps): (x, y, how far each
+        still is from home), or None = not run (that NumPy code, the twin). Not in NEEDS."""
+        f = getattr(self.x, "stir_home", None)
+        if f is None:
+            return None
+        qx, qy = np.ascontiguousarray(qx, np.float64), np.ascontiguousarray(qy, np.float64)
+        ox, oy, err = np.empty(len(qx)), np.empty(len(qx)), np.empty(len(qx))
+        return (ox, oy, err) if f(qx, qy, fp, ip, int(steps), float(eps), ox, oy, err, True) >= 0 else None
+
     def liquify_sample(self, a, x, y, out):
         self._run("liquify_sample", (a, x, y, out, True), "liquify_sample")
 

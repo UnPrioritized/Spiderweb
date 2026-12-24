@@ -56,6 +56,8 @@ Each gives exactly what that NumPy code gives (dev/tests/fast_loops.py compares 
                  outline's spans
   sliver_hosts   shape_bend._slivers_joined (Cut notes where bent): slivers the cutting made joined into a piece
   warp_bend      warp.bend_at: the Warp's bend forwards at each spot (the Warp set to Shape: note corners)
+  stir_home      shape_bend.StirBend.home (a Stir tab set to Shape): each point's first guess + Newton steps back
+                 through stir_spots' walk (Numba / library only: the NumPy guess + newton is its twin)
   short_pieces   nested.shortest_pieces (Nested's Shortest piece box): pieces on top, short ones merged, a heap
   band_all       nested.band_steps (Nested Even band): every step at once, key by key, a heap of the edges near
                  what each line still keeps
@@ -6615,6 +6617,120 @@ def pair_runs(n, target, reach, safe_reach, out):
     return _pair_runs_nb(n, target, reach, safe_reach, out)
 
 
+@njit(nogil=True)
+def _stir_guess(x, y, fp, ip):
+    """shape_bend.StirBend.guess of one point: a first guess of where _stir_one comes back from (x, y), each move
+    undone in turn, last one first (Turn / Twist, Straight to round all the way, Ripple, Bulge)."""
+    cx, cy, rx, ry = fp[0], fp[1], fp[2], fp[3]
+    tau = 2 * np.pi
+    dx, dy = x - cx, y - cy
+    turn = fp[4]
+    if ip[0]:
+        q = _stir_q(x, y, fp, ip)
+        if ip[1]:
+            w = 1.0 if q < 1 else 0.0
+        else:
+            w = 1 - q * q * (3 - 2 * q)
+        if ip[5]:
+            turn = turn * w
+        if fp[5] != 0 and ip[6]:
+            turn = turn + fp[5] * np.sqrt(q) * w
+    if ip[19]:
+        turn = turn + fp[5] * np.sqrt(np.hypot(dx * rx, dy * ry) / max(fp[8], 1e-12))
+    a = tau * turn
+    ca, sa = np.cos(a), np.sin(a)
+    X, Y = dx * rx, dy * ry
+    x, y = cx + (X * ca - Y * sa) / rx, cy + (X * sa + Y * ca) / ry
+    if fp[29] >= 1.0 and not (ip[0] and ip[17]):  # (Straight to round, all the way: exact)
+        ang = x * 2 * np.pi - np.pi
+        R = y * fp[30]
+        x, y = cx + R * np.cos(ang) / rx, cy + R * np.sin(ang) / ry
+    if ip[11] >= 0 and not (ip[0] and ip[15]):  # Ripple
+        X, Y = (x - cx) * rx, (y - cy) * ry
+        h, L = fp[24], fp[25]
+        if ip[11] == 0:
+            X = X - h * np.sin(tau * Y / L)
+        elif ip[11] == 1:
+            Y = Y - h * np.sin(tau * X / L)
+        else:
+            R = np.hypot(X, Y)
+            g = (R - h * np.sin(tau * R / L)) / max(R, 1e-12) if R > 1e-12 else 1.0
+            X, Y = X * g, Y * g
+        x, y = cx + X / rx, cy + Y / ry
+    if ip[9]:  # (Bulge: the lens backwards)
+        if ip[0] and ip[8]:
+            mx, my = fp[9], fp[10]
+            q = _stir_q(x, y, fp, ip)
+        else:
+            mx, my = cx, cy
+            dx, dy = x - mx, y - my
+            q = np.hypot(dx / max(1 - mx, 1e-12) if dx > 0 else -dx / max(mx, 1e-12),
+                         dy / max(1 - my, 1e-12) if dy > 0 else -dy / max(my, 1e-12))
+        g = 1.0
+        if q < 1 and q > 1e-12:
+            g = fp[19] / (1 + fp[20] * q)
+        x, y = mx + (x - mx) * g, my + (y - my) * g
+    return x, y
+
+
+@njit(nogil=True)
+def _stir_home_at(qx, qy, fp, ip, steps, eps):
+    """One point (qx, qy): where _stir_one brings it back from. _stir_guess, then shape_bend.solve's Newton steps
+    (the slopes measured a hair either way, each step halved while it makes things worse; a step that never helps =
+    the best try kept). -> (x, y, how far _stir_one(x, y) still is from the point)."""
+    x, y = _stir_guess(qx, qy, fp, ip)
+    fx, fy = _stir_one(x, y, fp, ip)
+    err = np.hypot(fx - qx, fy - qy)
+    for _ in range(steps):
+        if not err > eps:
+            break
+        far = np.hypot(x, y)
+        h = 1e-7 * (far if (far > 1.0 or far != far) else 1.0)  # (np.maximum(1.0, far))
+        ax, ay = _stir_one(x + h, y, fp, ip)
+        bx, by = _stir_one(x, y + h, fp, ip)
+        j11, j21, j12, j22 = (ax - fx) / h, (ay - fy) / h, (bx - fx) / h, (by - fy) / h
+        det = j11 * j22 - j12 * j21
+        if abs(det) < 1e-14:
+            det = 1e-14
+        rx, ry = fx - qx, fy - qy
+        sx, sy = -(j22 * rx - j12 * ry) / det, -(j11 * ry - j21 * rx) / det
+        lam = 1.0
+        moved = False
+        for _ in range(10):
+            nx, ny = x + lam * sx, y + lam * sy
+            tx, ty = _stir_one(nx, ny, fp, ip)
+            e = np.hypot(tx - qx, ty - qy)
+            if e < err:
+                x, y, fx, fy, err = nx, ny, tx, ty, e
+                moved = True
+                break
+            lam *= 0.5
+        if not moved:
+            break  # (the same numbers next step: the same ten tries)
+    return x, y, err
+
+
+@njit(nogil=True)
+def _stir_home_one(qx, qy, fp, ip, steps, eps, ox, oy, err):
+    for i in range(len(qx)):
+        ox[i], oy[i], err[i] = _stir_home_at(qx[i], qy[i], fp, ip, steps, eps)
+
+
+@njit(nogil=True, parallel=True)
+def _stir_home_cores(qx, qy, fp, ip, steps, eps, ox, oy, err):
+    for i in prange(len(qx)):
+        ox[i], oy[i], err[i] = _stir_home_at(qx[i], qy[i], fp, ip, steps, eps)
+
+
+def stir_home(qx, qy, fp, ip, steps, eps):
+    """native_wraps.stir_home: shape_bend.StirBend's way back for every point (its guess + solve's Newton steps)
+    -> (x, y, how far each still is from home). On half the cores (on_cores)."""
+    qx, qy = np.ascontiguousarray(qx, np.float64), np.ascontiguousarray(qy, np.float64)
+    ox, oy, err = np.empty(len(qx)), np.empty(len(qx)), np.empty(len(qx))
+    on_cores(_stir_home_cores, _stir_home_one, len(qx), qx, qy, fp, ip, int(steps), float(eps), ox, oy, err)
+    return ox, oy, err
+
+
 _SIG_ORDER = np.array([0, 2, 3, 4, 5, 6, 7, 1, 0], np.int64)  # (signature_n's note values after the preferred one)
 _REACH_MOST_BUF = 1 << 26  # (flat_gaps' pair search lists: bigger = not run)
 
@@ -7332,6 +7448,7 @@ def warm():
     piece_note_ons(np.array([0, 0x90, 60, 100, 0, 0xFF, 0x2F, 0], np.uint8), 0, 0, 0, 10, i1[:0], 0,
                    np.ones(midi_piece.QS, np.int8), np.zeros(4, np.int64), np.zeros(4, np.int64), np.zeros(4, np.int64))
     unique_keep(np.zeros((2, 3), np.int64), 2)
+    stir_home(e0, e0, fp, ip, 40, 1e-10)
     clip_walk(bytes(46))
     rides_walk(bytes(36))
     byte_runs(np.zeros(4, np.uint8), np.zeros(2, np.int64), np.ones(2, np.int64), np.zeros(2, np.uint8))

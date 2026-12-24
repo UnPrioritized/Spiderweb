@@ -235,3 +235,170 @@ pub fn spots(x: &[f64], y: &[f64], fp: &[f64], ip: &[i64], ox: &mut [f64], oy: &
     }
     0
 }
+
+/// shape_bend.StirBend.guess of one point: a first guess of where stir_one comes back from (x, y), each move
+/// undone in turn, last one first (Turn / Twist, Straight to round all the way, Ripple, Bulge).
+#[inline(always)]
+fn guess_one(x: f64, y: f64, fp: &FP, ip: &IP) -> (f64, f64) {
+    let (cx, cy, rx, ry) = (fp[0], fp[1], fp[2], fp[3]);
+    let tau = 2.0 * PI;
+    let area = ip[0] != 0;
+    let (dx, dy) = (x - cx, y - cy);
+    let mut turn = fp[4];
+    if area {
+        let q = stir_q(x, y, fp, ip);
+        let w = if ip[1] != 0 {
+            if q < 1.0 {
+                1.0
+            } else {
+                0.0
+            }
+        } else {
+            1.0 - q * q * (3.0 - 2.0 * q)
+        };
+        if ip[5] != 0 {
+            turn = turn * w;
+        }
+        if fp[5] != 0.0 && ip[6] != 0 {
+            turn = turn + fp[5] * q.sqrt() * w;
+        }
+    }
+    if ip[19] != 0 {
+        turn = turn + fp[5] * ((dx * rx).hypot(dy * ry) / pmax(fp[8], 1e-12)).sqrt();
+    }
+    let a = tau * turn;
+    let (ca, sa) = (a.cos(), a.sin());
+    let (xx, yy) = (dx * rx, dy * ry);
+    let mut x = cx + (xx * ca - yy * sa) / rx;
+    let mut y = cy + (xx * sa + yy * ca) / ry;
+    if fp[29] >= 1.0 && !(area && ip[17] != 0) {
+        // Straight to round, all the way: exact
+        let ang = x * 2.0 * PI - PI;
+        let r = y * fp[30];
+        x = cx + r * ang.cos() / rx;
+        y = cy + r * ang.sin() / ry;
+    }
+    if ip[11] >= 0 && !(area && ip[15] != 0) {
+        // Ripple
+        let (mut xx, mut yy) = ((x - cx) * rx, (y - cy) * ry);
+        let (h, l) = (fp[24], fp[25]);
+        if ip[11] == 0 {
+            xx = xx - h * (tau * yy / l).sin();
+        } else if ip[11] == 1 {
+            yy = yy - h * (tau * xx / l).sin();
+        } else {
+            let r = xx.hypot(yy);
+            let g = if r > 1e-12 { (r - h * (tau * r / l).sin()) / pmax(r, 1e-12) } else { 1.0 };
+            xx = xx * g;
+            yy = yy * g;
+        }
+        x = cx + xx / rx;
+        y = cy + yy / ry;
+    }
+    if ip[9] != 0 {
+        // Bulge: the lens backwards
+        let (mx, my, q);
+        if area && ip[8] != 0 {
+            mx = fp[9];
+            my = fp[10];
+            q = stir_q(x, y, fp, ip);
+        } else {
+            mx = cx;
+            my = cy;
+            let (dx, dy) = (x - mx, y - my);
+            let a = if dx > 0.0 { dx / pmax(1.0 - mx, 1e-12) } else { -dx / pmax(mx, 1e-12) };
+            let b = if dy > 0.0 { dy / pmax(1.0 - my, 1e-12) } else { -dy / pmax(my, 1e-12) };
+            q = a.hypot(b);
+        }
+        let mut g = 1.0;
+        if q < 1.0 && q > 1e-12 {
+            g = fp[19] / (1.0 + fp[20] * q);
+        }
+        x = mx + (x - mx) * g;
+        y = my + (y - my) * g;
+    }
+    (x, y)
+}
+
+/// One point (qx, qy): where stir_one brings it back from. guess_one, then shape_bend.solve's Newton steps (the
+/// slopes measured a hair either way, each step halved while it makes things worse; a step that never helps = the
+/// best try kept). -> (x, y, how far stir_one(x, y) still is from the point).
+#[inline(always)]
+fn home_one(qx: f64, qy: f64, fp: &FP, ip: &IP, steps: i64, eps: f64) -> (f64, f64, f64) {
+    let (mut x, mut y) = guess_one(qx, qy, fp, ip);
+    let (mut fx, mut fy) = stir_one(x, y, fp, ip);
+    let mut err = (fx - qx).hypot(fy - qy);
+    for _ in 0..steps {
+        if !(err > eps) {
+            break;
+        }
+        let far = x.hypot(y);
+        let h = 1e-7 * (if far > 1.0 || far.is_nan() { far } else { 1.0 }); // (np.maximum(1.0, far))
+        let (ax, ay) = stir_one(x + h, y, fp, ip);
+        let (bx, by) = stir_one(x, y + h, fp, ip);
+        let (j11, j21, j12, j22) = ((ax - fx) / h, (ay - fy) / h, (bx - fx) / h, (by - fy) / h);
+        let mut det = j11 * j22 - j12 * j21;
+        if det.abs() < 1e-14 {
+            det = 1e-14;
+        }
+        let (rx, ry) = (fx - qx, fy - qy);
+        let (sx, sy) = (-(j22 * rx - j12 * ry) / det, -(j11 * ry - j21 * rx) / det);
+        let mut lam = 1.0;
+        let mut moved = false;
+        for _ in 0..10 {
+            let (nx, ny) = (x + lam * sx, y + lam * sy);
+            let (tx, ty) = stir_one(nx, ny, fp, ip);
+            let e = (tx - qx).hypot(ty - qy);
+            if e < err {
+                x = nx;
+                y = ny;
+                fx = tx;
+                fy = ty;
+                err = e;
+                moved = true;
+                break;
+            }
+            lam *= 0.5;
+        }
+        if !moved {
+            break; // (the same numbers next step: the same ten tries)
+        }
+    }
+    (x, y, err)
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn home_range_inner(qx: &[f64], qy: &[f64], fp: &FP, ip: &IP, steps: i64, eps: f64, ox: &mut [f64], oy: &mut [f64],
+                    err: &mut [f64]) {
+    for ((((&qx, &qy), ox), oy), err) in qx.iter().zip(qy).zip(ox.iter_mut()).zip(oy.iter_mut()).zip(err.iter_mut()) {
+        (*ox, *oy, *err) = home_one(qx, qy, fp, ip, steps, eps);
+    }
+}
+
+level_builds!(fn home_range(qx: &[f64], qy: &[f64], fp: &FP, ip: &IP, steps: i64, eps: f64, ox: &mut [f64],
+                            oy: &mut [f64], err: &mut [f64]) => home_range_inner);
+
+/// fastloops.stir_home: every point's way back (shape_bend.StirBend's guess + Newton steps); many = shared out over
+/// the pool's threads (each point on its own: the very same numbers). -> 0.
+#[allow(clippy::too_many_arguments)]
+pub fn home(qx: &[f64], qy: &[f64], fp: &[f64], ip: &[i64], steps: i64, eps: f64, ox: &mut [f64], oy: &mut [f64],
+            err: &mut [f64], many: bool) -> i64 {
+    let n = qx.len();
+    // (too few numbers or outputs = a panic here, caught: never a wrong read)
+    let (fp, ip): (&FP, &IP) = (fp[..32].try_into().unwrap(), ip[..23].try_into().unwrap());
+    let (qy, ox, oy, err) = (&qy[..n], &mut ox[..n], &mut oy[..n], &mut err[..n]);
+    match crate::pool_for(many, n, 1) {
+        None => home_range(qx, qy, fp, ip, steps, eps, ox, oy, err),
+        Some(pool) => {
+            let chunk = (n / (pool.current_num_threads() * 8)).max(1024);
+            pool.install(|| {
+                (qx.par_chunks(chunk), qy.par_chunks(chunk), ox.par_chunks_mut(chunk), oy.par_chunks_mut(chunk),
+                 err.par_chunks_mut(chunk))
+                    .into_par_iter()
+                    .for_each(|(xc, yc, oxc, oyc, ec)| home_range(xc, yc, fp, ip, steps, eps, oxc, oyc, ec));
+            });
+        }
+    }
+    0
+}

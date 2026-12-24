@@ -407,18 +407,48 @@ class StirBend:
         st, sk, mt, mk, dt, dk = self.fit
         return mt + (np.asarray(t, np.float64) - dt - mt) / st, mk + (np.asarray(k, np.float64) - dk - mk) / sk
 
+    def _compiled(self, st, n):
+        """The compiled loops for n points of stir st (filled in), or None: too few points (the NumPy way, no
+        compiled call set-up), or a stir they don't know (a drawn area, Bulge reaching past the box)."""
+        fast = rc.loops() if n >= FAST_LEAST else None
+        return fast if fast and not (st["reach"] and st["area"] == rc.DRAWN) and not rc.bulge_out_on(st) else None
+
+    def _numbers_of(self, st):
+        """Stir st's numbers for the compiled loops ("wrap" = neither tiled nor clipped, no squeeze = look)."""
+        got = self._numbers.get(id(st))
+        if got is None or got[0] is not st:
+            got = self._numbers[id(st)] = (st, rc.stir_numbers(dict(st, edge="wrap", squeeze=False), self.c, self.k,
+                                                                self.rr))
+        return got[1]
+
+    def home(self, qx, qy):
+        """Unit-box points -> (the points look() brings back to them, how far the worst stayed from home): a first
+        guess, then Newton's way. Many points: one compiled loop for both (files/fastloops.stir_home, each point on
+        its own: the very same numbers), which leaves only the points it couldn't settle to solve's rescues."""
+        if self._seed is None:
+            self._seed = searcher(self.look)
+        fast = self._compiled(self.plain, len(qx))
+        got = fast.stir_home(qx, qy, *self._numbers_of(self.plain), STEPS, EPS) if fast else None
+        if got is None:
+            x, y, err = newton(self.look, qx, qy, *self.guess(qx, qy))
+        else:
+            x, y, err = got
+        if not len(x):
+            return x, y, 0.0
+        if not (err > 1e-6).any():  # (nothing to rescue: err is already look(x, y)'s distance from home)
+            return x, y, float(err.max())
+        x, y = rescued(self.look, qx, qy, x, y, err, self._seed)
+        lx, ly = self.look(x, y)
+        return x, y, float(np.hypot(lx - qx, ly - qy).max())
+
     # -- Stir's own maths, backwards (stir_from without At the edges / Squeeze)
     def look(self, x, y, st=None):
         st, (cx, cy), k, (rx, ry) = st or self.plain, self.c, self.k, self.rr
-        fast = rc.loops() if np.size(x) >= FAST_LEAST else None
-        if fast and not (st["reach"] and st["area"] == rc.DRAWN) and not rc.bulge_out_on(st):
+        fast = self._compiled(st, np.size(x))
+        if fast:
             # (Stir's own compiled walk, files/fastloops.stir_spots: the very same numbers; "wrap" = neither
             # tiled nor clipped, no squeeze = this look)
-            got = self._numbers.get(id(st))
-            if got is None or got[0] is not st:
-                got = self._numbers[id(st)] = (st, rc.stir_numbers(dict(st, edge="wrap", squeeze=False), self.c, k,
-                                                                    self.rr))
-            fp, ip = got[1]
+            fp, ip = self._numbers_of(st)
             shape = np.shape(x)
             x = np.ascontiguousarray(np.ravel(x), np.float64)
             y = np.ascontiguousarray(np.ravel(y), np.float64)
@@ -441,7 +471,9 @@ class StirBend:
             if st["twist"] and st["area_twist"]:
                 turn = turn + st["twist"] * np.sqrt(q) * w
         if st["twist"] and not (reach and st["area_twist"]):
-            far = max(math.hypot((X - cx) * rx, (Y - cy) * ry) for X in (0, 1) for Y in (0, 1))
+            # (np.hypot, as recolour.stir_from / stir_numbers: math.hypot's last digit can differ, and the
+            # compiled loops take stir_numbers' far)
+            far = float(max(np.hypot((X - cx) * rx, (Y - cy) * ry) for X in (0, 1) for Y in (0, 1)))
             turn = turn + st["twist"] * np.sqrt(np.hypot(dx * rx, dy * ry) / max(far, 1e-12))
         a = -2 * np.pi * np.asarray(turn, np.float64)
         ca, sa = np.cos(a), np.sin(a)
@@ -462,7 +494,7 @@ class StirBend:
             if st["twist"] and st["area_twist"]:
                 turn = turn + st["twist"] * np.sqrt(q) * w
         if st["twist"] and not (reach and st["area_twist"]):
-            far = max(math.hypot((X - cx) * rx, (Y - cy) * ry) for X in (0, 1) for Y in (0, 1))
+            far = float(max(np.hypot((X - cx) * rx, (Y - cy) * ry) for X in (0, 1) for Y in (0, 1)))
             turn = turn + st["twist"] * np.sqrt(np.hypot(dx * rx, dy * ry) / max(far, 1e-12))
         a = 2 * np.pi * np.asarray(turn, np.float64)
         ca, sa = np.cos(a), np.sin(a)
@@ -497,13 +529,9 @@ class StirBend:
     def forward_unit(self, qx, qy):
         """Unit-box points -> the points look() brings back to them (Newton's way from guess)."""
         qx, qy = np.array(qx, np.float64, ndmin=1), np.array(qy, np.float64, ndmin=1)
-        x, y = self.guess(qx, qy)
-        if self._seed is None:
-            self._seed = searcher(self.look)
-        x, y = solve(self.look, qx, qy, x, y, self._seed)
+        x, y, worst = self.home(qx, qy)
         if len(x):  # (how far the worst point stayed from home: a fold = the lines can't show it, pulled() can)
-            lx, ly = self.look(x, y)
-            self.worst = max(self.worst, float(np.hypot(lx - qx, ly - qy).max()))
+            self.worst = max(self.worst, worst)
             if self.worst > FOLD:
                 raise Folded
         return x, y
@@ -527,11 +555,7 @@ class StirBend:
         if not len(p):
             return p.copy()
         x, y = self.to_unit(p[:, 0], p[:, 1])
-        qx, qy = x, y
-        gx, gy = self.guess(qx, qy)
-        if self._seed is None:
-            self._seed = searcher(self.look)
-        x, y = solve(self.look, qx, qy, gx, gy, self._seed)
+        x, y, _ = self.home(x, y)
         return np.column_stack(self.from_unit(x, y))
 
 
@@ -2147,6 +2171,12 @@ def solve(look, qx, qy, x, y, seed=None):
     """Points (x, y) moved until look(x, y) = (qx, qy): Newton's steps (the slopes measured a hair either way),
     each step halved while it makes things worse. A point no step brings near enough keeps its best try; points
     that stay far from home (a fold: two places look at the same spot) then try their found neighbours' answers."""
+    x, y, err = newton(look, qx, qy, x, y)
+    return rescued(look, qx, qy, x, y, err, seed)
+
+
+def newton(look, qx, qy, x, y):
+    """solve's Newton steps -> (x, y, how far look(x, y) still is from each point)."""
     x, y = x.copy(), y.copy()
     fx, fy = look(x, y)
     err = np.hypot(fx - qx, fy - qy)
@@ -2176,6 +2206,11 @@ def solve(look, qx, qy, x, y, seed=None):
             if not len(left):
                 break
             lam[left] *= 0.5
+    return x, y, err
+
+
+def rescued(look, qx, qy, x, y, err, seed=None):
+    """solve's rescues of the points newton left far from home (x, y, err: its answer, changed in place)."""
     bad = np.nonzero(err > 1e-6)[0]
     if len(bad) and len(bad) < len(x):  # (from a found neighbour: along a line, the next point is near)
         good = np.nonzero(err <= 1e-6)[0]
