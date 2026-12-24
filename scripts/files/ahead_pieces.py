@@ -152,6 +152,43 @@ class Retime:
         self.bp_f = np.append(f, f[-1]).astype(np.int64)
         self.origin, self.end = origin, song.frame(t_end) - self.zero
 
+    def frames_at(self, ticks):
+        """The file frames midi_scan.rewrite puts events of these song ticks (an int64 array) on: the same sums,
+        many at once (a counted track is written in frames straight away, ahead_loaded._Runs.write)."""
+        n, f = self.bp_n, self.bp_f
+        if len(ticks) > 1 and (ticks[1:] < ticks[:-1]).any():  # (not in order: put in order first)
+            order = np.argsort(ticks, kind="stable")
+            out = np.empty(len(ticks), np.int64)
+            out[order] = self.frames_at(ticks[order])
+            return out
+        out = np.empty(len(ticks), np.int64)
+        cuts = np.searchsorted(ticks, n[1:], "left").tolist()  # (each stretch between two anchors at once)
+        last = len(n) - 1
+        for i, (a, b) in enumerate(zip([0] + cuts, cuts + [len(ticks)])):
+            if a >= b:
+                continue
+            i = min(i, last)
+            j = min(i + 1, last)
+            ni, fi = int(n[i]), int(f[i])
+            gd, fd = int(n[j]) - ni, int(f[j]) - fi
+            d = ticks[a:b] - ni
+            o = out[a:b]
+            if j > i and gd > 0 and fd != gd:
+                x = d.astype(np.float64)
+                x *= np.float64(fd)
+                x /= gd
+                np.rint(x, out=x)
+                o[:] = x
+                del x
+                o += fi
+                o[(o == fi) & (d > 0)] = fi + min(fd, 1)
+                low = d <= 0  # (on the anchor, or before the first one: tick for tick)
+                if low.any():
+                    o[low] = fi + d[low]
+            else:
+                np.add(d, fi, out=o)
+        return out
+
     def lfo_phases(self, at, block):
         """Where the vibratos start in the piece's file: at(frame, block) = the song's swings. Before the first message
         (its vibrato speeds) they run at 5 a second: taken off again."""

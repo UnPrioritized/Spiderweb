@@ -288,16 +288,25 @@ class LoadedSong:
         mask, nc, port = int(self.masks[j]), int(self.newch[j]), int(self.tport[j])
         offs, n_cp = t.cp_off, len(t.cp_off)
         parts, last, a = [], t_pre, c
+        out = mem = None  # (the walk's and the read's room, used again slice after slice: fresh ones cost time)
+        step = WALK_SLICE if runs.busy_most is None else COUNTED_SLICE
         opn[:] = -1  # (the copy not started yet: piece_track sets opn from cnt when it starts)
         while a < k:
             if cancel is not None and cancel.is_set():  # (stopped: the caller lets the piece go)
                 break
-            e = min(max(int(np.searchsorted(offs, int(offs[a]) + COUNTED_SLICE, "right")) - 1, a + 1), k)
+            e = min(max(int(np.searchsorted(offs, int(offs[a]) + step, "right")) - 1, a + 1), k)
             lo = int(offs[a])
             hi = int(offs[e]) if e < n_cp else int(t.limit)
-            b = self._read(f, j, lo, hi)
+            if t.data is None:
+                if mem is None or len(mem) < hi - lo:
+                    mem = np.empty(max(hi - lo, step + (step >> 3)), np.uint8)
+                f.seek(self.lm.mf.tracks[j].start + lo)
+                b = mem[:f.readinto(memoryview(mem)[:hi - lo])]
+            else:
+                b = self._read(f, j, lo, hi)
             sk = skip[(skip >= lo) & (skip < hi)]
-            out = np.zeros(len(b) + len(b) * 2 // 3 + 64, np.uint8)
+            if out is None or len(out) < len(b) + len(b) * 2 // 3 + 64:
+                out = np.empty(max(len(b), step + (step >> 3)) * 5 // 3 + 64, np.uint8)
             started = opn[0] >= 0
             evs = runs.room(len(b) // 3 + 1)
             # (to the stretch's end, as one walk reads: piece_track says the same when it ran past t_copy and when
@@ -307,7 +316,7 @@ class LoadedSong:
                               floor, *evs)
             runs.took()
             parts.append(out[:w].tobytes())
-            del out, b
+            del b
             a = e
         return b"".join(parts)
 
@@ -837,71 +846,19 @@ class LoadedSong:
                 return False
         return True
 
-    def midi(self, f0, f1, counted=False, dry=False, cancel=None):
-        """The piece f0 .. f1 (frames) as MIDI file bytes + the frames to drop at its start (None: silence).
-        counted = for our Merlin (kestrel.repeat_marks()): the notes of all tracks sent as stacks with a count (PLAN
-        D2: a dense wall's piece held 253 M note-ons, 402 k of them different), the rest as before. dry = counted,
-        only its hand-over to the next piece kept, nothing written (_lead_up: (None, 0)); cancel = a threading.Event:
-        set = stopped at the next track / slice, (None, 0) back (hunt 11-04: a wall's piece let go only when done)."""
-        if cancel is not None and cancel.is_set():
-            return None, 0
-        lm = self.lm
-        if self.shown.on:  # (moved ticks: plain pieces, see counted_here)
-            counted = False
-        t_copy = self.tick_at(f1 + int(POST_S * RATE))
-        t0, t_pre = self.piece_start(f0)
-        # (past the last note the piece starts PRE before it: the floor from there too, never after t_pre; a
-        # floor after it gave a negative wait = _vlq's endless loop, 22 GB on Shinki's ring-out)
-        floor = min(t_pre, self.tick_at(max(0, min(f0, self.last) - int(HELD_PRE * RATE))))
-        t_on = self.tick_at(f1)  # (past it only the offs of notes still open, PLAN B2)
+    def _walk_group(self, group, runs, t_pre, t_copy, t_on, floor, f_pre, f_copy, f_on, use, cancel, from_file):
+        """(midi's part, maybe on a thread of its own) The tracks of `group` (midi's todo rows, neighbours in the
+        song's order) walked for the piece: (got rows [track, body, None x 4], pend, held copies counted), None
+        when stopped. runs = where their counted notes go (a _Batches of this group's own), None = a plain piece."""
+        lm, loop = self.lm, _loop()
         opn = np.zeros(midi_piece.QS, np.int64)
-        loop = _loop()
-        f_pre, f_copy, f_on = self._f_lo(t_pre), self._f_hi(t_copy), self._f_hi(t_on)  # (the file's own ticks there)
-        # (your own shapes ride in tracks of their own, unordered against the counted notes: those pieces plain)
-        runs = None
-        can = counted and not len(self.own) and floor < t_pre
-        lead = can and not dry and t_pre not in self._carries() and t_pre not in self._led
-        if lead and self._held_guess(t_pre) > HELD_EXACT_MOST:
-            self._led.add(t_pre)
-            self.lead_way = self._lead_up(f0, t_pre, cancel)  # (for checks)
-            if cancel is not None and cancel.is_set():
-                self._led.discard(t_pre)  # (tried again when the piece is wanted again)
-                return None, 0
-        if can:
-            runs = _Runs(self, floor, t_pre, t_copy, reorder=counted != "keep order")
-            runs.dry = dry
-        self.counted_way = "plain" if runs is None else counted  # (which way the last piece went: for checks)
+        got, pend, copies = [], {}, 0
         evs = runs.views if runs is not None else _NO_EVENTS
-        carry, use = None, None  # (the notes still sounding at t_pre, handed over by the piece before: _Runs._carry)
-        if runs is not None:
-            got_c = self._carries().get(t_pre)
-            if got_c is not None:
-                use = got_c["pcs"] & ~runs.pedal
-                keep = use[got_c["pk"] >> 7]
-                carry = {k: (v[keep] if isinstance(v, np.ndarray) and k != "pcs" else v) for k, v in got_c.items()}
-            t_next = self.piece_start(f1)[1]  # (where the piece after this one starts early)
-            if t_pre < t_next <= t_on:
-                runs.carry_at, runs.carry_f = t_next, f1
-        self.carried_way = carry is not None  # (for checks)
-        got = []
-        pend = {}  # track -> (checkpoint, its held places, counts, velocities, newest on ticks, ends, own copies)
-        copies = 0
-        from_file = any(lm.tracks[j].data is None for j in self.playing)
-        if from_file and not self._same_file():  # (L3: changed on disk = nothing more read, said: playing stops)
-            raise SynthError("load.file_changed")
         with open(lm.path, "rb") if from_file else _NoFile() as f:
-            for j in self.playing:
+            for j, c, k, lo, hi in group:
                 if cancel is not None and cancel.is_set():  # (stopped: let go now, hunt 11-04)
-                    return None, 0
+                    return None
                 t = lm.tracks[j]
-                if t.last_tick < f_pre or (t.notes and t.first > f_copy and not len(t.c_tick)):
-                    continue
-                # (the checkpoint BEFORE t_pre: one on t_pre can sit amid that tick's events, the notes struck there
-                # before it then held copies on t_pre = order against the counted notes lost, Shinki 458 s)
-                c = max(0, int(np.searchsorted(t.cp_tick, f_pre, "left")) - 1)
-                k = int(np.searchsorted(t.cp_tick, f_copy, "right"))
-                lo = int(t.cp_off[c])
-                hi = int(t.cp_off[k]) if k < len(t.cp_off) else int(t.limit)
                 skip = lm.skip_of(j)
                 cnt, vel = np.zeros(midi_piece.QS, np.int64), np.full(midi_piece.QS, 64, np.int64)
                 ontk = np.full(midi_piece.QS, -1, np.int64)
@@ -921,7 +878,7 @@ class LoadedSong:
                     body = self._walk_sliced(f, j, c, k, t_pre, t_copy, cnt, vel, ontk, t_on, opn, floor, runs, loop,
                                              cancel)
                     if cancel is not None and cancel.is_set():
-                        return None, 0
+                        return None
                     w, b, out = len(body), None, None
                 else:
                     b = self._read(f, j, lo, hi)
@@ -947,7 +904,9 @@ class LoadedSong:
                 if not w and not len(held):
                     continue
                 copies += int(cnt[held].sum())
-                own = None  # (each copy at its own note-on, PLAN B1: while the piece stays under HELD_EXACT_MOST)
+                # (each copy at its own note-on, PLAN B1: while the piece stays under HELD_EXACT_MOST; counted here
+                # over this group only: a piece over it in all doesn't use them)
+                own = None
                 if copies <= HELD_EXACT_MOST:
                     own = self._held_copies(f, j, c, b, lo, None if b is None else sk, cnt, held, vel, floor, t_pre,
                                             mask)
@@ -956,6 +915,92 @@ class LoadedSong:
                 del out, b
                 got.append([j, body, None, None, None, None])
                 pend[j] = (c, held, cnt[held], vel[held], ontk[held], ends[held], own)
+        if runs is not None and runs.busy_most is None:  # (a walking thread's own batches: the last one sorted here,
+            runs.flush()                                   # its lists let go)
+            runs.k = runs.s = runs.c = runs.t = None
+        return got, pend, copies
+
+    def midi(self, f0, f1, counted=False, dry=False, cancel=None):
+        """The piece f0 .. f1 (frames) as MIDI file bytes + the frames to drop at its start (None: silence).
+        counted = for our Merlin (kestrel.repeat_marks()): the notes of all tracks sent as stacks with a count (PLAN
+        D2: a dense wall's piece held 253 M note-ons, 402 k of them different), the rest as before. dry = counted,
+        only its hand-over to the next piece kept, nothing written (_lead_up: (None, 0)); cancel = a threading.Event:
+        set = stopped at the next track / slice, (None, 0) back (hunt 11-04: a wall's piece let go only when done)."""
+        if cancel is not None and cancel.is_set():
+            return None, 0
+        lm = self.lm
+        if self.shown.on:  # (moved ticks: plain pieces, see counted_here)
+            counted = False
+        t_copy = self.tick_at(f1 + int(POST_S * RATE))
+        t0, t_pre = self.piece_start(f0)
+        # (past the last note the piece starts PRE before it: the floor from there too, never after t_pre; a
+        # floor after it gave a negative wait = _vlq's endless loop, 22 GB on Shinki's ring-out)
+        floor = min(t_pre, self.tick_at(max(0, min(f0, self.last) - int(HELD_PRE * RATE))))
+        t_on = self.tick_at(f1)  # (past it only the offs of notes still open, PLAN B2)
+        f_pre, f_copy, f_on = self._f_lo(t_pre), self._f_hi(t_copy), self._f_hi(t_on)  # (the file's own ticks there)
+        # (your own shapes ride in tracks of their own, unordered against the counted notes: those pieces plain)
+        runs = None
+        can = counted and not len(self.own) and floor < t_pre
+        lead = can and not dry and t_pre not in self._carries() and t_pre not in self._led
+        if lead and self._held_guess(t_pre) > HELD_EXACT_MOST:
+            self._led.add(t_pre)
+            self.lead_way = self._lead_up(f0, t_pre, cancel)  # (for checks)
+            if cancel is not None and cancel.is_set():
+                self._led.discard(t_pre)  # (tried again when the piece is wanted again)
+                return None, 0
+        if can:
+            runs = _Runs(self, floor, t_pre, t_copy, reorder=counted != "keep order")
+            runs.dry = dry
+        self.counted_way = "plain" if runs is None else counted  # (which way the last piece went: for checks)
+        carry, use = None, None  # (the notes still sounding at t_pre, handed over by the piece before: _Runs._carry)
+        if runs is not None:
+            got_c = self._carries().get(t_pre)
+            if got_c is not None:
+                use = got_c["pcs"] & ~runs.pedal
+                keep = use[got_c["pk"] >> 7]
+                carry = {k: (v[keep] if isinstance(v, np.ndarray) and k != "pcs" else v) for k, v in got_c.items()}
+            t_next = self.piece_start(f1)[1]  # (where the piece after this one starts early)
+            if t_pre < t_next <= t_on:
+                runs.carry_at, runs.carry_f = t_next, f1
+        self.carried_way = carry is not None  # (for checks)
+        got = []
+        pend = {}  # track -> (checkpoint, its held places, counts, velocities, newest on ticks, ends, own copies)
+        copies = 0
+        from_file = any(lm.tracks[j].data is None for j in self.playing)
+        if from_file and not self._same_file():  # (L3: changed on disk = nothing more read, said: playing stops)
+            raise SynthError("load.file_changed")
+        todo = []  # (the tracks with something in the piece: track, its checkpoints c .. k, their bytes lo .. hi)
+        for j in self.playing:
+            t = lm.tracks[j]
+            if t.last_tick < f_pre or (t.notes and t.first > f_copy and not len(t.c_tick)):
+                continue
+            # (the checkpoint BEFORE t_pre: one on t_pre can sit amid that tick's events, the notes struck there
+            # before it then held copies on t_pre = order against the counted notes lost, Shinki 458 s)
+            c = max(0, int(np.searchsorted(t.cp_tick, f_pre, "left")) - 1)
+            k = int(np.searchsorted(t.cp_tick, f_copy, "right"))
+            todo.append((j, c, k, int(t.cp_off[c]), int(t.cp_off[k]) if k < len(t.cp_off) else int(t.limit)))
+        at = (t_pre, t_copy, t_on, floor, f_pre, f_copy, f_on, use, cancel, from_file)
+        # (counted: the tracks walked on several cores, each group of neighbours into batches of its own, joined in
+        # the tracks' order = the same notes in the same order; Shinki's 457 s: one core walked 9 s of the piece's 15)
+        groups = _groups(todo, WALK_GROUPS * WALK_WORKERS) if runs is not None and WALK_WORKERS > 1 else [todo]
+        if len(groups) > 1:
+            parts = [runs.fork() for _ in groups]
+            try:
+                walks = [_walk_pool().submit(self._walk_group, g, p, *at) for g, p in zip(groups, parts)]
+            except RuntimeError:  # (the program is closing: its pool won't take more)
+                return None, 0
+            walked = runs.join(parts, walks)
+            del parts, walks
+        else:
+            walked = [self._walk_group(todo, runs, *at)]
+        if any(w is None for w in walked):  # (stopped)
+            return None, 0
+        for g, p, n in walked:
+            got += g
+            pend.update(p)
+            copies += n
+        del walked
+        with open(lm.path, "rb") if from_file else _NoFile() as f:
             if lead and copies > HELD_EXACT_MOST and t_pre not in self._led:  # (the index's guess said fewer: a
                 # track's checkpoints far apart; walked, the true count is over: led up now, the piece made again)
                 self._led.add(t_pre)
@@ -1025,7 +1070,7 @@ class LoadedSong:
                     runs.held(e[0], e[2], e[3], e[4], e[5])
                     e[2:] = [_EMPTY, _EMPTY, _EMPTY, None]
             got = [e for e in got if e[1]]  # (a track left with nothing but its notes: none of its own)
-            counted_tracks = runs.tracks(origin)
+            counted_tracks = runs.tracks(Retime(self.own, origin, t_copy))
             if counted_tracks is None:  # (offs before ons would pair differently somewhere: tracks' order kept)
                 return self.midi(f0, f1, counted="keep order", dry=dry, cancel=cancel)
             if dry:
@@ -1086,8 +1131,8 @@ class LoadedSong:
                 body = _retuned(body, int(self.tport[j]), self.sysex)
             rt.append(buf, head, body, b"\x00\xff\x2f\x00")
             del body
-        while counted_tracks:  # (each let go once it's in buf)
-            rt.append(buf, memoryview(counted_tracks.pop(0))[8:])
+        if counted_tracks:
+            runs.write(buf, counted_tracks)
         for c in own:
             rt.append(buf, memoryview(c)[8:])
         if self._speeds is None:
@@ -1131,6 +1176,150 @@ def _sort_pool():
         from concurrent.futures import ThreadPoolExecutor
         _POOL.append(ThreadPoolExecutor(SORT_WORKERS, thread_name_prefix="counted sort"))
     return _POOL[0]
+
+
+WALK_BATCH = 1 << 20  # notes a walking thread gathers before it sorts them (each thread has lists that long)
+WALK_SLICE = 2 << 20  # ... and the bytes of a big track it walks at a time (so a slice's notes fit a batch)
+WALK_GROUPS = 8  # groups of tracks a walking thread (walked in the song's order: the ones done are merged into one
+# list while the rest are walked; 2 a thread held every group's list to the end, ~6 GB in Shinki's wall)
+WALK_WORKERS = max(1, min(8, (os.cpu_count() or 2) // 2))  # threads walking a counted piece's tracks (half the cores:
+# the walk, its reads and the sorting let go of Python's lock; the card's own piece runs beside them)
+_WALKERS = []
+
+
+def _walk_pool():
+    """(its own pool: a walker waits for the sorting pool's jobs, never the other way round)"""
+    if not _WALKERS:
+        from concurrent.futures import ThreadPoolExecutor
+        _WALKERS.append(ThreadPoolExecutor(WALK_WORKERS, thread_name_prefix="counted walk"))
+    return _WALKERS[0]
+
+
+def _groups(todo, most):
+    """midi's todo rows cut into at most about `most` groups of neighbours, each about as many bytes to walk (never
+    under WALK_SLICE: a group has batches of its own)."""
+    size = max(WALK_SLICE, sum(e[4] - e[3] for e in todo) // most + 1)
+    out, cur, have = [], [], 0
+    for e in todo:
+        cur.append(e)
+        have += e[4] - e[3]
+        if have >= size:
+            out.append(cur)
+            cur, have = [], 0
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _merged(a, b):
+    """Two sorted, folded batches (keys, velocities, counts) as one: a's runs first where the keys are the same."""
+    (ak, asg, ac), (bk, bsg, bc) = a, b
+    size = len(ak) + len(bk)
+    ok, osg, oc = np.empty(size, np.int64), np.empty(size, np.uint8), np.empty(size, np.int64)
+    got = _counted_loops()[1](ak, asg, ac, len(ak), bk, bsg, bc, len(bk), ok, osg, oc)
+    if got < size // 2:  # (folded to under half: its own small copy, the big lists let go)
+        return ok[:got].copy(), osg[:got].copy(), oc[:got].copy()
+    return ok[:got], osg[:got], oc[:got]
+
+
+class _Batches:
+    """Counted notes gathered a batch at a time (piece_track puts them in), each batch sorted + folded on another
+    core and kept in order in `stack` (oldest = earlier tracks first). A _Runs is one; a walking thread has one of
+    its own (_Runs.fork), joined back in the tracks' order."""
+
+    def __init__(self, bars, bar_ch, bits, busy_most):
+        self.bars, self.bar_ch, self.bits, self.busy_most = bars, bar_ch, bits, busy_most
+        self.cap, self.n = COUNTED_BATCH, 0
+        self.k = self.s = self.c = None  # (made at the first room())
+        self.nev = np.zeros(2, np.int64)
+        self.stack = []  # (folded lists or their jobs, oldest first: flush)
+        self.t = None  # (the sort's own lists, kept by a walking thread's batches)
+        self.sysex = False
+
+    def _new(self):
+        # (nothing filled in: the walk writes keys + velocities, took() / held() the counts)
+        self.k = np.empty(self.cap, np.int64)
+        self.s = np.empty(self.cap, np.uint8)
+        self.c = np.empty(self.cap, np.int64)
+
+    @property
+    def views(self):
+        if self.k is None:
+            self._new()
+        return self.bars, self.bar_ch, self.k[self.n:], self.s[self.n:], self.nev
+
+    def room(self, need):
+        """Room for `need` more (a track's read // 3: an event takes 3 bytes at least); piece_track's arguments."""
+        if self.k is None:
+            self.cap = max(self.cap, need)
+            self._new()
+        elif self.n + need > self.cap:
+            self.flush()
+            if need > self.cap:
+                self.cap = need
+                self._new()
+        self.nev[:] = 0
+        return self.views
+
+    def took(self):
+        """After piece_track: what it put in counted (one each)."""
+        got = int(self.nev[0])
+        self.c[self.n:self.n + got] = 1
+        self.n += got
+        self.sysex |= bool(self.nev[1])
+
+    def flush(self):
+        """The batch sorted + folded (on a sorting thread; a walking thread's own: here), kept in order in the stack
+        (oldest = earlier tracks first); merged down as neighbours get ready (_tier) and in _Runs.acc (Shinki's
+        457 s, 359 batches merged one by one took 50 s)."""
+        if not self.n:
+            return
+        sort, _, _, _ = _counted_loops()
+        n, k, s, c, bits = self.n, self.k, self.s, self.c, self.bits
+        self.n = 0
+        if self.busy_most is None:
+            # (one of several walking threads sorts its own: handed over, they mostly waited for the sorting
+            # threads. Its lists and the sort's are used again batch after batch: fresh ones cost as much as the walk)
+            if self.t is None or len(self.t[0]) < n:
+                self.t = np.empty(self.cap, np.int64), np.empty(self.cap, np.uint8), np.empty(self.cap, np.int64)
+            m = sort(k, s, c, n, *self.t, bits)
+            self.stack.append((k[:m].copy(), s[:m].copy(), c[:m].copy()))
+            _tier(self.stack)
+            return
+
+        def job():
+            m = sort(k, s, c, n, np.empty(n, np.int64), np.empty(n, np.uint8), np.empty(n, np.int64), bits)
+            return k[:m].copy(), s[:m].copy(), c[:m].copy()
+        # (PLAN E3: sorted on the other cores while the walk goes on; Shinki's 432 s, 137 batches = 9 s on one)
+        try:
+            self.stack.append(_sort_pool().submit(job))
+        except RuntimeError:  # (the program is closing: its pool won't take more, hunt 11-04: errors.log at close)
+            self.stack.append(job())
+        self._new()
+        _tier(self.stack)
+        busy = [f for f in self.stack if not isinstance(f, tuple) and not f.done()]
+        if len(busy) > self.busy_most:  # (batches waiting to be sorted held at most this many: memory)
+            busy[0].result()
+
+
+def _tier(st):
+    """A stack of sorted batches (lists or their jobs, oldest first): neighbours both ready, the later one at least
+    half the earlier one's size, merged now on another core (the same stacks of notes come from track after track,
+    so merged lists stay small: Shinki's 440 s held 128 batches, ~8 GB, until the piece's end). Only ready ones: no
+    job ever waits for another. Returns the jobs still running."""
+    i = len(st) - 2
+    while i >= 0:
+        a, b = st[i], st[i + 1]
+        if (isinstance(a, tuple) or a.done()) and (isinstance(b, tuple) or b.done()):
+            a = st[i] = a if isinstance(a, tuple) else a.result()
+            b = st[i + 1] = b if isinstance(b, tuple) else b.result()
+            if 2 * len(b[0]) >= len(a[0]):
+                try:
+                    st[i:i + 2] = [_sort_pool().submit(_merged, a, b)]
+                except RuntimeError:  # (closing)
+                    st[i:i + 2] = [_merged(a, b)]
+        i -= 1
+    return [f for f in st if not isinstance(f, tuple) and not f.done()]
 
 
 COUNTED_SLICE = 8 << 20  # bytes of a track walked at a time in a counted piece (checkpoints are <= 0.5 MB apart)
@@ -1260,7 +1449,7 @@ def _open_loop():
     return fast.piece_open_at if fast is not None else midi_piece.open_at
 
 
-class _Runs:
+class _Runs(_Batches):
     """(PLAN D2) A Merlin piece's notes from all its tracks as stacks with a count: gathered a batch at a time
     (piece_track puts them in), each batch sorted by tick + place (stable: the tracks' order kept, as a synth merges
     them) and folded (identical ones back to back = one with a count), merged into what came before. Notes on a port +
@@ -1288,37 +1477,44 @@ class _Runs:
         self.carry_at = None  # (a tick the notes still sounding at are handed to the next piece: midi())
         self.carry_f = None  # (... the frame that next piece starts at)
         self.dry = False  # (a lead-up's piece: only the hand-over, no tracks written)
-        self.bits = int(t_copy - base_t + 1).bit_length() + 16
-        self.cap, self.n = COUNTED_BATCH, 0
-        self.k = np.zeros(self.cap, np.int64)
-        self.s = np.zeros(self.cap, np.uint8)
-        self.c = np.ones(self.cap, np.int64)
-        self.nev = np.zeros(2, np.int64)
-        self.stack = []  # (folded lists, oldest first: flush)
-        self.sysex = False
+        _Batches.__init__(self, self.bars, self.bar_ch, int(t_copy - base_t + 1).bit_length() + 16, 2 * SORT_WORKERS)
 
-    @property
-    def views(self):
-        return self.bars, self.bar_ch, self.k[self.n:], self.s[self.n:], self.nev
+    def fork(self):
+        """Batches of their own for one of several walking threads (join() takes them back)."""
+        part = _Batches(self.bars, self.bar_ch, self.bits, None)
+        part.cap = WALK_BATCH
+        return part
 
-    def room(self, need):
-        """Room for `need` more (a track's read // 3: an event takes 3 bytes at least); piece_track's arguments."""
-        if self.n + need > self.cap:
-            self.flush()
-            if need > self.cap:
-                self.cap = need
-                self.k = np.zeros(need, np.int64)
-                self.s = np.zeros(need, np.uint8)
-                self.c = np.ones(need, np.int64)
-        self.nev[:] = 0
-        return self.views
-
-    def took(self):
-        """After piece_track: what it put in counted (one each)."""
-        got = int(self.nev[0])
-        self.c[self.n:self.n + got] = 1
-        self.n += got
-        self.sysex |= bool(self.nev[1])
+    def join(self, parts, walks):
+        """The walking threads' batches (parts, each with its walk's job, in the tracks' order) put before whatever
+        comes after them. Neighbouring groups both walked become one stack right away and are merged down (_tier)
+        while the others still walk: all kept to the end, a wall's piece held ~6 GB of lists at once. Returns what
+        the walks gave."""
+        from concurrent.futures import FIRST_COMPLETED, wait
+        chain = [[w, p, None] for w, p in zip(walks, parts)]  # (walk's job or None once taken, part, its stack)
+        gave = {}
+        while True:
+            busy = []
+            for e in chain:
+                if e[0] is not None and e[0].done():
+                    gave[id(e[1])] = e[0].result()  # (its error raised here)
+                    e[0], e[2] = None, e[1].stack
+                    self.sysex |= e[1].sysex
+            k = 0
+            while k < len(chain):
+                e = chain[k]
+                if e[0] is None:
+                    while k + 1 < len(chain) and chain[k + 1][0] is None:
+                        e[2] += chain.pop(k + 1)[2]
+                    busy += _tier(e[2])
+                else:
+                    busy.append(e[0])
+                k += 1
+            if len(chain) == 1 and chain[0][0] is None:
+                break
+            wait(busy, 0.2, FIRST_COMPLETED)
+        self.stack = chain[0][2] + self.stack
+        return [gave[id(p)] for p in parts]
 
     def held(self, j, start, qs, vel, cnt):
         """Track j's held copies (start ticks, channel x 256 + key, velocities, counts or None = one each), in the
@@ -1426,58 +1622,30 @@ class _Runs:
                 return True
         return False
 
-    def flush(self):
-        """The batch handed to a sorting thread (sorted + folded), kept in order in the stack (oldest = earlier
-        tracks first); merged down in acc (in pairs: Shinki's 457 s, 359 batches merged one by one took 50 s)."""
-        if not self.n:
-            return
-        sort, _, _, _ = _counted_loops()
-        n, k, s, c, bits = self.n, self.k, self.s, self.c, self.bits
-
-        def job():
-            m = sort(k, s, c, n, np.empty(n, np.int64), np.empty(n, np.uint8), np.empty(n, np.int64), bits)
-            return k[:m].copy(), s[:m].copy(), c[:m].copy()
-        # (PLAN E3: sorted on the other cores while the walk goes on; Shinki's 432 s, 137 batches = 9 s on one)
-        try:
-            self.stack.append(_sort_pool().submit(job))
-        except RuntimeError:  # (the program is closing: its pool won't take more, hunt 11-04: errors.log at close)
-            self.stack.append(job())
-        self.k = np.zeros(self.cap, np.int64)
-        self.s = np.zeros(self.cap, np.uint8)
-        self.c = np.ones(self.cap, np.int64)
-        self.n = 0
-        busy = [f for f in self.stack if not isinstance(f, tuple) and not f.done()]
-        if len(busy) > 2 * SORT_WORKERS:  # (batches waiting to be sorted held at most this many: memory)
-            busy[0].result()
-
     @property
     def acc(self):
-        """Everything folded so far as one list: the sorted batches merged in pairs, neighbours only (the earlier
-        tracks' runs first), each level's pairs at once on the other cores."""
+        """Everything folded so far as one list: the sorted batches merged, neighbours only (the earlier tracks'
+        runs first)."""
         self.flush()
+        while _tier(self.stack):  # (what is being sorted / merged: waited for, neighbours merged as they come)
+            from concurrent.futures import FIRST_COMPLETED, wait
+            wait([f for f in self.stack if not isinstance(f, tuple)], None, FIRST_COMPLETED)
         parts = [f if isinstance(f, tuple) else f.result() for f in self.stack]
-        _, merge, _, _ = _counted_loops()
-
-        def two(a, b):
-            (ak, asg, ac), (bk, bsg, bc) = a, b
-            size = len(ak) + len(bk)
-            ok, osg, oc = np.empty(size, np.int64), np.empty(size, np.uint8), np.empty(size, np.int64)
-            got = merge(ak, asg, ac, len(ak), bk, bsg, bc, len(bk), ok, osg, oc)
-            return ok[:got], osg[:got], oc[:got]
+        # (the rest one after another from the newest, smallest ones: all pairs at once held every list twice)
         while len(parts) > 1:
-            pairs = [(parts[i], parts[i + 1]) for i in range(0, len(parts) - 1, 2)]
-            last = [parts[-1]] if len(parts) % 2 else []
-            try:
-                parts = list(_sort_pool().map(lambda p: two(*p), pairs)) + last
-            except RuntimeError:  # (closing: merged here)
-                parts = [two(*p) for p in pairs] + last
-            del pairs
+            b = parts.pop()
+            parts[-1] = _merged(parts[-1], b)
+            del b
         self.stack = parts
         return self.stack[0] if self.stack else (np.zeros(0, np.int64), np.zeros(0, np.uint8), np.zeros(0, np.int64))
 
-    def tracks(self, origin):
-        """The counted notes as track chunks, one a port, ticks from the piece's origin; let go of after. None
-        when a tick's offs sorted before its ons would pair differently (the caller keeps the tracks' order)."""
+    ROWS = 1 << 22  # (counted notes written at a time)
+    TURN = 1 << 19  # (... turned into frames at a time, on each core: a few lists that long each)
+
+    def tracks(self, rt):
+        """The ports the counted notes are on (write() makes each one's track), their ticks turned into the piece's
+        frames (rt = its Retime). None when a tick's offs sorted before its ons would pair differently (the caller
+        keeps the tracks' order)."""
         ak, asg, ac = self.acc
         self.k = self.s = self.c = None
         self.stack = []
@@ -1493,13 +1661,50 @@ class _Runs:
             self._carry(ak, asg, ac)
         if self.dry:
             return out
-        port_of = (ak >> 12) & 15
-        for port in np.unique(port_of).tolist():
-            mem = np.zeros(int((port_of == port).sum()) * 32 + 16, np.uint8)
-            w, _ = write(ak, asg, ac, len(ak), port, self.base - origin, mem)
-            body = b"\x00\xff\x21\x01" + bytes([port]) + mem[:w].tobytes() + b"\x00\xff\x2f\x00"
-            out.append(b"MTrk" + len(body).to_bytes(4, "big") + body)
-        return out
+        # (in frames here, a stretch at a time on the other cores, in place: written as ticks and then again in
+        # frames (Retime.append), a wall's 500 MB track was walked twice and held ~4.5 GB more at once)
+        self.zero = int(rt.frames_at(np.array([rt.origin], np.int64))[0])  # (the frame its first message is on)
+        base, zero = self.base, self.zero
+
+        def turn(a):
+            k = ak[a:a + self.TURN]
+            fr = k >> 16
+            fr += base
+            fr = rt.frames_at(fr)
+            fr -= zero
+            np.maximum(fr, 0, out=fr)
+            fr <<= 16
+            k &= 0xFFFF
+            ports = np.bincount(k >> 12, minlength=16)
+            k |= fr
+            return ports
+        spots = range(0, len(ak), self.TURN)
+        try:
+            ports = sum(_sort_pool().map(turn, spots))
+        except RuntimeError:  # (closing)
+            ports = sum(turn(a) for a in spots)
+        self._acc = ak, asg, ac
+        return np.flatnonzero(ports).tolist()
+
+    def write(self, buf, ports):
+        """Each port's counted notes (tracks() said which) as a track chunk onto the end of buf, a stretch at a
+        time; the notes let go of after."""
+        ak, asg, ac = self._acc
+        self._acc = None
+        write, n = _counted_loops()[2], len(ak)
+        mem = np.empty(min(n, self.ROWS) * 32 + 16, np.uint8)
+        for port in ports:
+            at = len(buf)
+            buf += b"MTrk\x00\x00\x00\x00" + _vlq(self.zero) + b"\xff\x21\x01" + bytes([port])
+            last = 0  # (the frame of the port's last note written, from the first message's)
+            for a in range(0, n, self.ROWS):
+                b = min(n, a + self.ROWS)
+                w, end = write(ak[a:b], asg[a:b], ac[a:b], b - a, port, -last, mem)
+                if w:
+                    buf += memoryview(mem)[:w]
+                    last += int(end)
+            buf += b"\x00\xff\x2f\x00"
+            buf[at + 4:at + 8] = (len(buf) - at - 8).to_bytes(4, "big")
 
 
 SYSEX_SCAN = 1 << 20  # bytes of a track looked through for SysEx before its first note (set-up sits at the start)
