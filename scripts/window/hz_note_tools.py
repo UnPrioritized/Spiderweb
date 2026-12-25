@@ -131,7 +131,7 @@ def joined(notes):
         return None
     out = copy.deepcopy(a)
     out.update(len=length, bend=[[round(p[0], 9), *p[1:]] for p in pts])
-    if a.get("vel"):  # loudness line scaled to the new length, its end held after
+    if a.get("vel"):  # first note's loudness line kept where it was in time, its end held after
         out["vel"] = [[round(u * a["len"] / length, 9), v] for u, v in a["vel"]]
     out.pop("wobble", None)
     if wobs:
@@ -354,7 +354,7 @@ class HzNoteTools:
         return True
 
     # --- the depth rail (stage F, user 2026-11-13; the plugin's: "on release a depth rail above the group shapes the
-    # Enter bakes the rail, Esc restores the note; undo / redo brings the rail back as it was.
+    # spread over time"). Enter bakes it, Esc restores the note; undo / redo brings the rail back as it was.
 
     def rail_start(self, d):
         ids = {n["id"] for n in self.tones} - {n["id"] for n in d["before"]} | {d["note"]["id"]}
@@ -658,8 +658,8 @@ class HzNoteTools:
             menu.add_command(label=tr("hz.join"), accelerator="J", command=lambda: self.join_notes(picked))
 
     def set_pitch(self, i):
-        """Set Pitch…: note i to the typed key + cents, its bend kept; a selected note moves the same, each stopping at
-        the lowest / highest key. One undo step."""
+        """Set Pitch…: note i to the typed key + cents, its bend kept; if i is selected the other selected notes move as
+        much, each stopping at the lowest / highest key. One undo step."""
         if i >= len(self.tones):
             return
         n = self.tones[i]

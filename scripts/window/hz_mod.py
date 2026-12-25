@@ -32,7 +32,7 @@ MOD_KNOBS = dict({"shape": "wave", "octave": "octave", "sustain": "volume", "amo
                   "wah": "wah", "slant": "slant", "groups": "groups", "offpitch": "offpitch", "noisy": "noisy",
                   "height": "height", "height_rand": "height_rand", "cutoff": "cc_cutoff"},
                  **{key: key for key in MOD_SETTINGS if key in KNOBS}, **{key: key for key in LFO_RATES})
-# the MOD tab's LFO Rate knobs; never an LFO's own
+# MOD tab's LFO Rate knobs: other sources can link to them, an LFO never to its own
 SOURCE_KNOBS = {key: (src, "rate") for key, src in LFO_RATES.items()}
 SOURCE_COLOURS = {"lfo3": "#60a5fa", "lfo4": "#34d399", "env2": "#fb923c", "env3": "#facc15", "velocity": "#a78bfa",
                   "note": "#f87171"}
@@ -644,8 +644,8 @@ class SynthMod:
                 k.draw()
 
     def mod_base(self, key):
-        """Knob's base line value before the sources move it, macros' part included; None while the knob does nothing
-        (box off, Sweep unticked, no waveform), except knobs with no line, which give the engine's start value."""
+        """Knob's line value before the sources move it, macros included (line not drawn: the engine's start value);
+        None while the knob does nothing (box off, Sweep unticked, no waveform)."""
         to, box = MOD_KNOBS[key], KNOBS[key][0]
         if box in BYPASS and self.box_off(box):
             return None

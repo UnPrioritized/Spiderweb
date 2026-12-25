@@ -779,7 +779,7 @@ class TraceWindow(tk.Toplevel):
         return self.cancel_drag if self.drag is not None or self.bar is not None else None
 
     def reset(self):
-        """Straight line at the wave's start; the layer's Note length back to the main one (one layer: 100 %; user
+        """Back to straight up at the wave's start; the layer's Note length back to the main one (one layer: 100 %; user
         2026-10-14). One undo step."""
         if self.drag is not None or self.bar is not None:
             return

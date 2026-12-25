@@ -280,7 +280,7 @@ def swap_in(new_path, exe=None):
         remove(old)  # left over from an earlier update's cleanup
     os.replace(exe, old)
 
-    def back():  # failing that the new one: never a folder without an exe
+    def back():  # old starter back, failing that the new one: never a folder without an exe
         if not _retry(lambda: os.replace(old, exe)):
             _retry(lambda: os.replace(new_path, exe))
     if not _retry(lambda: os.replace(new_path, exe)):

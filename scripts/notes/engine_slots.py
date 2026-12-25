@@ -306,8 +306,8 @@ def running_max(values, groups):
 
 def resolve_overlaps(notes):
     """Same pitch+slot overlaps: earlier cut where the later starts, later stretched to the earlier's end if further.
-    One start = one note: top velocity, longest length. (start, end, pitch, velocity, slot, owner) -> by slot + key,
-    then start."""
+    One start = one note: top velocity, longest length. (start, end, pitch, velocity, slot, owner) -> grouped by slot +
+    key (first-seen order), by start inside."""
     if not len(notes):
         return notes
     fast = loops()
@@ -391,8 +391,8 @@ def split_overlaps(notes, stretch=False):
 
 def across_tracks(notes, rank, stretch=False):
     """Multi channel's Remove overlaps (user 2026-11-06): same pitch on different slots, lower rank wins; the loser is
-    cut around it. Each slot's own overlaps fixed first. Every piece kept. rank: per note its slot's place, or a
-    function of note places (asked only for overlapping notes)."""
+    cut around it. Each slot's own overlaps must be fixed already. Every piece kept. rank: per note its slot's place, or
+    a function of note places (asked only for overlapping notes)."""
     if not len(notes):
         return notes
     notes = np.asarray(notes, np.int64)
@@ -525,7 +525,7 @@ def regrouped(notes, like=None):
         if top <= 4 * len(had) + 65536:  # table lookup, no sort.
             rank = seen_ranks(had, top)
             g = rank[code]
-            if int(g.min()) < 0:  # a like id lacks: sort instead.
+            if int(g.min()) < 0:  # an id `like` doesn't have: sort instead.
                 g = None
         if g is None:
             o = np.argsort(had, kind="stable")  # one stable sort (np.unique's hashing grew too fast).
@@ -619,8 +619,9 @@ def unmapped_slot(s, use10):
 
 def pushed_solid(note_lists, pinned, fixed, split, step, use10=False, groups=None):
     """Solid shapes' clashing tracks moved to free slots. Step > 1 (15, or 16 with channel 10) keeps colours; step 1
-    (setting "Overlapping shapes keep their colours" off, user 2026-10-20) takes the next free channel. A track never
-    lands on another track (user 2026-10-17). groups: a cut paste's pieces (same key) move as one."""
+    (setting "Overlapping shapes keep their colours" off, user 2026-10-20) takes the next free channel. A moved track
+    never lands on another of its shape's tracks (user 2026-10-17). groups (step > 1 only): a cut paste's pieces (same
+    key) move as one."""
     placed = PlacedSpans()
     out = list(pinned)
     team, first = {}, {}  # key -> its solid shapes; key -> the first of them, where the group is placed

@@ -124,8 +124,9 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         self.box_drop = False  # Ctrl+drag box with the ruler's bands kept: they go once it's a box
         self.dup = None  # {"click": shape under the mouse}: Ctrl+press in the kept boxes; copies are made at the first
         # move
-        self.copy_src = None  # copies not made yet: {copy number: original number}; the originals' notes are carried
-        # along (roll_draw.on_top)
+        # copies whose notes aren't made yet: {copy number: original number}; the originals' notes are carried along
+        # (roll_draw.on_top)
+        self.copy_src = None
         self.grabbed = None  # shape a move started on (None: all selected, kept boxes moved)
         self.cycle = None  # selected shape clicked again: a click without a drag picks the next shape under it
         self.cycled = None  # (shape it came from, x, y): a double-click goes back to it
@@ -495,7 +496,7 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
     def limits(self, shapes, top=None):
         """Beat and key limits these shapes may move within, or None if nothing is drawn. A shape already past an edge
         isn't pushed back, it just can't go further (user). Lines may go half a key past the lowest / highest key's
-        middle."""
+        middle (user: every shape must reach the bottom key)."""
         r = self.reach(shapes)
         # Space past the keys / before the start (Settings → General) moves the limits out to the room's ends
         room = self.room_keys()
@@ -507,8 +508,8 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         return r and (min(-self.room_beats(), r[0]), min(-room - EDGE, r[1]), max(top + EDGE, r[2]))
 
     def move_room(self, sh):
-        """Shape -> (beats left, keys down, keys up) it can move; its notes count too (user: put away up there, not in
-        the MIDI)."""
+        """Shape -> (beats left, keys down, keys up) it can move. Up to the 256th key even at 128 keys (user: put away
+        up there, not played or saved). Its notes count: every shape reaches the lowest key (user)."""
         r, lim = self.reach([sh]), self.limits([sh], KEYS[1] - 1)
         if not r:
             return r
@@ -921,8 +922,8 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         return even_cols(self.app) and not self.companion_overlay()
 
     def even_sx(self, sx, old=None, fit=False):
-        """sx -> the zoom used: whole ticks per pixel with Even tick columns on (old: zoom before a step; fit: biggest
-        not over sx)."""
+        """sx -> the zoom used: whole ticks per pixel (or pixels per tick) with Even tick columns on (old: zoom before a
+        step; fit: biggest not over sx)."""
         sx = min(MAX_SX, max(MIN_SX, sx))
         if not self.cols_on():
             return sx
@@ -1239,8 +1240,8 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
         return [(i, x) for i, x, _, way in self.edge_marks() if way == "up"]
 
     def edge_marks(self):
-        """[(shape number, x, y, way)] for shapes wholly past the view (or past the Space settings' room); way is up,
-        down or left; the arrow sits mid-shape (user 2026-11-06: the old up arrows' way)."""
+        """[(shape number, x, y, way)] for shapes wholly past where the view can go (keys / beat 0 plus the Space
+        settings' room); way is up, down or left; the arrow sits mid-shape (user 2026-11-06: the old up arrows' way)."""
         room, back = self.room_keys(), self.room_beats()
         top, bottom, w, h = self.app.keys - 0.5 + room, -0.5 - room, self.winfo_width(), self.winfo_height()
         s = self.scale
@@ -1295,8 +1296,8 @@ class PianoRoll(RollDrawing, LoadedNotes, CustomBox, CurveEditing, FunnelEditing
 
     def shapes_in_box(self, x0, y0, x1, y1, among=None, own=None):
         """Shape numbers a box (x0 < x1, y0 < y1) touches by a line or shown note; edge touches don't count (user: a
-        shape on grid line isn't picked). among: only these. own = (shape, its notes), used instead (just-drawn: big
-        songs show notes later)."""
+        shape ending on the grid line where the box starts isn't picked). among: only these. own = (shape, its notes),
+        used instead (just-drawn: big songs show notes later)."""
         found = set()
         e = 1e-6  # shrinks the box by e: a line ending exactly on its edge stays out
         for i, sh in enumerate(self.app.shapes):

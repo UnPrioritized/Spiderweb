@@ -110,7 +110,8 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         self.before = json.dumps(app.shapes)
         self.old = [json.loads(json.dumps(t)) for t in self.tgts]  # saved for Cancel; a sliced piece whose Range
         # changes becomes its own shape
-        # kept while off, so switching on brings it back; new: 4 times the gate; funnels: in steps
+        # memo: each shape's Range, kept while off, so switching on brings it back; new: 4 times the gate; funnels: in
+        # steps
         clean = funnel_range if self.funnel else clean_range
         mine = self.saved_default()  # shapes without one start from the user's own default
         self.memo = [clean(json.loads(json.dumps(t.get("range") or t.get("range_kept") or mine or

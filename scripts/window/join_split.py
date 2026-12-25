@@ -800,7 +800,7 @@ class JoinSplit:
         if self.channel_mode.get() == "auto":
             return self.picture_use10, self.rendered
         from window.app import all_notes  # app.py imports this file, so import here.
-        # Project ticks as they are: those options are off outside Multi channel.
+        # Raw project ticks: all16() / in_order() / rounds_apart() are off outside Multi channel.
         all16 = self.use_ch10.get()
         stash = {}
         _, use10, multi, _, _, _, _ = all_notes(self.shapes, self.ppq, self.keys, "auto", self.channel_split, all16,
@@ -913,7 +913,7 @@ class JoinSplit:
         old = self.shapes[i]
         self.roll.cancel_draft()
         self.push_undo(name=name)
-        if velocity:  # Pieces keep their own key (keyed_pieces).
+        if velocity:  # Pieces share one key of their own (keyed_pieces).
             self.keep_turns({i: parts})
             keyed_pieces(old, parts)
         self.unlink_groups([i])
@@ -1599,8 +1599,8 @@ class JoinSplit:
         quiet."""
         # rows under key 0 or before beat 0 are cut like the rest
         # made as shown: overlaps fixed before the Gate-aware flip and pages, else a flipped paste's runs came out
-        # mirrored
-        # as App.notes_tracks makes them, without the Recolour outside Multi channel; else a cut gave the pieces the
+        # mirrored.
+        # as App.notes_tracks makes them: no Recolour outside Multi channel, else a cut gave the pieces the
         # Recolour's notes
         made = self.notes_cache_key(sh)[0]
         if self.keeps_offrange() and past_edges(sh, self.keys, self.ppq) is not None:

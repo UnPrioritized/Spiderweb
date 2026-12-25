@@ -367,8 +367,9 @@ def clean_tempo(data):
                 return None
         start, end = edge(3), edge(4)
         item = [b, shape, text[:200]]
-        catch_set(item, 3, start if start is not None and 0 <= start <= FAR else None)  # a start past the line: a pin
-        catch_set(item, 4, end if end is not None and 0 < end <= FAR else None)  # an end: waiting stretches
+        # past the line: a pin waiting (stretches)
+        catch_set(item, 3, start if start is not None and 0 <= start <= FAR else None)
+        catch_set(item, 4, end if end is not None and 0 < end <= FAR else None)  # the same
         bend = c[5] if len(c) > 5 else None
         if isinstance(bend, list) and len(bend) == 2 and all(
                 isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 1 for x in bend):
@@ -932,9 +933,10 @@ def catch_ends(tempo):
 
 
 def stretches(tempo, base):
-    """Catch-up stretches, one dict each: from = start (by hand, else the last point before the line at the BPM it comes
-    back to; a song may change tempo before a jump), read = beat its tempo pays back to, manual, line, end, pin /
-    pin_end, shape, text, bend, drawn, every. Paid back to the tempo the line comes back to (user 2026-10-21)."""
+    """Catch-up stretches, one dict each: from = start (by hand, else where the line leaves the BPM it comes back to;
+    none: first point after the stretch before; a song may change tempo before a jump), read = beat its tempo pays back
+    to, manual, line, end, pin / pin_end, shape, text, bend, drawn, every. Paid back to the tempo the line comes back to
+    (user 2026-10-21)."""
     pts = tempo["points"]
     pb = [p[0] for p in pts]
     ordered = all(x <= y for x, y in zip(pb, pb[1:]))
@@ -1828,7 +1830,7 @@ def layout(tempo, base, ppq):
         return _put_many(segs, puts)
 
     worked = []
-    pts, every = tempo["points"], tempo.get("every", EVERY)  # each point and stretch has its own Interval
+    pts, every = tempo["points"], tempo.get("every", EVERY)  # own Intervals are in the points / st
     for n, st in enumerate(sts):
         st = dict(st, base_u=bases[n], base=60_000_000 / bases[n])
         pk = _plan_key(st, pts, ppq, base, every, keeps_out, lines) if ordered else None
@@ -1898,8 +1900,8 @@ def keep_end_bpm(tempo, base, ppq, i):
 def end_point(tempo, base, ppq, i, force=False):
     """Keep timing on for point i's part, so the tempo after it starts at the BPM heard at its end (user 2026-10-24:
     they put that point by hand; it can be deleted). Skipped when the part runs to the song's end, the next part keeps
-    timing, or the drawn line already jumps there (a jump the user made stays, user 2026-10-24). True when it changed
-    something."""
+    timing, the line is there already, or the drawn line already jumps there (a jump the user made stays, user
+    2026-10-24; force: anyway). True when it changed something."""
     pts = tempo["points"]
     changed()
     v = keep_end_bpm(tempo, base, ppq, i)
@@ -2229,7 +2231,8 @@ def ruler_marks(tempo, base, ppq, bar=4):
     out = []
     pb = np.array([p[0] for p in pts], float)
     befores = shown_bpm(tempo, base, pb - 1e-9 * np.maximum(1.0, pb), worked).tolist()
-    # Arrays, not one by one: 190,000 short changes took ~0.5 s each. dev/scratch/i_marks.py checks the same marks.
+    # Arrays, not one by one: with 190,000 short changes an edit took ~0.5 s. dev/scratch/i_marks.py checks the same
+    # marks.
     n_p = len(pts)
     vals = np.array([p[1] for p in pts], float)
     hold = np.fromiter((p[2] == "hold" for p in pts), bool, n_p)

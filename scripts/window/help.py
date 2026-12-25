@@ -22,7 +22,7 @@ TOOL_TIPS = set(TOOL_TOPICS.values()) | set(DRAWER_TOOL_TOPICS.values())
 # window_places key: the tips' spot once one is dragged (not "tip": that key also held unmoved spots)
 TIP_PLACE = "tip_moved"
 CLIPS = os.path.join(BUNDLE or HERE, "clips")  # spiderweb/clips; a built copy: data/<version>/clips
-TOPIC_LINKS = 3  # a page with this many "## " headings gets a line of links to them (user 2026-10-29)
+TOPIC_LINKS = 3  # a page with this many "## " headings or more gets a line of links to them (user 2026-10-29)
 
 
 def with_build_date(page):
@@ -52,7 +52,7 @@ def gif_frames(path):
     frames, gce = [], None
     try:
         while i < len(d) and d[i] != 0x3B:
-            if d[i] == 0x21:  # graphic control block (0xF9): timing and transparency
+            if d[i] == 0x21:  # extension; only the timing / transparency one (0xF9) is kept
                 start, label = i, d[i + 1]
                 i += 2
                 while d[i]:
@@ -383,7 +383,7 @@ class HelpWindow(tk.Toplevel):
         # Back / Forward: small arrows top right, grey when nowhere to go (user 2026-11-14)
         steps = ttk.Frame(right)
         steps.pack(side="top", fill="x")
-        # ◀ ▶ picked by the user (6, 2026-11-14); the side panel's shut strip uses ◀ too
+        # ◀ ▶: the user's pick of 6 (2026-11-14); the side panel's shut strip uses ◀ too
         self.forward_button = self.step_arrow(steps, "▶", 1, tr("help.go_forward_tip"))
         self.back_button = self.step_arrow(steps, "◀", -1, tr("help.go_back_tip"))
         text_box = ttk.Frame(right)

@@ -241,7 +241,7 @@ class ToolWindow(DefaultPin, tk.Toplevel):
     LEFT_OUT = ()  # settings never saved as a default: ones placed on the piano roll
 
     # ---- the user's own default ("use as default" pin, window/default_pin.py; user 2026-11-23): what a NEW page
-    # ("+" tab, or the window opening) starts with the user's default; pages made before keep theirs; Reset = does
+    # ("+" tab, or the window opening) starts with; pages made before keep theirs; Reset = does
     # nothing.
 
     @classmethod

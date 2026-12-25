@@ -66,9 +66,10 @@ MODES = ("shuffle", "scatter", "clumps")
 KEEP = "keep"  # No colour step: only the stir, warp or liquify runs.
 KEEP_KEYS = ("mode", "seed", "stir", "frame", "whole", "most", "ppq", "turned", "turns", "liquify", "warp", "order",
              "stir_held", "_upto")  # What mode KEEP reads.
-# Liquify brush's bend map (notes/liquify.py), applied after the stirs and the Warp.
-# Warp grid (notes/warp.py): after the stirs, before the Liquify (user decided on 2026-11-09: fixed order).
-# Colours swapped by Reverse track order: [[before, now], ...], moved colours only. Runs after the stir: the stir reads
+# "liquify": the Liquify brush's bend map (notes/liquify.py), applied after the stirs and the Warp.
+# "warp": the Warp grid (notes/warp.py): after the stirs, before the Liquify (user decided on 2026-11-09: fixed order).
+# "turned": colours swapped by Reverse track order: [[before, now], ...], moved colours only. Runs after the stir: the
+# stir reads
 # the colours before the swap, so stirring the swapped colours again gives another pattern.
 SPLIT = ("scatter", "clumps")  # Split modes: start from one colour (two when Colours is unset).
 BY = ("note", "chord", "run")
@@ -133,7 +134,8 @@ STIR_DEFAULTS = {
 }
 # shape_edge, notes past the box: left / cut at its sides / shrunk inside / mirrored back / the same, edge rows twice /
 # in again from the other side.
-# Bends as SEEN: Turn / Twist, polar, wring, ripple, kaleido, bulge; each round the Centre point, or the area's middle.
+# Bends in this order, as SEEN: Turn / Twist, polar, wring, ripple, kaleido, bulge; each round the Centre point, or the
+# area's middle.
 SHAPE_EDGES = ("escape", "cut", "fit", "bounce", "bounce2", "wrap")  # (user: Bounce / Wrap too; after each tab's own bend)
 FIT_WAYS = ("keep", "stretch")
 STIR_MOVES = ("colours", "shape")
@@ -149,7 +151,7 @@ MOST_SMOOTH, NEW_SMOOTH = 100.0, 20.0  # (new stirs start at 20: the least that 
 MOST_REACH_INSIDE = 2000.0  # (Size counted by the circle inside: as far as the box's own 200 %)
 FLIP_BY = ("time", "order")  # (order: each key row's 1st note <-> its last; old ways stay the defaults: user)
 MIRROR = ("shape", "area")  # (area: only that part flips, in place)
-FLIP_OF = ("before", "after")  # (the bend)
+FLIP_OF = ("before", "after")  # (flips mirror the colours before this stir bends them / its finished pattern)
 SIZE_OF = ("box", "inside", "around")  # (100 % = the box / the circle inside it / round its corners: user 2026-11-05)
 SIZE_SHARE = {"box": 0.0, "inside": 1.0, "around": -1.0}  # (each one's place on size_mix's line)
 FLIP_IN = ("whole", "inside", "outside")
@@ -180,7 +182,7 @@ WRAPS = ("wrap", "repeat") + BOUNCES  # Edges that Rows.wrapped brings back in.
 BLEND_DEFAULTS = {"angle": 0.0, "tight": TIGHT, "centre": [50.0, 50.0], "push": [0, 0],
                   "stir": STIR_DEFAULTS}  # Defaults left out when saved; Add between blends from them.
 MOST = 15  # Colours a set may use (16 with Use channel 10).
-SET = 15  # Colours in one colour set.
+SET = 15  # Colours in one colour set (always 15: the channel 10 tick changes no colour).
 
 
 def clean_recolour(r):
@@ -707,9 +709,7 @@ def stir_stack(s):
 
 
 def one_stir(s):
-    """One saved stir -> its non-default settings as a dict, or None. Keys: turn, twist, bulge (amounts); polar, ripple,
-    kaleido, wring (patterns); moves, edge (options); centre ([% across, % up]); reach (% of box); tilt (degrees); skew
-    (share)."""
+    """One saved stir -> its non-default settings (keys of STIR_DEFAULTS) as a dict, or None."""
     if not isinstance(s, dict):
         return None
     out = {}
@@ -817,7 +817,8 @@ def one_stir(s):
             out["spin"] = True
         if out.get("round") or out.get("spin"):
             out["seen"] = float(v)
-    if set(out) <= SETTINGS_ONLY:  # smooth / bend_smooth alone stir nothing: no stir.
+    # SETTINGS_ONLY keys alone (smoothing, a bend's second number...) stir nothing: no stir.
+    if set(out) <= SETTINGS_ONLY:
         return None
     return out
 
@@ -896,8 +897,8 @@ def carried(whole_rc, whole, piece):
     return clean_recolour(rc)
 
 
-# rc "frame" [a, b, c, d]: flip / turn since Recolour set; place (x, y) maps to (a*x+b*y, c*x+d*y). Clumps stay as
-# typed.
+# rc "frame" [a, b, c, d]: flip / turn since Recolour set; a place shown (x, y, -0.5..0.5 from the box middle) was at
+# (a*x+b*y, c*x+d*y). Clumps stay as typed.
 SAME = (1, 0, 0, 1)
 SIDEWAYS, UPSIDE = (-1, 0, 0, 1), (1, 0, 0, -1)  # the matrix that undoes each move.
 CLOCKWISE, ANTI = (0, -1, 1, 0), (0, 1, -1, 0)
@@ -1384,7 +1385,8 @@ def _recoloured(notes, tracks, rc, held, gate, own, keep=None):
     t = np.asarray(tracks, np.int64)
     if not held:
         notes, t = settled(notes, t)
-    # the colours before a Reverse work out before its swap; the swap is made at its place in the order (run_steps)
+    # a Reverse's swap is undone first (earlier steps work from the colours before it) and made again at its place in
+    # the order (run_steps)
     tw = rc.get("turned")
     if tw:
         t = t - t % ROUND + turned_map(tw, back=True)(t % ROUND)
@@ -1614,7 +1616,7 @@ def stirred(notes, at, low, now, rc, which, pals, pick, box, own, laps=None):
         fm, fk = np.where(there, fm, mid), np.where(there, fk, key)
     mid, key = stir_from(at, rc, box, own, (fm, fk), now) if after else (fm, fk)
     src = nearest(at, mid, key)
-    if order:  # the found note's twin's colour (after: the colour the twin found)
+    if order:  # the found note's twin's colour (after: the colour the note's own twin found)
         twin = row_twins(at, now, part)
         got = src[twin] if after else twin[src]
         src = got if there is None else np.where(there, got, src)
@@ -1689,7 +1691,7 @@ def from_whole(notes, tracks, wn, wt, held=False, back=None, rounds=False):
     c = o[np.maximum(j, 0)]
     ok &= (wk[c] == key) & (we[c] > mid)
     got = np.where(ok, c, got)
-    # stacked notes all covering the middle: the one it was cut from wins (same start, else same end)
+    # stacked notes all covering the middle: the one it was cut from wins (same start, else same end + velocity)
     ps, pe = np.asarray(at[:, 0], np.int64), np.asarray(at[:, 1], np.int64)
     k64 = key.astype(np.int64) << 41
     line = (wk[o] << 41) + ws[o]
@@ -1733,7 +1735,7 @@ def from_unit(x, y, rc, box, own):
     if turned:
         (a0, a1), (b0, b1) = whole_shares(rc)
         x, y = a0 + x * (a1 - a0), b0 + y * (b1 - b0) if b1 > b0 else y
-        x, y = 0.5 + f[2] * (y - 0.5), 0.5 + f[1] * (x - 0.5)  # f[1], f[2] are +-1 flips; x and y each undo their own
+        x, y = 0.5 + f[2] * (y - 0.5), 0.5 + f[1] * (x - 0.5)  # f[1], f[2] are +-1: each is its own inverse
     return t0 + x * max(t1 - t0, 1.0), (k0 + y * (k1 - k0) if k1 > k0 else np.full(np.shape(x), float(k0)))
 
 
@@ -2087,7 +2089,7 @@ def blend_sizes(a, b, reach, f):
             if part * w > 0:
                 got[share] = got.get(share, 0.0) + part * w
     total = sum(got.values()) or 1.0
-    parts = sorted([sh, w / total] for sh, w in got.items())  # rounded: weights normalised to sum to 1
+    parts = sorted([sh, w / total] for sh, w in got.items())  # the Size number is rounded: weights made to add up to 1
     if len(parts) == 1:
         return parts[0][0]
     return parts[:MOST_SIZE_PARTS]
@@ -2844,7 +2846,7 @@ def _whole_run(edges):
 
 def row_bounces(at, keys, colours, lines, twice):
     """Per key row (lo, hi) for Bounce back on colours; user 2026-11-10: the end colour's run shows once, at its own
-    width."""
+    width (twice: turns at the run's outer end)."""
     from files.speed import key_sort
     lo, hi = (np.asarray(v, np.float64).copy() for v in (lines[2:] if twice else lines[:2]))
     if not len(at):

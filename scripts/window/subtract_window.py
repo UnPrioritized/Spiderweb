@@ -821,7 +821,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         for w in (self.by_label, self.by_unit):
             w.config(foreground="" if on else look.LABEL_OFF)
         self.by_label.config(text=self.tx("from" if vary else "by"))
-        # Each checked by itself: opened ticked, the graph stayed hidden.
+        # Second box and graph checked separately: else, opened ticked, the graph stayed hidden.
         if vary and not self.to_box.winfo_manager():
             self.to_label.pack(side="left", padx=(6, 0), before=self.by_unit)
             self.to_box.pack(side="left", padx=(4, 0), before=self.by_unit)

@@ -36,11 +36,12 @@ class PieceMidi(bytearray):
     def __init__(self, data=b"", clock_seed=0.0):
         super().__init__(data)
         self.clock_seed = clock_seed
-        self.lfo_phases = None  # Kestrel's block size; 0 = Merlin (swings start at the piece's start).
+        self.lfo_phases = None  # a function (Kestrel's block, 0 = Merlin) -> swings at the piece's start.
 
 
 # user 2026-11-22 picked A: pieces run on the real tempo, one tempo per file, one tick = one frame.
-# Tempo changes make BASSMIDI and Merlin drop ~11 ms of ticks each; with no change in a piece, every event lands on its
+# Big tempo jumps make BASSMIDI, Kestrel and Merlin lose ~11 ms each; with no change in a piece, every event lands on
+# its
 # real frame.
 FRAME_PPQ = 960
 FRAME_US = FRAME_PPQ * 1_000_000 // RATE  # One frame in microseconds (20000 at 48 kHz).
@@ -165,7 +166,7 @@ class Retime:
                 del x
                 o += fi
                 o[(o == fi) & (d > 0)] = fi + min(fd, 1)
-                low = d <= 0  # at or before an anchor: tick for tick.
+                low = d <= 0  # on the anchor, or before the first one: tick for tick
                 if low.any():
                     o[low] = fi + d[low]
             else:
@@ -232,7 +233,7 @@ HOLD_SHARE = 0.25
 # Long pieces only while keeping up (see HOLD_FULL, HOLD_SPEED); else small pieces. Never while stopped.
 HOLD_FULL = 0.5
 HOLD_SPEED = 2.0
-REFILL_MOST = 256 << 20  # bytes a piece copies from a loaded MIDI at most (dense 10 s pieces took ~5 GB).
+REFILL_MOST = 256 << 20  # bytes a long refill piece copies from a loaded MIDI at most (dense 10 s pieces took ~5 GB).
 PRE = 1.0  # seconds a piece starts early (that part is dropped).
 POST_S = 0.3  # seconds its events run past its end: Merlin looks ahead; 0.1 s cut the last 10 ms (-43 dB), 0.3 s
 # matches the whole file.
@@ -310,7 +311,7 @@ def _rows(key, chan, port):
 
 
 def one_sound(start, end, key, chan, port):
-    """one_sound's sums on notes in start order: (kept notes' places, in order; every note's new end)."""
+    """Song._one_sound's sums on notes in start order: (kept notes' places, in order; every note's new end)."""
     n = len(start)
     if n < 2:
         return np.arange(n), np.asarray(end, np.int64).copy()
@@ -597,9 +598,9 @@ class Song:
         return t
 
     def piece_start(self, f0, last=None, pre=PRE, pedal=True):
-        """Tick a piece from frame f0 starts at (notes count from it). last: song's last frame; f0 past it counts as
-        last, so the ring after the last note is still made. pre: seconds early; pedal: False leaves out a pedal down
-        there."""
+        """(tick a piece from frame f0 starts at, tick notes count from: ones ending after it sound). last: song's last
+        frame; f0 past it counts as last, so the ring after the last note is still made. pre: seconds early; pedal:
+        False leaves out a pedal down there."""
         last = self.last if last is None else last
         t_pre = self.tick_at(max(0, min(f0, last) - int(pre * RATE)))
         floor = self.tick_at(max(0, min(f0, last) - int(HELD_PRE * RATE)))
@@ -904,7 +905,7 @@ def card_piece(song, engine, opts, fonts, card, f0, f1, cancel, progress=None, p
             try:
                 return on_card(a, b, c, p)
             except TooBigPlain:  # a counted piece that has to go plain: re-cut into plain-size parts.
-                parts = []  # part plain: counted again it raised again, uncaught, and playing stopped)
+                parts = []  # each part plain: counted again it would raise again, uncaught, and playing would stop
                 for a2, b2 in song.spans(a, b, PIECE_MOST):
                     got = on_card(a2, b2, c, None, True)
                     if got is None:

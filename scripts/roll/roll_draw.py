@@ -53,8 +53,8 @@ def pts_box(sh):
 TIP_MARKS = 10  # changes listed in a ruler tempo mark's tip before "+N more"
 CC_CROWD = 2000  # past this many CC events only those on screen are laid out
 # past this many on-screen events: one mark per pixel, then a count per stretch (user 2026-10-29)
-CC_MERGE_MOST = 20000  # up to this many on-screen events the row lists each as written (same_merged); more = counts at
-# once
+# up to this many on-screen events they're counted merged (same_merged) before deciding; more = counts at once
+CC_MERGE_MOST = 20000
 TICK_FROM, TICK_FULL = 8, 16  # px per tick where a tick's line shows faintly / in full colour
 HANDLE_COLOR = look.HANDLE
 STROKE_POINT_COLOR = look.STROKE_POINT
@@ -388,8 +388,8 @@ def short_screen_lines(pts, ax, bx, ay, by, view):
 
 def screen_lines(path, ax, bx, ay, by, view):
     """(beat, pitch) path -> screen coordinate lists for create_line (x = beat * ax + bx, y = pitch * ay + by),
-    off-screen parts cut out, repeated pixels dropped. Points outside -1000..31000 px or at a half pixel stay exact: the
-    canvas rounds those itself. Returns [(coords, points before repeats dropped)]."""
+    off-screen parts cut out, repeated pixels dropped. Half-pixel points, and whole pieces reaching outside -1000..31000
+    px, stay exact: the canvas rounds those itself. Returns [(coords, points before repeats dropped)]."""
     x0, y0, x1, y1 = view
     pts = np.asarray(path, float).reshape(-1, 2)
     if len(pts) <= SHORT_PATH:
@@ -518,8 +518,9 @@ def track_ranks(slots, own, files=(), emptied=()):
 
 
 def stack_keys(notes, sels, back, rule, also=None):
-    """Each note's painting key from stack_rule (bigger = painted later) -> (keys, key count). also: slots of off-screen
-    notes, counted for track places too (the compiled painter counts every note, or places shift while scrolling)."""
+    """Each note's painting key from stack_rule (bigger = painted later) -> (keys, first selected key). also: slots of
+    off-screen notes, counted for track places too (the compiled painter counts every note, or places shift while
+    scrolling)."""
     owner = notes[:, 5]
     group = np.ones(len(notes), np.int64)  # 0 = faint tracks behind, 1 = the rest, 2 = selected
     if sels:
@@ -545,8 +546,8 @@ def stack_keys(notes, sels, back, rule, also=None):
 
 
 def painting_order(fast, rendered, start, sels, pics, keys, use10, back=None, rule=(STACK_MODES[0], ())):
-    """Paint order of the notes as (order, keys behind the selected track), or None when a note is out of range. Touches
-    no Tk: also runs in a background thread."""
+    """Paint order of the notes as (order, count of paint ranks below the selected shapes'), or None when a note is out
+    of range. Touches no Tk: also runs in a background thread."""
     if not (len(rendered) and rendered[:, 2].min() >= 0 and rendered[:, 2].max() < keys and rendered[:, 5].min() >= 0):
         return None
     key, sel_from = stack_keys(rendered, sels, back, rule)
@@ -1437,7 +1438,7 @@ class RollDrawing:
                              width=max(1, round(self.scale)), tags="playhead")
 
     def draw_rebar_tint(self):
-        """Faint purple dots over the bars of the time signature change picked in the Conductor pane."""
+        """Faint purple dots over the bars of the time signature change pointed at in the Conductor pane."""
         span = getattr(self, "rebar_span", None)
         w, h = self.winfo_width(), self.winfo_height()
         box = None
@@ -1737,7 +1738,8 @@ class RollDrawing:
         return self.sorted_notes()[lo:hi]
 
     def note_rects(self, w, h, clip=None, area=None, only=None, draft="with"):
-        """main_rects, then off_rects and wrapped notes; the extra notes never share a pixel with the real ones."""
+        """main_rects plus off_rects (never share a pixel with real notes) and wrapped notes (copies under, clashes on
+        top)."""
         rects = self.main_rects(w, h, clip, area, only, draft)
         if getattr(self.app, "export_held", False):  # W held: same as the export, no extras
             return rects
@@ -2358,9 +2360,8 @@ class RollDrawing:
         app = self.app
         kb, top = int(self.kb_w), int(self.ruler_h)
         iw, ih = w - kb, h - top
-        # Kept for the whole drag at this view, and around the part of the screen it came from.
-        # remaking it at every move took ~0.2 s (zoomed-in spam shape): slid from ref instead
-        # scrolled by whole pixels: slid with the view too (shift_image)
+        # The picture holds the notes' part of the screen and around it, kept for the whole drag at this view: slid from
+        # ref (remaking took ~0.2 s a move, zoomed-in spam shape); whole-pixel scrolls slide it too (shift_image).
         orig = self.carry_from()
         view = fixed[:7]
         d = self._carry_pic
@@ -3245,7 +3246,7 @@ class RollDrawing:
         return out
 
     def loaded_cc_over(self):
-        """True when the loaded MIDI has more CC events than are kept."""
+        """True when the loaded MIDI has more CC events than are kept and the row would show them."""
         lm, tl = self.app.loaded, getattr(self.app, "track_list", None)
         return bool(lm is not None and lm.cc_over and (tl is None or tl.current is None or tl.current < 0))
 
@@ -3335,8 +3336,8 @@ class RollDrawing:
         return [(srcs[ss][0], srcs[ss][1], file_kind(kk), evs) for (ss, kk), evs in runs.items()]
 
     def cc_layout(self, lo=None, hi=None):
-        """lo, hi ticks in; [(x, text, tip lines, line end x or None)] out; runs and repeats merged (user 2026-10-29: CC
-        events never silent)."""
+        """lo, hi ticks in; [(x, text, tip lines, line end x or None)] out; runs and same events on many tracks merged;
+        CC events never silent (user 2026-10-29)."""
         from notes.cc_names import kind_name
         ppq = self.app.ppq
         at = {}  # tick -> [(text, tip, run end tick or None, (track, channel))]
@@ -3472,7 +3473,7 @@ class RollDrawing:
         ppq = self.app.ppq
         lo, hi = self.x2t(kb) * ppq, self.x2t(w) * ppq
         total = len(self.cc_data()[0])
-        # past CC_CROWD on screen: counts instead of marks; only on-screen events are laid out
+        # past CC_CROWD on screen: plain marks + counts; only on-screen events are laid out
         near = span = None
         if total > CC_CROWD:
             span = self.cc_span(lo, hi)

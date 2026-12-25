@@ -70,7 +70,7 @@ def _beats(v):
 
 
 def is_sustained(sh):
-    """True if the notes can be held: never a Hz bass or a picture (user: holding ruins them)."""
+    """True if sh's notes are held: never a Hz bass or a picture (user: holding ruins them)."""
     return isinstance(sh.get("sustain"), dict) and not sh.get("hz") and "picture" not in sh
 
 

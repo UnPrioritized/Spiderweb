@@ -48,7 +48,8 @@ KESTREL_DEFAULTS = {"voices": LIVE_VOICES, "lower": True, "block": BLOCK,
 # list places = the connector's numbers: Nearest / Linear / Cubic
 CHOICES = {"interpolation": 3, "limiter": 4}
 # OMNI = 3, same list as Built-in's (synth.LIMIT_*; user 2026-11-30). Connector 0.10.3+: Kestrel's Omni (a port of the
-# OmniMIDI limiter), then brickwall. Older connectors play it as Brickwall. Our limiter after the stage hears nothing.
+# OmniMIDI limiter), then brickwall. Older connectors play it as Brickwall. Our limiter after the stage would do
+# nothing: the stage's last step clips at full volume.
 OMNI = 3
 LIMITER_ORDER = (2, 1, 3, 0)  # Shown order: Balanced, Brickwall, OmniMIDI, Off.
 RANGES = {"min_velocity": (0, 127)}
@@ -907,7 +908,7 @@ def drop_loaded_soon():
 
 
 def fonts_changed(keep, again=()):
-    """Font list changed: frees the card's part and unlisted fonts; `again` re-reads those. Never waits."""
+    """Font list changed: frees the card's part, unlisted fonts and `again` (picked again: read anew). Never waits."""
     stop_starts()
 
     def job():
@@ -935,7 +936,8 @@ def pieces_here():
 
 class Piece:
     """One piece, started at once. midi = path or bytes; skip / most = frames dropped at start / kept after (0 = all);
-    opts: limiter Off by default (Spiderweb's own limiter runs over the joined pieces). close() waits for its thread."""
+    opts: limiter Off by default (Spiderweb's own limiter runs over the joined pieces). close() waits for its thread:
+    not on the window's thread."""
 
     asked_at = 0.0  # time.monotonic() when cancel() was first asked; 0 = not.
 
@@ -1385,8 +1387,8 @@ class KestrelOut:
         self.k.push(fr, ms, tracks, ln)
 
     def retime(self, at, convert):
-        """The tempo changed while playing: what this out sent from frame at on goes back in, moved by convert(frame); a
-        note's off stays after its on."""
+        """The tempo changed while playing: what was sent from frame at on (already taken back by Kestrel.cut) goes back
+        in, moved by convert(frame); a note's off stays after its on."""
         with self._lock:
             got = [o for o in self._own if o[0] >= at]
             self._own = [o for o in self._own if o[0] < at]

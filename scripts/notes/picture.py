@@ -86,7 +86,7 @@ def readable(path):
 
 
 def _has_alpha(path):
-    """file has see-through pixels: PNG with alpha or tRNS, or a GIF"""
+    """file may have see-through pixels: PNG with alpha or tRNS, or a GIF"""
     try:
         with open(path, "rb") as f:
             head = f.read(1 << 16)
@@ -409,7 +409,8 @@ def fit_palette(pictures, k, locked=(), tries=4, seed=1, samples=12000, init="sp
     cen = best[0]
     grp = _nearest(lab_all, cen, lambda f: tick(0.8 + 0.2 * f))
     pal = np.zeros((k, 3))
-    for s in range(k):  # each free colour = the average (in linear light) of its cells
+    # each free colour = the plain average (linear light) of its cells; detail weights drift it to outline tones
+    for s in range(k):
         if s in fixed:
             pal[s] = dict(locked)[s]
         elif (grp == s).any():

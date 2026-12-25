@@ -556,7 +556,8 @@ class SustainWindow(DefaultPin, tk.Toplevel):
         return self.read(self.rows[key][1].get(), 0 if self.rows[key][0] is None else 0.5)
 
     def on_length(self, key):
-        """Applies a typed or stepped length to the row's shapes (all shapes if the row has no tick)."""
+        """A typed or stepped length goes to every shape and ticks the row (a row without a tick: the row it belongs
+        to)."""
         on, var, box = self.rows[key][:3]
         if self.closed or str(box.cget("state")) == "disabled":
             return

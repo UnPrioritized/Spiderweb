@@ -68,8 +68,8 @@ def _whole_settings(sh):
 
 
 def _merged(whole, at, now):
-    """A setting the piece changed since its cut: only its changed parts go into the whole's (a cut rewrites some stops
-    per piece); non-dicts: the piece's value."""
+    """A setting the piece changed since its cut: only its changed parts go into the whole's (a cut rewrites some per
+    piece: Sustain stops, Gate subtract / extend graphs); non-dicts: the piece's value."""
     if not (isinstance(whole, dict) and isinstance(at, dict) and isinstance(now, dict)):
         return now
     out = dict(whole)
@@ -228,8 +228,8 @@ def _share(sh, ppq, keys):
 
 
 def own_velocity(sh, src, notes, start0, ppq):
-    """A piece's own velocity: the whole's where its line was then, its own line elsewhere (user 2026-11-02: a line sets
-    only the notes under it)."""
+    """A piece's own velocity: the whole's where its line is as it was at the cut, its own line elsewhere (user
+    2026-11-02: a line sets only the notes under it)."""
     from notes.engine import cached_arrays, from0_starts, line_span
     from notes.envelope import velocity_env
     from notes.sliced import drawn_spots, own_velocities

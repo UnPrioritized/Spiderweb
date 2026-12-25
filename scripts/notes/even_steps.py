@@ -123,7 +123,7 @@ def _same_corners(pts):
 
 
 def snapped_shape(sh, ppq):
-    """(pts, strokes) of sh stored even: box a whole number of gates wide, straight-side corners snapped."""
+    """(pts, strokes) of sh stored even: an upright box a whole number of gates wide, straight-side corners snapped."""
     from notes.custom import map_stroke
     on = dict(sh, even=True)
     ev = even_version(on, ppq)

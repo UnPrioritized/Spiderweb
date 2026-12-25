@@ -226,7 +226,7 @@ def shortest_pieces(steps, least):
     got = fast.short_pieces(*short_inputs(steps), int(least)) if fast else None
     if got is None:
         return shortest_numpy(steps, least)
-    a, b, k, t = got  # same result as the compiled loop (files/fastloops.py)
+    a, b, k, t = got  # from the compiled loop (files/fastloops.py)
     o = np.argsort(t, kind="stable")
     rows = np.column_stack([a[o], b[o], k[o]]).astype(np.int64).reshape(-1, 3)
     at = np.searchsorted(t[o], np.arange(1, len(steps) + 1)).tolist()
@@ -373,7 +373,7 @@ def scaled_steps(sh, ppq, base, centre, view):
         if plan:  # the plan's drawing already has the angle
             frame = moved_frame(sh["pts"], centre, size, turn, view)
             loops = morph_loops(plan, f)
-            if sh.get("union"):  # Overlaps: every area closed in, find_spans' own way
+            if sh.get("union"):  # Overlaps cancel out off: every area closed in, find_spans' own way
                 copy = dict(sh, strokes=[{"kind": "poly", "pts": l.tolist()} for l in loops], pts=frame)
                 found = find_spans(copy, ppq)
             else:  # plain even-odd loops straight to rows: no outline work for one-off copies

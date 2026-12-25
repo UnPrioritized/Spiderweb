@@ -615,7 +615,6 @@ def clean_pasted(sh, out):
         out["unmerge"] = um
     # Track slot: True = from a picture, always kept; [beat, key] = Multi channel, kept while its first point is there
     # (mask.py).
-    # Copied from a sustained shape; its name in any language.
     o = sh.get("own_slots")
     if o is True or (isinstance(o, list) and len(o) == 2 and all(
             isinstance(v, (int, float)) and math.isfinite(v) for v in o)):
@@ -627,7 +626,7 @@ def clean_pasted(sh, out):
         pal = pn.get("pal")
         ok = isinstance(pal, list) and all(isinstance(h, str) for h in pal)
         out["picture_notes"] = {"pal": list(pal) if ok else None}
-    if sh.get("held") is True:
+    if sh.get("held") is True:  # copied from a sustained shape
         out["held"] = True
     if sh.get("paste_laps") is True:  # Made from a Domino paste's notes: keeps their overlaps (keeps_laps).
         out["paste_laps"] = True
@@ -1312,7 +1311,7 @@ def heard_way(sh, mode, rule=None):
 
 
 def keeps_laps(sh):
-    """True for a Domino paste or notes made from one: they keep overlaps in Multi (user took A)."""
+    """True for a Domino paste or notes made from one: they keep overlaps in Multi (user took A, 2026-11-08)."""
     return pasted_notes(sh) or sh.get("paste_laps") is True
 
 
@@ -1612,7 +1611,8 @@ def shape_tabs_done(sh, ppq, keys, get):
     if (not tabs and wp is None and lq is None) or not can_recolour(sh) or even_on(sh):
         return out  # Even on: the Shape steps bend nothing (they'd break the even steps)
     if sh.get("cut") and not sh["cut"].get("mould"):
-        # a sliced piece: its whole is bent, then cut by the knife; the piece keeps its Shape tab (user took A)
+        # a sliced piece: its whole is bent, then cut by the knife; the piece keeps its Shape tab (user took A,
+        # 2026-11-17)
         from notes.sliced import moved_by, source
         got = source(sh)
         halves = (got[1] if sh["kind"] == "custom" else sh["cut"].get("knife")) if got else None
@@ -1689,7 +1689,7 @@ def shape_tabs_done(sh, ppq, keys, get):
     note_benders = [_cell_stir(st, rule, box, own, cell, ppq) for st in tabs] + benders[len(tabs):]
     if edges is not None:
         set_edges(note_benders, tabs, *cells)
-    if as_notes or first == 0 or mid_cut or folds_mid:  # chop off with steps after it: pulled, exact to the tick
+    if as_notes or first == 0 or mid_cut or folds_mid:  # a Cut off with steps after it: pulled, exact to the tick
         got = AS_NOTES
         benders = note_benders
     elif first is None:
@@ -2138,7 +2138,7 @@ def fx_notes(sh, ppq, keys, get):
             return get(unflipped(sh))
         notes, tracks = get(bare_of(sh))
         return mirrored(notes, sh["_m"], notes_box(notes)), tracks
-    if is_pasted_flipped(sh) or is_gate_flipped(sh):  # each run mirrored inside its own key (gateflip.py)
+    if is_pasted_flipped(sh) or is_gate_flipped(sh):  # each run on a key mirrored inside itself (gateflip.py)
         notes, tracks = get({k: v for k, v in sh.items() if k not in ("gate_flip", "glue")})
         got = stepped_piece(sh, "gate_flip", notes, tracks, ppq, get) if is_gate_flipped(sh) else None
         if got is None:
@@ -2184,8 +2184,8 @@ def line_span(sh, ppq, t_lo, t_hi):
 
 def reads_line(sh):
     """sh -> True when its notes take velocities from its velocity line, read at each note's start."""
-    # Glue doesn't count here: before Gate subtract the notes read where shown (user 2026-11-13); after it, they are
-    # read here.
+    # Glue doesn't count: before Gate subtract, read where shown (user 2026-11-13); after it, it glues the notes as read
+    # here.
     if (sh.get("own_vel") or sh.get("merge") or sh.get("cut") or sh.get("hz")
             or "picture" in sh or sh["kind"] in HZ_KINDS and (sh.get("hz") or {}).get("tones")):
         return False
@@ -2231,8 +2231,7 @@ def run_step(notes, tracks, step, sh, ppq, get):
         return with_glue(notes, tracks, dict(g, glue=boxes), ppq)
     if tool == "gate_flip":
         out, tr_ = mirrored_runs(notes, tracks, bool(sh.get("own_vel")))
-        # Read where the note shows (user 2026-11-12): each note's start after the flip. Gate extend first, or a flipped
-        # partner's velocity lands outside the line.
+        # Read where the note shows (user 2026-11-12): a flipped partner's velocity can fall outside the line.
         if not sh.get("own_vel"):
             out = line_at_shown(sh, out, ppq)
         return out, tr_
@@ -2372,7 +2371,8 @@ def stepped_piece(sh, step, notes, tracks, ppq, get, cfg=None):
     if step == "gate_flip":  # Mirrored across the cut: the knife cuts the notes where they are now.
         keep = (w1[:, 0] < hi) & (w1[:, 1] > lo)
         return _clipped(w1[keep], lo, hi), None if tracks is None else wt[keep]
-    # Stacked tails are one note on the piece: a start moved past the cut gives the other holding notes one tail each.
+    # Stacked tails are one note on the piece: if a start moves past the cut, the others still holding there keep ONE
+    # tail.
     extra = []
     for j in np.flatnonzero((rows >= 0) & (mine[:, 0] > w0[np.maximum(rows, 0), 0])).tolist():
         s, e, k = mine[j, :3].tolist()
@@ -2541,7 +2541,8 @@ def stirred_piece(sh, notes, tracks, held_, get, gate, rule):
         # A mode that doesn't split colours leaves overlaps uncut: the piece's notes are held too.
         if rule.get("mode") not in SPLIT:
             held_ = True
-    # The whole as it was cut: its box as flipped then (cut_frame; old pieces never flip). Only flips made since are
+    # The whole as it was cut: its box as flipped then (cut_frame; missing in old pieces = not flipped). Only flips made
+    # since are
     # undone.
     rc = {k: v for k, v in own.items() if k not in ("whole", "frame", "cut_frame")}
     if then and tuple(then) != (1, 0, 0, 1):
@@ -2721,7 +2722,7 @@ def remade_shape(rest, ppq, s, at, key, dt, dk, fk=0.5, rows=None, turn=None):
         if flip in ("keys", "both"):
             F[1, 1] = -1.0
         th = math.radians(turn["deg"])
-        c, si, rk = math.cos(-th), math.sin(-th), turn["k"]  # as fx.turn_pts; rk = key scale on screen
+        c, si, rk = math.cos(-th), math.sin(-th), turn["k"]  # as fx.turn_pts; rk = beats per key on screen
         R = np.array([[c, -si * rk], [si / rk, c]])
         mb, mk = turn["middle"]
         mb, mk = b0 + (mb - b0) * s, key + (mk - key) * s  # middle of the grown box
@@ -2955,7 +2956,7 @@ def run_steps(a, fx, sh, ppq, m=(), pre=()):
     for last in reversed(up):
         if last["tool"] == "flip":
             a = mirrored(a, [last["axis"]], notes_box(a))
-        elif last["tool"] == "turn":  # the turn moves the spot only; velocity and track stay
+        elif last["tool"] == "turn":  # grouped by velocity and track, not spot
             a = turn_notes(a, last["deg"], last["r"] * ppq, 256, groups(a[:, 3::2]))[0]
         elif last["tool"] == "glue":  # last column = tracks: never glued together
             g = glue_level(sh, last["_at"] + 1)

@@ -65,8 +65,9 @@ class Build:
     path_obj: int = 4  # offset of the path text in that object
     rows_at: int = 0  # rows scrollable; +4 = rows on screen (128 or 256 keys); 0 = 128
     ts_vt: int = 0  # time signature event's vtable; 0 = not known, bars taken as 4/4
-    onion_at: int = 0  # onion skin object: byte 0 = on, byte 1 = mode; +3 picked tracks (u16 each); +4 count; 0 = not
+    # onion skin object (+ ptr: byte 0 = on, byte 1 = mode; + 3 ptr: picked tracks, u16 each; + 4 ptr: count); 0 = not
     # known
+    onion_at: int = 0
     colour_at: int = 0  # onion skin colour: 0-6 Red..Purple, 0xFF Automatic
     custom_q: int = 0  # fixed address of the Custom quantize bytes; 0 = found by its marker
 
@@ -228,7 +229,7 @@ def _failed(d, key, got):
 
 
 def _log_unknown(d, got):
-    """Logs a Domino just called unknown (version, sha256, run time, spot search); user 2026-11-18: log enough to find
+    """Logs a Domino just called unknown (version, sha256, run time, spot search); user 2026-11-20: log enough to find
     why without their Domino."""
     try:
         import time
@@ -528,7 +529,7 @@ def grid_window(top):
 
 
 def scale_of(hwnd):
-    """Real pixels per Domino pixel: Windows' stretch of Domino relative to ours; 1.0 if unknown."""
+    """Our pixels per Domino pixel: Windows' stretch of Domino relative to ours; 1.0 if unknown."""
     u, _ = _api()
     try:
         own = u.GetDpiForWindow(hwnd) or 96

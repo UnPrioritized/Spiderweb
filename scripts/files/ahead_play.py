@@ -280,8 +280,8 @@ class AheadPlay:
         return None if app.loaded is None or app.edo_loaded(AHEAD) else app.loaded
 
     def _edo_first(self, engine):
-        """31-EDO's first channel for this engine (None when 31-EDO is off): BASSMIDI after the Hz bass ports, Kestrel
-        on free high ports."""
+        """31-EDO's first channel for this engine (None unless the 31-EDO + Audio ticks are on): BASSMIDI after the Hz
+        bass ports, Kestrel on free high ports."""
         from files.playback import EDO_FIRST, EDO_KESTREL, edo_ports
         if not self.app.out.edo:
             return None

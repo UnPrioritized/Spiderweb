@@ -253,7 +253,7 @@ class JoinMerge:
             plan = up_down_plan(stays, notes[k], way == "up", self.keys - 1)
             if plan is None:
                 return tr("join_split.merge_no_meet_" + way)
-            if not plan["room"]:  # no room: a piece would go below key 0 or run into a shape left out
+            if not plan["room"]:  # no room: a piece would pass key 0 / the top key or run into a shape left out
                 return tr("join_split.merge_no_room_" + way)
             return {"rows": lambda rows: up_down_rows(plan, rows), "moved": plan["moved"], "late": 0, "slid": 0.0,
                     "kslid": float(plan["slid"])}

@@ -49,7 +49,7 @@ BIG_GAPS = 4096  # gap_ticks: anchors past this go into arrays made in Python
 FACES_MANY = 2048  # face_build: lines from which its slabs are shared out over half the cores
 BLOCK_MANY = 20000  # block_notes: notes from which the work is shared out over half the cores
 ROWS_MANY = 20000  # row_bounds / key_wrap: notes from which the work is shared out over half the cores
-HOME_SLICE = 32768  # stir_home: points per call; smaller slices ran on one core, 7x slower
+HOME_SLICE = 32768  # stir_home: points per call; keep over 20,000 (smaller ran on one core, 7x slower)
 
 
 def rows_of(out, m):
@@ -379,7 +379,7 @@ class Wraps:
 
     def clip_walk(self, body):
         """Copied track's items -> (notes as (tick, gate, key, velocity, place) rows, other items as (tag, place,
-        length) rows), or None = not run. Not in NEEDS (the plain twin would run without it)."""
+        length) rows), or None = not run. Not in NEEDS (read_notes' own walk is the twin)."""
         if not hasattr(self.x, "clip_walk"):
             return None
         got = self.x.clip_walk(np.frombuffer(body, np.uint8))
@@ -387,7 +387,7 @@ class Wraps:
 
     def rides_walk(self, raw):
         """Packed CCs -> rows (tick, track, tag, body start, body length), or None = not run / cut off. Not in NEEDS
-        (the plain twin would run without it)."""
+        (rides_of's own walk is the twin)."""
         if not hasattr(self.x, "rides_walk"):
             return None
         b = np.frombuffer(raw, np.uint8)
@@ -398,8 +398,8 @@ class Wraps:
         return rows if self.x.rides_walk(b, rows) == n else None
 
     def byte_runs(self, src, start, length, out):
-        """src's runs written into out one after another; True, or None = not run. Not in NEEDS (the plain twin would
-        run without it)."""
+        """src's runs written into out one after another; True, or None = not run. Not in NEEDS (with_cc's own way is
+        the twin)."""
         if not hasattr(self.x, "byte_runs"):
             return None
         return True if self.x.byte_runs(src, start, length, out) >= 0 else None
@@ -437,8 +437,8 @@ class Wraps:
         return out if got >= 0 else None
 
     def chop_cut(self, a, origin, k0, reps, ps, pe, vk, vmode, keep, cycle, out):
-        """chop._pieces for all notes at once, into out -> piece count, or None = not run. Not in NEEDS (the plain twin
-        would run without it)."""
+        """chop._pieces for all notes at once, into out -> piece count, or None = not run. Not in NEEDS (chop's NumPy
+        way is the twin)."""
         if not hasattr(self.x, "chop_cut"):
             return None
         f, i = np.float64, np.int64

@@ -430,7 +430,7 @@ class DrawerHost(FormulaHost):
         d._settled = None
         holders = {id(h) for h, _ in snap[1]}
         for k, st in enumerate(strokes[:len(d.strokes)]):  # other strokes come back as they were
-            if id(d.strokes[k]) not in holders:  # the edited ones are not mirrored again
+            if id(d.strokes[k]) not in holders:  # so a copy edited on its own isn't made the mirror image again
                 d.strokes[k] = st
         self.putting_back = True
         try:

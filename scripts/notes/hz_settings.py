@@ -85,7 +85,8 @@ NOTE_BEND_MOST = 127.0  # keys a note's own bend line goes each way at most (ton
 # the Range knob only moves the Pitch line, not this (user 2026-10-28)
 WOBBLE_SHAPES = ("sine", "triangle", "saw", "square", "random", "pluck")  # wobble wave shapes; missing = sine
 # (hz_lines.wave_of)
-# Random wobble seed: a whole number of these; the wave there starts on the line; kept when a run is cut or goes on
+# Random wobble seed: a whole number of these; the wave there starts on the line; a cut or continued run adds the waves
+# gone by, so heights stay the same
 WOBBLE_SEED_STEP = 1 << 16
 WOBBLE_RATE = 4.0  # default waves a beat for a new wobble (user 2026-10-28)
 WOBBLE_RATE_MOST = 64.0  # most waves a beat

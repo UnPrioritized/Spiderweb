@@ -374,7 +374,7 @@ class Preview:
 
     def held_pre(self, f0):
         """Frames a BASSMIDI piece starts early (PRE, or back to a held note's start, max HELD_PRE), so held notes
-        sound. Past the last note, the start is capped at the last end so the ring is made."""
+        sound. Past the last note, it starts PRE before the last end so the ring is made."""
         from files.ahead_pieces import HELD_PRE, PRE
         r = max(0, min(f0, self.last) - int(PRE * RATE))
         early = f0 - r

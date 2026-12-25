@@ -106,8 +106,8 @@ def look_picture(grid, pal_srgb, view, width, height, look="flat", outline=1, sh
 
 
 class Making:
-    """One picture made (cells -> colours -> grid) in a background thread; it touches no window. cells / pal: made ones
-    to reuse, or None. cancel = True stops it at the next tick."""
+    """One picture made (cells -> colours -> grid), in the background when big; it touches no window. cells / pal: made
+    ones to reuse, or None. cancel = True stops it at the next tick."""
 
     def __init__(self, pic, s, size, cells_key, pal_key, cells, pal, others, locked, start, editing):
         self.pic, self.s, self.size, self.cells_key, self.pal_key = pic, s, size, cells_key, pal_key
@@ -389,7 +389,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         ttk.Label(r, text=tr("image.outline"), width=15).pack(side="left")
         self.number_box(r, "outline")
         ttk.Label(r, text=tr("image.px")).pack(side="left", padx=3)
-        # outline px look thinner in a smaller preview (user)
+        # player window size: outline px look thinner in a smaller preview (user)
         r = ttk.Frame(f)
         r.pack(fill="x", pady=1)
         Tooltip(ttk.Label(r, text=tr("image.player_window"), width=15), tr("image.player_tip")).widget.pack(
@@ -1197,8 +1197,8 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         return found
 
     def apply(self):
-        """Puts the window's picture and settings on the placed picture (one undo step); keeps its box when shape and
-        settings match."""
+        """Puts the window's picture and settings on the placed picture (one undo step); keeps its box when picture
+        shape and size settings match."""
         self.take_typed()
         i = self.edited()
         if i is None or self.grid is None or self.busy():

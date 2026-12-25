@@ -185,8 +185,8 @@ def mixed_subtract(x, y, f, mix):
             a.update(by=0.0, **({"to": 0.0} if "to" in b else {}))
         elif a is None or b is None:
             return a if f < 0.5 else b
-        if a.get("unit") == "pct" or b.get("unit") == "pct":  # typed %: both sides as % + ticks; a ticks end = 0 % +
-            # its ticks
+        # typed %: both ends as % + ticks; a ticks end = 0 % + its ticks
+        if a.get("unit") == "pct" or b.get("unit") == "pct":
             from notes.extend import _slim, full_form
             a, b = full_form(a), full_form(b)
             if ("to" in a) != ("to" in b):

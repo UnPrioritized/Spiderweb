@@ -1537,7 +1537,7 @@ class FormulaDialog(tk.Toplevel):
         return best[1] if best else None
 
     def by_hand(self):
-        """Switches to hand edits: copies the fitted curve in and drops the preset's name."""
+        """Switches to hand edits: copies the fitted curve in and drops the saved name (the preset's stays)."""
         if not self.pat.get("loop"):
             self.pat["loop"] = copy.deepcopy(self.shown_loop())
         self.pat.pop("name", None)

@@ -237,7 +237,7 @@ class Companion(DominoBar, DominoSettings):
         dov.no_keyboard(self.bar)
         self.roll.bindtags((KEY_TAG,) + self.roll.bindtags())
         app.bind_class(KEY_TAG, "<KeyPress>", self.key)
-        # the tool used last here (user 2026-11-06), else the main window's drawing tool
+        # the tool used last here (user 2026-11-06), else the main window's drawing tool (MY PICK: it starts drawing)
         keys = [t[0] for t in bar_tools()]
         saved = settings.get("domino", "tool")
         tool = saved if saved in keys else app.draw_tool if app.draw_tool in keys else "line"
@@ -283,8 +283,8 @@ class Companion(DominoBar, DominoSettings):
         return unit
 
     def match_ppq(self):
-        """Set the project's PPQ to Domino's song PPQ (the old one comes back when this ends). True when they match
-        now."""
+        """Set the project's PPQ to Domino's song PPQ (MY PICK: the old one comes back when this ends). True when they
+        match now."""
         ppq = self.domino_ppq()
         if ppq is None:
             return False
@@ -713,7 +713,7 @@ class Companion(DominoBar, DominoSettings):
 
     @staticmethod
     def goes_back(sh, d):
-        """True if sh was taken from several of this Domino's tracks: Send puts it back there."""
+        """True if sh was taken from several of this Domino's tracks (or with CCs): Send puts it back there."""
         got = sh.get(BACK)
         return (isinstance(got, list) and len(got) == 2 and d is not None and got[0] == d.pid
                 and isinstance(got[1], list) and bool(got[1]))
@@ -798,9 +798,9 @@ class Companion(DominoBar, DominoSettings):
         return None
 
     def back_jobs(self, d, notes, home, cc):
-        """Pastes for send_back. Returns (jobs with each track's CCs, the notes as sent). Overlaps are cut against each
-        track's notes already there; a track unreadable or with other events in its stretch gets only its new notes
-        (said)."""
+        """Pastes for send_back. Returns (jobs with each track's CCs, the notes as sent). The channels mode's overlap
+        rule against each track's notes already there; a track unreadable or with other events in its stretch gets only
+        its new notes (said)."""
         app = self.app
         mode, rule = app.channel_mode.get(), app.overlap_rule() or {}
         tracks = sorted(set(home.tolist()) | {h for _, h, _, _ in cc})
@@ -1023,7 +1023,7 @@ class Companion(DominoBar, DominoSettings):
     def paste_jobs(self, shapes, jobs, i, steps, n, back, base=None):
         """Runs the jobs, each on its track, then the current track back. Job: (track, notes, first tick, end or None =
         plain paste, new notes alone, CCs). Other events in a replaced stretch, checked from where the cursor landed:
-        only its new notes go in. A failure undoes them."""
+        only its new notes go in. A failed paste takes the earlier ones back (Domino's Undo)."""
         d = self.job
         base = steps if base is None else base
 
@@ -1116,8 +1116,8 @@ class Companion(DominoBar, DominoSettings):
         app = self.app
         mode = app.channel_mode.get()
         rule = app.overlap_rule() or {}
-        # Multi: each track's overlaps fixed the way picked (stretch / split); between tracks and with Domino's notes:
-        # merge_across.
+        # Multi + Remove overlaps: each track's overlaps fixed the way picked (stretch / split); between tracks and with
+        # Domino's notes: merge_across.
         way = {"way": rule["way"]} if mode == "auto" and rule.get("across") else None
         # kept notes past the keys wrap when "Wrap them around" is on (user 2026-11-08)
         rows = all_notes(shapes, app.ppq, app.keys, "raw" if mode == "single" else mode, app.channel_split,
@@ -1146,9 +1146,9 @@ class Companion(DominoBar, DominoSettings):
         self.busy, self._own = False, time.monotonic()
         d = self.job
         if dl.alive(d):
-            if self.after_send:  # a key pressed in Domino meanwhile is passed on
+            if self.after_send:  # a Domino key pressed meanwhile is passed on
                 self.pass_waiting_key()
-            elif self.drawing():  # Domino's mouse drawing: Domino keeps the keyboard
+            elif self.drawing():  # drawing: keyboard goes back (Domino's mouse: Domino keeps it)
                 dl.give_back(d, self.was_front)
         if not ok:  # failed: shapes stay on the overlay for another Send
             self.quick = None
@@ -1586,8 +1586,8 @@ class Companion(DominoBar, DominoSettings):
             app.add_copies(new, 0, tr("companion.take_step"))
             self.link(app.undo_stack[-1], ((0 if only else 1) + steps, d))
             if dl.alive(d):
-                # Take: keyboard to Spiderweb so one Ctrl+Z undoes the whole Take; a flip gives the keyboard back to
-                # Domino (user 2026-11-12).
+                # Take: keyboard to Spiderweb so one Ctrl+Z undoes the whole Take; a flip: back as it was (user
+                # 2026-11-12).
                 if then is None and not left:
                     self.keys_here(d)
                 else:
@@ -1710,7 +1710,7 @@ class Companion(DominoBar, DominoSettings):
             return done(False)
         kept, a = notes[~gone], int(taken[:, 0].min())
         b = int(taken[:, 0].max()) + 1
-        # no note ticks from Domino's end-of-track event: copies never hold it.
+        # reach to notes only: a copy never holds Domino's end-of-track event
         ticks = kept[:, 0]
         nxt, prv = ticks[ticks >= b], ticks[ticks < a]
         later = [int(nxt.min())] if len(nxt) else []  # nearest note after and before only

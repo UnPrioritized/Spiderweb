@@ -248,7 +248,7 @@ def _to_even(v, L):
 
 
 def _cells_seen(L, n):
-    """steps a way needs so its thinnest cell gets an even share"""
+    """even cells' worth of steps a way needs so its thinnest cell gets an even cell's share"""
     if L is None:
         return n
     return max(n, int(np.ceil(1.0 / np.diff(L).min() - 1e-9)))

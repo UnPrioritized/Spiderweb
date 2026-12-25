@@ -88,7 +88,8 @@ class FoldWindow(tk.Toplevel):
         if app.channel_mode.get() != "auto":  # Single / As drawn: the result stays on its channels; Multi moves it for
         # the colours.
             self.others = r[:0]
-            # no move by whole rounds: Single stopped cutting other shapes' notes (user 2026-11-08)
+            # no move by whole rounds: moved, Single stopped cutting other shapes' notes and they grew back (user
+            # 2026-11-08)
         self.use10, multi = app.multi_rendered()
         # channel 10 is 16th with "Use channel 10" (never with only a picture's); "Channels 1-16 in order" keeps slot
         # order

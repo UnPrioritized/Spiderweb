@@ -106,8 +106,8 @@ def bent_notes(sh):
 
 
 def flip_runs(sh):
-    """True if the Gate aware flip mirrors sh's pasted runs now (off in Properties, or an edited earlier step skips
-    it)."""
+    """True if the Gate aware flip mirrors sh's pasted runs now (not when off in Properties or skipped by an edited
+    earlier step)."""
     if not is_pasted_flipped(sh):
         return False
     from notes.steps import hidden_after, is_off
@@ -953,7 +953,7 @@ class VelocityPane(KeepsItems, tk.Canvas):
         if fast is not None:  # all notes in one pass (the NumPy version needs ~20 passes over them)
             caps = [fast.vel_bars(*(np.ascontiguousarray(v, np.int64) for v in (s, e, vel, layer)), float(ax),
                                   float(bx), iw, ys, n, half, top)]
-        else:  # same sums, one note at a time: the same pixels
+        else:  # same sums as the compiled loop's one note at a time: the same pixels
             x0, x1 = np.round(s * ax + bx).astype(np.int64), np.round(e * ax + bx).astype(np.int64)
             on = ~((x1 < 0) | (x0 >= iw))
             caps = [bars_into(top, x0[on], x1[on], ys[vel[on]], layer[on] + half, iw, n)]

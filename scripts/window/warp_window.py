@@ -837,7 +837,8 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             self.moves_box.set("")
         else:
             self.moves_box.current(("colours", "shape").index(next(iter(kinds))))
-        # Drawn shapes on Shape cut notes where bent; Colours bend only where the outline bends (user 2026-11-17).
+        # "Cut notes where bent": drawn shapes on Shape. "Colours bend too": only where the outline bends (user
+        # 2026-11-17).
         # Always-cut shapes (pasted notes, funnels, Glissandos) or a Stir tab on Shape already cut: ticked and greyed.
         from notes.shape_bend import always_cut, cut_before
         shaped = [(w, t) for w, k, t in zip(ws, each, tgts) if k == "shape"]

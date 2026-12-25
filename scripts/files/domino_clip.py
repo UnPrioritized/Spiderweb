@@ -159,9 +159,9 @@ def clip_span(notes, bar, start="bar"):
 
 def clip_data(notes, ppq, bar, start="bar", pad_from=None, cc=None, span=None, conductor=None, own=(), filled=None):
     """notes (start, end, pitch, velocity, slot, ...) -> clipboard bytes, one track per slot with notes. start "bar":
-    bar line before the first note to the one after the last; "note": first note to last. conductor = a Conductor track
-    first (Domino keeps it only on its Conductor track; user 2026-10-21). pad_from: empty tracks from that slot on too.
-    own = hand-made tracks; filled = slots counted as having notes."""
+    bar line at or before the first note to the one after the last; "note": first note to last. conductor = a Conductor
+    track first (Domino keeps it only on its Conductor track; user 2026-10-21). pad_from: empty tracks from that slot on
+    too. own = hand-made tracks; filled = slots counted as having notes."""
     cc = cc or {}
     first, length = span or clip_span(notes, bar, start)
     length = max([length] + [ev[-1][0] - first + 1 for ev in cc.values() if ev])
@@ -219,8 +219,8 @@ def dms_path(mid_path):
 
 def track_orders(notes, count, pool=None):
     """notes (start, end, key, velocity, slot, ...) -> (order, cuts): slot s's rows are order[cuts[s]:cuts[s + 1]],
-    sorted by start, then key. Big slots sort alone (pooled); small ones in one sort (one per core: 4x slower at 65,534
-    tracks)."""
+    sorted by start, then key. Big slots sort alone (pooled); small ones all in one sort (handed to the cores one by
+    one, 65,534 tracks took 4x longer)."""
     slots = notes[:, 4].astype(np.int16 if count < 2 ** 15 else np.int64)  # 16-bit: NumPy's quick stable sort
     order = np.argsort(slots, kind="stable")
     del slots
@@ -722,8 +722,8 @@ def _walked(body, got, track, runs, odd, passengers, mark):
 
 def read_notes(raw, top=127, conductor=None, passengers=None):
     """Clipboard bytes -> (notes, ppq): rows (tick, gate, key, vel, track); ValueError if not Domino data. top: highest
-    key kept. conductor: dict of tempo [(tick, BPM)], length, sigs, keys passengers: list of other note events (tick,
-    track, tag, bytes)."""
+    key kept. conductor: dict of tempo [(tick, BPM)], length, sigs, keys. passengers: list that gets the note tracks'
+    non-note events (tick, track, tag, bytes)."""
     if not raw.startswith(MAGIC) or len(raw) < len(MAGIC) + 4:
         raise ValueError(tr("domino_clip.not_domino_s_data"))
     try:

@@ -281,7 +281,7 @@ class RecolourPanel:
 
     def colour_owns(self, sh, then=None):
         """Each colour set's own colours of sh's notes before Recolour, from the remembered notes. then: a hint only:
-        None now, then() once the notes are made."""
+        notes not remembered = None now, then() once they are made."""
         bare = without_recolour(sh)
         if then is not None and self.notes_known(bare) is None:
             self.notes_soon([bare], then, "owns")

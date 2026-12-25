@@ -754,8 +754,8 @@ class CustomPanel:
         return rest if ok else []
 
     def on_gate(self, left=False):
-        """The Gate box entered, in whole ticks (a fraction is rounded, user). left: only on leaving, and only if the
-        number changed (else every shape gets the first one's gate)."""
+        """The Gate box entered, in whole ticks (a fraction is rounded, user). left: the box was only left, so applied
+        only if the number changed (else every shape gets the first one's gate)."""
         if (self._loading or str(self.gate_entry.cget("state")) == "disabled"
                 or left and unchanged(self.gate_entry)):
             return

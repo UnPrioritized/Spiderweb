@@ -500,7 +500,7 @@ class HzMouse:
                 s["bend"] = bend_for(s, (key - k0) / (k1 - k0))
             elif d["had_bend"] or knob is not None:
                 s["bend"] = 0.0
-            else:  # a note on a straight Glide curve, let go straight, still follows it
+            else:  # a slide on a straight Glide curve, let go straight, still follows it
                 s.pop("bend", None)
         elif d["kind"] == "tune":  # own tune: whole cents, sticks to the exact tone within
             cents = d["orig"][d["i"]]["cents"] + (d["y"] - e.y) / self.sy * 100  # TUNE_STICK cents (Shift = free)
@@ -984,7 +984,7 @@ class HzMouse:
 
     def delete_dragged(self):
         """Delete while the mouse holds something: the grabbed note, all selected for a box or copies, or a slide dot's
-        slide; the drag ends in one undo step. A box being drawn: nothing (user)."""
+        slide; one undo step (a note being placed just goes, no step). A box being drawn: nothing (user)."""
         d = self.drag
         if d["kind"] in ("box", "boxmove", "seek"):  # nothing selected by it yet, or in it (user)
             return

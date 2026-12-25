@@ -484,8 +484,8 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
             self.moves_box.current(("colours", "shape").index(next(iter(kinds))))
         pictures = tgts and all("picture" in t or "picture_notes" in t for t in tgts)
         self.moves_box.config(state="readonly" if tgts and not pictures else "disabled")
-        # Drawn shapes set to Shape are cut where bent; pasted notes always are. Colours bend only where the outline
-        # bends (user 2026-11-17).
+        # Drawn shapes set to Shape are cut where bent; pasted notes always are. "Colours bend too": only where the
+        # outline bends (user 2026-11-17).
         # Cut anyway (pasted notes, funnels, Glissandos, or Stir / Warp already cutting): ticked and greyed.
         from notes.shape_bend import always_cut, cut_before
         shaped = [(g, t, r) for g, k, t, r in zip(lqs, self.kinds(), tgts, rcs) if k == "shape"]

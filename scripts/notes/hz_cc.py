@@ -348,8 +348,8 @@ def note_cc(sh, ppq, bpm, starts, tracks=None):
 
 
 def cc_apart(rendered, per_shape, use10, ports=0):
-    """rendered, per_shape, use10, ports -> (rendered with moved notes, {slot: messages}) per_shape = {shape: its
-    slot_events}; ports = the player's Playback only (user 2026-10-21: other shapes heard a Hz bass's CC lines; files
+    """rendered, per_shape, use10, ports -> (rendered with moved notes, {slot: messages}). per_shape = {shape: its
+    slot_events}; ports = the player's. Playback only (user 2026-10-21: other shapes heard a Hz bass's CC lines; files
     keep their channels): a shared slot moves to a free channel and port; none free = stays shared."""
     from notes.engine import auto_count, channel_round, channels_of, ports_of  # engine imports this file: import here
     per = channel_round(use10)  # slots per round of channels (no channel 10)

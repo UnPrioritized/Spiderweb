@@ -85,7 +85,7 @@ class Drawer(DrawerTrace, DrawerAreas, DrawerMouse, DrawerLasso, DrawerLayers, D
         self.arc_bend = False  # arc dragged start to end: its middle follows the mouse until a click
         self.dirty = False  # unsaved changes
         self.saved_name = None  # library shape it was opened from or saved as
-        self.saved_stamp = None  # file stamp at save (shape_stamp); a different one = changed elsewhere
+        self.saved_stamp = None  # file stamp at open / save (shape_stamp); a different one = changed elsewhere
         self.sel = None  # selected stroke's index; a curve shows its handles
         self.picks = set()  # other selected strokes' indexes
         self.boxes = []  # kept select boxes [u0, v0, u1, v1]; a click outside clears them
@@ -709,8 +709,8 @@ class Drawer(DrawerTrace, DrawerAreas, DrawerMouse, DrawerLasso, DrawerLayers, D
         self.cut_strokes(knives, [], "drawer.split_nothing")
 
     def cut_strokes(self, knives, picked, nothing, cutter=None, whole=None):
-        """Cuts strokes by knives [(a, b, its strokes)] or a Lasso cutter; uncut picked strokes stay picked, pieces
-        don't (user)."""
+        """Cuts strokes by knives [(a, b, its strokes)]: uncut picked strokes stay picked, pieces don't (user). Lasso
+        cutter: the pieces inside and whole strokes inside end up picked."""
         before = self.snap()
         self.keep_names()  # pieces shift the numbers: names stay as they are
         taken = set(self.layer_names())
@@ -777,7 +777,8 @@ class Drawer(DrawerTrace, DrawerAreas, DrawerMouse, DrawerLasso, DrawerLayers, D
         return MIRRORS[picked]
 
     def mirrored(self, st):
-        """A new stroke's mirror copies, skipping duplicates. Not rounded: points on a mirror line stay on it."""
+        """A new stroke's mirror copies, skipping duplicates. Not rounded: a point stuck on a line stays on that line's
+        mirrored copy."""
         out = []
         for fn in mirror_fns(self.mirror_mode()):
             m = self.map_stroke(st, fn, exact=True)
@@ -1469,7 +1470,7 @@ class Drawer(DrawerTrace, DrawerAreas, DrawerMouse, DrawerLasso, DrawerLayers, D
                             ("\n\n" + tr(f"share.made_{made[0]}", version=made[1]) if made else ""), parent=self)
 
     def changed_elsewhere(self):
-        """True if the shape open here was changed or deleted since it was last saved here."""
+        """True if the shape open here was changed or deleted since it was opened or saved here."""
         return bool(self.saved_name) and shape_stamp(self.saved_name) != self.saved_stamp
 
     def use(self):
@@ -1600,7 +1601,7 @@ class Drawer(DrawerTrace, DrawerAreas, DrawerMouse, DrawerLasso, DrawerLayers, D
                 c.create_line(*self.to_screen(*p), *self.to_screen(*q), fill=look.CUT, width=max(1, round(s)),
                               dash=(6, 4))
         for spot, lines in self.guide if self.draft else []:  # the stick point: dotted ring with a dot inside
-            # faint dotted copies of the touched strokes, thin
+            # faint dotted copies of the touched strokes (thin: Windows draws thick dotted lines solid)
             x, y = self.to_screen(*spot)
             q, p = 7 * s, 2 * s
             for line in lines:

@@ -869,7 +869,7 @@ def knife_cut(notes, tracks, halves, d, ppq):
     for j in order:
         b0, k0, db, dk, sd = halves[j]
         b0, k0 = b0 + mb, k0 + mk
-        # side +1 when c0 >= 0, else -1; c0 + slope * tick on a key row
+        # side +1 when c0 + slope * tick >= 0 (on a key row), else -1
         # a spot exactly on the cut is kept by side +1 only
         c0 = db * (k - k0) + dk * b0
         slope = -dk / ppq
@@ -1250,7 +1250,7 @@ def cut_in_two(sh, halves, at, scale, mark, u=None):
         src, part, same_vel = got
         cut = sh["cut"]
         d = moved_by(sh)
-        # a moved piece keeps its notes (user rule): the whole stays where it was cut, moved back by d.
+        # a moved piece keeps its notes (user rule): the whole stays where it was cut; the halves' "was" goes back by d.
         marks = [dict(m) for m in cut.get("marks", [])]
         # velocities changed since the cut: the halves keep their own
         own = cut.get("own_vel") or cut.get("vel") is not None and not same_vel

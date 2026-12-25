@@ -240,8 +240,8 @@ def unsnapped(sh):
 
 def line_starts(sh, ppq):
     """(note starts, gaps) in ticks of an unsnapped run: each note where the line crosses its row, never before the one
-    before. Last note ends on the line's end: starts squeezed one gap earlier so it fits; starts on it: gap = the one
-    before."""
+    before. Last note ends on the line's end with its row there: starts squeezed one gap earlier so it fits; starts on
+    it: gap = the one before."""
     got = crossings(sh)
     end = run_path(sh)[-1, 0] * ppq
     t = np.maximum.accumulate(np.asarray([b for _, b in got], float) * ppq)

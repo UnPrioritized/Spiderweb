@@ -239,9 +239,9 @@ MIDI_SAME = " (spiderweb).mid"  # suffix for an export named like the loaded MID
 
 
 def named_output(typed, project, old_project=None, loaded=None):
-    """Output box text named after the project (only while untouched), or None to leave it. Keeps the box's folder and
-    form; never a full path (a shared project would carry this PC's folders). No disk access: a dropped network folder
-    would hang the window (user 2026-11-30)."""
+    """Output box text named after the project (user 2026-11-30; only while untouched), or None to leave it. Keeps the
+    box's folder and form; never a full path (a shared project would carry this PC's folders). No disk access: a dropped
+    network folder would hang the window."""
     stem = project_stem(project)
     if not stem or stem.lower() in DEFAULT_OUT_NAMES:
         return None
@@ -675,7 +675,8 @@ class ProjectFiles:
         return True
 
     def put_working_setup(self, data, defaults, hz_keys, custom, funnel, tx, pg, get):
-        """data: the saved tool settings (autosave, put_back, Load MIDI only; an opened project keeps its own)."""
+        """data: the saved tool settings (autosave, put_back, Load MIDI only; an opened project file keeps the
+        user's)."""
         if "snap" in data:
             self.snap.set(clean_snap(data["snap"]))
         if "hz_snap" in data:
@@ -753,7 +754,7 @@ class ProjectFiles:
         if clean_hz(custom.get("hz")):
             out["hz"] = clean_hz(custom["hz"])
         out.pop("before_hz", None)
-        was = custom.get("before_hz")  # older versions: Hz bass took the gate; this gives it back
+        was = custom.get("before_hz")  # older versions gave new spam shapes the Hz bass tool's gate: theirs back
         try:
             gate = float(was["gate"]) if isinstance(was, dict) and out.get("hz") else math.nan
             if math.isfinite(gate):
@@ -1369,8 +1370,8 @@ class ProjectFiles:
         self.on_project_change()  # the whole refresh, 31-EDO ticks and tuning too
 
     def new_output(self, saved):
-        """Saved output name as the Output box gets it: empty = spiderweb.mid there; a missing folder = same name there,
-        said."""
+        """Saved output name for the Output box: empty = spiderweb.mid in the output folder; a missing folder = same
+        name there, said."""
         out = output_path(saved)
         folder = os.path.dirname(out)
         if not os.path.isdir(folder) and os.path.normcase(folder) != os.path.normcase(os.path.normpath(OUTPUT_DIR)):
@@ -1895,8 +1896,8 @@ class ProjectFiles:
                                  # the track list's order; Remove overlaps' emptied tracks still counted
                                  "filled": self.filled_slots(out), "least": self.least_tracks()}
         use10, pad = self.picture_use10, self.pad_tracks()
-        # notes as they are now (a later undo or Extract doesn't change this run); shapes left out hide nothing
-        # an Extract left alone: its notes stay in the file byte for byte (user 2026-10-26)
+        # notes as they are now (a later undo or Extract doesn't change this run); shapes left out hide nothing.
+        # An Extract left alone: its notes stay in the file byte for byte (user 2026-10-26)
         from window.load_extract import untouched
         spare, kept = untouched(self.shapes, notes) if why is None and len(notes) else ([], [])
         if kept:
@@ -2283,8 +2284,8 @@ class ProjectFiles:
 
     def cc_messages(self, ppq, bpm, only=None, plain=False):
         """Hz CC lines as MIDI messages on each note's slot: {slot: [(tick, status, data 1, data 2)]}. only: shapes to
-        take (None: all); pasted passengers too. 5th part: (tag, body) = Domino's event (last message only); False =
-        MIDI-only."""
+        take (None: all); pasted passengers too (Multi channel, or shapes on tracks). 5th part: (tag, body) = Domino's
+        event (last message only); False = MIDI-only."""
         # the export's layout (App.outgoing_layout); plain: the piano roll's, as shown
         laid, voice_slots = (self.rendered, self.voice_slots) if plain else self.outgoing_layout()
         out = slot_events(self.shapes, laid, ppq, bpm, only, voice_slots)
@@ -2352,9 +2353,9 @@ class ProjectFiles:
         return got[1]
 
     def cc_put_back(self, us, last, out, only=None):
-        """Puts back the CCs that pasted shapes us left changed, at each one's end, when later notes on that channel use
-        it (user 2026-10-22: alone, a round trip stays exactly as it was). last: {(slot, CC or "bend"): (tick, value)};
-        only: these shapes' numbers, None = all."""
+        """At the end of pasted shapes us (one paste), puts back the CCs they left changed on each slot, when other
+        notes use that channel after (user 2026-10-22: alone, a round trip stays exactly as it was). last: {(slot, CC or
+        "bend"): (tick, value)}; only: these shapes' numbers, None = all."""
         r = self.rendered
         if only is not None:
             r = r[np.isin(r[:, 5], sorted(set(only) | set(us)))]
@@ -2472,7 +2473,8 @@ class ProjectFiles:
         quiet = self.may_overwrite(path)
         if not quiet:
             return
-        # Changes past the song's end are left out (Domino's ticks would stop); signatures too, without a tempo line.
+        # Changes past the song's end make no sound: left out (Domino's ticks stop); signatures too, without a tempo
+        # line.
         last = min(max([int(notes[:, 1].max())] + [ms[-1][0] for ms in cc.values() if ms]) + beats * ppq, LONGEST)
         tempo = rows_where(plan["events"], upto=last) if has_tempo(self.tempo) else None
         sigs = rows_where(plan["sigs"], upto=last)  # Rows, not arrays: tempo_items thins arrays.
@@ -2610,8 +2612,8 @@ class ProjectFiles:
         """As Export MIDI writes it: "notes" rows; "cc" {slot: messages}; "plan" file_plan or None; "sels" shapes copied
         ([] = all); "heard" first, last note (beats); "time" selection or None; "box" earliest box start or None; None:
         no notes in boxes."""
-        self.catch_up_notes(late=False)  # Catches up notes of a big shape being dragged; they wait for the mouse to
-        # rest.
+        # A shape dragged in a big project: its notes wait for the mouse to rest; made now.
+        self.catch_up_notes(late=False)
         boxed = self.list_boxed()
         if boxed is not None and not boxed.any():
             return None
@@ -2797,8 +2799,8 @@ class ProjectFiles:
 
     def notes_copy(self, got=False):
         """(bytes or None, why): "" nothing, "windows", "long" (spread too far), "memory". Tick 0 = time selection start
-        or first note; tracks from the top list row, empty rows kept. None mid-drag (building them froze big projects).
-        Never asks."""
+        or first note; tracks from the top list row, empty rows kept. None mid-drag while notes wait to be made (making
+        them froze big projects). Never asks."""
         if not clipboard.RAW:
             return None, "windows"
         if self.roll.drag and (self.notes_late or self._late_notes):
@@ -2944,7 +2946,7 @@ class ProjectFiles:
             self.busy(None)
 
     def domino_start(self):
-        """Start mode of the Domino paste: "box", "note" or "bar" (see DOMINO_STARTS)."""
+        """Domino start dropdown (copy and paste): "box", "note" or "bar" (see DOMINO_STARTS)."""
         return DOMINO_STARTS[max(self.domino_box.current(), 0)][0]
 
     def paste_from_domino(self, at=None):

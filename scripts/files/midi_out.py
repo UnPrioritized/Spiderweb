@@ -344,8 +344,8 @@ def _track_bytes(t, s, k, last):
 def write_midi(path, ppq, bpm, beats, notes, use10=False, pad=True, cc=None, tempo=None, sigs=None, keys=None,
                own=(), least=0, filled=None, tick_map=None):
     """Writes notes [start, end, pitch, velocity, slot, ...] as a MIDI file, one track per slot (use10: channel 10 too).
-    Nothing marks channel 10 as drums (user 2026-10-12). cc: {slot: messages}, with a port per track past one round of
-    channels; tick_map: the notes' ticks -> the file's, applied per track; own: the tracks added by hand."""
+    Nothing marks channel 10 as not drums (user 2026-10-12). cc: {slot: messages}, with a port per track past one round
+    of channels; tick_map: the notes' ticks -> the file's, applied per track; own: the tracks added by hand."""
     head = tempo_track(bpm, beats, tempo, sigs, keys)
 
     notes = np.asarray(notes, np.int64).reshape(-1, 6)

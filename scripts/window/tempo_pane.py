@@ -186,7 +186,7 @@ class TempoBox(ttk.Frame):
         font = tkfont.Font(root=self, font=ttk.Style(self).lookup("TLabel", "font") or "TkDefaultFont")
         nums.configure(width=font.measure(f"{most} ({most})") + 8, height=self.play_bpm.winfo_reqheight())
         nums.pack_propagate(False)
-        # Line is always down (user 2026-10-22): its click adds a point; no pencil-only mode.
+        # One tool is always down (user 2026-10-22): Line's click adds a point; no pencil-only mode.
         self.tool = tk.StringVar(value="line")
         self.last_pencil = "line"  # Last pencil tool; double right-click toggles Select with it.
         self.tool_vars = {}
@@ -360,7 +360,7 @@ class TempoBox(ttk.Frame):
         pick = pane.picked()
         kind = pick[0] if pick else None
         rows = {"point": [self.point_row], "part": [self.part_row]}.get(kind, [])
-        j = pane.bar_catch()  # Catch-up row: picked in the Select box beside the points, or at the play line.
+        j = pane.bar_catch()  # Catch-up row: picked, in the Select box beside the points, or at the play line.
         formula = False
         mine = self.focus_get() if not getattr(self, "_rewrite", False) else None  # The box being typed in, if any.
         self._rewrite = False
@@ -445,8 +445,8 @@ class TempoBox(ttk.Frame):
         return BPM_SNAPS[max(0, self.snap.current())]
 
     def typing_for(self, formula=False):
-        """A box clicked: typing goes to what's picked now. formula: the Formula box, which takes the catch-up the bar
-        shows when a point is picked (a part's formula otherwise)."""
+        """A box clicked: typing goes to what's picked now. formula: the Formula box; with points picked it takes the
+        catch-up the bar shows."""
         pick = self.pane.picked()
         tempo = self.pane.ed()
         j = self.pane.bar_catch() if formula and pick and pick[0] == "point" else None
@@ -933,8 +933,8 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
         return 120.0
 
     def view_bpm(self):
-        """Tempo at the piano roll's left edge: the drawn line's, not the BPM box's (the file's microseconds make 90
-        read 89.99995). 2 decimals like the bar's Tempo (user decided on 2026-10-30)."""
+        """Tempo at the piano roll's left edge: the drawn line's, 2 decimals like the bar's Tempo (the file's
+        microseconds make 90 read 89.99995) (user 2026-10-30)."""
         b = max(0.0, self.app.roll.x2t(self.app.roll.kb_w))
         return round(float(drawn_bpm(self.app.tempo, self.base(), [b])[0]), 2)
 
@@ -950,7 +950,8 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
         return 2.0 ** u if self.log else u
 
     def limits(self):
-        """(lowest, highest) the view can show: 0 BPM linear, the slowest file's BPM exponential; up to the fastest."""
+        """(lowest, highest) the view can show: 0 BPM linear, the slowest a file holds exponential; up to the
+        fastest."""
         return (math.log2(MIN_BPM), math.log2(MAX_BPM)) if self.log else (0.0, MAX_BPM)
 
     def least_span(self):
@@ -1075,8 +1076,8 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
         return None
 
     def bar_catch(self):
-        """The catch-up whose row the bar shows (picked, or the one the play line is in while stopped); None otherwise
-        (user decided on 2026-10-24)."""
+        """The catch-up whose row the bar shows (picked, the only one in the Select box, or the one the play line is in
+        while stopped); None otherwise (user 2026-10-24)."""
         if self.box.mode != "visual":
             return None
         pick = self.picked()
@@ -1478,7 +1479,8 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
         lo, hi = (b - r) * ppq, (b + r) * ppq
         first, end = roll.visible_range(lo, hi)
         rows = roll.sorted_notes()[first:end]
-        rows = rows[rows[:, 5] < len(self.app.shapes)]  # Snap only to notes of shown tracks.
+        # The track list's faint tracks are only shown: no snapping to them.
+        rows = rows[rows[:, 5] < len(self.app.shapes)]
         near = np.concatenate([rows[:, 0], rows[:, 1]]).astype(float)
         near = near[(near >= lo) & (near <= hi)] / ppq
         if beats is None:
@@ -1814,7 +1816,7 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
         else:
             dv = self.snap_bpm(self.y2b(e.y), e) - self.snap_bpm(self.y2b(d["y"]), e)
         vs = [v for _, _, v in d["orig"] if v is not None]
-        if vs and dv:  # stops at the slowest / fastest BPM the moved items hold; gaps kept
+        if vs and dv:  # stops at the slowest / fastest BPM a file holds; gaps kept
             dv = min(max(dv, MIN_BPM - min(vs)), MAX_BPM - max(vs))
 
         def place(shift):
@@ -2344,7 +2346,7 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
             if lm._anchors is None:  # read the loaded MIDI's note ticks first, on a thread
                 self.read_anchors(lm)
                 return
-            # as the export writes them: notes, CC messages and shapes of the loaded MIDI
+            # as the export writes them: the loaded MIDI's notes and CC messages + the shapes'
             cc = app.cc_messages(app.ppq, self.base())
             anchors = anchors_shown(lm, app.loaded_map)  # as shown, after Change visual time signature
             ticks = sorted_union([anchors[0], ticks.astype(np.int64)])  # sorted union; faster than np.union1d
@@ -2777,7 +2779,7 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
 
     def put_copies(self, clip, at, name, push=True, stay=False, teal=True):
         """Pastes clip at beat at, replacing what its boxes hold there. push: own undo step. stay: first point stays.
-        teal: a start inside a catch-up moves to its end."""
+        teal: a start inside a catch-up's teal area moves to its end."""
         if push:
             self.app.push_undo(name=name)
         new_p, new_c, spans, note = self.lay_copies(self.ed(), clip, at, self.ed_base(), stay, teal)
@@ -2788,8 +2790,8 @@ class TempoPane(RebarMarks, ConductorMarks, KeepsItems, tk.Canvas):
 
     def lay_copies(self, tempo, clip, at, base, stay=False, teal=True):
         """Pastes clip onto tempo in place; returns (new points, new catch-ups, stretches, status key or None). base:
-        BPM before the first point. teal: a start inside a catch-up's area moves to its end (user 2026-10-24: the copy
-        had replaced its end point); not for Domino pastes."""
+        BPM before the first point. teal: a start inside a catch-up's teal area moves to its end (user 2026-10-24: the
+        copy had replaced its end point); not for Domino pastes."""
         one, note = 1.0 / max(1, self.app.ppq), None
         for _ in range(len(tempo["catch"]) + 1) if teal else ():
             hit = next(((st, c) for st, c in zip(stretches(tempo, self.base()), tempo["catch"])

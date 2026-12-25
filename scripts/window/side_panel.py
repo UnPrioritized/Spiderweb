@@ -7,7 +7,7 @@ from tkinter import font as tkfont, ttk
 
 from files import settings
 from files.lang import tr
-from window.widgets import bind_double  # control scheme: double-click = straighten
+from window.widgets import bind_double  # control scheme: double-clicks pair up
 from window import look
 from window.widgets import Tooltip
 

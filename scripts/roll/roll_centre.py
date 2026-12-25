@@ -382,7 +382,8 @@ class CentreDots:
         self.app.change_recolour(changed, None, False)
 
     def ring_press(self, e):
-        """Left press on a Stir's box handles, circle line or area (Select tool only); True if taken."""
+        """Left press on a Stir's box handles, circle line or area (Select tool only); True if taken. Call after the
+        shape's own handles and box sides (else it steals their presses)."""
         hit = self.area_box_hit(e)
         if hit:
             sh, made, kind, k, frame, _ = hit

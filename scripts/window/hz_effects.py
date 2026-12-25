@@ -423,7 +423,7 @@ class FxPane:
         self.sel = {(n, i) for n, i in self.sel if n in fx and i < len(fx[n])}
         for v in (0.0, 0.5, 1.0):
             c.create_line(kb, self.y_of(v), w, self.y_of(v), fill=pal["grid"])
-        if win.tones:  # grey before and after the notes, falls included
+        if win.tones:  # grey outside the notes and their falls
             x0, x1 = max(kb, win.x_of(0.0)), max(kb, win.x_of(sound_span(self.hz_now())))
             for a, b in ((kb, x0), (x1, w)):
                 if b > a:
@@ -764,7 +764,7 @@ class FxPane:
         if name in ("pitch", "cc_wheel"):
             n = f"{(value - 0.5) * 2 * keys:+.3g}"
             return trn("hz.fx_value_keys", abs(float(n)), name=tr("hz.fx_" + name), n=n)
-        if name == "height":  # as many times as drawn: 50 % of the line = 100 %
+        if name == "height":  # times as tall as drawn: 50 % of the line = 100 %
             return tr("hz.fx_value", name=tr("hz.fx_" + name), value=f"{float(height_times(value)) * 100:.4g}")
         if name in ("offpitch", "vibrato"):  # offpitch: tone spread between the lowest and highest key; vibrato: how
         # far the pitch swings
@@ -798,10 +798,9 @@ class FxPane:
             self.drag = {"kind": "box", "x0": e.x, "y0": e.y, "had": set(self.sel)}
             return
         faint = self.on_faint(e.x, e.y) if hit is None else None
-        if hit is None and not faint and e.x >= win.kb_w and win.tool.get() == "select":  # Select tool: a box drag
-        # selects anew.
-            self.drag = {"kind": "box", "x0": e.x, "y0": e.y, "had": set(), "plain": True}  # Ctrl+drag too (user:
-            # missed it before).
+        # Select tool: a box without Ctrl too, selecting anew.
+        if hit is None and not faint and e.x >= win.kb_w and win.tool.get() == "select":
+            self.drag = {"kind": "box", "x0": e.x, "y0": e.y, "had": set(), "plain": True}  # (user: missed Ctrl+drag)
             return  # a click without a drag clears the selection
         if hit is None and e.x >= win.kb_w and self.active in win.fxl and win.tool.get() == "pencil":
             every = win.loops.get(self.active)  # a drag draws; a click clears the highlight on release
@@ -1019,8 +1018,8 @@ class FxPane:
         self.delete_points(self.sel)
 
     def delete_key(self):
-        """Delete key: deletes the selected points, else the highlighted effect; False when not for this pane. Does
-        nothing while the mouse holds a line, box or bend (until let go)."""
+        """Delete key: deletes the selected points, else (pane pressed last) the highlighted effect; False when not for
+        this pane. Does nothing while the mouse holds a line, box or bend (until let go)."""
         if self.drag and self.drag["kind"] != "point":
             return True
         if self.sel:
@@ -1191,7 +1190,7 @@ class FxPane:
         return None
 
     def drag_bend(self, d, e):
-        """Round handle dragged up / down: the middle follows the mouse and snaps to straight unless Shift is held."""
+        """Round handle dragged up / down: the middle follows the mouse; near straight it snaps (not with Shift)."""
         name, i = d["fx"], d["i"]
         pts = self.win.fxl[name]
         a, b = pts[i], (pts[i + 1] if i + 1 < len(pts) else pts[0])

@@ -658,7 +658,7 @@ class WarpGrid:
 
     def draw_warp_grid(self, in_redraw=False):
         """Draw each selected shape's grid (lines, points). in_redraw: redraw stacks it under the keyboard and ruler
-        itself; otherwise lowering it here would sink it under the box squares drawn before."""
+        itself (lowering it here then would sink it under the box squares drawn before)."""
         self.delete("wpgrid")
         if not self.warp_on() or self.sx is None:
             return
@@ -1201,7 +1201,7 @@ class WarpGrid:
             self.app.scrubbing = "nudge"
         self.warp_apply({"sh": pend["sh"], "g": dict(pend["g"], P=pend["P"], wp=pend["wp"])})
         app = self.app
-        if app._late_notes and app.notes_late:  # Only the presses' pause, not a drag's mouse-rest pause.
+        if app._late_notes and app.notes_late:  # Cancel the drags' mouse-rest making: the presses have their own pause.
             app.after_cancel(app._late_notes)
             app._late_notes = None
         self.app.sync_recolour()

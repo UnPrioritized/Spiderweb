@@ -138,8 +138,8 @@ CENTRE_KEYS = ("nested", "tiles", "ripples")  # fills with centre points ('at'),
 
 def shelve_patterns(t, keep=None):
     """Takes the Inside patterns (Nested / Tiles / Ripples) off t except keep, saving their settings in
-    t['patterns_kept'] (always a new dict, so a copy can be shelved safely); centre points dropped (user 2026-10-18: a
-    mouse wheel over Inside lost them)."""
+    t['patterns_kept'] (user 2026-10-18: a mouse wheel over Inside lost them; always a new dict, so a copy can be
+    shelved safely). Centre points aren't kept."""
     kept = dict(t.get("patterns_kept") or {})
     for key in CENTRE_KEYS:
         if key != keep and key in t:
@@ -1266,9 +1266,9 @@ def new_live_shape(defaults, custom_defaults, k=None):
     return sh
 
 
-# frame and drawing never change when fitting; only the shown box does
-# user: it must keep what the piano roll shows. fit: the straight box round the drawing, as three corners
-# fit's corners in the frame's u / v; moves carry it along, box handles change the frame alike (roll_custom.box_frame)
+# Fit box to drawing: frame and drawing stay, only the shown box changes (user: it must keep what the piano roll shows).
+# sh["fit"]: the straight box round the drawing, three corners in the frame's u / v; moves carry it, box handles change
+# the frame alike (roll_custom.box_frame)
 
 def box_pts(sh):
     """Box shown round a custom shape as three corners: the fitted box, else sh["pts"]."""
@@ -1286,8 +1286,8 @@ def box_pts(sh):
 
 
 def drawing_in_box(sh):
-    """(strokes, areas, box) of a custom shape in its shown box; ellipses, arcs, freehand and formulas become polylines.
-    Saving to the library uses it (user: saved as shown)."""
+    """(strokes, areas, box) of a custom shape in its shown box: as stored, or for a fitted box redrawn in it (ellipses,
+    arcs, freehand and formulas become polylines). Saving to the library uses it (user: saved as shown)."""
     if not sh.get("fit"):
         return sh["strokes"], sh.get("areas", []), sh["pts"]
     to_box = frame_to_uv(sh["fit"])
@@ -2069,8 +2069,8 @@ def has_areas(sh):
 
 
 def even_kind(sh):
-    """Drawn custom shape that could take Even steps (not text, pasted notes, pictures, Hz bass); greyed until then
-    (user 2026-11-17)."""
+    """Drawn custom shape that could take Even steps with another Inside fill (not text, pasted notes, pictures, Hz
+    bass); its tick shows greyed until then (user 2026-11-17)."""
     return (sh.get("kind", "custom") == "custom" and not sh.get("text") and "notes" not in sh
             and "picture" not in sh and not sh.get("hz"))
 
@@ -2175,7 +2175,7 @@ def shape_faces(sh):
 
 def spot_colour(sh, u, v, sizes=False):
     """Colour per row of spots (u, v: (n, m) arrays): the colour most of each row is in; sizes: also that area's size.
-    Spots in thin tips or pockets have no colour (user)."""
+    Uses the exact areas: map cells leave thin tips and pockets colourless (user)."""
     drawn = shape_areas({"strokes": sh["strokes"], "pts": DRAWN_FRAME})
     if drawn is None:
         got = np.full(u.shape, -1, np.int64)
@@ -2224,9 +2224,9 @@ def plain_union(sh, plan):
 
 
 def fill_test(sh):
-    """test(x, y) for spots in beats / keys (each row's first decides), or None: plain even-odd. Union: any area in a
-    line, overlaps and holes too (user); else odd count (overlaps cancel out; line ending on lines keeps both sides,
-    user)."""
+    """test(x, y) for spots in beats / keys (each row's first decides), or None: plain even-odd. Union: every area
+    closed in, overlaps and holes too (user); else areas an odd number of lines in (a line ending on lines keeps both
+    sides, user)."""
     if sh.get("text"):
         return None
     plan = fill_plan(sh)
@@ -3502,7 +3502,7 @@ def _notes_groups(sh, ppq):
     else:
         spans = rows = np.asarray(inside_spans(sh, ppq), np.int64).reshape(-1, 3)[:, [1, 2, 0]]  # (start, end, key)
     flat = flat_notes(sh, ppq)  # same as Outline spam in Spam
-    # with coloured areas, each filled part takes its area's colour, so the lines blend in (user)
+    # with coloured areas, each line note takes the colour filled where it is, so the lines blend in (user)
 
     def flat_area(n):
         return colour_at(n, spans, area, none=0)

@@ -346,7 +346,7 @@ class ShapeMenu:
         """Load MIDI's Extract and Delete while a MIDI is loaded; alone = no separator after."""
         if can_extract(self.app):
             m.add_command(label=tr("extract.menu"), command=lambda: extract_loaded(self.app))
-            # works with no shape picked.
+            # Delete: the notes go without becoming a shape, like Domino's Delete.
             m.add_command(label=tr("delete_loaded.menu"), command=lambda: delete_loaded(self.app))
             if not alone:
                 m.add_separator()

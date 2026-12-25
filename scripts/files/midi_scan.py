@@ -18,8 +18,8 @@ Readers skip an event whose first byte (its gap) is at one; st keeps where in sk
 
 import numpy as np
 
-# st: running status (0 = none), flags, bytes after End of Track, last meta / sysex (1 = yes), good end (BAD / CUT: not
-# events)
+# st: tick, running status (0 = none), End of Track seen, flags, bytes after it, last meta / sysex (1 = yes), good end
+# (BAD / CUT: not events)
 ST_TICK, ST_RUN, ST_EOT, ST_FLAGS, ST_AFTER, ST_META, ST_GOOD = range(7)
 ST_SIZE = 7
 BAD = 1  # unreadable from here on: bad status, system message, gap over 8 bytes, tick past MOST_TICK
@@ -105,7 +105,7 @@ def walk(b, p, end, final, rest, st, cnt):
                 if q + need > end:
                     whole = False
                     beyond = q + need > end + rest
-                else:  # 256-key MIDIs: keys 128+ read as data, like those programs do
+                else:  # 256-key MIDIs: keys 128+ read as data
                     if b[q] >= 128 or (need == 2 and b[q + 1] >= 128):
                         flags |= HIGH_DATA
                     ch = s & 15

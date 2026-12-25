@@ -712,7 +712,7 @@ class HzGates:
                 sh.update(new)
             else:  # Hz bass made here is removed; a new one can start at the same spot
                 app.hz_start, app.hz_defaults = left_edge(sh), hz_keys(sh)
-                # its sound waits for the next first note there (user: a cut and pasted back note lost the knobs and
+                # its sound waits for the next first note there (user: every note cut and pasted back lost the knobs and
                 # lines): lines / knobs stay in the window (sync leaves them), its Note length and Hz shape line are
                 # kept for it
                 self.first_fx = (app.hz_start, self.fx.state(), copy.deepcopy(self.loud))

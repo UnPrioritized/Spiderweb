@@ -40,7 +40,7 @@ def live(hz, left=0.0):
         hz["fx"] = fx = dict(fx, cc_cutoff=filter_line(**FILTER_START)[0])
     missing =[link["to"] for link in (hz.get("mod") or {}).get("links", ()) if link["to"] in MOD_BOXES
                and link["to"] not in fx and link["to"] not in MOD_NEED_LINE and MOD_BOXES[link["to"]] not in boxes_off]
-    if missing:  # missing lines start at neutral, where the MOD tab's links do nothing
+    if missing:  # missing lines start where they do nothing; the MOD tab's links move them from there
         hz = dict(hz, fx=dict(fx, **{name: [[0.0, NEUTRAL.get(name, 0.0)]] for name in missing}))
         hz.pop("_memo", None)
     off = hz.get("off")
@@ -101,8 +101,8 @@ def glides(hz):
 
 
 def glide_tones(hz):
-    """{tone id: [tones it glides in from]}: the notes that ended last before it starts; chord to chord none, not into a
-    slid-to note, not from the same pitch"""
+    """{tone id: [tones it glides in from]}: the notes that ended last before it starts ("touching": only right where it
+    starts); chord to chord none, not into a slid-to note, not from the same pitch"""
     voice = hz.get("voice") or {}
     tones = hz.get("tones") or ()
     if not (voice.get("glide") or glide_moved(hz)) or len(tones) < 2:
@@ -154,8 +154,8 @@ def slide_knob(hz, a):
 
 
 def wave(hz, ppq, key, limit=None, whole=None, bpm=None):
-    """gate in ticks of one wave of key's tone limit: Auto's threshold in cents; a tone held still within it gets whole
-    ticks whole: True / False forces whole ticks or not bpm: tempo there, else hz["bpm"]"""
+    """Gate in ticks of one wave of key's tone. limit: Auto's threshold in cents; a tone held still within it gets whole
+    ticks. whole: True / False forces whole ticks or not. bpm: tempo there, else hz["bpm"]."""
     gate = ppq * (hz["bpm"] if bpm is None else bpm) / 60.0 / hz_of(key, hz["cents"])
     if whole is None:
         whole = hz.get("fixed") or (limit is not None and off_cents(gate) <= limit + 1e-9)

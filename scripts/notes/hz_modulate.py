@@ -25,10 +25,10 @@ def rack_tail(hz):
 
 
 def fx_at(hz, name, beat, tone=None, sources=None):
-    """Effect line's value at beat (array from the shape's left edge), 0 with no line (links to it do nothing, as in
-    live). Flat before / after its points unless it repeats (hz["loop"], scaled by hz["amount"]). tone: for a line
-    counted from each note (none = the latest note start). MOD links then move it, kept in 0..1; sources = shared source
-    values."""
+    """Effect line's value at beat (array from the shape's left edge), 0 with no line (live() adds one for a MOD link,
+    except MOD_NEED_LINE). Flat before / after its points unless it repeats (hz["loop"], scaled by hz["amount"]). tone:
+    for a line counted from each note (none = the latest note start). MOD links then move it, kept in 0..1; sources =
+    shared source values."""
     pts = (hz.get("fx") or {}).get(name)
     if not pts:
         return np.zeros(np.shape(beat))
@@ -301,8 +301,8 @@ def timed_grid(hz, name, e, linked, tone):
     sources = {}
 
     def stage(key, t0, stays=False):
-        """A knob's stage from t0: (progress 0..1 per step, end time). Length 0 = over at once; stays = never ends (FM
-        Time)."""
+        """A knob's stage from t0: (progress 0..1 per step, end time). Length 0 = over at once, or (stays: FM Time)
+        never moving."""
         if e[key] <= 0 and key not in linked or t0 == math.inf:
             return ((g < -math.inf) if stays else (g >= t0)).astype(float), (math.inf if stays else t0)
         length = setting_at(hz, key, e[key], g, tone, sources) if key in linked else np.full(len(g), e[key])

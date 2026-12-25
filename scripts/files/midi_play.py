@@ -512,8 +512,9 @@ OPEN = 16 * 16 * 128  # the line's places: port % 16 x channel x key
 
 class Line:
     """Note-off line for Kestrel (GPU): each key place (port % 16 x channel x key) keeps its notes in order, so a
-    left-out note's off goes too (user 2026-11-05: a sent group ends at its longest copy). val > 0: left out; val < 0: a
-    sent group of -val copies. head / tail per place, nxt per node, st = [free node, -, next unused, sent not ended]."""
+    left-out note's off goes too (user 2026-11-05: a sent group ends at its longest copy). val > 0: left out; val < 0:
+    one sent note + copies, -val in all (stamp), or -val notes sent (emit). head / tail per place, nxt per node, st =
+    [free node, -, next unused, sent not ended]."""
 
     def __init__(self, nodes=1 << 16, places=OPEN):
         """places: OPEN for Kestrel; Built-in BASSMIDI's emit = SKIP's (port % 64 x channel x key)."""

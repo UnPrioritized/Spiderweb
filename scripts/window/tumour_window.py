@@ -330,7 +330,7 @@ class TumourWindow(DefaultPin, tk.Toplevel):
     def put_tumours(self, shapes, state):
         """Put the tumour settings in state onto the selected shapes."""
         for i, tms in zip(self.targets, json.loads(state)):
-            for k in TUMOUR_KEYS:  # the graph window reads these keys
+            for k in TUMOUR_KEYS:  # same dicts, updated in place: the graph window knows them
                 shapes[i].pop(k, None)
             shapes[i].update(tms)
 

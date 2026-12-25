@@ -539,7 +539,8 @@ def loud_on(app):
 
 
 def shown_only(app, lm):
-    """app, lm -> ((track, channel or frozenset),) for the highlighted rows (user 2026-10-28), else ()."""
+    """app, lm -> ((track, channel or frozenset),) when a channel row or part is highlighted (user 2026-10-28), else
+    ()."""
     tl = getattr(app, "track_list", None)
     if tl is None or tl.current is None or tl.current >= 0:
         return ()
@@ -1159,8 +1160,8 @@ def read_small(rd, ns, tab, nx, filled, marks, stop, covered):
     ns = np.asarray(ns, np.int64)
     ii = sm["at"][ns]
     k0, k1 = sm["cp0"][ii], sm["cp0"][ii + 1]
-    j = np.maximum(sm["key"].find(ii, rd.t0, "right") - 1, k0)  # tick rank; key = track x 2^40 + tick (ticks past 2^40
-    # draw nothing: huge-tick MIDIs)
+    # by tick rank: a track x 2^40 + tick key drew nothing past tick 2^40 (huge-tick MIDIs)
+    j = np.maximum(sm["key"].find(ii, rd.t0, "right") - 1, k0)
     j2 = sm["key"].find(ii, rd.t1, "right")
     cpo = sm["cp_off"]
     starts = cpo[j]

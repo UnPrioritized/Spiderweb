@@ -136,7 +136,8 @@ class TrackList(tk.Canvas):
         self.onion = app.onion  # the main toolbar's toggle; off = one track
         self.onion.trace_add("write", lambda *_: self.shown_changed())
         self.selected = set()  # tracks Ctrl+clicked with the highlighted one (never the highlighted one itself)
-        self.anchor = None  # where a Shift+click's range starts: the last plain or Ctrl+clicked track
+        # where a Shift+click's range starts: (last plain / Ctrl+clicked track, the highlighted one then)
+        self.anchor = None
         # sub-rows picked with the highlighted one: {(track, channel)}, dragged together; a new highlight drops them
         self.sel_ch = set()
         self._sub_anchor = None  # (track, channel) where a Shift+click's sub-row range starts
@@ -279,7 +280,7 @@ class TrackList(tk.Canvas):
         if made is None or made[0] is not n or made[1:] != (pad, use10, id(lm), own, waiting, order):
             slots = track_slots(n, pad, order[2]).astype(np.int64)  # (a new project's empty Track 1 too)
             size = int(slots.max()) + 1 if len(slots) else 0
-            # a loaded MIDI's tracks first (numbers -1, -2, ...), then hand-added tracks among the rest
+            # a loaded MIDI's tracks first (numbers -1, -2, ...), hand-added tracks among them and among Spiderweb's
             # (own_tracks.full_plan)
             self._filled = app.filled_slots(n)  # tracks with notes (own_tracks.counted; Remove overlaps' emptied too)
             files = app.file_rows()
@@ -292,7 +293,8 @@ class TrackList(tk.Canvas):
             plain = (every < 0) & (every > -1 - PART)  # a part's row (_part_row)
             file_row[-1 - every[plain]] = np.flatnonzero(plain)
             self._part_row = {int(-1 - every[r]): int(r) for r in np.flatnonzero(every <= -1 - PART).tolist()}
-            # muted / picked tracks keep their music when handed out again (user picked A), else let go, never moved
+            # muted / picked tracks keep their music when handed out again (user picked A, 2026-10-23), else let go,
+            # never moved
             # onto other music
             shapes = self.app.shapes
             if made is not None and (self.muted or self._behind):
@@ -1850,7 +1852,7 @@ class TrackList(tk.Canvas):
         to = {}
         if clash:  # clashing channels: ask Merge, Move or Cancel
             mine = {entry_of(s) for s, _ in parts if s >= HAND}
-            # Enter picks Merge only when calm: a track of yours with no CC or Hz shapes
+            # Enter picks Merge only when calm: into your or Spiderweb's track, no CC or Hz shapes moving
             calm = dst >= 0 and not any("cc" in sh or "hz" in sh for sh in app.shapes if mine & set(into_ids(sh)))
             free = free_channels(app, held, len(clash))
             got = ask_clash(app, self.name_of(row), sorted({c for _, c in clash}), free, calm, need=len(clash))
@@ -2099,7 +2101,7 @@ class TrackList(tk.Canvas):
         first = gap if new else min(gone) if gone else None  # first row whose place changes
         app.roll.end_typing()
         app.push_undo(name=step)
-        self.keep_places(first)  # rows after it shift: auto tracks there become yours
+        self.keep_places(first)  # rows after it shift: auto tracks there become yours when they can
         rows = full_plan(app.file_rows(), self._slots, app.own_tracks, self._filled)
         if at is not None:
             rows = rows[:at] + [-1 - k for k in new] + rows[at:]
@@ -2346,7 +2348,8 @@ class TrackList(tk.Canvas):
     # ------------------------------------------------------------ own tracks (added by hand: files/own_tracks.py)
 
     def track_menu(self, e, row):
-        """Track list's right-click menu. row: the row clicked (None / Conductor row = below the tracks)."""
+        """Track list's right-click menu. row: the row clicked (All / Conductor row: new tracks go first; the Conductor
+        row and None keep the highlight)."""
         self.tip.hide()
         s = int(self.tracks()[row]) if row is not None and row >= 0 else None
         line = self.line_at(e.y) if getattr(e, "y", None) is not None and s is not None else None
@@ -2548,7 +2551,7 @@ class TrackList(tk.Canvas):
         """One track per channel in chs, after row (own_row); the first one is highlighted."""
         app = self.app
         app.push_undo(name=tr("tracks.add_step" if len(chs) == 1 else "tracks.add_many_step"))
-        # Spiderweb's tracks after it are made yours first: none shift.
+        # Spiderweb's tracks after it are made yours first, when they can be.
         self.keep_places(None if row is None else max(row, -1) + 1)
         new, ids = add_tracks(self.named(), self._slots, self.own_row(row), chs, app.own_next, self._filled,
                               app.file_rows(), port)
@@ -2718,7 +2721,7 @@ class TrackList(tk.Canvas):
             sh["into"] = [v for v in hit[i] if v not in ids]
         gone |= set(part) - set(plain)
         app.push_undo(name=tr("tracks.remove_step" if len(owns) == 1 else "tracks.remove_many_step"))
-        # Spiderweb's tracks after them are made yours first: none shift.
+        # Spiderweb's tracks after them are made yours first, when they can be.
         self.keep_places(min((r for r in map(self.row_of_id, ss) if r is not None), default=None))
         app.put_plain(plain)
         for i in sorted(gone, reverse=True):

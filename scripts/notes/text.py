@@ -258,7 +258,7 @@ def line_stops(text, c, down=False):
 
 def plain_stops(text, c, down=False):
     """Caret stops on a plain line with marks, skin tones or joiners (one step each), else None. Down = letters one by
-    one (user 2026-12-18): None."""
+    one (user): None."""
     s, e = caret_line(text, c)
     line = text[s:e]
     if down or line.isascii():  # ASCII: nothing to group, quick exit
@@ -740,13 +740,13 @@ def anchor_ref(tx, ns):
 
 def onto_anchor(sh, at, notes_of, ppq, past=(False, False)):
     """Slide the text so its align part sits on anchor at (beat, pitch); whole ticks and keys only."""
-    # rough move only if the box reaches past an edge; else measured where it is, so typed letters never move (user
-    # 2026-11-12).
+    # rough move only if off by more than a tick / key or past an edge; else measured where it is, so typed letters
+    # never move (user 2026-11-12).
     ft, fk = align_parts(sh["text"])
     (b0, p0), (b1, p1), (b2, p2) = sh["pts"]
     corners = sh["pts"] + [[b1 + b2 - b0, p1 + p2 - p0]]
     bs, ps = [b for b, _ in corners], [p for _, p in corners]
-    # past: already dragged past beat 0 / key 0, so no edge there
+    # past: already dragged before beat 0 / under key 0, so no edge there
     left = at[0] - ft * (max(bs) - min(bs))
     bottom = round(at[1]) - 0.5 - fk * (max(ps) - min(ps))
     left, bottom = left if past[0] else max(0.0, left), bottom if past[1] else max(-0.5, bottom)
@@ -796,7 +796,7 @@ def rebuild(sh, tx, axes, notes_of, ppq):
 
 
 def past_edges(sh, notes_of, ppq):
-    """(past beat 0, past key 0): the text already reaches there; typing never pulls it back (user 2026-11-12)."""
+    """(before beat 0, under key 0): the text already reaches there; typing never pulls it back (user 2026-11-12)."""
     bs, ps = zip(*box_corners(sh["pts"]))
     if min(bs) >= 0 and min(ps) >= -0.5:
         return False, False

@@ -505,8 +505,8 @@ def _rounded(pl, ticks, ppq):
 
 def spots_of(app, pl, old_r):
     """Where the change can't be exact, in beats: {"rebar_round": notes moved to the nearest tick, "rebar_dense": notes
-    now on one tick, "rebar_cc": CC events moved to the nearest tick} (user 2026-11-12: shown like Keep timing's
-    limits)."""
+    a tick or more apart now on one tick, "rebar_cc": CC events moved to the nearest tick} (user 2026-11-12: shown like
+    Keep timing's limits)."""
     ppq = app.ppq
     a_t, b_t = round(pl["a"] * ppq), round(pl["b"] * ppq)
     on = (old_r[:, 0] >= a_t) & (old_r[:, 0] < b_t)

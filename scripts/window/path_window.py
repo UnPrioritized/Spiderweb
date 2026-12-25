@@ -725,7 +725,7 @@ class PathWindow(ToolWindow):
             self.put("pattern", new)
 
     def start_loops(self):
-        """Loops for a new formula: about LOOP_COPIES copies of the loop; None without a path."""
+        """Loops for a new formula: about LOOP_COPIES copies a loop; None without a path."""
         cl, fr = clean_path(dict(self.cfg, pattern=None)), self.frame()
         if not cl or not fr:
             return None
@@ -895,7 +895,7 @@ class PathWindow(ToolWindow):
         return pts[min(self.pick, len(pts) - 2) + 1] if pts else None
 
     def bar_beat_tick(self, beat):
-        """beat -> (bar, beat, tick) as the status line shows, from 1; bar 0 before the start."""
+        """beat -> (bar, beat, tick) as the status line shows (bar, beat from 1); bar 0 and less before the start."""
         return bar_beat_tick(sigs_of(self.app.tempo), round(beat * self.app.ppq), self.app.ppq)
 
     def show(self):

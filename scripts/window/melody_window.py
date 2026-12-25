@@ -583,7 +583,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
     # ------------------------------------------------------------ the window
 
     def sync(self):
-        """Redo the area, track, selection, notes and boxes when what they depend on changes."""
+        """Works everything out again when the area, track, selection, notes or boxes change."""
         if not hasattr(self, "hint"):  # until the window is built
             return
         app, pane = self.app, self.app.tempo_pane

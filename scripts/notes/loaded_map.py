@@ -191,7 +191,7 @@ FIT_ROUNDS = 6
 def link_of(pl, ppq, ticks=None, pairs=None):
     """Rebar plan (after tempo_of) -> one link over the loaded MIDI's shown ticks. ticks: note starts / ends that must
     land where the plan puts them; extra anchors where the run's rule misses one. pairs: (starts, ends) of loaded notes;
-    an end lands one tick after its start when the room allows."""
+    an end that would land on its start's tick goes one tick later when the room allows."""
     link = _link_of(pl, ppq)
     if ticks is None or not len(ticks):
         return link
@@ -280,12 +280,12 @@ def _rising(n, f):
 
 
 def is_shift(n, f):
-    """True when the link only shifts ticks (nothing to stretch)."""
+    """True when the link moves nothing."""
     return bool(np.all(np.diff(n) == np.diff(f))) and int(f[0]) == int(n[0])
 
 
 def add(saved, link):
-    """saved links + one more -> new list (undo keeps the old); a link that only shifts adds nothing."""
+    """saved links + one more -> new list (undo keeps the old); a link that moves nothing adds nothing."""
     n, f = unpack(link["n"]), unpack(link["f"])
     if is_shift(n, f):
         return list(saved or [])
@@ -313,8 +313,8 @@ def scaled(saved, old_ppq, new_ppq):
 
 def export_bp(saved, keep_bp=None, ticks=None, loose=None):
     """Map for midi_scan.rewrite (Retime.bp): file ticks -> written ticks; None = none. keep_bp: Keep timing's map;
-    ticks: note starts / ends; loose: CC ticks. Stacked links: anchors at every given tick, so notes and CCs land
-    exactly where shown."""
+    ticks: note starts / ends; loose: CC ticks. Stacked links / Keep timing on top: anchors at every given tick, so
+    notes and CCs land exactly where shown."""
     chain = links(saved)
     if not chain:
         return keep_bp

@@ -156,8 +156,8 @@ def spread(first, end, vals, count, low):
 def up_down_plan(stays, rows, up, top):
     """Merge up / down plan (user 2026-10-19), for up_down_rows: per time piece its slide in keys (+ = up); None if no
     piece meets. A piece slides until its top note is under the lowest note sounding then; with nothing in its way it
-    goes to the top key and becomes a leftover. moved: any piece moves; room: no piece is blocked; slid: smallest met
-    slide."""
+    goes to the top key and becomes a leftover (down: mirrored). moved: any piece moves; room: no piece is blocked;
+    slid: smallest met slide."""
     stays = [_rows(s) for s in stays]
     stays = [s for s in stays if len(s)]
     rows = _rows(rows)
@@ -268,7 +268,7 @@ def low_corner(box):
 
 def unmerged(sh):
     """Split's shape: moved, flipped or stretched like the notes' box, from where it was before its slide (user
-    2026-10-19); turned or slanted: round its notes."""
+    2026-10-19); turned, slanted, or up / down flipped upside down: round its notes."""
     u = sh["unmerge"]
     parts = copy.deepcopy(u["parts"])
     got = box_map(u["box"], sh["pts"])
@@ -278,7 +278,7 @@ def unmerged(sh):
     if not np.allclose(L, np.eye(2), atol=1e-9) or u.get("vrev"):
         level = abs(L[0, 1]) < 1e-9 and abs(L[1, 0]) < 1e-9  # level: time still runs along time (flips / stretches).
         d = 0.0 if level else u.get("slid", 0.0)  # turned: first moved as far as it slid (smallest slide).
-        # up / down: also shifted in keys, else it lands off the piano roll.
+        # up / down, turned or upside down: also shifted in keys, else it lands off the piano roll.
         dk = 0.0 if level and L[1, 1] > 0 else u.get("kslid", 0.0)
         turned = [mapped_part(p, lambda b, k: [float(x) for x in L @ (b + d, k + dk) + o], L, bool(u.get("vrev")))
                   for p in parts]

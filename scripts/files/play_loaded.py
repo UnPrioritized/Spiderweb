@@ -473,8 +473,8 @@ class LoadedPlayer:
         m = self.muted[self.num].astype(np.int64)
         return (self.used != 0) & (m & self.used == self.used)
 
-    # shortcut: one table per track, not per port (~16 KB a Play / jump); per port would change which offs the Rust side
-    # counts
+    # shortcut: one table per track, not per port (~16 KB a track per Play / jump); per port would change which offs the
+    # Rust side counts
     def _placed(self, t0, slots=None):
         """_place's work for slots (None = every one not off, the others reset too); with slots given, the rest keep
         their places. Returns (notes sounding at t0 per slot x channel x key, controllers before t0 in tick order)."""
@@ -670,7 +670,7 @@ class LoadedPlayer:
     def _last_ctl(self, slots, upto, file=False):
         """Each slot's last controllers before tick upto, in tick order: (ticks, messages, track numbers, keys). CC 121
         drops the earlier ones; sounds-off, modes, pressure and CC 84 are left out. None = not kept. upto is a shown
-        tick."""
+        tick (file = True: the file's own); ticks come back shown."""
         lm, P = self.lm, 16 if self.kind == "kestrel" else 64
         slots = np.asarray(slots, np.int64)
         upto = np.broadcast_to(np.asarray(upto, np.int64), slots.shape)
@@ -715,7 +715,7 @@ class LoadedPlayer:
         return tuple(a[o] for a in got)
 
     def _rpn_before(self, slots, upto):
-        """RPN / NRPN settings (bend range, tunings) of each slot before tick upto: (shown ticks, messages, track
+        """RPN / NRPN settings (bend range, tunings) of each slot before file tick upto: (shown ticks, messages, track
         numbers), in tick order. Without them, playing from mid-song loses a bend range set at a track's start."""
         from files.ahead_loaded import rpn_settings
         out = [], [], []
@@ -750,8 +750,9 @@ class LoadedPlayer:
         return key[last], ts[last], ms[last], ks[last]
 
     def _stops(self, t0, opened, gone, now):
-        """Slots muted while playing stop at t0: returns (messages, track numbers) that end their notes and restore the
-        controllers the tracks still on have (now = their _last_ctl), else reset (pedal up, bend centred)."""
+        """Slots muted while playing stop at t0: returns (messages, track numbers) that end their notes and restore
+        their controllers as the tracks still on have them (now = their _last_ctl), else to start values. now None: only
+        pedal up + bend centred, where no track left on plays."""
         live = np.flatnonzero(opened)
         ends = live[np.isin(live // 2048, gone)]
         ends = np.repeat(ends, opened[ends])
@@ -1088,7 +1089,8 @@ class LoadedPlayer:
         return tm
 
     def _dense_now(self):
-        """The read-ahead dense part when it can be used now (no mutes, no shown shapes), else None."""
+        """The loaded MIDI's read-ahead if usable now (made for it as it is, no mutes, no moved time signature), else
+        None."""
         d = self.lm.dense if self.kind == "kestrel" else None
         if d is None or self.muted.any() or self.shown.on:  # parts sit in the file's ticks: read live when moved
             return None
@@ -1566,8 +1568,8 @@ class LoadedPlayer:
             write_log(*sys.exc_info(), "(playing a loaded MIDI)")
 
     def _song(self, tm):
-        """Kestrel song number: a counter, not id() (memory addresses get reused). Changes when tempo, mutes, notes or
-        shapes change."""
+        """Kestrel song number: hash of this MIDI (a counter, not id(): addresses get reused), tempo, mutes, notes and
+        shapes."""
         global _SONGS
         no = getattr(self.lm, "_kb_no", None)
         if no is None:

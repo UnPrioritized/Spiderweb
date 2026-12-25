@@ -338,7 +338,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.synths_entry = None
         self.domino256 = tk.BooleanVar(self, value=False)  # Settings → General: keys above 127 to / from Domino
         # Settings → General, Draw on Domino (user 2026-11-20, both off): shapes remembered in Domino
-        # remembered shapes go in Domino's records + a .spiderweb file beside the song; the onion tracks' notes too
+        # remembered shapes go in Domino's records + a .spiderweb file beside the song; onion: Take takes those tracks'
+        # notes too
         self.domino_remember = tk.BooleanVar(self, value=False)
         self.domino_onion = tk.BooleanVar(self, value=False)
         self.copy_domino = tk.BooleanVar(self, value=False)  # Settings → General: Ctrl+C also copies for Domino
@@ -615,7 +616,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.own_tracks = []  # tracks added by hand; saved and undone like the tempo line
         # replaced on every change, never edited in place: the track list compares by identity
         self.own_next = 0  # the next own track's id; never reused in a project; saved
-        # a new project's empty Track 1, listed and saved until Remove Track (user 2026-10-26)
+        # a new project's empty Track 1, listed and written while empty, until Remove Track (user 2026-10-26)
         self.start_track = True
         # track name and channel per number of the loaded MIDI; saved with the project
         self.file_saved = {}
@@ -686,7 +687,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.mask.trace_add("write", lambda *_: (self.schedule_autosave(), self.roll.request_redraw(), self.sync_live_tick(),
                                                  self.sync_toolbar_parts()))
         self.sync_toolbar_parts()
-        self.sync_live_tick()  # ticks restored earlier, so they sync after the traces
+        self.sync_live_tick()  # ticks were restored before these traces, so sync them by hand
         self.mask_preview.trace_add("write", lambda *_: (self.schedule_autosave(), self.sync_mask_fade(),
                                                          any(map(is_mask, self.shapes)) and self.shapes_changed()))
         self.snap.trace_add("write", lambda *_: self.roll.request_redraw())
@@ -859,8 +860,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         # Help + Settings: always top right, whatever row the buttons are on (user)
         corner = self.corner = ttk.Frame(top)
         corner.grid(row=0, column=2, sticky="ne", padx=(8, 0))  # at the top: the tools may wrap onto more lines
-        # Help and Settings buttons are off: the menu bar has them (user 2026-10-22); the corner and this code stay in
-        # case they come back (fit_toolbar uses the corner)
+        # Help and Settings buttons are off: the menu bar has them (user 2026-10-22); the empty corner stays in case
+        # they come back (fit_toolbar uses the corner)
         no_focus(top)
 
         self.status =StatusLine(self, text="", padding=(6, 2), font=look.font(9))
@@ -954,7 +955,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         follows new notes."""
         if getattr(self, "drawn_all", None) is None:
             return
-        # the slot is the note's real track; with Channel, each strip has its own colours
+        # slots = each note's real track; Channel per strip paints strips in their own colours
         d, slots = self.drawn_all, self.drawn_slots
         if follow:
             self.track_list.follow(d, slots, self.sels)
@@ -1038,7 +1039,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             x = r.t2x(self.playhead) if r.sx else None
             if x is not None and (x < r.kb_w or x > r.winfo_width() - 6 * r.scale):  # playhead off screen: the view
             # jumps to the page holding it, counted from the song's start like Domino, in whole pixels
-                page = max(1, r.winfo_width() - r.kb_w) / r.sx  # the roll works in pages (user 2026-10-24)
+                page = max(1, r.winfo_width() - r.kb_w) / r.sx  # the roll works in pages (user 2026-10-24 / 2026-10-26)
                 r.view_t = round(page * int(self.playhead // page) * r.sx) / r.sx
                 r.clamp_view()
             r.request_redraw()
@@ -1329,7 +1330,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.companion_button = self.make_companion_button(btns)
 
     def make_companion_button(self, parent):
-        """The Draw on Domino button, or None off Windows: gone, not greyed (user 2026-11-12)."""
+        """The Draw on Domino button, or None unless real Windows (not Wine): gone, not greyed (user 2026-11-12)."""
         if not system.REAL_WINDOWS:
             return None
         b = ttk.Button(parent, text=tr("companion.button"), command=self.start_companion)
@@ -1856,7 +1857,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         if mode == "single" and self.single_split.get():
             return {"way": "split"}
         if mode == "auto" and self.multi_cut.get():  # own / files: the track list's order (track_ranks).
-            own, files, _ = list_order(self)  # emptied tracks take their order from these notes.
+            own, files, _ = list_order(self)  # emptied tracks left out: worked out from these notes.
             return {"across": True, "way": "stretch" if self.multi_stretch.get() else "split",
                     "later": bool(self.multi_later.get()), "own": own, "files": files}
         return None
@@ -2004,8 +2005,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             self.play_changed()
 
     def sync_ch10_grey(self, lanes):
-        """Greys Use channel 10 and Channels 1-16 in order while Overlaps keep their pitch applies (user took A): the
-        ticks stay and the tip says why."""
+        """Greys Use channel 10 and Channels 1-16 in order while Overlaps keep their pitch applies (user took A,
+        2026-11-10): the ticks stay and the tip says why."""
         if not hasattr(self, "order_tip"):  # Channel rows not all made yet.
             return
         for w, tip, key in ((self.ch10_tick, self.ch10_tip, "app.use_ch10_tip"),
@@ -2213,8 +2214,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
                 self._notes_used.pop(k, None)
 
     def forget_old_notes(self):
-        """Forgets old-version notes past OLD_NOTES_SHARE of memory (oldest first), and notes only used to make
-        others."""
+        """Forgets notes only used to make others; on Wine-like systems also old-version notes past OLD_NOTES_SHARE of
+        memory (oldest first)."""
         cache, used, gen, top = self._notes_cache, self._notes_used, self.shapes_gen, self._notes_top
         deps = self._notes_deps
         for d in (used, deps):  # Drops bookkeeping for keys the cache no longer has (they hold big texts).
@@ -2596,7 +2597,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
 
     def own_written(self, as_mode=None):
         """Your tracks as the channels mode shows them: out of Multi channel, tracks only for other colours are left
-        out; tracks kept for a colour gone are left out in every mode (user). as_mode: another mode, not cached."""
+        out; tracks kept for a colour gone are left out in every mode (user 2026-10-26). as_mode: another mode, not
+        cached."""
         own, mode = self.own_tracks, as_mode or self.channel_mode.get()
         # cached with the list: lists are never edited in place
         had = getattr(self, "_own_auto", None)
@@ -4294,7 +4296,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             self.tempo_height()
             self.tempo_pane.close_typing(True)
             if self.tempo_pane.placing or getattr(self, "key_pane", None) is self.tempo_pane:
-                self.tempo_pane.cancel_placing()  # Delete / Esc again; picks kept for later
+                self.tempo_pane.cancel_placing()  # Delete / Esc the piano roll's again; picks kept for later
                 self.key_pane = None
             if str(self.tempo_box) in shown:
                 self.panes.forget(self.tempo_box)

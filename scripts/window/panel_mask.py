@@ -307,9 +307,9 @@ class MaskPanel:
         return slots_of
 
     def copied(self, got, picture, multi=None, slots_of=None):
-        """Shown rows -> one "Masked notes" shape or None. Multi channel keeps slots only while the copy stays put
-        (moved: channels like any shape; kept: would push notes onto other channels). multi=None = project mode.
-        Sustained overlaps kept (user)."""
+        """Shown rows -> one "Masked notes" shape or None. Picture copies keep their slots for good; others in Multi
+        channel only while unmoved (the shapes under them would push them onto other channels). multi=None = project
+        mode. Sustained overlaps kept (user)."""
         if not len(got):
             return None
         if multi is None:
@@ -352,8 +352,8 @@ class MaskPanel:
         return any(len(unit_of(units, i)) > 1 for i in self.mask_indices())
 
     def combine_masks(self):
-        """Picked masks become one group, in list order, each by its Mode (user). Joins the picks' group if they share
-        one (its colour kept); else a new group in the first colour no overlapping group uses (user)."""
+        """Picked masks become one group, in list order, each by its Mode (user). Only one group among the picks: the
+        rest join it (its colour kept); else a new group in the first colour no overlapping group uses (user)."""
         if not self.can_combine():
             return
         self.commit_typing()

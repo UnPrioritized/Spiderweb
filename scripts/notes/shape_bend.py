@@ -284,8 +284,8 @@ def shape_only(r):
 
 
 def grown_reach(sh, r):
-    """Drawn reach (first beat, lowest key, highest key, last beat) grown to where the shape's Shape steps may reach;
-    same shape out. A turned frame swaps the sides, else notes past the edge are lost."""
+    """Drawn reach (first beat, lowest key, highest key, last beat) grown to where the Shape steps may reach; same shape
+    out. Turned as seen: the same far both ways (a turned frame swaps the sides), else notes are lost."""
     if r is None or not isinstance(sh.get("recolour"), dict):
         return r
     tabs = shape_tabs(sh["recolour"], sh.get("off"))
@@ -346,8 +346,8 @@ class StirBend:
         return rc.from_unit(np.asarray(x, np.float64), np.asarray(y, np.float64), self.r, self.box, self.own)
 
     def within(self, t, k):
-        """Whether a spot (tick, key) may get notes: inside the circle through the box's farthest corner from Centre.
-        Beyond it a bend finds the shape again edge-on, so no notes there."""
+        """Whether a spot (tick, key) may get notes: inside the circle through the box's farthest corner from Centre, a
+        ripple's height wider. Beyond it a bend finds the shape again edge-on, so no notes there."""
         t, k = self.unfitted(t, k)
         x, y = self.to_unit(t, k)
         (cx, cy), (rx, ry) = self.c, self.rr
@@ -1288,7 +1288,7 @@ def _bent_shape(sh, tabs, r, box, own, ppq, wp=None, lq=None, edges=None):
 
 # Tiny note boxes (user 2026-11-16) [start, end] x [key - 1/2, key + 1/2]: cut where the bend curves them, corners bent,
 # each row's crossing a new piece. Touching notes share corners: no gaps or overlaps.
-CHOP_KEYS = 0.25  # A quarter key off the straight.
+CHOP_KEYS = 0.25  # MY PICK: a quarter key off the straight.
 CHOP_PART = 32  # Sideways limit: 1/CHOP_PART of a beat.
 CHOP_DEPTH = 24  # Halvings at most per note.
 
@@ -1303,7 +1303,7 @@ def _lq_kept(tagged, notes, tracks, bend_tk, ppq, lb):
         _LQ_KEPT[0] = None
         return _note_boxes_bent(tagged, tracks, bend_tk, ppq)
     gy, gx = lb.A.shape[:2]
-    # Three map spots that pin down where notes sit (the map is straight-line).
+    # Three spots that pin down where notes sit on the map (that placing is affine).
     ref = np.array(lb._to(*lb.to_unit(np.array([0.0, 1000.0, 0.0]), np.array([0.0, 0.0, 10.0]))), np.float64)
     old = _LQ_KEPT[0]
     same = (old is not None and old["ppq"] == ppq and old["A"].shape == lb.A.shape and np.array_equal(old["ref"], ref)
@@ -1364,7 +1364,8 @@ def _note_cells(notes, lb, gx, gy):
 def note_boxes_bent(notes, tracks, bend_tk, ppq, look_back=None, lengths=False, raw=False, kept=None):
     """Notes (start, end, key, velocity, ...) + tracks bent by bend_tk(t, k) -> (t, k): new notes sorted by start, key,
     with their tracks; holes filled from their note by stretching one neighbour, not two cuts (user 2026-11-17). kept:
-    only when Liquify is the only bend (its pieces are kept between brush updates)."""
+    only when Liquify is the only bend (its pieces are kept between brush updates). lengths: also each one's own drawn
+    length; raw (with lengths): left unsorted."""
     notes = np.asarray(notes, np.int64)
     if not len(notes):
         got = _note_boxes_bent(notes, tracks, bend_tk, ppq)

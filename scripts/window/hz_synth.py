@@ -68,8 +68,8 @@ LETTER_CHECK_MS = 100  # ms: how often a held letter is checked (its let-go can 
 
 
 def key_down(code):
-    """Key code: True / False = held, None = unknown (not Windows); let-go is lost while the window moves. Untested
-    under WINE."""
+    """Is the key with this key code still down? True / False, None = unknown (not Windows); let-go is lost while the
+    window moves. Untested under WINE."""
     if sys.platform != "win32":
         return None
     try:
@@ -386,7 +386,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
     # ------------------------------------------------------------ the timeline: one note
 
     def note_len(self):
-        """Beats the note is held: the longest line, or its sustain point plus a quarter of it."""
+        """Beats the note is held: the longest line, or a sustain point plus a quarter of that longest line."""
         every = [self.loops[n] for n in self.froms if n in self.loops]
         most = max(every, default=1.0)
         held = [self.sustains[n] + most / 4 for n in self.sustains if n in self.loops]

@@ -384,8 +384,8 @@ SHAPE_SAMPLES = 1024
 CLOSED_SHARE = 1e-3
 
 
-# x / y always come from the polar line r(t); typing x / y by hand drops it. Presets start as x / y (user 2026-11-16);
-# Flower's use polar_xy so Polar finds its r line.
+# A shape typed as a polar line r(t) has its x / y written from it; typing x / y by hand drops it. Presets start as x /
+# y (user 2026-11-16); Flower's use polar_xy so Polar finds its r line.
 def polar_xy(r, span=None):
     """x(t), y(t) texts of r(t), once round as t goes over its span (None = 0 -> 1)."""
     r = without_lead(r)  # strips a pasted "r = "

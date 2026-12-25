@@ -1056,7 +1056,8 @@ class Player:
             self._apply_tempo(*w, stop=stop)
 
     def _apply_tempo(self, bpm, tempo, stop=None):
-        """(playing thread) stop = the run's own Event; if a Stop + new Play came meanwhile, nothing is written."""
+        """stop = the run's own Event when the playing thread calls this; if a Stop + new Play came meanwhile, nothing
+        is written."""
         new = self._time_map(bpm, tempo)
         with self._clock_lock:
             clock = self._clock
@@ -1212,7 +1213,8 @@ class Player:
                 self._take_tempo(stop)
             if self._speed_wanted is not None:
                 self._take_speed(stop)
-        # asked before a sleep and every PACE_EVERY messages in a busy burst (each message cost dense shapes most notes)
+        # asked before a sleep and every PACE_EVERY messages in a busy burst (asking at every message cost dense shapes
+        # most notes)
         busy = 0
         while True:
             if stop.is_set():
@@ -1362,9 +1364,9 @@ class Player:
             for key, n in held.items():
                 ch = key & ~0xFFFF00  # the channel, with its group in the top byte
                 per[ch] = per.get(ch, 0) + n
-            # many notes on a channel: all-notes-off as an event too (synth.Live.send's _EV_CC)
+            # channels past 16 take all-notes-off as an event too (synth.Live.send's _EV_CC)
             many = {ch for ch, n in per.items() if n > STACKED}
-            # one sound a key (31-EDO rows): one note-off ends it
+            # one sound a key (31-EDO rows, keep colours sharing): one note-off ends it
             one = getattr(self, "one_sound", False)
             for key, n in held.items():
                 if key & ~0xFFFF00 not in many and n > 0:

@@ -18,7 +18,7 @@ import math
 
 import numpy as np
 
-POINTS = 200  # at least; as nested.MORPH_POINTS
+POINTS = 200  # points per pair, at least; as nested.MORPH_POINTS
 MOST = 2000  # more corners than this are spread evenly
 SAME = 1e-9
 

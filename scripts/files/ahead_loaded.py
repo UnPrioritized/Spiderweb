@@ -353,7 +353,7 @@ class LoadedSong:
                 want = (lit[g >> 8] & ((g & 255) < 128)).astype(np.int8)
                 if not t.notes or t.first >= f_to or t.last_tick < self._f_lo(w0) or not want.any():
                     continue
-                # the checkpoint before w0: a note can sit amid that tick's notes
+                # the checkpoint before w0: one on w0 can sit amid that tick's notes
                 m = max(0, int(np.searchsorted(t.cp_tick, self._f_hi(w0), "left")) - 1)
                 c = max(0, int(np.searchsorted(t.cp_tick, self._f_hi(t_pre), "right")) - 1)
                 lo, hi = int(t.cp_off[m]), int(t.cp_off[c + 1]) if c + 1 < len(t.cp_off) else int(t.limit)
@@ -518,8 +518,8 @@ class LoadedSong:
         return out
 
     def _past(self, t_to):
-        """(codes, pedal flags, CC 72's top value) of the controllers before t_to; kept on the LoadedMidi from the
-        nearest earlier place."""
+        """(codes still mattering, odd-off-pairing port + channel flags, CC 72's top value) before t_to; kept on the
+        LoadedMidi from the nearest earlier place."""
         with _PAST_LOCK:  # two pieces may be prepared at once
             kept = getattr(self.lm, "_ahead_past", None)
             if kept is None or kept[0] != self.key:
@@ -544,8 +544,8 @@ class LoadedSong:
         return got
 
     def _controls(self, t_from, t_to):
-        """Ticks and packed codes (status, data 1, data 2, port) of the playing tracks' events from t_from to before
-        t_to, in time."""
+        """Ticks and packed codes (status, data 1, data 2, port) of the playing tracks' controller / instrument / bend /
+        channel pressure events (muted channels left out) from t_from to before t_to, in time."""
         ticks, codes, tracks = [], [], []
         for n, j in enumerate(self.playing):
             t = self.lm.tracks[j]
@@ -614,7 +614,7 @@ class LoadedSong:
         kept = getattr(self.lm, "_ahead_curve", None)
         if kept is not None and kept[0] == key:
             return kept[1]
-        tk, ds, jp = [], [], []  # each span: start tick + slope; end tick - slope; a flat step = a jump
+        tk, ds, jp = [], [], []  # each span: start tick + slope; end tick - slope; no ticks = a jump
         for j in self.playing:
             t = self.lm.tracks[j]
             a = self.shown.shown(np.append(t.cp_tick.astype(np.int64), max(int(t.last_tick), int(t.cp_tick[-1]))))
@@ -1067,7 +1067,7 @@ class LoadedSong:
                     on = bytes([0x90 | ch, q & 255, max(1, int(vel[i]))])
                     head += _vlq(int(start[i]) - last) + on + (b"\x00" + on) * (int(cnt[i]) - 1)
                     last = int(start[i])
-            # the first wait counts from the last held note to t_pre
+            # the copy's first wait counts from t_pre: write the gap from the last held note to t_pre first
             head += _vlq(t_pre - last) + b"\xff\x01\x00"
             if self.sysex:  # 31-EDO: a GM / GS reset wipes our tuning, so it is sent again after it
                 body = _retuned(body, int(self.tport[j]), self.sysex)
@@ -1091,7 +1091,7 @@ class LoadedSong:
 
 
 class TooBigPlain(Exception):
-    """A counted piece too big to stay counted: ahead_pieces.card_piece cuts it to plain sizes."""
+    """A counted-size piece that has to go plain: ahead_pieces.card_piece cuts it to plain sizes."""
 
 
 class _NoFile:
@@ -1452,8 +1452,8 @@ def rpn_rows(ch, n, v):
 
 
 def _still_matters(code):
-    """Places (in order) of the codes _channel_rows can still read: each port + channel's last controller, bend,
-    pressure and instrument, the banks before it, RPN / NRPN values with their selections, and the selection in
+    """Places (in order) of the codes _channel_rows can still read: each port + channel's last of every controller,
+    bend, pressure and instrument, the banks before it, RPN / NRPN values with their selections, and the selection in
     force."""
     if not len(code):
         return np.zeros(0, np.int64)
@@ -1618,8 +1618,8 @@ class _Runs(_Batches):
 
     def _carry(self, ak, asg, ac):
         """The notes still sounding at carry_at, as the synth pairs them (first in first out), saved for the piece
-        starting there (song._carried). Port + channels with a pedal / all-notes-off aren't carried: the next piece
-        finds theirs in its tracks."""
+        starting there (song._carried). Port + channels with a pedal / all-notes-off, or a controller in the piece,
+        aren't carried: the next piece finds theirs in its tracks."""
         take = np.zeros(len(ak), np.int64)
         lim = (self.carry_at - self.base) << 16
         song = self.song
@@ -1655,9 +1655,9 @@ class _Runs(_Batches):
         self.n += n
 
     def clash_at(self, j, start, qs, vel, t_pre):
-        """Whether track j's held copies hold one on t_pre whose order matters (call before held()): on a channel kept
-        in order, or a note-on of another velocity on its key (an order between note-ons decides which copy an off ends
-        later)."""
+        """True if a held copy starts after t_pre, or on it with a controller of its port + channel there, or with
+        counted notes of its key there (any on a channel kept in order, else a note-on of another velocity). Call before
+        held()."""
         at = start >= t_pre
         if not at.any():
             return False

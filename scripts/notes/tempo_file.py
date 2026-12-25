@@ -488,8 +488,8 @@ class FileTempo:
 
 
 def loaded_part(heard, lay, n, end, known=None):
-    """Keep timing piece n heard at the file's tempo up to end, starting at the tempo heard just before it (user decided
-    on 2026-10-26); known: a FileTempo to reuse."""
+    """Keep timing piece n heard at the file's tempo up to end, starting at the tempo heard just before it if the line
+    there was changed, unless a file change is right on its start (user 2026-10-26); known: a FileTempo to reuse."""
     return (known or FileTempo(heard, lay)).part(n, end)
 
 
@@ -621,7 +621,7 @@ def _heard_long(lay, n, a, e):
 
 
 def _prefix(runs, x, exact):
-    """Microseconds from the runs' first tick up to each tick x; exact int64 (OverflowError if too big) or float64."""
+    """Ticks x us from the runs' first tick up to each tick x; exact int64 (OverflowError if too big) or float64."""
     s, t, u = runs
     w = (t - s) * u if exact else (t - s).astype(np.float64) * u
     if exact and len(u) and (int(t[-1]) - int(s[0])) * int(u.max()) >= 1 << 62:
@@ -907,7 +907,7 @@ def finer_parts(tempo, base, ppq, last):
                 out.append((a, e, got))
             continue
         drawn = _per_tick(segs, a, min(e, segs[-1][1]), starts)
-        u = keep_heard(lay, n, a, a + len(drawn))  # the heard tempo, per tick
+        u = keep_heard(lay, n, a, a + len(drawn))  # the heard tempo: one, or per tick
         if len(drawn) and np.all(drawn <= u):
             times = min(int(np.max(-(-np.asarray(u) // drawn))), FINE_MOST, max(1, FINE_TICKS // ppq))
             if times > 1:
@@ -943,7 +943,7 @@ def file_plan(tempo, base, ppq, beats=4, ticks=(), starts=(), hz=None, loose=(),
         return _in_file(out)
     start_u = base_us(base)
     out["events"] = [(0, start_u)]
-    out["typed"] = typed_bpms(tempo)  # Domino writes these BPMs as typed (domino_clip.dms_bpm).
+    out["typed"] = typed_bpms(tempo)  # Domino's items write these BPMs as typed (domino_clip.dms_bpm).
     ticks = np.asarray(ticks, np.int64).ravel()
     loose = np.asarray(loose, np.int64).ravel()
     # beat_tick rises with the beat: the latest beat's tick is the last one

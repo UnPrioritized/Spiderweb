@@ -343,8 +343,8 @@ def piece_of(sl, line_len):
 
 def keep_form(font, line, sl, c, e, ks):
     """What a split letter group keeps (user: its joined shape); None if a glyph has no number. of: its characters;
-    font: family, weight, italic glyphs: [family, number, x from left, dx, dy, advance] cells: rooms from its left;
-    width; rtl"""
+    font: [family, weight, italic]; glyphs: [[family, number, x from left, dx, dy, advance]]; cells: rooms from its
+    left; width; rtl"""
     x0 = min(sl["glyphs"][k][0] for k in ks)
     x1 = max(sl["glyphs"][k][0] + sl["glyphs"][k][1] for k in ks)
     gl = []

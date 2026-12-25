@@ -137,8 +137,8 @@ class DominoOverlay:
                "ButtonRelease-3", "Motion")
 
     def forward_to(self, widget, wheel=None, pressed=None):
-        """Sends the catcher's mouse to widget as if it happened there; wheel(e) and pressed() before each press. Double
-        clicks are made here, as Tk never sees them (user 2026-11-06)."""
+        """Sends the catcher's mouse to widget as if it happened there; wheel(e): the wheel, pressed(): before each
+        press. Double clicks are made here, as Tk never sees them (user 2026-11-06)."""
         self.forwarded = widget
         self._click = None
         m = self.mouse

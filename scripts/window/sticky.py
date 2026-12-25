@@ -163,9 +163,9 @@ class Targets:
         return "line", (float(u), float(v)), float(dist[i])
 
     def touch_circle(self, a, d, view, reach):
-        """In: box corner a, size d. Out: (kind, (u, v) touch point, pixels, s, stroke) or None: the box from a to a + s
-        * d touches (pixels = how far the mouse's corner moves). Lines stick too (user: not only the box's corner); no
-        box under 1 pixel."""
+        """In: circle being drawn, box corner a, size d. Out: (kind, (u, v) touch point, pixels, s, stroke) or None: the
+        box from a to a + s * d makes the circle's outline touch (pixels = how far the mouse's corner moves). The
+        outline sticks (user: not the box's corner); no box under 1 pixel."""
         k = view[0]
         a, d = np.asarray(a, float), np.asarray(d, float)
         if abs(d[0]) * k < 1 or abs(d[1]) * k < 1:

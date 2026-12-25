@@ -668,7 +668,7 @@ def traced(widget, var, fn, mode="write"):
 
 def leave_box(app, e, var, fn):
     """Side panel number box: fn(left=True) runs when it's left or before the selection changes (App.commit_typing).
-    Does nothing while unchanged(e), else every shape gets the first one's number (user)."""
+    fn must do nothing then while unchanged(e), else every shape gets the first one's number (user)."""
     traced(e, var, lambda *_: setattr(e, "shown_text", var.get()) if app._loading else None)
     e.bind("<FocusOut>", lambda ev: fn(left=True))
     app.leave_boxes[e] = lambda: fn(left=True)
@@ -1164,7 +1164,8 @@ MENU_CLICK_S = 0.25  # Windows passes the click that closed a menu on.
 
 
 def popup_menu(menu, owner, e):
-    """Right-click menu at the mouse; closing it by clicking away makes the next press do nothing on owner."""
+    """Right-click menu at the mouse. owner's press handler must start with `if menu_click(e): return` (the click that
+    closed it)."""
     picked = [False]
 
     def wrapped(cmd):

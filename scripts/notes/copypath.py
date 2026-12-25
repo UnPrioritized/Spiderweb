@@ -434,8 +434,8 @@ def _spaced(along, spans, count):
 
 
 def _every(along, start, spans, every, speed):
-    """Places for One copy every: one copy per 'every' beats, spread evenly (user: copies bunch where a curve
-    flattens)."""
+    """Places for One copy every: one copy per 'every' beats, spread evenly along each run (user: timed by the grid,
+    they bunched where a curve flattened)."""
     pos, steps = [], []
     v, scale = _run_places(along, spans, speed) if along[-1] > 0 else ([(0.0, 1.0)] * len(spans), None)
     for (lo, hi), (a, b), i in zip(spans, v, range(len(spans))):

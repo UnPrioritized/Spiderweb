@@ -84,8 +84,8 @@ def boxes_now(app):
 
 
 def sync_extract(app, found=None):
-    """Redraws and replays the hidden notes. Boxes not read yet are read on a thread first (a big box froze the
-    window)."""
+    """Hides the loaded notes the boxes took, redraws and replays. Boxes not read yet are read on a thread first (a big
+    box froze the window)."""
     lm = app.loaded
     if lm is None:
         return

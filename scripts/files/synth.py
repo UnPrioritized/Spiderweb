@@ -205,9 +205,9 @@ def cc_events(messages):
 
 
 def events(notes, ppq, bpm, chans=None, cc=None, exact=False, tempo=None, orig=None):
-    """Notes (start, end, key, velocity) as BASSMIDI's event array; keys above 127 dropped. chans: no 10's. tempo:
-    [(tick, us)]. cc: BASSMIDI events, after ends, before starts. orig: song ticks for frames; keep the song's order on
-    a shared frame (else a 1-tick note's end cuts the next same-key note)"""
+    """Notes (start, end, key, velocity) as BASSMIDI's event array; keys above 127 dropped. chans: no 10's (exact: the
+    stream's channels as they are). tempo: [(tick, us)]. cc: BASSMIDI events, after ends, before starts. orig: song
+    ticks for frames; keep the song's order on a shared frame (else a 1-tick note's end cuts the next same-key note)"""
     if tempo and orig is not None:
         raise ValueError("orig is for frames at one tempo")
     if tempo:
@@ -292,8 +292,8 @@ class Synth:
         self._opening = threading.RLock()  # one set_fonts at a time (Hz preview thread, Space key)
 
     def _load_samples(self, h):
-        """Loads stream h's samples, one thread at a time: parallel loads into one soundfont crashed, even with
-        compacting off. Loaded ones cost nothing."""
+        """Loads stream h's samples, one thread at a time: parallel loads into one soundfont crashed (with compacting
+        on). Loaded ones cost nothing."""
         with self._loading:
             self.midi.BASS_MIDI_StreamLoadSamples(h)
 
@@ -762,8 +762,9 @@ class Player:
             bass.BASS_StreamFree(h)
 
 
-# Built-in BASSMIDI's limiter: Limiter's gain per block, full-volume ceiling, compiled (the own loops' limit_dsp, else
-# live_limit) so BASS's thread runs it. On/off fades over LIM_FADE. A loaded MIDI's synths mix into ONE stream
+# Built-in BASSMIDI's limiter: Limiter's gain per block, full-volume ceiling, compiled (the own loops' limit_dsp) so
+# BASS's thread never waits for Python, else live_limit. On/off fades over LIM_FADE. A loaded MIDI's synths mix into ONE
+# stream
 # (LiveGroup's BASSmix) and are limited there, like the driver (user 2026-10-30: per-synth limiting added up past full
 # volume). Streams limited apart share _LIM_ALL, turning down together.
 LIM_BLOCK, LIM_DELAY, LIM_RING = 64, 128, 256  # frames: gain block size, delay of the limited sound, ring length

@@ -366,7 +366,7 @@ def open_end(notes, end, ppq):
 def slice_notes(sh, notes, tracks, a, b, ppq, box=None, seen=None):
     """Pasted notes cut by time along a-b (beats, keys) -> (halves, crossed): two pasted-notes shapes, or None when no
     crossed row has notes on both sides; crossed = the line touched the notes' box (user 2026-10-10: needn't cross all
-    the way)."""
+    the way). Notes before the crossing go to the new shape (user); uncrossed rows stay with those after it."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     dk = b[1] - a[1]
     if not len(notes):

@@ -423,7 +423,7 @@ class DeformWindow(tk.Toplevel):
 
     @staticmethod
     def turned_copy(st, d):
-        """Points-only bent stroke (circles / arcs / formulas have no pts) turned by d, exactly."""
+        """A bent stroke (points only: bent_stroke makes circles / arcs / formulas points) turned by d, exactly."""
         p = np.asarray(st["pts"], np.float64).reshape(-1, 2)
         x, y = deform.bend(p[:, 0], p[:, 1], d)
         return dict(st, pts=np.column_stack((x, y)).tolist())
@@ -564,7 +564,8 @@ class DeformWindow(tk.Toplevel):
         dr.redraw()
 
     def touched(self):
-        """Strokes the bend touches; worked out once (the base drawing never changes)."""
+        """deform.touches of the bent strokes (points stuck on each other); worked out once (the base drawing never
+        changes)."""
         if self._touched is None:
             self._touched = deform.touches(self.base_strokes, self.bend_idx)
         return self._touched

@@ -1069,7 +1069,7 @@ class BetweenGroups:
                           shape_label=label, counts=counts[i], uses=uses)
                 if (not counts[i] and (self.overlap_rule() or {}).get("across") and not (is_mask(sh) and silent(sh))
                         and len(self.notes_of(sh))):  # a silent mask has no notes to lose
-                    # say so, not "0 notes" (user 2026-11-06)
+                    # Remove overlaps took every note: say so, not "0 notes" (user 2026-11-06)
                     text = tr("app.notes_overlapped", i=i + 1, shape_label=label)
             want.append((text, warn > many))  # past many, colours and channel numbers repeat
         lb, shown = self.listbox, getattr(self, "_list_shown", None)

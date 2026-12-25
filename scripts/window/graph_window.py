@@ -136,8 +136,8 @@ class GraphWindow(tk.Toplevel):
         box.pack(fill="both", expand=True)
         self.info = ttk.Label(box, text="")
         self.info.pack(anchor="w")
-        # shown only at 0 (user's choice); the graph changes nothing
-        # or the source's own warning (patterns' Loops graph at 0)
+        # shown only when the box is 0 (user): the graph changes nothing then; or the source's own warning (patterns'
+        # Loops graph at 0)
         self.zero_note = ttk.Label(box, text=src.zero_text(label), foreground=GAP_COLOR,
                                    wraplength=int(640 * s), justify="left")
         self.canvas = tk.Canvas(box, width=self.w, height=self.h, bg=look.CHART_BG, highlightthickness=1,

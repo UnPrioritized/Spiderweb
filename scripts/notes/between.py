@@ -598,7 +598,7 @@ def _tumour(a, b, f, rev):
 
 
 PATTERN_SAME = ("formula", "along", "loop", "preset", "sym", "mirror")
-# Patterns that differ here shrink, then grow on the other side (user).
+# Patterns that differ here can't blend: one shrinks to nothing, then the other grows, like tumours (user).
 
 
 def _pattern(a, b, f, rev):
@@ -882,7 +882,7 @@ class Steps:
         """Anchors i and i + 1: (key for made, the part's length in the graph's change)."""
         (u0, a), (u1, b) = self.marks[i], self.marks[i + 1]
         rev = self.s["rev"] and b["between"]["role"] == "last"
-        # Keys run like the first shape; Reverse flips the pairing with the last shape and with keys.
+        # Keys run like the first shape; Reverse flips only how the last shape pairs (with the first shape or a key).
         k = (id(a), id(b), rev)
         graph = self.s["graph"]
         dy = change_at(graph, u1) - change_at(graph, u0)
@@ -1155,7 +1155,7 @@ def turns(shapes, laps=None):
         laps[:] = [None] * len(shapes)
     done = set()
     for i, sh in enumerate(shapes):
-        if "team" in sh and not sh.get("cycle"):  # Turn's plain notes keep their colour turn.
+        if "team" in sh and not sh.get("cycle"):  # Shapes made by Turn into plain notes keep their colour turn.
             out[i] = tuple(sh["team"][:2])  # Their repeat too, when they have one.
             if laps is not None and len(sh["team"]) > 2:
                 laps[i] = sh["team"][2]

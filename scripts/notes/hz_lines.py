@@ -322,7 +322,8 @@ SPEED_LEAST = 1e-6  # speed lines averaging less than this count as this (all st
 def fit_speed(w, beats, waves):
     """Run w (beats long) set to go through `waves` waves (phase not counted); returns w. lock = start / end / both
     (user 2026-11-13): which end keeps its speed; the speed line tilts from it (both: middle bows). Speeds stay
-    0..WOBBLE_RATE_MOST; the rate grows when a point would pass the top, else the rate alone."""
+    0..WOBBLE_RATE_MOST; the rate grows when a point would pass the top. No lock, or can't get there: the rate
+    instead."""
     lock, pts = w.get("lock"), w.get("speed")
     if abs(w["rate"] * beats * speed_mean(w) - waves) < 1e-9:
         return w
@@ -514,7 +515,7 @@ def split_wobbles(n, u):
 
 
 def wobble_points(n):
-    """Adds a bend point where a wobble starts / ends off the line (a wobble runs point to point; nothing heard
+    """Adds a bend point where a wobble starts / ends without one (a wobble runs point to point; nothing heard
     changes). Inside a curved piece: left (a split curve isn't exact)."""
     runs = n.get("wobble")
     if not runs:
@@ -815,8 +816,8 @@ def loop_off(pts, every, a, b):
 
 
 def loop_shape(kind, every, seed=None, name=None):
-    """One repeat's points for a shape kind or effect `name`; effects end where they do nothing; Volume rises late
-    (user)."""
+    """One repeat's points for a shape kind or effect `name`; envelopes end where the effect does nothing; Volume rises
+    late (user)."""
     top, still = (1.0, 0.5) if name == "pitch" else (1.0, 0.0)
     if kind == "drop":
         pts = [(0, top, FAST), (1, still)]

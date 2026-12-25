@@ -343,8 +343,8 @@ def all_notes(shapes, ppq, keys, mode, split, all16, notes_tracks, quiet=False, 
     slots, voice slots, need, emptied). Params: all16 = channel 10 for all; quiet = masks' own notes left out; rounds =
     new channels each Colours round; order = channels 1-16 in order; keep = overlaps keep colours; busy = CC send times;
     own = your tracks; stash = for lay_again; overlaps = Single split / Multi Remove; wrap / kept = notes past the keys
-    put back inside / laid with others. Laid shapes: others never step round them; their overlaps aren't fixed (Domino
-    pastes)."""
+    put back inside / laid with others. Laid shapes: others never step round them; their own overlaps are fixed (not As
+    drawn, nor a Domino paste's)."""
     if stash is not None:
         stash.pop("off", None)
         stash.pop("tall", None)
@@ -487,8 +487,8 @@ def cut_across(rendered, shapes, overlaps):
 
 def lay_inside(rendered, slots, inside, shapes, own, use10, mode, way="stretch", whole=None):
     """Puts the shapes laid on tracks on them, after the other notes. Returns (rendered, slots, need, laid, only_kept).
-    need: colours per shape; laid: {pasted track: slot} for CC events (Multi only); whole: whole_tracks' colours, or
-    None."""
+    need: colours per shape; laid: {shape: {pasted track: slot}} for CC events (Multi only); whole: whole_tracks'
+    colours, or None."""
     need, laid, past = {}, {}, set()
     if not inside:
         return rendered, slots, need, laid, frozenset()

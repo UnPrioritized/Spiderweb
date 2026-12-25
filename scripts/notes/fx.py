@@ -374,8 +374,8 @@ def toggled(axes, axis):
 
 
 def velocities(notes, pts, t_lo, t_hi, at=None):
-    """Notes' velocities from drawn pts (u = 0..1 over ticks t_lo..t_hi), for notes starting in that span. at: each
-    note's read point (engine.from0_starts)."""
+    """Notes' velocities from drawn pts (u = 0..1 over ticks t_lo..t_hi), for notes starting between the first and last
+    u. at: each note's read point (engine.from0_starts)."""
     if not len(notes):
         return notes
     at = notes[:, 0] if at is None else at

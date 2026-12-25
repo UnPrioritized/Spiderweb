@@ -533,7 +533,8 @@ def record(app, pl, kinds, old, owners, bases, old_tempo, link, old_deleted, den
         st = [status[i] for i in idx] if all(i is not None for i in idx) else None
         found.append((idx, st, st is not None and not all(s == "same" for s in st)
                       and not all(s == "moved" for s in st)))
-    # a drawn shape (no base) stretched: its changes become permanent; this one keeps the shapes as they are now
+    # a drawn shape (no base) a change stretched, changed by this one: those changes become permanent; this one keeps
+    # the shapes as they are now as its "before"
     bake = {r for g, (idx, st, chg) in zip(rb.groups, found) if chg and g["base"] is None for r in g["recs"]}
     while bake:
         more = {r for g in rb.groups if bake & set(g["recs"]) for r in g["recs"]} - bake
@@ -548,7 +549,7 @@ def record(app, pl, kinds, old, owners, bases, old_tempo, link, old_deleted, den
         claimed.update(idx)
         made = [s for i in idx for s in outs[i]]
         if bake & set(g["recs"]):
-            if chg:  # those are permanent: this change's own group, from the shapes as they are now
+            if chg:  # those are permanent: this change's own group, from the shapes as they were just now
                 groups.append(_group([cid], [old[i] for i in idx], None, False, made))
             continue  # else forgotten with them
         if not chg:

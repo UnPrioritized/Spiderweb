@@ -494,7 +494,7 @@ class HzView:
                        for t in beats]
                 c.create_line(*[v for p in pts for v in p], fill=red, dash=(3, 3))
         left = self.song_left()
-        for n in self.tones:  # green fixed gates, orange mixed (thinnest band)
+        for n in self.tones:  # auto gates: green fixed, orange mixed (a note's own gates: the thinnest band)
             got = auto_state(hz, app.ppq, n)
             if got is None or n["t"] > hi or n["t"] + n["len"] < lo:
                 continue

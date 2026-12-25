@@ -46,7 +46,7 @@ PLURAL_UNITS = ("hz.synth_beats", "hz.synth_keys", "hz.synth_cents")  # the _one
 # timing factors vs plain note lengths (1/4 = 1 beat)
 TIMED = {"vibrato_rate": "vibrato_timing", "tremolo_rate": "tremolo_timing"}
 TIMING_TIMES = {"straight": 1.0, "triplet": 1.5, "dotted": 2 / 3}
-NOTE_RATES = tuple(2.0 ** i for i in range(-4, 7))  # rates in beats: 4 bars' notes to 1/256 notes
+NOTE_RATES = tuple(2.0 ** i for i in range(-4, 7))  # times a beat: 4 bars' notes to 1/256 notes
 # knob = mode_setting; only the picked mode's are shown
 MODE_KNOBS = {"fm": (("fm_depth", "percent"), ("fm_ratio", "ratio"), ("fm_time", "time")),
               "pulse": (("pulse_width", "width"), ("pulse_rate", "vib_rate")),
@@ -173,7 +173,7 @@ def same_line(a, b):
 
 
 def flat(win, name):
-    """An effect's flat value, else None (no amount line changes it)."""
+    """An effect's value if flat all along (no amount line either), else None."""
     pts = win.fxl.get(name)
     if not pts or name + AMOUNT in win.fxl or max(p[1] for p in pts) - min(p[1] for p in pts) > 1e-9:
         return None

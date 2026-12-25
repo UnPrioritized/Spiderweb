@@ -213,8 +213,8 @@ ROLL_EDGE = pick("#808080", "#656567")  # beside the keys, under the ruler
 RULER_BG, RULER_TICK, RULER_TEXT = pick("#f0f0f0", "#434346"), pick("#555", "#a0a0a4"), pick("#333", "#e2e2e4")
 RULER_TEMPO = pick("#8a8a8a", "#a0a0a4")  # tempo changes above the bar numbers
 RULER_TEMPO_LINE = pick("#d2d2d2", "#5a5a5e")  # line to the next tempo change
-RULER_PICK, RULER_PICK_TEXT =pick("#141414", "#e2e2e4"), pick("#ffffff", "#2f2f31")  # ruler under a Select box
-# play line over every key (dark: turned)
+# the ruler under a Select box over every key (dark: turned)
+RULER_PICK, RULER_PICK_TEXT =pick("#141414", "#e2e2e4"), pick("#ffffff", "#2f2f31")
 PLAY_LINE = pick("#0a50e0", "#d6e8ff")  # dark: pale blue (the bright notes' blue hid a stronger one, user)
 # Track list colours (window/track_list.py).
 TRACK_ROW, TRACK_ROW_ALT = pick("#ffffff", "#3c3c3f"), pick("#eef3fb", "#38383b")
@@ -563,7 +563,7 @@ def apply(root):
                        ("*Entry.background", FIELD_BG), ("*TCombobox*Listbox.background", FIELD_BG),
                        ("*Menu.background", FIELD_BG), ("*Menu.activeBackground", PICK_BG)):
         root.option_add(key, value)
-    root.configure(background=WINDOW_BG)  # set before the defaults above: shows round the panes
+    root.configure(background=WINDOW_BG)  # the root was made before the defaults above: shows round the panes
     from window.synth_look import dark_title
 
     def title(e):

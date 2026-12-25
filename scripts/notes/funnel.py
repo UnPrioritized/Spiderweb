@@ -360,7 +360,7 @@ def funnel_curves(sh, short=False):
     for k, st in enumerate(sh.get("starts", ())):
         for end, c in enumerate(st["ends"]):
             box = curve_box(sh, st["at"], end, st.get("line", 0)) if c else None
-            # Flatter-than-a-key walls are not pulled back: half a key there is a long way in time.
+            # Walls flatter than a beat a key are not pulled back: half a key there is a long way in time.
             if box and short and abs(box[2][1]) > 2 * EDGE and abs(box[2][0]) <= abs(box[2][1]):
                 s_, u_, v_ = box
                 k_ = 1 - EDGE / abs(v_[1])
@@ -557,8 +557,8 @@ def wall_meet(sh):
 
 def axis_ref(sh, ppq):
     """Beat the note grid runs to: where the line meets the wall (user 2026-11-14; the middle squeezed the Range or
-    flipped the funnel), else the wall's middle; None = upright line (under a tick, or 1/32 of its spread, from its
-    start; a hair off upright left only a sliver of Range)."""
+    flipped the funnel), else the wall's middle; None = upright line (meets it under a tick, or 1/32 of all the points'
+    time spread, from its start; a hair off upright left only a sliver of Range)."""
     pts = sh["pts"]
     if len(pts) < 4:
         ref = pts[1][0]
@@ -815,8 +815,8 @@ def _squares(g, q, s, e):
 
 def hz_notes(sh, ppq):
     """Hz bass funnel's notes (one layer): stretches cut into repeats, none across the wall (user: no notes past it). A
-    key slightly in gets the repeat nearest the wall; none = silence. Past column also where no placed note reaches past
-    (user)."""
+    key slightly in gets the repeat nearest the wall; none = silence. Notes start on it: one more repeat starting on the
+    wall, also where no placed note reaches past it (user)."""
     st, side, past, inner = hz_stretches(sh, ppq)
     g = spam_gate(sh, ppq)
     if isinstance(g, float):  # a key's stretch too short for one grid step: none (as custom.chop_even)

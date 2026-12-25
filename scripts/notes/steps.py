@@ -196,7 +196,7 @@ def runs_own_way(sh):
 
 
 def before_view(sh, tag):
-    """sh made up to the step before tag (never saved): the notes that tag's window shows."""
+    """sh made up to the step before tag (never saved): the notes tag gets (for its window)."""
     return dict(sh, _before=[tag[0], tag[1]])
 
 
@@ -606,9 +606,8 @@ def after_change(sh, before):
     if (s is not None and not (added or gone or grew or shrank or lost) and fx_new and len(fx_new) == len(fx_old)
             and fx_new[-1] is not fx_old[-1] and fx_new[-1].get("tool") == fx_old[-1].get("tool") == "vel"
             and all(a is b for a, b in zip(fx_old[:-1], fx_new[:-1]))):
-        # a velocity line replacing the last one goes at the end: it is drawn on top
-        # moved only when a Gate flip or length step follows, or mirrored notes break; moving past colour steps changes
-        # Warp colours.
+        # a velocity line that replaced the last one goes to the end (drawn on the shown notes), but only past a Gate
+        # flip / length step, else mirrored notes are set; past colour steps it stays: moving it changes Warp colours
         last = (FX, len(fx_new) - 1)
         s = order_of(sh, s)
         later = s[s.index(last) + 1:] if last in s else []

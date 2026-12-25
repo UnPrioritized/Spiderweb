@@ -527,9 +527,9 @@ class ConductorMarks:
 
     def put_domino_sigs(self, sigs, keys, at, length, how, backs=None):
         """Domino's time / key signatures from beat at; returns how many. sigs: (beat, top, bottom); keys: (beat,
-        sharps, minor); beats from the paste's start. It lands on the bar line at or before it. how: "replace" clears
-        the stretch but beat 0; "add" merges. backs: {key: mark to return, or None}, read before a moved stretch
-        empties."""
+        sharps, minor); beats from the paste's start. Each lands on the project's bar line at or before its spot. how:
+        "replace" clears the stretch but beat 0; "add" merges. backs: {key: mark to return, or None}, read before a
+        moved stretch empties."""
         tempo = self.app.tempo
         end = at + length
         cur = [list(m) for m in sigs_of(tempo)]
@@ -577,7 +577,7 @@ class ConductorMarks:
         if not keys:
             return
         sigs = sigs_of(tempo)
-        starts = [m[0] for m in sigs]  # bar starts built once here, not per key
+        starts = [m[0] for m in sigs]  # signature beats listed once here, not per key
         on = {}
         for k in keys:
             on[round(bar_at(sigs, starts, k[0]), 9)] = k[1:]

@@ -972,8 +972,8 @@ class Playback:
         self.status.keep_free(free)
 
     def midi_device_picked(self):
-        """Another MIDI out picked: the old one stops and closes. The same device picked again while stopped is closed
-        too and opens at the next Play."""
+        """Another MIDI out picked: the old one stops and closes. Picking the same one changes nothing, except a Windows
+        MIDI device while stopped: closed, reopened at the next Play."""
         if self.midi_device.get() == self._device_was:
             if self.out.name not in (None, BUILTIN, KESTREL, AHEAD, MAESTRO, KDMAPI) and not self.player.running:
                 self.out.close()
@@ -1430,8 +1430,7 @@ class Playback:
             self.ahead_opts[key] = v
             self.show_ahead_opts(key)
         self.schedule_autosave()
-        if not self.player.running:  # while stopped: remade now; while playing, the play tick stops the making and the
-        # next Play uses the new settings
+        if not self.player.running:  # making while stopped: remade with the new settings, or stopped by its tick box
             self.ahead_play.mark_dirty()
             self.kick_ahead()
 
@@ -1621,7 +1620,7 @@ class Playback:
             ppq_lm = self.loaded.ppq / self.ppq  # in its own ticks; faint tracks at 0 % are skipped
             got, rough = scrub_notes(self.roll, self.loaded, lo * ppq_lm, hi * ppq_lm, t_to * ppq_lm, seen,
                                      (t_to > t_from) - (t_to < t_from))
-            # zoom changed since the last move: a start within the column tolerance is the same note
+            # read off another picture than last move (e.g. zoomed): a start within its column is the same note
             src, was = getattr(self.roll, "_scrub_src", None), getattr(self, "_scrub_src_was", None)
             if src and was and src[0] != was[0]:
                 near_tol = max(src[1], was[1])

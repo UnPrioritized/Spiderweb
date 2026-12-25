@@ -967,7 +967,7 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         return stir_at(rc, self.tab)
 
     def sync_tabs(self, tgts):
-        """Builds the tab row: one tab per stir, plus '+' while a new one waits."""
+        """Builds the tab row: one tab per stir (at least one), plus one for a new stir from '+' that is waiting."""
         rcs = [clean_recolour(t.get("recolour")) for t in tgts]
         count = max([len(stirs_of(r)) for r in rcs] + [1])
         if self.fresh and self.tab == count and count < MOST_STIRS:
@@ -1098,7 +1098,7 @@ class StirWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.sync()
 
     def on_add(self):
-        """Add a new stir after the others; saved once a setting changes."""
+        """Add a new stir after the others; saved once a setting changes (with a saved default: at once)."""
         self.take_typing()
         self.tab, self.fresh = self.tab_count, True
         self.wheel = None
@@ -1960,8 +1960,8 @@ def stir_editor(cls):
 
 def outline_kept(app, tgts, has):
     """True when each selected shape with a Shape step (Stir tabs, Warp set to Shape) makes the same notes as without
-    it, to 1/32 beat: the orange line is kept. Shapes past OUTLINE_KEPT_MOST notes aren't checked, nor shapes with notes
-    cut where bent: making those here froze the window 1.4 s (user 2026-11-17)."""
+    it, to 1/32 beat (the window then shows its orange line). Shapes past OUTLINE_KEPT_MOST notes aren't checked, nor
+    shapes with notes cut where bent: making those here froze the window 1.4 s (user 2026-11-17)."""
     pairs = outline_pairs(tgts, has)
     if pairs is None:
         return False

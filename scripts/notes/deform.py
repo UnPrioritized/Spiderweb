@@ -322,7 +322,7 @@ def _thin(p, tol):
 
 
 def _thin_plain(p, tol):
-    """the reference: dev/scratch/thin_same.py"""
+    """_thin one piece at a time (the reference: dev/scratch/thin_same.py)."""
     if len(p) < 3:
         return p
     keep = np.zeros(len(p), bool)
@@ -443,8 +443,8 @@ def bent_stroke(st, d, tol=TOL):
     return _with_pen(st, out)
 
 
-# touching points stay exactly on the line they sit on, within custom.LAND_SHARE of the drawing's size (user 2026-11-16:
-# stuck points saved to 5 decimals came loose when turned)
+# a point within custom.LAND_SHARE of the drawing's size of a line counts as on it, and is put back exactly onto it
+# after the bend (user 2026-11-16: stuck points saved to 5 decimals came loose when turned)
 
 
 def _key_points(st):
@@ -676,7 +676,8 @@ def _dense(st, d, step=0.004, marked=False):
     return (p, own) if marked else p
 
 
-ON_LINE = 1e-4  # share of the way from the middle to the line that still counts as inside (a stroke on the line stays)
+# points on the line, or past it by this share of the way from the middle, count as inside (a stroke on the line stays)
+ON_LINE = 1e-4
 
 
 def in_area(x, y, area):

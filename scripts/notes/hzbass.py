@@ -339,8 +339,8 @@ def right_edge(sh):
 
 
 def even_squares(sh, ppq):
-    """(start, end) ticks for a Hz bass made under changing tempo (hz["tempo"]); None when the tempo is flat. Auto: the
-    tempo moves (user)."""
+    """(start, end) ticks for a Hz bass without placed tones under a changing tempo; None when flat. Mixed gates unless
+    Fixed (Auto: the tempo moves, user)."""
     hz, left, right = sh["hz"], left_edge(sh), right_edge(sh)
     cuts = tempo_changes(hz, 0.0, right - left)
     if not cuts:

@@ -178,8 +178,9 @@ class CustomBox:
         return key + 0.5 if key > stay else key - 0.5
 
     def resize_point(self, orig, k, side, start, e):
-        """New (beat, pitch) of the dragged corner or side; grid boxes snap, turned or skewed ones move by whole steps
-        (pasted notes: a row's middle made notes come and go, user)."""
+        """New (beat, pitch) of the dragged corner or side; grid boxes snap, turned or skewed ones move by whole steps;
+        Shift = free. Pasted notes / images: top and bottom snap between key rows (on a row's middle its notes came and
+        went, user)."""
         if self.grid_aligned(orig):
             pt = self.event_pt(e)
             sh = self.app.selected()

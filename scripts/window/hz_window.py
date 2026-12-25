@@ -181,7 +181,7 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         b = ttk.Button(f, text=tr("hz.synth"), command=lambda: open_synth(self), takefocus=False)
         b.pack(side="left", padx=(0, 6))
         Tooltip(b, tr("hz.synth_tip"))
-        self.trace_win = None  # the Hz shape window (hz_trace.py): Note length rows; its button is in Settings
+        self.trace_win = None  # the Hz shape window (hz_trace.py): Note length rows; its button is in Settings (user)
         b = ttk.Button(f, text=tr("hz.settings"), command=lambda: open_settings(self), takefocus=False)
         b.pack(side="left", padx=(0, 10))
         Tooltip(b, tr("hz.settings_tip"))
@@ -376,7 +376,7 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
                 self.grow.set(bool(hz.get("grow")))
             elif other:  # no notes yet: a box ticked by hand stays ticked until the first note
                 self.grow.set(hz_made(sh))
-        if hz:  # no Hz bass yet: the dropdown stays as picked, for the first note's
+        if hz:  # no Hz bass yet: the dropdown stays as picked, for the one the first note makes
             self.pitch_var.set(fmt(hz["cents"]))
             self.pitch_entry.config(style="TEntry")
             self.gates.current(GATE_MODES.index(gate_mode(hz)))

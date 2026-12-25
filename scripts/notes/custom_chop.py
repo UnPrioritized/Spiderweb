@@ -153,8 +153,8 @@ def range_spans(stretches, join):
 
 
 def chop_rows(stretches, grid, count=False, fit=False):
-    """Stretches -> notes for a gate Range along each key row; too short = one note from its start (user; fit: the
-    stretch as it is)."""
+    """Stretches -> notes for a gate Range along each key row; too short = one note of the first gate from its start
+    (user; fit: the stretch as it is)."""
     if not len(stretches):
         return np.zeros(0, np.int64) if count else np.zeros((0, 3), np.int64)
     s0, e0, q = stretches[:, 0], stretches[:, 1], stretches[:, 2]
@@ -393,7 +393,7 @@ def near_edge(notes, spans, g):
 
 
 def edge_loops(sh):
-    """Shape -> (the lines its inside is made of, walled flag); ripples: their frames only."""
+    """Shape -> (the lines its inside is made of, fill_test or None); ripples: their frames only."""
     if has_ripples(sh):
         from notes.ripples import edge_outline
         return edge_outline(sh)

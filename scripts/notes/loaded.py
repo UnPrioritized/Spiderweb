@@ -700,8 +700,9 @@ def boxes_meet(a, b):
 
 def gather_box(lm, box, cancel=None, progress=None, most=None, held=False, chain=None, every=False):
     """Notes an Extract box takes, sorted by start, as arrays: trk, s, e, lane (channel x 256 + key), vel, on, off (-1 =
-    never let go). most: stop past this many notes (Extract refuses). held: also the notes still sounding at t0 (held_s,
-    held_e, held_lane). chain: box ticks are shown ticks; output stays in file ticks."""
+    never let go). most: stop past this many notes (Extract refuses). held: also notes from the checkpoint before t0 on,
+    plus keys sounding at that checkpoint (held_s = its tick, held_e = latest end, held_lane). chain: box ticks are
+    shown ticks; output stays in file ticks."""
     t0, t1, k0, k1, tracks, only = box_key(box)
     if chain:
         from notes.loaded_shown import first_at
@@ -1082,8 +1083,8 @@ def _by_rows(grid, work, numpy_ok):
 
 
 def halved_levels(cnt, top):
-    """Overview levels from level 0 (cnt, top): each next level merges two buckets (most sounding, highest track). Key
-    rows on several cores."""
+    """Overview levels from level 0 (cnt, top): each next level merges two buckets (most sounding, highest track). Big
+    overviews: key rows on several cores."""
     loops = speed.loops()
     halve = loops.midi_halve if loops else midi_index.halve
     levels = [(cnt, top)]

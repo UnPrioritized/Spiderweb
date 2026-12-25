@@ -150,8 +150,7 @@ class TextTyping:
         self.text_click(e)
 
     def typing_empty(self):
-        """True when the text shows nothing yet: Ctrl+Z then only takes the caret away (else it takes back an older
-        step)."""
+        """True when the text shows nothing yet: Ctrl+Z then only takes the caret away, not an older step."""
         ty = self.typing
         return bool(ty) and ty["i"] is None and (not ty["undo"] or bool(ty.get("new")))
 
