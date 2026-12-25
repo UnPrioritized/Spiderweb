@@ -24,23 +24,23 @@ from notes.tempo_file import heard_tempo
 from window.hz_preview import VOICES, font_list
 from window.widgets import bad, good, read_number
 
-STUCK_PLAY_S = 5.0  # Kestrel made no new sound this long while playing: stopped and said (its driver stuck)
-QUIET_S = 3.0  # (a question nobody asked for waits this long after the last key / click: quiet_now)
-SCRUB_POLL_MS = 50  # rough right-drag listening held still: listened to again this often till exact
-# the red "Overloaded" text kept steady (user 2026-10-29: it flashed): on this long after the last overload, its
-# number changing at most this often, a loaded MIDI's notes left out averaged over this long
-MAESTRO_LATE = 100.0  # (Maestro's render load: above = its sound falls behind)
-MAESTRO_EVERY_S = 0.25  # (note-ons a second sent to Maestro: counted over this; more than its lowered limit =
-# it's leaving notes out)
-OVER_HOLD_S, OVER_EVERY_S, OVER_AVG_S = 4.0, 1.0, 4.0  # (tries faster leave a few notes out every 2-3 s)
-EASY_S = 1.5  # Slow down: a loaded MIDI asking for almost no notes this long = its busy part is over, straight to 1x
-GROUP_MOST = 16  # synths side by side playing a loaded MIDI at most (Settings → Sound)
-GROUP_DEFAULT = max(1, min(GROUP_MOST, (os.cpu_count() or 4) // 2))  # ... to start: half the cores (user
-# 2026-10-24: every core would halt the PC)
+STUCK_PLAY_S = 5.0  # seconds Kestrel may go silent while playing (its driver stuck) before it is stopped
+QUIET_S = 3.0  # seconds after the last key or click before a question may show (quiet_now)
+SCRUB_POLL_MS = 50  # right-drag listening held still: listened to again this often until exact
+# red Overloaded text: held OVER_HOLD_S after an overload; number updates at most every OVER_EVERY_S, averaged over
+# OVER_AVG_S (user 2026-10-29: it flashed)
+MAESTRO_LATE = 100.0  # Maestro's render load above this = its sound falls behind
+MAESTRO_EVERY_S = 0.25  # window (s) over which note-ons sent to Maestro are counted; over its lowered limit = notes
+# left out
+OVER_HOLD_S, OVER_EVERY_S, OVER_AVG_S = 4.0, 1.0, 4.0  # shorter tries leave notes out every 2-3 s
+EASY_S = 1.5  # a loaded MIDI asking for almost no notes this long = its busy part is over: back to 1x
+GROUP_MOST = 16  # most synths side by side for a loaded MIDI (Settings → Sound)
+GROUP_DEFAULT = max(1, min(GROUP_MOST, (os.cpu_count() or 4) // 2))  # starting value: half the cores (user 2026-10-24:
+# every core would halt the PC)
 
 
 def font_sig(path):
-    """The soundfont file as its size, time changed and path (Auto's run-on measured for exactly it), None: none."""
+    """Soundfont file -> key of its size, time changed and path (None: no path, or unreadable)"""
     try:
         st = os.stat(path) if path else None
     except OSError:
@@ -49,30 +49,26 @@ def font_sig(path):
 
 
 def fonts_sig(paths):
-    """font_sig of every soundfont in the list ("|" between; one soundfont = its own font_sig), None: none / one
-    missing. Auto's run-on is made by the whole list (hunt 2026-10-25: keyed on the top one, changes under it were
-    never measured again)."""
+    """Soundfont list -> font_sig keys joined by "|" (None: none, or one missing). The whole list on purpose: keying the
+    top one missed changes under it."""
     sigs = [font_sig(p) for p in paths]
     return "|".join(sigs) if sigs and None not in sigs else None
 
 
 def kestrel_voices_top(err):
-    """The most voices this graphics card takes, from Kestrel's refusal to open with more ("... cap --max-voices at
-    16519104 ..."), else None."""
+    """Kestrel's refusal text -> the voice cap it names (None: no cap in it)"""
     import re
     m = re.search(r"max-voices at (\d+)", str(err or ""))
     return int(m.group(1)) if m else None
 
 
 def _same_opts(a, b):
-    """Kestrel opened with settings a = with b ("lower" changes while open: never counts)."""
+    """Same Kestrel settings? "lower" is ignored: it changes while open"""
     return {k: v for k, v in a.items() if k != "lower"} == {k: v for k, v in b.items() if k != "lower"}
 
 
 def scrub_note(out, ch, p, vel):
-    """Right-drag listening's note on / off: channel None = a piano roll row played in 31-EDO, -1 - n = a row played
-    on channel n (31-EDO's channel groups: its octaves), else as it is (a loaded MIDI's notes stay as written then,
-    like playback)."""
+    """Right-drag note on / off: None or -1-n = a 31-EDO row (on channel 0 / n), else the channel as written"""
     if ch is None or ch < 0:
         out.note(0 if ch is None else -1 - ch, p, vel, rows=True)
     else:
@@ -80,16 +76,13 @@ def scrub_note(out, ch, p, vel):
 
 
 def edo_place(ch):
-    """A channel as right-drag listening tells 31-EDO rows apart: its place in its group (0-2: channels 1 and 4 sound
-    a row alike, so one key; "Overlaps keep their pitch" puts overlaps there), channel 10 as itself (drums)."""
+    """channel -> its place in its 31-EDO group (0-2); channel 10 stays 9 (drums)"""
     return 9 if ch == 9 else int(EDO_LANE[ch & 15])
 
 
 def swept_keys(notes, tuned, use10):
-    """Right-drag listening: {(channel, key): (start, velocity)} of the latest note to start on each key among these
-    rows (the first of them when several start together), keys in the order they first come; a faint track's copy
-    (velocity -2 - v) at its own velocity; tuned (31-EDO) = the channel's place in its group (edo_place). All at once:
-    one note at a time took 24-82 ms a mouse step over millions of notes."""
+    """Notes -> {(channel, key): (start, velocity)} of each key's latest note, keys in first-come order; tuned = 31-EDO
+    places. Vectorised on purpose: a per-note loop took 24-82 ms a mouse step."""
     if not len(notes):
         return {}
     notes = np.asarray(notes, np.int64)
@@ -98,48 +91,48 @@ def swept_keys(notes, tuned, use10):
     ch = channels_of(notes[:, 4], use10)
     if tuned:
         ch = -1 - np.where(ch == 9, 9, np.asarray(EDO_LANE, np.int64)[ch & 15])
-    code = (ch + 64) * (1 << 20) + (p + (1 << 19))  # (one number per (channel, key))
+    code = (ch + 64) * (1 << 20) + (p + (1 << 19))
     at = np.arange(len(notes))
-    o = np.lexsort((at, -s, code))  # (each key: latest start first, then the first of those)
+    o = np.lexsort((at, -s, code))  # latest start first per key, then the earliest of those
     head = np.flatnonzero(np.r_[True, code[o][1:] != code[o][:-1]])
     win = o[head]
-    first = np.minimum.reduceat(at[o], head)  # (where each key first comes)
+    first = np.minimum.reduceat(at[o], head)  # where each key first comes in the input
     win = win[np.argsort(first, kind="stable")]
     return dict(zip(zip(ch[win].tolist(), p[win].tolist()), zip(s[win].tolist(), v[win].tolist())))
 
 
 def readable(n):
-    """n to 3 figures for the status line's red text (466,814 -> 467,000: it changes every moment, unreadable)."""
+    """n rounded to 3 figures (466,814 -> 467,000) so the status text stays readable"""
     n = int(round(n))
     return n if n < 1000 else int(round(n, 3 - len(str(n))))
 
 
-TAP_VELOCITY = 100  # a piano key pressed while picking Glissando keys (tap_key)
-AHEAD_IDLE_MS = 150  # Rendered ahead's making while stopped looks this often (M2)
-READY_AFTER_MS = 1500  # Built-in BASSMIDI made ready this long after the start (ready_builtin); None = never (tests)
-END_SHARE = 0.9  # End: the play line this far across the view (the last notes in view before it)
-STOP_MODES = ("stay", "back", "back_still")  # Settings → Sound "When playback stops" (stopped_back; user 2026-11-23)
-LIVE_SETTLE_S = 0.4  # a synth opened right at Space runs this long before the notes (hunt 2026-10-25: a new BASSMIDI
-# stream lost its first 12-46 ms; notes 0.4 s after it opened lost none)
+TAP_VELOCITY = 100  # velocity of a piano key tapped while picking Glissando keys
+AHEAD_IDLE_MS = 150  # how often Rendered ahead's making is checked while stopped (ms)
+READY_AFTER_MS = 1500  # ms after the start that Built-in BASSMIDI is made ready (ready_builtin); None = never (tests)
+END_SHARE = 0.9  # End key: the play line this far across the view (share of its width)
+STOP_MODES = ("stay", "back", "back_still")  # Settings → Sound "When playback stops" choices (stopped_back; user
+# 2026-11-23)
+LIVE_SETTLE_S = 0.4  # seconds a freshly opened synth runs before the first notes (a new BASSMIDI stream lost its first
+# 12-46 ms)
 
 
 class Playback:
     """Mixed into App."""
 
     def waiting_play(self):
-        """A Play is waiting for Built-in's or Maestro's background open."""
+        """True while a Play waits for Built-in's or Maestro's background open."""
         return bool(self._live_job and self._live_job["play"]) or bool(self._maestro_job and self._maestro_job["play"])
 
     def forget_waiting_play(self):
-        """Stop / Esc / Space / another MIDI out: the Play waiting for a background open never starts (what opens
-        is kept for the next open, or closed by midi_device_picked)."""
+        """Drops the Play waiting for a background open (the open itself is kept)."""
         if self._live_job:
             self._live_job["play"] = None
         if self._maestro_job:
             self._maestro_job["play"] = None
 
     def toggle_play(self):
-        if self.waiting_play():  # (Space while it waits = Stop)
+        if self.waiting_play():  # Space while waiting = Stop
             self.forget_waiting_play()
             return
         if self.player.running:
@@ -149,9 +142,8 @@ class Playback:
             self.start_play()
 
     def stopped_back(self):
-        """After the user's Stop / the song's end (never a stop the program makes to start again): Settings → Sound
-        "When playback stops" (user 2026-11-23, like Domino's): stay / back to where the play line was set last
-        (scrolled there) / back there without scrolling (the next Play scrolls)."""
+        """After the user's Stop or song end (not the program's own stops): stay, or back to the play line (back scrolls
+        there), per Settings → Sound (user 2026-11-23, like Domino's)."""
         mode = self.stop_mode.get()
         if mode not in ("back", "back_still"):
             return
@@ -162,8 +154,8 @@ class Playback:
         self.schedule_autosave()
 
     def see_playhead(self, right=False):
-        """The piano roll (and a shown track list) scrolled so the play line shows, like a page turn; zoom kept.
-        right: the line near the right edge (End: the last notes before it stay in view, user 2026-11-23)."""
+        """Scrolls the piano roll and track list so the play line shows; right = line near the right edge (End key; user
+        2026-11-23: last notes stay in view)"""
         roll = self.roll
         if roll.sx is not None:
             x = roll.t2x(self.playhead)
@@ -182,8 +174,7 @@ class Playback:
                 tracks.request_redraw()
 
     def playhead_key(self, end):
-        """Home = the play line to the start, End = to the last note's end (user 2026-11-23); shown, and playing goes
-        on from there."""
+        """Home / End: play line to the start / last note's end; playing goes on from there (user 2026-11-23)"""
         if end:
             n = self.rendered
             beat = int(n[:, 1].max()) / self.ppq if len(n) else 0.0
@@ -201,12 +192,11 @@ class Playback:
             self.start_play(keep=True)
 
     def start_play(self, keep=False):
-        """keep = started again at once (play line moved while playing, new PPQ): Built-in BASSMIDI keeps a voice
-        limit lowered by itself."""
+        """keep = restarted at once (line moved while playing): Built-in keeps its self-lowered voice limit"""
         self.scrub_end()
-        if not keep:  # (a "back" stop mode returns here: stopped_back)
+        if not keep:
             self.play_from = self.playhead
-        self.colour_edit_leave()  # (a colour step being edited: heard whole, its later steps back; PLAN.md stage C)
+        self.colour_edit_leave()  # a colour step being edited plays whole, its later steps back
         try:
             ppq, bpm, beats = self.read_project()
         except ValueError as e:
@@ -219,112 +209,112 @@ class Playback:
         made = self._kestrel_made
         if dev == KESTREL and made is not None and made[0] is not None and (
                 not _same_opts(made[0].opts, self.kestrel_opts) or list(made[2]) != font_list(self.hz_preview)):
-            # (a setting / the soundfonts changed while it started: started again with the small window, never in
-            # the main one, which froze for its seconds, hunts 2026-10-28)
+            # a setting or soundfont changed during its start: started again in the small window (the main one froze)
             made[0].close()
             self._kestrel_made = None
         if dev == KESTREL and not (self.out.handle and self.out.name == dev) and self._kestrel_made is None:
-            self.kestrel_first(keep)  # (plays once it's started)
+            self.kestrel_first(keep)  # plays once Kestrel is started
             return
         if dev == MAESTRO and not (self.out.handle and self.out.name == dev) and self._maestro_made is None:
-            self.maestro_first(keep)  # (plays once it's open)
+            self.maestro_first(keep)  # plays once Maestro is open
             return
         fresh = dev == BUILTIN and not (self.out.handle and self.out.name == dev)
         err = self.out.open(dev)
-        if err and dev == BUILTIN and self._live_job is not None:  # (opening apart: the play goes on when it's ready)
+        if err and dev == BUILTIN and self._live_job is not None:  # opening in the background: the play goes on when
+        # ready
             self._live_job["play"] = (keep,)
             return
-        while err and dev in (BUILTIN, KESTREL) and self.font_failed:  # (moved, gone, broken: offer another)
+        while err and dev in (BUILTIN, KESTREL) and self.font_failed:  # soundfont moved, gone or broken: offer another
             if not messagebox.askyesno(tr("app.spiderweb_2"), err + "\n\n" + tr("synth.pick_other"), parent=self) \
                     or not self.pick_soundfont(self.font_failed):
                 return
             err = self.out.open(dev)
-        if err is None and self.out.name == MAESTRO:  # (its delay read again; turned off / stopped = said)
+        if err is None and self.out.name == MAESTRO:  # re-read Maestro's delay; off or stopped = said
             err = self.maestro_problem(self.out.handle.refresh())
         if err:
             messagebox.showerror(tr("app.spiderweb_2"), err)
             return
-        if fresh and self.out.handle:  # (opened just now, not ahead by ready_builtin: it runs a moment first)
+        if fresh and self.out.handle:  # just opened here, not by ready_builtin: waits a moment to settle
             time.sleep(LIVE_SETTLE_S)
-        if self.hz_window:  # (one thing plays at a time, user)
+        if self.hz_window:  # one thing plays at a time (user)
             self.hz_window.preview.stop_play()
             self.hz_window.draw_preview()
-        # (Overlapping shapes keep their colours: shapes overlapping on a key share its channel, render keep)
+        # overlapping shapes on one key share a channel, so they keep their colours
         self.player.shared = self.rows_apart()
-        # (Rendered ahead: the loaded MIDI is made ahead with the rest, files/ahead_loaded.py; not played live too)
-        # (31-EDO's Loaded MIDI tick: its notes go along with your own instead, play_apart)
+        # Rendered ahead makes the loaded MIDI ahead, not live (files/ahead_loaded.py)
+        # 31-EDO's loaded MIDI goes along with your notes instead (play_apart)
         along = self.loaded is not None and self.out.name != AHEAD and not self.edo_loaded()
         self.player.along = along
         rendered, ccs, ports = self.play_parts(ppq, bpm)
         end, tempo = self.end_and_tempo(ppq, bpm, beats, self.playhead)
         self.player.ready = None
-        self.player.head = 0.0  # (start_loaded sets it for Built-in BASSMIDI's synths)
+        self.player.head = 0.0  # start_loaded sets it for Built-in
         self.player.stop()
-        self.drop_route()  # (after the Stop's note-offs went to the last play's group)
-        if self.player.device_stuck:  # (a send never came back: the device was let go, opened anew for this Play)
+        self.drop_route()  # after the Stop's note-offs went to the last group
+        if self.player.device_stuck:  # a send never came back: device let go, reopened for this Play
             self.device_not_answering()
             err = self.out.open(dev)
             if err:
                 messagebox.showerror(tr("app.spiderweb_2"), err)
                 return
-        self.player._clock = None  # (the loaded MIDI's feeder waits for the new line, never the last play's)
-        self.player.map = None  # (its reader waits for this play's tempo: Player.start sets it)
+        self.player._clock = None  # the loaded MIDI's feeder waits for this play's line
+        self.player.map = None  # Player.start sets it for this play's tempo
         self.piano_back()
         if self.out.name == KESTREL and self.out.handle:
             self.out.handle.fresh()
-        if along:  # (first: the play line waits until its first notes are read)
+        if along:  # the play line waits until the first notes are read
             self.start_loaded(int(round(self.playhead * ppq)))
-        elif self.edo_loaded() and self.out.name == BUILTIN:  # (31-EDO's: its instruments loaded before playing)
+        elif self.edo_loaded() and self.out.name == BUILTIN:  # 31-EDO: its instruments load before playing
             self.edo_preload()
         self.kestrel_parts()
-        self.slow_down.reset()  # (each Play at the song's own speed: Player.start too)
-        self._pace_seen = self._pace_seen_b = None  # (Kestrel's silence / BASSMIDI's notes thinned, seen)
-        self._k_drops = None  # (Kestrel's notes left out by its own lowering: count, when it last grew)
-        self._thin_hist = collections.deque()  # (a loaded MIDI's (time, notes left out, sent): notes_left_text)
-        # (the last play's count of notes left out forgotten: the new play's starts at 0, read as "left out" it showed
-        # a red Overloaded for ~5 s, hunt 2026-10-29); the steady text's hold too
+        self.slow_down.reset()  # each Play starts at the song's own speed
+        self._pace_seen = self._pace_seen_b = None  # Kestrel's silence / BASSMIDI's thinned notes, last seen
+        self._k_drops = None  # Kestrel's notes left out by its own lowering: count, last growth
+        self._thin_hist = collections.deque()  # (time, notes left out, sent) per check, for notes_left_text
+        # forget the last play's left-out count and hold (else a red Overloaded showed ~5 s)
         self._thin_seen, self._easy_since, self._ov_last = (0, 0.0), None, float("-inf")
-        if self.out.name == AHEAD:  # (the sound made ahead: files/ahead_play.py; the player runs the line)
+        if self.out.name == AHEAD:  # Rendered ahead: files/ahead_play.py runs the line
             err = self.ahead_play.start(rendered, ccs, ports, ppq, bpm, tempo, self.playhead)
             if err:
                 messagebox.showerror(tr("app.spiderweb_2"), err, parent=self)
                 return
-            self.player.ready = self.ahead_play.gate  # (the line waits there until the first batch is made)
+            self.player.ready = self.ahead_play.gate  # the line waits until the first batch is made
         self.player.start(rendered, ppq, bpm, self.playhead, end, self.picture_use10, ccs, ports, tempo)
         if self.out.name == BUILTIN:
             self.overload.start(self.out.route or self.out.handle, self.play_voices, self.play_guard.get(), keep)
         elif self.out.edo and not self.out.tuned:
             self.status.config(text=tr("app.edo31_audio_builtin_only"))
-        if self.edo_loaded():  # (its controllers too many to keep: what the tuned play leaves out, said; user)
+        if self.edo_loaded():  # 31-EDO: too many controllers to keep; what the tuned play leaves out is said on the
+        # status line (user)
             left = self.edo_left_text() if self.edo_loaded_events() is None else ""
             if left:
                 self.status.config(text=left)
-        elif self.edo_loaded_wanted():  # (too many notes to hold: as written, said; Rendered ahead too, hunt)
+        elif self.edo_loaded_wanted():  # too many notes to hold: played as written, said on the status line (Rendered
+        # ahead too)
             self.status.config(text=tr("app.edo31_loaded_too_many", n=f"{self.edo_most():,}"))
         self.play_btn.config(text=tr("app.stop_space"))
         self.roll.show_playhead(start=True)
-        if self.loaded is not None:  # (a redraw now: the loaded notes' exact pictures start reading ahead the way
-            self.roll.request_redraw()  # it plays before the first page turn, roll_loaded._keep_ahead)
+        if self.loaded is not None:  # redraw now: the loaded notes' pictures read ahead (roll_loaded._keep_ahead)
+            self.roll.request_redraw()
         self._play_job = self.after(15, self._play_tick)
-        if self.out.name == AHEAD:  # (the first time: what the faint grey and the wait at Play are)
+        if self.out.name == AHEAD:  # first time only: explains the faint grey and the wait at Play
             self.after_idle(lambda: self.tips.show("ahead", wait=True))
 
     def edo_left_text(self):
-        """The status line's "left out" text for 31-EDO's Loaded MIDI tick: the loaded MIDI's pitch bends, instrument
-        changes and controller changes counted (only the kinds it has), "" when it has none."""
+        """31-EDO's status "left out" text: counts of pitch bends, instrument and controller changes (only kinds
+        present); "" if none"""
         from notes.loaded import edo_left_out
         parts = [trn(k, n, n=n) for k, n in zip(("n.pitch_bends", "n.instrument_changes", "n.controller_changes"),
                                                 edo_left_out(self.loaded)) if n]
         return tr("app.edo31_loaded_left", list=tr("app.edo31_left_sep").join(parts)) if parts else ""
 
     def kestrel_stuck(self, live, now):
-        """Kestrel made no new sound for STUCK_PLAY_S while the speakers kept taking it (silence handed out): its
-        render is stuck (a hung graphics driver never reports an error; the play line would wait forever, user
-        2026-10-29). The speakers not taking any (the sound device) doesn't count."""
+        """True when Kestrel made no sound for STUCK_PLAY_S while the speakers took it (its render hung; user
+        2026-10-29)"""
         st = live.k.stats()
         seen = getattr(self, "_k_made", None)
         if seen is None or seen[0] is not live or st["rendered"] != seen[1] or st["handed"] == seen[2]:
-            self._k_made = (live, st["rendered"], st["handed"], now)  # (making sound, or nothing taken: reset)
+            self._k_made = (live, st["rendered"], st["handed"], now)  # making sound, or nothing taken: reset
             return False
         if st["handed"] < seen[2]:
             self._k_made = None
@@ -332,7 +322,7 @@ class Playback:
         return now - seen[3] > STUCK_PLAY_S
 
     def maestro_problem(self, why):
-        """Maestro's problem() as the message shown, or None. A Play refused closes it (opened again next time)."""
+        """Maestro's problem() -> the message to show (None: fine)"""
         if why is None:
             return None
         if self.player.thread is None:
@@ -340,10 +330,8 @@ class Playback:
         return tr("playback.maestro_disabled" if why == "disabled" else "playback.maestro_stopped")
 
     def kestrel_parts(self):
-        """Kestrel: channel 10 a normal instrument on every port, as Built-in BASSMIDI plays Spiderweb's own shapes
-        (it made them drums: a GM soundfont's snare, hunt 2026-10-28), except the ports a loaded MIDI uses: its
-        channel 10 stays drums there. Each Play: the last play's choice never carries over. Maestro the same (hunt
-        2026-11-01, user picked)."""
+        """Each Play: channel 10 a normal instrument on every port, as Built-in plays Spiderweb's own shapes, except the
+        loaded MIDI's ports (drums there); Maestro the same (user picked 2026-11-01)"""
         if self.out.name not in (KESTREL, MAESTRO) or not self.out.handle:
             return
         lp = self.loaded_play
@@ -352,33 +340,29 @@ class Playback:
             self.out.handle.drum_parts(files_ports)
             return
         from files.kestrel import PART_TYPE
-        # (31-EDO: channel 10's drum notes go to port 1's channel 10, MidiOut.drum_code: drums there)
+        # 31-EDO: its drum notes go to the first port (MidiOut.drum_code), drums there
         kit = {0} if self.out.tuned and self.out.drum_code is not None else set()
         for port in range(16):
             self.out.handle.send(PART_TYPE | 9 << 8 | (1 if port in files_ports | kit else 0) << 16 | port << 24)
-        # 31-EDO (13g): its channels tuned for this play on the highest two ports the loaded MIDI leaves free (hunt
-        # 2026-10-29: on its ports they played as drums / bent its notes), else the last ones put back
+        # 31-EDO: channels tuned on the highest ports the loaded MIDI leaves free; else the last ones put back
         from files.playback import edo_ports
         self.out.tune_edo(edo_ports(files_ports | kit) if self.out.tuned else False)
-        if files_ports and not self.out.tuned:  # (31-EDO's: on free ports already)
+        if files_ports and not self.out.tuned:  # not for 31-EDO: its ports are free already
             self.out.handle.own_apart(files_ports)
 
     def play_end(self, ppq, beats, start):
-        """Where playing stops: one beat after the last note ends (a loaded MIDI's too; or after the play line if
-        already past it), rounded up to the next beat line, whatever the time signature (user 2026-11-03: a
-        quarter bar was half a beat in 2/4)."""
-        out = self.outgoing()  # (+ wrapped kept notes)
+        """Play's end beat: one beat after the last note (or the play line), rounded up to a beat line (user 2026-11-03:
+        a quarter bar was half a beat in 2/4)"""
+        out = self.outgoing()  # plus wrapped kept notes
         last = (int(out[:, 1].max()) if len(out) else 0) / ppq
         if self.loaded is not None:
-            # (the file's last tick as shown: Change visual time signature moves it)
+            # the loaded file's last tick as shown (visual time signature moves it)
             last = max(last, int(loaded_map.map_ticks(loaded_map.links(self.loaded_map), int(self.loaded.end))) / ppq)
         return float(math.ceil(max(last, start) + 1.0 - 1e-9))
 
     def end_and_tempo(self, ppq, bpm, beats, start, device=None):
-        """(play end in beats, heard tempo). Rendered ahead: the sound decides the end (Play stops once the ring
-        died away, AheadPlay.ended), so the line's own end is put past the longest ring (TAIL at the fastest tempo);
-        a quarter bar cut the soundfont's release short (user 2026-11-03). device = the MIDI out to plan for (None:
-        the open one)."""
+        """Returns (end in beats, heard tempo); Rendered ahead adds the ring's TAIL so the release isn't cut (user
+        2026-11-03: a quarter bar cut it short)"""
         end = self.play_end(ppq, beats, start)
         tempo = heard_tempo(self.tempo, bpm, ppq, int(end * ppq) + 1, self.file_heard())
         if (device or self.out.name) == AHEAD:
@@ -389,25 +373,21 @@ class Playback:
         return end, tempo
 
     def file_heard(self):
-        """A loaded MIDI's own tempo for heard_tempo (its notes keep their file time in Keep timing parts), else
-        None."""
+        """The loaded MIDI's own tempo for heard_tempo, else None"""
         from notes.loaded import file_tempos
         if self.loaded is None:
             return None
-        return loaded_map.heard(self.loaded_map, file_tempos(self.loaded))  # (the moved bars: as SHOWN)
+        return loaded_map.heard(self.loaded_map, file_tempos(self.loaded))  # the moved bars, as shown
 
     def start_loaded(self, t0):
-        """The loaded MIDI plays along from tick t0, the play line (files/play_loaded.py): Built-in BASSMIDI = its
-        own synths side by side (a LiveGroup, opened for each play), other MIDI outs = the same device. The Player
-        starts its line once the first notes are read (Player.ready)."""
+        """Starts the loaded MIDI from tick t0 (files/play_loaded.py); the line waits for its first notes"""
         from files.play_loaded import instruments, preload
         self.stop_loaded()
         synth = self.synth if self.out.name == BUILTIN else None
         if synth is None or not synth.presets_missing(*instruments(self.loaded)):
             self._start_loaded_now(t0)
             return
-        # the file's instruments loaded first, in the background (hunt 2026-10-25: a whole piano from a hard disk
-        # froze the window for seconds at the first Space); the play line waits for them (gate), "Loading…" shown
+        # instruments load in the background first (a whole piano froze the window); the line waits, "Loading…" shown
         gate, me, lm = threading.Event(), object(), self.loaded
         self.player.ready = gate
         self._instruments_job = me
@@ -420,7 +400,7 @@ class Playback:
                 self.after(30, done)
                 return
             if self._instruments_job is not me:
-                return  # (stopped meanwhile, or played again: that one goes on)
+                return  # stopped or played again meanwhile: leave it
             self._instruments_job = None
             self.busy(None)
             if self.player.running and self.loaded is lm:
@@ -428,9 +408,8 @@ class Playback:
         self.after(30, done)
 
     def edo_preload(self):
-        """31-EDO's Loaded MIDI tick on Built-in BASSMIDI: the file's instruments loaded in the background before the
-        play line starts (its program changes go to the main synth now: never loaded while playing, as start_loaded;
-        PLAN.md 2026-11-13), "Loading…" shown meanwhile."""
+        """31-EDO on Built-in: the file's instruments load in the background before the line starts, never while playing
+        (its program changes go to the main synth)."""
         from files.play_loaded import instruments, preload
         synth, lm = self.synth, self.loaded
         if synth is None or lm is None or not synth.presets_missing(*instruments(lm)):
@@ -453,8 +432,7 @@ class Playback:
         self.after(30, done)
 
     def _start_loaded_now(self, t0, gate=None):
-        """start_loaded once the file's instruments are loaded. gate = the play line's waiting (opened once the
-        loaded MIDI's first notes are read)."""
+        """start_loaded once the instruments are loaded; gate: the line waits on it"""
         from files.play_loaded import LoadedPlayer
         from files.playback import KDMAPI
         from files.synth import LiveGroup
@@ -465,24 +443,25 @@ class Playback:
                                               limiter=self.builtin_limiter(), own=True)
                 sinks, kind = self.loaded_group.lives, "group"
                 from files.synth import GROUP_BUFFER
-                self.player.head = GROUP_BUFFER  # (the feeder sends that far ahead: the first notes too)
+                self.player.head = GROUP_BUFFER  # the feeder sends this far ahead, the first notes too
                 self.route_to(self.loaded_group)
-            except SynthError as e:  # (its own shapes still play: told on the status line)
+            except SynthError as e:  # shapes still play; the error goes on the status line
                 self.status.config(text=str(e))
                 if gate is not None:
                     gate.set()
                 return
-        if kind == "kestrel" and not self.loaded_map:  # (its densest parts read ahead in the background, once: files/play_dense.py)
+        if kind == "kestrel" and not self.loaded_map:  # densest parts read ahead once, in the background
+        # (files/play_dense.py)
             from files.play_dense import ensure
             ensure(self.loaded)
-            if getattr(self, "_ahead_job", None) is None:  # (asked after playing, never as Play is pressed)
+            if getattr(self, "_ahead_job", None) is None:  # asked after playing, never at Play
                 self._ahead_job = self.after(1000, self.watch_ahead)
         tl = self.track_list
         lp = self.loaded_play = LoadedPlayer(self.loaded, self.player, self.out, sinks, kind,
                                              muted=tl.loaded_mutes, chain=loaded_map.links(self.loaded_map))
         if gate is None:
             self.player.ready = lp.ready
-        else:  # (the line already waits on gate: opened once this one's first notes are read, or it's stopped)
+        else:  # the line already waits on gate: opened once these notes are read, or stopped
             def pass_on():
                 while not lp.ready.wait(0.01) and self.loaded_play is lp:
                     pass
@@ -491,41 +470,38 @@ class Playback:
         lp.start(t0)
 
     def stop_loaded(self):
-        if getattr(self, "_instruments_job", None) is not None:  # (instruments still loading: that play is off)
+        if getattr(self, "_instruments_job", None) is not None:  # instruments still loading: that play is off
             self._instruments_job = None
             self.busy(None)
         if self.loaded_play is not None:
             lp, self.loaded_play = self.loaded_play, None
-            lp.stop()  # (its "all notes off": the notes play their release, like the shapes' note-offs)
+            lp.stop()  # all notes off: notes release, like the shapes' note-offs
             if lp.stuck:
                 self.device_not_answering()
         if self.loaded_group is not None:
             g, self.loaded_group = self.loaded_group, None
             if g is self.route_group and self.player.running:
-                return  # (the MIDI stopped, the shapes play on in its group's own synth: let go at their Stop)
-            # (user 2026-11-29: closing it at once faded the releases out in 60 ms; it rings on, closed once quiet)
+                return  # the shapes keep playing in this group; let go at their Stop
+            # rings on, closed once quiet (closing at once cut the releases in 60 ms; user 2026-11-29)
             if g is self.route_group:
                 self.drop_route()
             else:
                 self.ring_out(g)
 
     def route_to(self, group):
-        """Built-in BASSMIDI: the own shapes go to the loaded MIDI's group (its own synth, LiveGroup.own) while it
-        plays, sent GROUP_BUFFER early like the MIDI's notes (Player.early): ONE limiter on everything heard (hunt
-        2026-11-30: the main synth's own limiter beside the group's let both together go ~+4-6 dB over)."""
+        """Own shapes go to the loaded MIDI's group synth, sent early like its notes (one limiter for both)"""
         from files.synth import GROUP_BUFFER
         self.drop_route()
-        if getattr(group, "own", None) is None:  # (no own synth: the shapes stay on the main one, as before)
+        if getattr(group, "own", None) is None:  # no own synth: shapes stay on the main one
             return
         self.route_group = group
         self.out.route = group.own
         self.player.early = GROUP_BUFFER
-        if self.overload.running:  # ("Lower it by itself" watches the synth the shapes play on)
+        if self.overload.running:  # "Lower it by itself" watches the synth the shapes play on
             self.overload.start(group.own, self.play_voices, self.play_guard.get(), True)
 
     def drop_route(self):
-        """The own shapes back on the main synth (after the Player's Stop sent its note-offs to the group); the group
-        rings out unless the loaded MIDI still plays in it."""
+        """Shapes back on the main synth; the group rings out unless the loaded MIDI still plays in it"""
         g, self.route_group = self.route_group, None
         self.out.route = None
         self.player.early = 0.0
@@ -533,19 +509,17 @@ class Playback:
             self.ring_out(g)
 
     def device_not_answering(self):
-        """(Stop found a send to the MIDI device that never came back, Player.stop / LoadedPlayer.stop) the device is
-        let go on a thread of its own and never sent to again from here; the next Play opens it anew. Says so."""
+        """Stop found a send that never came back: device let go on a thread, reopened at the next Play; says so"""
         self.player.device_stuck = False
         if self.out.handle is not None:
             self.out.close_apart()
         self.status.config(text=tr("app.midi_device_stopped_answering"))
 
     RING_POLL_MS = 100
-    RING_MOST_S = 30.0  # (a release longer than this is cut, like the Hz preview's TAIL)
+    RING_MOST_S = 30.0  # a longer release is cut
 
     def ring_out(self, group):
-        """A stopped loaded MIDI's synths (LiveGroup) left playing their releases, closed once no voice sounds (or
-        after RING_MOST_S; at once when Spiderweb closes: close_ringing). Another Play meanwhile opens new ones."""
+        """Let a stopped group's synths ring out; closed once silent or after RING_MOST_S"""
         self._ringing.append((group, time.monotonic() + self.RING_MOST_S))
         if len(self._ringing) == 1:
             self.after(self.RING_POLL_MS, self._ring_check)
@@ -566,14 +540,14 @@ class Playback:
             self.after(self.RING_POLL_MS, self._ring_check)
 
     def close_ringing(self):
-        """Every stopped loaded MIDI's synths closed now (Spiderweb closing)."""
+        """Closes the synths of stopped loaded MIDIs when Spiderweb closes."""
         for group, _ in self._ringing:
             group.close()
         self._ringing = []
 
     def play_changed(self):
-        """The notes or the project's numbers changed while playing: it plays on with them from where it is (a new
-        PPQ: started again from there). Stopped: Rendered ahead's making while stopped builds its song again."""
+        """Notes or project numbers changed while playing: play on from here (a new PPQ restarts from here). Stopped:
+        Rendered ahead is made again."""
         if not self.player.running:
             self.ahead_play.mark_dirty()
             self.kick_ahead()
@@ -581,13 +555,13 @@ class Playback:
         try:
             ppq, bpm, beats = self.read_project()
         except ValueError:
-            return  # (a number being typed: plays on as it was)
+            return  # a number half typed: play on as it was.
         if ppq != self.player.ppq or ppq != self.ppq:
             self.stop_play()
             if ppq == self.ppq:
                 self.start_play(keep=True)
             return
-        # (the end: never before where it is, so a note deleted at the end doesn't stop it at once)
+        # the end is never before the playhead, so deleting the last note doesn't stop it at once.
         rendered, ccs, ports = self.play_parts(ppq, bpm)
         end, tempo = self.end_and_tempo(ppq, bpm, beats, self.player.position())
         self.player.update(rendered, bpm, end, self.picture_use10, ccs, ports, tempo)
@@ -595,7 +569,7 @@ class Playback:
             self.ahead_play.changed(rendered, ccs, ports, ppq, bpm, tempo)
 
     def play_tempo(self):
-        """The tempo line changed while playing: the player goes on at the new speed (the notes stay)."""
+        """Tempo line changed while playing: the player goes on at the new speed, notes kept."""
         self._tempo_play_job = None
         if not self.player.running:
             return
@@ -606,15 +580,13 @@ class Playback:
         if ppq != self.player.ppq:
             return self.play_changed()
         end = int(self.player.stop_beat * ppq) + 1
-        if self.out.name == AHEAD:  # (the sound is made at the new tempo: made again)
+        if self.out.name == AHEAD:  # Rendered ahead's sound is made again at the new tempo.
             return self.play_changed()
         self.player.set_tempo(bpm, heard_tempo(self.tempo, bpm, ppq, end, self.file_heard()))
 
     def play_parts(self, ppq, bpm, device=None):
-        """play_apart's, the CC lines as the player's messages (cc_list). 31-EDO's Loaded MIDI tick: its controllers'
-        list made once and handed over as the SAME list while nothing of it changed (a loaded MIDI's millions took ~2 s
-        at every Play and edit while playing, hunt 2026-11-13; the Player then knows it's unchanged), your own merged
-        into it when there are any."""
+        """(rendered, CC lines, ports) for the player; 31-EDO's controllers list is made once and reused while
+        unchanged."""
         rendered, msgs, ports, edo_ev = self.play_apart(ppq, bpm, device, edo_apart=True)
         own = cc_list(msgs, self.picture_use10, ports) if msgs else []
         if not edo_ev:
@@ -628,8 +600,8 @@ class Playback:
         return rendered, list(heapq.merge(own, got[1], key=lambda e: e[0])), ports
 
     def ahead_parts(self):
-        """(rendered, ccs, ports, ppq, bpm, tempo) as Play would hand Rendered ahead from the play line, while
-        stopped (M2: the MIDI out isn't open then); None while a project number is being typed."""
+        """(rendered, ccs, ports, ppq, bpm, tempo) for Rendered ahead from the play line while stopped; None while a
+        project number is being typed."""
         try:
             ppq, bpm, beats = self.read_project()
         except ValueError:
@@ -639,42 +611,41 @@ class Playback:
         return rendered, ccs, ports, ppq, bpm, tempo
 
     def kick_ahead(self):
-        """Making ahead while stopped (M2): its loop started when it's wanted and not running yet."""
+        """Starts Rendered ahead's idle loop when it's wanted and not running yet."""
         if getattr(self, "_ahead_idle_job", None) is None and self.ahead_play.idle_wanted():
             self._ahead_idle_job = self.after(AHEAD_IDLE_MS, self._ahead_idle)
 
     def _ahead_idle(self):
         self._ahead_idle_job = None
-        if self.edit_shown:  # (a colour step being edited: made once its later steps are back, PLAN.md stage C;
-            self._ahead_idle_job = self.after(AHEAD_IDLE_MS, self._ahead_idle)  # the whole result each change
-            return                                                               # undid the speed-up)
+        if self.edit_shown:  # a colour step is being edited: wait until its later steps are back (else the whole result
+        # is made again at each change).
+            self._ahead_idle_job = self.after(AHEAD_IDLE_MS, self._ahead_idle)
+            return
         try:
             go = self.ahead_play.idle()
-        except Exception as e:  # (never a dead loop with no word: logged, said once)
+        except Exception as e:  # logged and said once: never a dead loop with no word.
             errors.write_log(type(e), e, e.__traceback__, "Rendered ahead while stopped")
             return
         if not self.player.running:
-            self.show_overload()  # (M3: "Audio buffer" while making stopped; gone once not wanted)
+            self.show_overload()  # Also shows "Audio buffer" while making stopped.
         if go:
             self._ahead_idle_job = self.after(AHEAD_IDLE_MS, self._ahead_idle)
 
     def play_apart(self, ppq, bpm, device=None, edo_apart=False):
-        """(the notes, the Hz basses' CC lines {slot: messages}, the synth's ports) for the player: Built-in BASSMIDI
-        puts slots on its ports as the MIDI export does (engine.slot_ports; other MIDI outs have one port: 16 channels). A Hz
-        bass's CC lines never reach other shapes' notes while there's a free channel (hz_cc.cc_apart; files keep
-        their channels). device = the MIDI out to plan for (None: the open one). edo_apart: 31-EDO's loaded MIDI
-        messages NOT merged in but handed back as a 4th item (play_parts keeps their list)."""
+        """(notes, CC lines {slot: messages}, ports) for the player. ports: Built-in BASSMIDI's slots as the MIDI export
+        does. device: MIDI out to plan for (None: open one). edo_apart: 31-EDO's loaded messages come back as a 4th
+        item."""
         per_shape = {i: self.cc_messages(ppq, bpm, {i}) for i, sh in enumerate(self.shapes)
                      if has_cc(sh.get("hz") or {})}
         per_shape = {i: got for i, got in per_shape.items() if got}
-        # (pasted notes' CCs too, hunt 2026-10-22: as the files have them; their channels are kept for them already)
+        # pasted notes' CCs too, on the channels they keep.
         pasted = self.cc_messages(ppq, bpm, {i for i, sh in enumerate(self.shapes) if "cc" in sh}) \
             if any("cc" in sh for sh in self.shapes) else {}
-        # (tracks muted in the track list: not played; + wrapped kept notes, App.outgoing)
+        # muted tracks not played; wrapped kept notes (App.outgoing) come in too.
         heard = self.track_list.unmuted(self.outgoing())
-        edo = self.edo_loaded_rows(device)  # (31-EDO's Loaded MIDI tick: its notes as rows, beside your own)
-        edo_ev = self.edo_loaded_events(device) if edo is not None else None  # (+ its instruments / controllers)
-        if edo_ev and not edo_apart:  # (a copy: neither one's lists changed)
+        edo = self.edo_loaded_rows(device)  # 31-EDO's Loaded MIDI notes as rows, beside your own.
+        edo_ev = self.edo_loaded_events(device) if edo is not None else None  # plus its instruments and controllers.
+        if edo_ev and not edo_apart:  # a copy: the lists are not changed.
             pasted = {s: list(ms) for s, ms in pasted.items()}
             for s, ms in edo_ev.items():
                 pasted[s] = pasted.get(s, []) + ms
@@ -690,8 +661,8 @@ class Playback:
         if not per_shape and not any(pasted.values()):
             return done(with_edo(heard), {}, ports if edo_apart and edo_ev else 0)
         if per_shape and self.edo_heard(device or self.out.name):
-            # (31-EDO played tuned: the channel sets the octave, so a moved Hz bass jumped 2 / 4 octaves; its CC lines
-            # go to every channel of its channel's group, like the files' players: playback.edo_fan)
+            # 31-EDO played tuned: its CC lines go to every channel of its group (the channel sets the octave;
+            # playback.edo_fan).
             rendered, msgs = heard, {}
             for messages in per_shape.values():
                 for s, events in messages.items():
@@ -711,61 +682,61 @@ class Playback:
         self.playhead = self.player.position()
         if not self.player.running:
             self.stop_play()
-            self.stopped_back()  # (the song's end)
+            self.stopped_back()  # the song's end.
             return
         lp = self.loaded_play
-        if lp is not None and lp.error is not None:  # (its reading failed: stop, never play on silent; user)
+        if lp is not None and lp.error is not None:  # its reading failed: stop, never play on silent (user).
             self.stop_play()
             messagebox.showerror(tr("app.spiderweb_2"), tr("app.loaded_play_failed"), parent=self)
             return
-        if self.out.failed:  # (the MIDI device refused a send: unplugged; never playing on silent)
+        if self.out.failed:  # the device refused a send (unplugged): never play on silent.
             self.stop_play()
             self.device_not_answering()
             return
         live = self.out.handle if self.out.name == KESTREL else None
         now = time.perf_counter()
-        if live is not None and now - getattr(self, "_k_checked", 0.0) > 0.25:  # (its engine dead: hunt 10-28)
+        if live is not None and now - getattr(self, "_k_checked", 0.0) > 0.25:  # its engine is dead.
             self._k_checked = now
             why = live.k.error()
-            if why is None and self.kestrel_stuck(live, now):  # (its graphics driver hung: no error ever comes)
+            if why is None and self.kestrel_stuck(live, now):  # its graphics driver hung: no error comes.
                 why = "stuck"
-            if why is not None:  # (silence with "Overloaded" flickering, every later Play too: stopped, said)
+            if why is not None:  # silence with "Overloaded" flickering, even on every later Play: stopped and said.
                 self.stop_play()
-                self.out.close_apart()  # (never waits: a stuck driver held the window, hunt 2026-11-29)
+                self.out.close_apart()  # never waits: a stuck driver would hold the window.
                 self.kestrel_failed(SynthError("playback.kestrel_failed", err=why), during=True)
                 return
             from files.kestrel import DEVICE_GONE_S, STALL_S
             stalled = live.stalled_for()
-            if stalled > DEVICE_GONE_S:  # (the line waited that long for the sound device: stopped, said; Kestrel
-                self.stop_play()  # stays open, the next Play waits for the device again)
+            if stalled > DEVICE_GONE_S:  # the sound device waited this long: stopped and said.
+                self.stop_play()  # Kestrel stays open; the next Play waits for the device again.
                 messagebox.showerror(tr("app.spiderweb_2"), tr("playback.device_takes_nothing"), parent=self)
                 return
             if stalled > STALL_S and not getattr(self, "_device_wait_said", False):
                 self.status.config(text=tr("playback.waiting_for_device"))
             self._device_wait_said = stalled > STALL_S
-        if self.out.name == MAESTRO and self.out.handle is not None:  # (turned off / its engine stopped meanwhile:
-            # stopped and said, never playing on silent)
+        if self.out.name == MAESTRO and self.out.handle is not None:  # Maestro turned off or its engine stopped:
+            # stopped and said.
             err = self.maestro_problem(self.out.handle.problem())
             if err:
                 self.stop_play()
-                self.out.close()  # (the next Play opens it again: works again once it's back)
+                self.out.close()  # the next Play opens it again.
                 messagebox.showerror(tr("app.spiderweb_2"), err, parent=self)
                 return
         if self.out.name == AHEAD and self.ahead_play.playing():
             err = self.ahead_play.tick()
-            if err:  # (a piece couldn't be made: stopped and said, never playing on silent)
+            if err:  # a piece could not be made: stopped and said.
                 self.stop_play()
                 messagebox.showerror(tr("app.spiderweb_2"), err, parent=self)
                 return
-            if self.ahead_play.ended():  # (the ring died away: stops there, user 2026-11-03)
+            if self.ahead_play.ended():  # the ring died away: stops there (user 2026-11-03).
                 self.stop_play()
                 self.stopped_back()
                 return
             pmap = self.player.map
             if pmap is not None:
                 sec = self.ahead_play.heard_sec(pmap)
-                # (the line = the heard sound; silence while waiting = the line held where the sound waits: the
-                # frame handed out next. Held at "where it is now" it crept on a tick at a time, user 2026-11-03)
+                # silence while waiting: the line holds where the sound waits (the next frame handed out). Held at
+                # "where it is now" it crept a tick at a time (user 2026-11-03).
                 now_sec = self.ahead_play.sec_on(self.ahead_play.play_at, pmap) if sec is None else sec
                 if sec is None or abs(pmap.sec(self.playhead * self.player.ppq) - sec) > FOLLOW_S:
                     self.player.follow(now_sec)
@@ -775,29 +746,27 @@ class Playback:
         self._play_job = self.after(15, self._play_tick)
 
     def slowing(self):
-        """The Slow down tick of the MIDI out in use (13f; other MIDI outs have none)."""
+        """The Slow down tick of the MIDI out in use; other outs have none."""
         return self.slow_kestrel.get() if self.out.name == KESTREL else \
             self.slow_builtin.get() if self.out.name == BUILTIN else False
 
     def on_slow_down(self):
-        """A Slow down tick changed: off = back to the song's own speed at once."""
+        """Slow down ticked: off goes back to the song's speed at once."""
         if not self.slowing() and self.player.speed != 1.0:
             self.player.set_speed(1.0)
         self.slow_down.reset()
         self.show_overload()
 
     def pace_play(self, now):
-        """13f: the synth's load -> the speed the song plays at (files/slow_down.py), while its tick is on.
-        "Lower it by itself" (both synths) waits until it's at the slowest (user: slow down first), or where slowing
-        stopped helping (SlowDown.floor, user 2026-10-29), and on the way
-        back gives its notes / voices back BEFORE the speed climbs (hunt 2026-10-29: handed back at 11 %, the full
-        limit came back at once and the stutter with it)."""
+        """Sets the speed from the synth's load while Slow down is on (files/slow_down.py). "Lower it by itself" waits
+        until the slowest speed (user: slow down first) or where slowing stopped helping (user 2026-10-29), and gives
+        notes / voices back before the speed climbs."""
         from files.slow_down import FIT
         on = self.slowing()
         if not on and self.player.speed != 1.0:
             self.player.set_speed(1.0)
-        self._pace_fit = FIT  # (Kestrel: its block time; BASSMIDI: play_load)
-        self._pace_lower = True  # (play_load: False = what's overloaded is something "Lower it by itself" can't help)
+        self._pace_fit = FIT  # fit: Kestrel's block time; BASSMIDI: play_load.
+        self._pace_lower = True  # False: what's overloaded is something Lower it by itself can't help.
         load, behind, easy, lowered, effort = self.play_load()
         if on:
             can_lower = (self.kestrel_opts["lower"] if self.out.name == KESTREL else self.play_guard.get()) and \
@@ -806,18 +775,18 @@ class Playback:
                                     fit=self._pace_fit)
             if v is not None:
                 self.player.set_speed(v)
-        free = not on or self.slow_down.floored or lowered  # (at 10 %, or where slowing stopped helping)
+        free = not on or self.slow_down.floored or lowered  # at 10 %, or where slowing stopped helping.
         if self.overload.running:
             guard = self.play_guard.get() and free
             if self.overload.guard != guard:
                 self.overload.set_guard(guard)
         if self.out.name == KESTREL and self.out.handle and self.player.running:
-            self.out.handle.k.set_lower(self.kestrel_opts["lower"] and free)  # (a flag the render thread reads)
+            self.out.handle.k.set_lower(self.kestrel_opts["lower"] and free)  # the render thread reads this flag.
 
     def play_load(self):
-        """(the synth's load = time making the sound / the time it lasts, None = not known; whether the sound broke
-        up lately; clearly room to spare; "Lower it by itself" still holding notes / voices back; how hard the synth
-        works, to see whether slowing helps, None = not known)."""
+        """(load, behind, easy, lowered, effort): load = sound time / its length (None: unknown); behind = broke up
+        lately; easy = room to spare; lowered = Lower it by itself holds back; effort = how hard it works (None:
+        unknown)."""
         if self.out.name == KESTREL and self.out.handle:
             from files.kestrel import RATE as K_RATE
             from files.slow_down import queue_load
@@ -825,39 +794,33 @@ class Playback:
             st = k.stats()
             seen, self._pace_seen = getattr(self, "_pace_seen", None), st["silence"]
             behind = seen is not None and st["silence"] > seen
-            # (never "easy" either: quick blocks at 10 % say nothing about 30 %, real Lagtester at 1 M voices
-            # 2026-10-29: it forgot the speed that broke up, climbed to 31 % and broke up again)
+            # easy is never set: quick blocks at 10 % say nothing about 30 %.
             easy = False
-            # (its own lowering never goes back to "no limit" while on, only climbs past what's asked: holding back =
-            # notes left out within the last second)
+            # its own lowering never returns to "no limit" while on; holding back = notes left out in the last second.
             drops = st.get("budget_dropped", 0)
             was = getattr(self, "_k_drops", None) or (drops, float("-inf"))
             now = time.perf_counter()
             self._k_drops = (drops, now if drops > was[0] else was[1])
             lowered = now - self._k_drops[1] < 1.0
-            # (by the blocks made ahead still waiting, as its own "Lower it by itself" judges: a slow block with
-            # every ready block still there is heard fine)
+            # judged by the blocks made ahead still waiting: a slow block with all of them ready is heard fine.
             effort = st["last_block_us"] / (k.block / K_RATE * 1e6) if st.get("last_block_us") else None
             return queue_load((st["rendered"] - st["handed"]) / k.block, k.ahead), behind, easy, lowered, effort
-        if self.out.name == BUILTIN:  # (read by the Overload watcher / the loaded MIDI's feeder: never BASS here)
+        if self.out.name == BUILTIN:  # read by the Overload watcher and the loaded MIDI's feeder; never BASS here.
             lp, o = self.loaded_play, self.overload
             loads = [x for x in (o.load, lp.load if lp is not None else None) if x is not None]
             thinned = lp.thinned if lp is not None else 0
             seen, self._pace_seen_b = getattr(self, "_pace_seen_b", None), thinned
-            # (sound missing within the last second, judged as "Overloaded" is; or notes left out since the last look)
+            # sound missing in the last second, as Overloaded judges it; or notes left out since the last look.
             behind = bool(getattr(o, "over", False)) or (seen is not None and thinned > seen)
             lowered = bool(getattr(o, "guard", False)) and getattr(o, "now_limit", 0) < getattr(o, "limit", 0)
             if not loads:
                 return None, behind, False, lowered, None
-            # (a busy synth that still makes its sound in time isn't heard, user 2026-10-29: "fine means no
-            # stuttering": from 95 % only; under 90 % with nothing lost = calm, it may speed up again (hunt: between 50
-            # and 95 % it stayed slowed for good))
+            # a busy synth that still makes its sound in time is not heard (user 2026-10-29: "fine means no
+            # stuttering"). Counts from 95 % only; under 90 % with nothing lost it may speed up again.
             c = max(loads)
-            # (its work, to climb back as fast as fits (user 2026-10-29: slow, Kestrel's fast) and to see whether
-            # slowing helps. WHICH SIDE is busy (hunt 2026-10-29): own shapes' synth (its CPU: the measured climb, and
-            # "Lower it by itself" can lower its voices) or a loaded MIDI's note budget (note-ons asked / budget: its
-            # chords come in one go at any speed, so careful tries; "Lower it by itself" never touches those notes:
-            # no hand-over, slowing goes on to 10 %)
+            # its work: how fast to climb back (user 2026-10-29: slow, Kestrel's fast) and whether slowing helps. Busy
+            # side: own shapes' synth (CPU; Lower it by itself can lower its voices), or a loaded MIDI's note budget
+            # (chords come in one go; Lower it by itself never touches those notes, slowing goes on to 10 %).
             from files.slow_down import FIT_CPU
             asked = lp.asked if lp is not None and lp.sinks else None
             main = o.load if o.load is not None else 0.0
@@ -865,11 +828,10 @@ class Playback:
             effort = main if own else max(asked, lp.load or 0.0)
             self._pace_fit = FIT_CPU if own else None
             self._pace_lower = own
-            # (the busy part over = straight back: only after EASY_S of the loaded MIDI asking for almost nothing,
-            # none left out, own shapes' synth calm too (hunt 2026-10-29: one 0.1 s look between two chords said
-            # "over", it swung 100 % <-> 54 % every beat; over a quiet intro own spam swung too))
+            # the busy part is over: straight back only after EASY_S of a quiet loaded MIDI, none left out, own synth
+            # calm too.
             now = time.perf_counter()
-            # (own shapes' CPU as it would be at 1x: calm at 73 % speed can be overloaded at 1x)
+            # own shapes' CPU as at 1x: calm at 73 % speed can still overload at 1x.
             quiet = asked is not None and asked < 0.05 and not behind and main / max(self.player.speed, 0.1) < FIT_CPU
             self._easy_since = (getattr(self, "_easy_since", None) or now) if quiet else None
             easy = quiet and now - self._easy_since >= EASY_S
@@ -887,12 +849,12 @@ class Playback:
             if self.player.device_stuck:
                 self.device_not_answering()
             self.roll.show_playhead()
-            self.stopped_at = time.monotonic()  # (the autosave waits a few quiet seconds after Stop: project.autosave)
+            self.stopped_at = time.monotonic()  # autosave waits a few quiet seconds after Stop.
             self.schedule_autosave()
-        self.drop_route()  # (after the Stop's note-offs went to the group: the group rings out with them)
-        self.ahead_play.stop()  # (fades out; what's made is kept for the next Play)
-        self.ahead_play.forget_closed()  # (... unless its MIDI was closed: New closes it first, hunt 2026-11-03)
-        self.ahead_play.draw_grey()  # (its grey goes; making while stopped shows its own, M2)
+        self.drop_route()  # after Stop's note-offs go to the group, which rings out with them.
+        self.ahead_play.stop()  # fades out; the made sound is kept for the next Play.
+        self.ahead_play.forget_closed()  # unless its MIDI was closed (New closes it first).
+        self.ahead_play.draw_grey()  # its grey goes; making while stopped shows its own.
         self.kick_ahead()
         self.stop_loaded()
         self.piano_back()
@@ -901,22 +863,21 @@ class Playback:
         self.play_btn.config(text=tr("app.play_space"))
 
     def piano_back(self):
-        """(A Windows MIDI device / OmniMIDI: the loaded MIDI and the shapes share its 16 channels) bank 0 + the
-        piano on every channel, at every play's start and stop: a loaded MIDI's instruments never stay on for the
-        shapes (hunt 2026-10-25; user: own shapes always the piano). Built-in BASSMIDI plays a loaded MIDI on synths
-        of its own; Kestrel: KestrelOut.fresh."""
+        """For Windows MIDI devices and OmniMIDI: bank 0 + piano on every channel at each Play's start and stop, so a
+        loaded MIDI's instruments never stay on for the shapes (user: own shapes always the piano). Not for Built-in
+        BASSMIDI or Kestrel."""
         if self.out.handle is None or self.out.name in (BUILTIN, KESTREL):
             return
-        # (Maestro: the loaded MIDI's tracks on their own ports, the shapes on the first LIVE_PORTS: all 16 ports)
+        # Maestro: the loaded MIDI's tracks on their own ports (all 16); shapes on the first LIVE_PORTS.
         for port in range(16 if self.out.name == MAESTRO else 1):
             for ch in range(16):
                 for m in (0xB0 | ch, 0xB0 | ch | 32 << 8, 0xC0 | ch):
                     self.out.send(m | port << 24)
 
     def notes_left_text(self, lp, now):
-        """A loaded MIDI on Built-in BASSMIDI: "Overloaded: 12,000 notes left out a second (24 %)" over the last
-        second (its note budget leaves note starts out; user 2026-10-29: the number and the share)."""
-        hist = self._thin_hist  # (filled every play tick by show_overload: an average over OVER_AVG_S)
+        """Text "Overloaded: N notes left out a second (P %)" over the last second, for a loaded MIDI on Built-in
+        BASSMIDI (user 2026-10-29: the number and the share)."""
+        hist = self._thin_hist  # filled each play tick by show_overload; averaged over OVER_AVG_S.
         t0, th0, se0 = hist[0] if hist else (now, lp.thinned, lp.sent)
         if now - t0 < 0.2:
             return tr("app.overloaded")
@@ -927,12 +888,11 @@ class Playback:
                   p=max(1, round(100 * left / max(1, left + sent))))
 
     def show_overload(self):
-        """The red text at the status line's right end (and in Settings → Sound): "Overloaded", with the
-        voices playing when the limit was lowered by itself (Kestrel's too), a loaded MIDI's notes left out a second
-        on Built-in BASSMIDI (user 2026-10-29)."""
+        """Sets the red "Overloaded" text at the status line's right end (and in Settings, Sound): with the voice count
+        when Lower it by itself cut them, and notes left out a second (user 2026-10-29)."""
         text = self.overload.text()
         lp = self.loaded_play
-        if lp is not None:  # (a loaded MIDI's notes thinned for the synth within the last second: overloaded too)
+        if lp is not None:  # a loaded MIDI's notes thinned in the last second also count as overloaded.
             now = time.perf_counter()
             hist = self._thin_hist
             hist.append((now, lp.thinned, lp.sent))
@@ -943,7 +903,7 @@ class Playback:
             if not text and now - self._thin_seen[1] < 1.0:
                 text = self.notes_left_text(lp, now) if lp.sinks else tr("app.overloaded")
         if self.out.name == KESTREL and self.out.handle and self.player.running:
-            # (Kestrel (GPU): notes left out to keep up, or gaps in the sound, within the last second)
+            # Kestrel: notes left out, or gaps in the sound, in the last second.
             now = time.perf_counter()
             st = self.out.handle.k.stats()
             seen = getattr(self, "_k_seen", (None, 0.0))
@@ -954,29 +914,27 @@ class Playback:
                 seen = (key, 0.0)
             self._k_seen = seen
             if not text and now - seen[1] < 1.0:
-                # (its own lowering cut the voices: how many it lets sound now, as Built-in BASSMIDI's text)
+                # its lowering cut the voices: how many sound now (same text as Built-in BASSMIDI).
                 top = self.out.handle.opts.get("voices", self.kestrel_opts["voices"])
                 cap = st.get("voice_cap", 0)
-                m = f"{top:,}"  # (of your Max voices, user 2026-10-29)
+                m = f"{top:,}"  # of your Max voices (user 2026-10-29).
                 text = (tr("app.overloaded_1", m=m) if cap == 1 else
                         tr("app.overloaded_n", n=f"{readable(cap):,}", m=m)) if 0 < cap < top else tr("app.overloaded")
         elif self.out.name == MAESTRO and self.out.handle and self.player.running and not text:
-            # (more notes a second than its limit lets through, or its sound falling behind: notes left out, hunt
-            # 2026-11-01; Spiderweb's own sending follows its limit, play_loaded. nps_limit: <= 0.2.3 = its load
-            # limiter's lowered limit, 0 while not lowered; 0.2.4 = the limit set in Maestro, 0 = none)
+            # over its limit or sound behind: notes left out. nps_limit: 0 = none; the meaning changed in 0.2.4.
             h, now = self.out.handle, time.perf_counter()
             seen = getattr(self, "_m_ons", None)
             if seen is None or seen[0] is not h or h.ons < seen[1]:
                 seen = self._m_ons = (h, h.ons, now, 0.0)
-            elif now - seen[2] >= MAESTRO_EVERY_S:  # (note-ons a second it was asked for, lately)
+            elif now - seen[2] >= MAESTRO_EVERY_S:  # note-ons a second, measured every MAESTRO_EVERY_S.
                 seen = self._m_ons = (h, h.ons, now, (h.ons - seen[1]) / (now - seen[2]))
             st = h.stats()
             if st and (st["load"] > MAESTRO_LATE or st["nps_limit"] and seen[3] > st["nps_limit"]):
                 text = tr("app.overloaded")
         elif not self.player.running:
             self._k_seen = (None, 0.0)
-        # (steady, user 2026-10-29: it flashed in and out): shown on for OVER_HOLD_S after the last overload, its
-        # wording / number changing at most every OVER_EVERY_S; Stop clears it at once
+        # Steady (user 2026-10-29: it flashed in and out): kept for OVER_HOLD_S after the last overload; wording changes
+        # at most every OVER_EVERY_S; Stop clears it at once.
         now, shown = time.perf_counter(), self.overload_text
         if self.player.running:
             if text:
@@ -1000,9 +958,8 @@ class Playback:
                 self.builtin_window.refresh()
 
     def place_status_marks(self):
-        """The texts at the status line's right end, right to left: Rendered ahead's buffer, red "Overloaded",
-        orange "Slowed to"; a long status message stops short of them with "…" instead of running under them. (The
-        red off-range count sits after the note count instead: App.update_status.)"""
+        """Puts the status line's right-end texts right to left: buffer, Overloaded, Slowed to; a long status message
+        stops short of them."""
         free, first = 0, True
         for label, text in ((self.buffer_label, self.buffer_text), (self.overload_label, self.overload_text),
                             (self.slowed_label, self.slowed_text)):
@@ -1015,8 +972,8 @@ class Playback:
         self.status.keep_free(free)
 
     def midi_device_picked(self):
-        """MIDI out picked: the old one stops and closes (the same one picked again changes nothing, but a Windows MIDI
-        device picked again while stopped is opened anew at the next Play: plugged back in, audit 2026-12-06 row 7)."""
+        """Another MIDI out picked: the old one stops and closes. The same device picked again while stopped is closed
+        too and opens at the next Play."""
         if self.midi_device.get() == self._device_was:
             if self.out.name not in (None, BUILTIN, KESTREL, AHEAD, MAESTRO, KDMAPI) and not self.player.running:
                 self.out.close()
@@ -1026,25 +983,26 @@ class Playback:
         self.scrub_back()
         self.out.close()
         self.close_unused_made()
-        side, self._scrub_side = getattr(self, "_scrub_side", None), None  # (Kestrel / Rendered ahead's listening
-        if side is not None:  # synth: never left running beside another out, audit 2026-12-06 row 7)
+        side, self._scrub_side = getattr(self, "_scrub_side", None), None  # the Kestrel or Rendered ahead listening
+        # synth.
+        if side is not None:  # never left running beside another out.
             self._scrub_held.clear()
             side.close()
         from files import kestrel
-        if self._device_was != AHEAD:  # (Rendered ahead's made sound: let go, memory)
+        if self._device_was != AHEAD:  # drops Rendered ahead's made sound (memory).
             self.ahead_play.drop()
-            kestrel.merlin_let_go()  # (+ Merlin's kept card devices, ~500 MB: user 2026-11-29)
-        if self._device_was != KESTREL:  # (only Kestrel uses it)
+            kestrel.merlin_let_go()  # also Merlin's kept card devices (~500 MB; user 2026-11-29).
+        if self._device_was != KESTREL:
             self.drop_read_ahead()
-            if self._kestrel_job is not None:  # (a start on its way: its window closes at once, it gives up)
+            if self._kestrel_job is not None:  # a Kestrel start on its way: its window closes, it gives up.
                 self._kestrel_job["close"]()
-            if self._device_was != AHEAD:  # (Rendered ahead's pieces use the same soundfonts on the card)
-                kestrel.let_go()  # (its soundfonts kept loaded: freed, user 2026-10-28)
+            if self._device_was != AHEAD:  # Rendered ahead's pieces share the card's soundfonts.
+                kestrel.let_go()  # frees its soundfonts (kept loaded; user 2026-10-28).
         self.sync_builtin()
         self.edo_warn()
         self.edo_loaded_tidy()
         if self.hz_window:
-            self.hz_window.show_cc()  # (16 channels or plenty)
+            self.hz_window.show_cc()  # 16 channels or plenty.
         self.schedule_autosave()
         if READY_AFTER_MS is not None:
             self.after(300, self.ready_builtin)
@@ -1053,19 +1011,18 @@ class Playback:
         self.kick_ahead()
 
     def read_ahead(self):
-        """Kestrel (GPU) picked with a MIDI loaded: its densest parts read ahead now, in the background (files/
-        play_dense.py; ~20 s for Shinki), so the FIRST play has them too (user 2026-10-27; it was started by Play).
-        Only once Kestrel has started on this PC (hunt 2026-10-28: a minute and ~3 GB for one that never could)."""
+        """Kestrel picked with a MIDI loaded: reads its densest parts ahead in the background (files/play_dense.py), so
+        the first Play has them (user 2026-10-27). Only once Kestrel has started on this PC."""
         if self.loaded is not None and self.midi_device.get() == KESTREL and getattr(self, "kestrel_ok", False) \
-                and not self.loaded_map:  # (moved ticks: read live, the parts are the file's own ticks)
+                and not self.loaded_map:  # moved ticks: read live, not ahead (the ahead parts use the file's own
+                # ticks).
             from files.play_dense import ensure
             ensure(self.loaded)
             self.watch_ahead()
 
     def drop_read_ahead(self):
-        """The loaded MIDI's read-ahead stopped and let go (its MIDI going, or another MIDI out picked): it read on
-        for a minute and kept up to 3 GB after New / another MIDI / Built-in BASSMIDI (hunt 2026-10-28). Kestrel
-        picked again = read again (a second when kept on disk)."""
+        """Stops and lets go of the loaded MIDI's read-ahead when its MIDI goes or another out is picked (it could keep
+        up to 3 GB). Picking Kestrel again reads again."""
         job = getattr(self, "_ahead_job", None)
         if job is not None:
             self.after_cancel(job)
@@ -1076,20 +1033,20 @@ class Playback:
             lm.dense = None
 
     def quiet_now(self):
-        """A good moment for a question nobody asked for (hunt 2026-10-28: it popped up as Space was pressed, mid-drag,
-        as Kestrel started): not playing or starting Kestrel, no mouse button held, no key / click for QUIET_S."""
+        """True when a question may pop up: not playing or starting Kestrel, no mouse button held, no key or click for
+        QUIET_S."""
         if not getattr(self, "_quiet_bound", False):
             self._quiet_bound = True
             self._input_at, self._buttons_down = time.perf_counter(), 0
 
-            def press(e):  # (getattr: the watch outlives its counts when the window is set back as new, tests)
+            def press(e):  # getattr: the watch outlives its counts when the window is reset (tests).
                 self._input_at = time.perf_counter()
                 self._buttons_down = getattr(self, "_buttons_down", 0) + 1
 
             def release(e):
                 self._input_at = time.perf_counter()
                 self._buttons_down = max(0, getattr(self, "_buttons_down", 0) - 1)
-            from window.notes_wait import watch_input  # (every key / button, shortcuts too; never waits for notes)
+            from window.notes_wait import watch_input  # every key and button, shortcuts too; never waits for notes.
             watch_input(self, "ButtonPress", press)
             watch_input(self, "ButtonRelease", release)
             watch_input(self, "KeyPress", lambda e: setattr(self, "_input_at", time.perf_counter()))
@@ -1098,8 +1055,8 @@ class Playback:
                 and not self._buttons_down and time.perf_counter() - self._input_at >= QUIET_S)
 
     def watch_ahead(self):
-        """Once the loaded MIDI's read-ahead is all read: asks whether to keep it on disk (play_dense.may_keep;
-        never written unasked, user 2026-10-28: 3 GB). Waits while playing (a question mid-song)."""
+        """Once the read-ahead is done, asks whether to keep it on disk (never unasked; user 2026-10-28: 3 GB). Waits
+        while playing."""
         if getattr(self, "_ahead_job", None) is not None:
             self.after_cancel(self._ahead_job)
         self._ahead_job = None
@@ -1114,8 +1071,8 @@ class Playback:
             return
         from files.play_dense import decline, kept_bytes, may_keep, save
         from window.load_midi import ask_choice, size_text
-        if not may_keep(d):  # (Extract, channels, removed tracks since it was read: never asked, hunt 2026-11-25 =
-            # "about 0.1 MB" then "couldn't be kept"; offered again at the next load)
+        if not may_keep(d):  # Extract, channels or removed tracks since the read: never asked; offered again at the
+            # next load.
             d.unsaved = False
             return
         size = kept_bytes(lm)
@@ -1123,8 +1080,8 @@ class Playback:
                             tr("ks.keep_ask", name=os.path.basename(lm.path), size=size_text(size),
                                s=f"{d.took:.0f}"),
                             [("keep", tr("ks.keep_yes")), ("never", tr("ks.keep_never")),
-                             ("later", tr("ks.keep_later"))], focus="later")  # (Space / Enter never keep 3 GB)
-        if self.loaded is not lm or lm.dense is not d or not d.unsaved or not may_keep(d):  # (changed while asked)
+                             ("later", tr("ks.keep_later"))], focus="later")  # Space and Enter never keep 3 GB.
+        if self.loaded is not lm or lm.dense is not d or not d.unsaved or not may_keep(d):
             return
         if answer == "keep":
             d.unsaved = False
@@ -1133,8 +1090,7 @@ class Playback:
             th.start()
             self.status.config(text=tr("ks.keeping_status", size=size_text(size)))
 
-            def said():  # (the line says how it ended: "kept" showed before the writing was done, hunt 10-28; the
-                # real size written, the question's was a guess, user 2026-11-25)
+            def said():  # status shows the real outcome once the writing ends (user 2026-11-25)
                 if th.is_alive():
                     self.after(500, said)
                 elif self.winfo_exists():
@@ -1144,33 +1100,31 @@ class Playback:
         elif answer == "never":
             decline(d)
         else:
-            d.unsaved = False  # (asked again the next time the MIDI is loaded)
+            d.unsaved = False  # asked again the next time the MIDI is loaded
 
     def make_live(self):
-        """(MidiOut.open) The built-in synth started for playing, with the soundfont (the Hz bass preview's) and
-        voice limit set now. Raises SynthError (font_failed = the soundfont that couldn't be read, else None)."""
+        """Returns a Live built-in synth for playing; raises SynthError if it can't open."""
         self.font_failed = None
         fonts = font_list(self.hz_preview)
         if not fonts:
             raise SynthError("synth.no_font")
         made, self._live_made = self._live_made, None
-        if made is not None:  # (opened apart by live_apart)
+        if made is not None:  # opened earlier by live_apart
             if made[1] == fonts:
-                made[0].set_voices(self.play_voices)  # (opened apart: Settings may have changed meanwhile)
+                made[0].set_voices(self.play_voices)  # Settings may have changed since it opened
                 made[0].set_limiter(*self.builtin_limiter())
                 self.note_builtin()
                 self.ring_check()
                 return made[0]
             made[0].close()
-        if self._live_job is not None:  # (still opening apart: this call is told to try again)
+        if self._live_job is not None:  # still opening: try again
             raise SynthError("synth.still_opening")
         if self.synth is None:
             self.synth = Synth()
-        if self.synth.busy_now():  # (pieces / warming still read samples: waiting for them froze the window, freeze
-            # hunt 2026-11-29; opened on a thread, the play goes on when it's ready)
+        if self.synth.busy_now():  # busy reading samples: opened on a thread instead, so the window doesn't freeze
             self.live_apart(fonts)
             raise SynthError("synth.still_opening")
-        self.busy(tr("app.opening_soundfont"))  # (a big soundfont takes a moment)
+        self.busy(tr("app.opening_soundfont"))
         try:
             if self.synth.needs_open(fonts):
                 try:
@@ -1180,15 +1134,15 @@ class Playback:
                     raise
             live = Live(self.synth, self.play_voices, limiter=self.builtin_limiter())
             self.note_builtin()
-            self.ring_check()  # (Auto's CC run-on: measured from it now if it isn't known)
+            self.ring_check()  # measures Auto's CC run-on if not known yet
             return live
         finally:
             self.busy(None)
 
     def close_unused_made(self):
-        """The MIDI out changed: a synth opened apart that nobody took is closed (Maestro's on a thread)."""
+        """Closes a synth opened apart that nobody took, once the MIDI out changes."""
         dev = self.midi_device.get()
-        if self._live_made is not None and dev not in (BUILTIN, KESTREL, AHEAD):  # (those listen on it)
+        if self._live_made is not None and dev not in (BUILTIN, KESTREL, AHEAD):  # these use it
             live, self._live_made = self._live_made[0], None
             live.close()
         if self._maestro_made is not None and dev != MAESTRO:
@@ -1198,8 +1152,7 @@ class Playback:
                 close_maestro_apart(made)
 
     def maestro_open_end(self, most):
-        """(closing Spiderweb) A Maestro opening apart or opened and not taken: waits up to `most` seconds, then
-        closes it; one still opening is closed by a thread once it arrives."""
+        """Closes the apart or untaken Maestro at exit, waiting up to `most` seconds."""
         from files.playback import close_maestro_apart
         job = self._maestro_job
         made, self._maestro_made = self._maestro_made, None
@@ -1212,7 +1165,7 @@ class Playback:
         end = time.monotonic() + most
         while thread.is_alive() and time.monotonic() < end:
             time.sleep(0.02)
-        if thread.is_alive():  # (still opening: a thread of its own closes it when it arrives)
+        if thread.is_alive():
             def late():
                 thread.join()
                 if job["made"] is not None and not isinstance(job["made"], Exception):
@@ -1222,20 +1175,18 @@ class Playback:
             close_maestro_apart(job["made"])
 
     def take_maestro(self):
-        """(MidiOut.open) The Maestro opened apart by maestro_first (a MaestroOut or its error), once."""
+        """Returns the apart Maestro (or its error) and forgets it."""
         made, self._maestro_made = self._maestro_made, None
         return made
 
     def maestro_first(self, keep):
-        """Maestro opened on a thread for a play (it loads its soundfonts for seconds: the window waited, freeze hunt
-        2026-11-29), "Opening Maestro…" on the status line meanwhile; the play goes on once it's open. Play again
-        while it opens = nothing new."""
+        """Opens Maestro on a thread for a play; the play goes on once it's open."""
         if self._maestro_job is not None:
             return
         from files.playback import close_maestro_apart, make_maestro
         from files.synth import SynthError, load_dlls
         try:
-            load_dlls()  # (ours first, as MidiOut._open_maestro does)
+            load_dlls()  # our DLLs load first
         except SynthError:
             pass
         job = self._maestro_job = {"made": None, "play": (keep,)}
@@ -1244,7 +1195,7 @@ class Playback:
         def work():
             try:
                 job["made"] = make_maestro()
-            except Exception as e:  # (said by MidiOut._open_maestro like a failed open)
+            except Exception as e:  # the error is reported like a failed open
                 job["made"] = e
         thread = threading.Thread(target=work, daemon=True, name="maestro-open")
         job["thread"] = thread
@@ -1260,19 +1211,17 @@ class Playback:
                     job["made"].close()
                 return
             self.busy(None)
-            if self.midi_device.get() != MAESTRO or self.out.handle is not None:  # (another out meanwhile)
+            if self.midi_device.get() != MAESTRO or self.out.handle is not None:  # the MIDI out changed meanwhile
                 if not isinstance(job["made"], Exception):
                     close_maestro_apart(job["made"])
                 return
             self._maestro_made = job["made"]
-            if job["play"] is not None and not self.player.running:  # (Stop meanwhile: kept for the next open)
+            if job["play"] is not None and not self.player.running:  # stopped meanwhile: kept for the next open
                 self.start_play(keep)
         self.after(30, done)
 
     def live_apart(self, fonts):
-        """Built-in BASSMIDI's synth opened on a thread (make_live found the soundfonts / samples busy): the status
-        line says so; a Play waiting for it (start_play sets job["play"]) goes on once it's ready, else the next
-        open takes it (_live_made)."""
+        """Opens the built-in synth on a thread; a waiting Play goes on once it's ready."""
         synth, voices, limiter = self.synth, self.play_voices, self.builtin_limiter()
         job = self._live_job = {"play": None, "live": None, "err": None}
         self.busy(tr("app.opening_soundfont"))
@@ -1284,7 +1233,7 @@ class Playback:
                 job["live"] = Live(synth, voices, limiter=limiter)
             except SynthError as e:
                 job["err"] = e
-            except Exception as e:  # (said like a failed start)
+            except Exception as e:  # reported as a failed start
                 job["err"] = SynthError("synth.failed", err=e)
         thread = threading.Thread(target=work, daemon=True, name="live-open")
         thread.start()
@@ -1306,7 +1255,7 @@ class Playback:
                     self.status.config(text=str(err))
                 return
             if font_list(self.hz_preview) != fonts or self.midi_device.get() not in (BUILTIN, KESTREL, AHEAD):
-                live.close()  # (picked again / another MIDI out meanwhile: opened anew at the next note)
+                live.close()  # stale (font or MIDI out changed): closed; opens again at the next note
                 return
             self._live_made = (live, fonts)
             if play is not None and not self.player.running:
@@ -1314,12 +1263,9 @@ class Playback:
         self.after(30, done)
 
     def ready_builtin(self):
-        """Built-in BASSMIDI made ready before the first Space (user 2026-10-25: "the first play after the app is
-        opened will always make the wonky sound", soundfonts on a hard disk): the soundfonts opened and the start
-        of every piano sound loaded in the background (Synth.warm_piano: its live stream can't load them ahead,
-        they came from the disk while playing), then the synth itself opened, so it already runs at the first
-        note (a new one lost its first moments). After the start (READY_AFTER_MS), a soundfont change and picking
-        Built-in BASSMIDI. Anything wrong = nothing done here: said when it plays."""
+        """Opens the built-in synth in the background so the first play has no delay (user 2026-10-25). Warms the piano
+        samples first: a live stream can't load them ahead, so the first notes would stutter. Does nothing on
+        failure."""
         if self.midi_device.get() != BUILTIN or self.out.handle is not None:
             return
         fonts = font_list(self.hz_preview)
@@ -1349,57 +1295,55 @@ class Playback:
             if (self._ready_job is me and self.winfo_exists() and self.midi_device.get() == BUILTIN
                     and self.out.handle is None and not self.player.running and font_list(self.hz_preview) == fonts
                     and not synth.needs_open(fonts)):
-                self.out.open(BUILTIN)  # (quick now: the soundfonts are open)
+                self.out.open(BUILTIN)  # soundfonts are already open: quick
         self.after(100, done)
 
     def sync_builtin(self):
-        """Settings → Sound shows Built-in BASSMIDI's / Kestrel's / Rendered ahead's settings only while it's the MIDI
+        """Shows the Sound settings of the built-in, Kestrel and Rendered ahead outs only while one of them is the MIDI
         out."""
         on = self.midi_device.get() in (BUILTIN, KESTREL, AHEAD)
-        w = self.builtin_window  # (in Settings → Sound while that's open)
+        w = self.builtin_window  # the Sound panel, if open
         if w is not None and w.winfo_exists():
             if on:
-                w.refresh()  # (the soundfont's name)
+                w.refresh()  # shows the soundfont name
             else:
                 w.take_voices()
             w.master.winfo_toplevel().show_builtin()
 
     def fresh_builtin(self):
-        """Built-in BASSMIDI open with another soundfont than the shared one (one picked where nobody told this
-        window, e.g. the Hz window asking when its file is gone): closed, so it opens the new one."""
+        """Closes the open built-in or Kestrel synth when its soundfonts or options differ from the current ones."""
         live = self.out.handle
         opened = getattr(live, "font_paths", None) or [p for p in [getattr(live, "font_path", None)] if p]
         if self.out.name in (BUILTIN, KESTREL) and live and list(opened) != font_list(self.hz_preview):
             self.out.close()
         elif self.out.name == KESTREL and live and not _same_opts(live.opts, self.kestrel_opts):
-            self.out.close()  # (Settings → Sound changed one of Kestrel's: opened again with it)
+            self.out.close()
 
     def soundfont_changed(self, again=True, added=None):
-        """The shared soundfonts were changed (set_soundfonts): Built-in BASSMIDI opens them at the next note. again
-        = opened anew even if open (picked again); added = the new ones (None: the top one) checked (.sfz)."""
-        if self.out.name in (BUILTIN, KESTREL, AHEAD):  # (Rendered ahead too: its pieces read the old list back onto
-            # the graphics card mid-song, a silent gap, hunt 2026-11-03)
+        """Reacts to changed shared soundfonts. again: reopen even if open; added: new soundfont paths (None: the main
+        one)."""
+        if self.out.name in (BUILTIN, KESTREL, AHEAD):  # Rendered ahead too: its pieces would read the old list
+            # mid-song
             self.stop_play()
             self.scrub_end()
             self.out.close()
-        if self._live_made is not None:  # (opened apart, not used yet: the old soundfonts let go)
+        if self._live_made is not None:  # a synth opened apart still holds the old soundfonts: let go
             self._live_made[0].close()
             self._live_made = None
-        from files import kestrel  # (Kestrel's kept soundfonts: only ones no longer listed / picked again read anew)
-        kestrel.stop_starts()  # (a start reading the old list: given up, never read again for nothing)
-        # (Rendered ahead's + the Hz preview's pieces on the card stopped first: a piece holds the card queue,
-        # drop_loaded waits for it; the Hz preview makes them again with the new soundfonts)
+        from files import kestrel  # Kestrel keeps its own soundfont copies: only changed ones are read again
+        kestrel.stop_starts()  # a start still reading the old list is given up
+        # Rendered ahead and Hz preview pieces stop first: they hold the card queue; the Hz preview makes them again
         self.ahead_play.drop()
         if self.hz_window:
             self.hz_window.preview.clear()
-        # (never waits: a start stuck in the drivers = done once it lets go, user 2026-11-29)
+        # never waits on a start stuck in the drivers (user 2026-11-29)
         kestrel.fonts_changed(font_list(self.hz_preview), added if again and added else ())
-        if getattr(self, "_scrub_side", None) is not None:  # (Kestrel's listening synth: opens them anew)
+        if getattr(self, "_scrub_side", None) is not None:  # its right-drag synth reopens with the new fonts
             self.scrub_end()
             self._scrub_side.close()
         self.sync_builtin()
         if self.synth is not None and again:
-            self.synth.stale = True  # (picked again = opened again: samples put back since then are found)
+            self.synth.stale = True  # reopened, so samples put back since are found
         sfz = [p for p in ([self.hz_preview["font"]] if added is None else added) if p.lower().endswith(".sfz")]
         self.check_samples(sfz)
         self.ring_check()
@@ -1407,7 +1351,7 @@ class Playback:
             self.after(300, self.ready_builtin)
 
     def on_play_voices(self, left=False):
-        e = self.voices_entry  # (in Settings → Sound)
+        e = self.voices_entry
         v = read_number(self.voices_var.get(), VOICES[0], VOICES[1], whole=True)
         if v is None:
             if e is not None and e.winfo_exists():
@@ -1420,7 +1364,7 @@ class Playback:
         if v != self.play_voices:
             self.play_voices = v
             if self.overload.running:
-                self.overload.set_limit(v)  # (its thread sends it: heard at once)
+                self.overload.set_limit(v)  # the watcher thread sends it: heard at once
             elif self.out.name == BUILTIN and self.out.handle:
                 self.out.handle.set_voices(v)
             if self.loaded_group is not None:
@@ -1429,10 +1373,10 @@ class Playback:
                 self.side_synth().set_voices(v)
             self.note_builtin()
             self.schedule_autosave()
-            self.after(150, self.fresh_overload_text)  # ("of M" = the new limit: once the watcher has it)
+            self.after(150, self.fresh_overload_text)  # the "of M" text updates once the watcher has the new limit
 
     def on_loaded_synths(self):
-        """Synths for a loaded MIDI typed (Settings → Sound): heard from the next Play."""
+        """Saves the loaded MIDI's synth count typed in Settings → Sound; used from the next Play."""
         e = self.synths_entry
         v = read_number(self.synths_var.get(), 1, GROUP_MOST, whole=True)
         if v is None:
@@ -1448,8 +1392,7 @@ class Playback:
             self.schedule_autosave()
 
     def on_ahead_seconds(self):
-        """Rendered ahead's "Render ahead" box (Settings → Sound): whole seconds in render_ahead.SECONDS, typed wrong
-        = red, Settings closed = back to the one in use (BuiltinPanel.take_voices)."""
+        """Applies the Render ahead seconds box; a bad number turns it red."""
         from files.render_ahead import read_seconds
         e = getattr(self, "ahead_entry", None)
         try:
@@ -1468,8 +1411,7 @@ class Playback:
             self.kick_ahead()
 
     def on_ahead_opt(self, key=None):
-        """Rendered ahead's Engine / Slow down (key None) or one of its engine rows (app.ahead_vars[key]) changed:
-        saved, used from the next Play. A number typed wrong = red, Settings closed = back to the one in use."""
+        """Applies one Rendered ahead engine setting (key) or the Engine / Slow down box; bad numbers turn red."""
         if key is not None:
             from files.render_ahead import BLOCKS, check_opt
             var, e = self.ahead_vars[key], self.ahead_entries.get(key)
@@ -1483,17 +1425,18 @@ class Playback:
             if e is not None and e.winfo_exists():
                 good(e)
             if v == self.ahead_opts[key]:
-                self.show_ahead_opts(key)  # ("1m" shown as the number)
+                self.show_ahead_opts(key)  # shows the stored value, not the typed text
                 return
             self.ahead_opts[key] = v
             self.show_ahead_opts(key)
         self.schedule_autosave()
-        if not self.player.running:  # (making while stopped: with the new settings, or stopped by the tick)
+        if not self.player.running:  # while stopped: remade now; while playing, the play tick stops the making and the
+        # next Play uses the new settings
             self.ahead_play.mark_dirty()
             self.kick_ahead()
 
     def show_ahead_opts(self, only=None):
-        """app.ahead_opts into the rows' vars (lists by place, the ceiling as "-1", not "-1.0")."""
+        """Puts app.ahead_opts into the rows' fields (only key `only` if given)."""
         from files.render_ahead import BLOCKS, BOOLS
         for k, v in self.ahead_opts.items():
             if only is None or k == only:
@@ -1503,7 +1446,7 @@ class Playback:
                     self.ahead_vars[k].set(shown)
 
     def take_ahead_opts(self, saved):
-        """Saved Rendered ahead engine settings (autosave window / settings.ini: "ahead_" + key), checked."""
+        """Loads saved Rendered ahead engine settings, checked, into app.ahead_opts."""
         from files.render_ahead import take_opts
         self.ahead_opts = take_opts(saved)
         self.show_ahead_opts()
@@ -1515,23 +1458,20 @@ class Playback:
         self.schedule_autosave()
 
     def lower_changed(self):
-        """A "Lower it by itself" tick changed (either synth's): Slow down may go on to 10 % again (unticked after
-        the hand-over it stayed where it was and stuttered), the red text follows at once (hunt 2026-10-29)."""
+        """Lower-it-by-itself tick changed: frees Slow down's floor and refreshes the red text."""
         self.slow_down.free_floor()
         self.fresh_overload_text()
 
     def fresh_overload_text(self):
-        """The red text says what's true now, not held steady (a setting it shows just changed): from the next play
-        tick (15 ms)."""
+        """Makes the red overload text refresh at the next play tick."""
         self._ov_last = self._ov_changed = float("-inf")
 
     def builtin_limiter(self):
-        """Built-in BASSMIDI's Limiter (synth.LIMIT_*) + Ceiling (dB) + OmniMIDI's two sides together, as its streams
-        take them."""
+        """Returns the limiter, ceiling (dB) and linked-sides setting as the streams take them."""
         return self.play_limiter.get(), self.play_ceiling_db, self.play_omni_linked.get()
 
     def on_play_ceiling(self):
-        """The Ceiling box (typed, Enter / leaving it / scrubbed): a wrong number goes back to the one in use."""
+        """Reads the Ceiling box; a wrong number goes back to the one in use."""
         from files.kestrel import DECIMALS
         lo, hi = DECIMALS["ceiling_db"]
         try:
@@ -1542,14 +1482,13 @@ class Playback:
             self.play_ceiling_db = v
             self.ceiling_later()
         if self.play_ceiling.get() != f"{self.play_ceiling_db:g}" and not self.scrubbing_now():
-            self.play_ceiling.set(f"{self.play_ceiling_db:g}")  # ("-1", not "-1.0")
+            self.play_ceiling.set(f"{self.play_ceiling_db:g}")  # shows -1, not -1.0
 
     def scrubbing_now(self):
         return getattr(self, "scrubbing", False) or getattr(self, "held_scrub", None) is not None
 
     def ceiling_later(self):
-        """A Ceiling change heard: a label drag only once let go, like Kestrel's rows (hunt 2026-11-30: every step
-        swapped the limiter, the sound stuttered)."""
+        """Applies a Ceiling change once the drag is let go, not on every step."""
         job = getattr(self, "_ceiling_job", None)
         if job is not None:
             self.after_cancel(job)
@@ -1560,7 +1499,7 @@ class Playback:
         self.on_play_limiter()
 
     def on_play_limiter(self):
-        """Heard at once while Built-in BASSMIDI is open."""
+        """Sends the limiter to every open built-in synth at once."""
         if self.out.name == BUILTIN and self.out.handle:
             self.out.handle.set_limiter(*self.builtin_limiter())
         if self.loaded_group is not None:
@@ -1571,13 +1510,12 @@ class Playback:
         self.schedule_autosave()
 
     def side_synth(self):
-        """Right-drag listening's own open Built-in synth (Kestrel / Rendered ahead picked: scrub_out), or None."""
+        """Returns right-drag listening's built-in synth handle, or None."""
         side = getattr(self, "_scrub_side", None)
         return side.handle if side is not None and side.name == BUILTIN and side.handle else None
 
     def on_edo10_piano(self):
-        """Settings → Sound's 31-EDO channel 10 tick: heard from now on (playing: started again from where it is,
-        like the 31-EDO ticks; sounding notes end first, their offs where their ons went)."""
+        """Applies the 31-EDO channel 10 tick; restarts playing from here if playing."""
         playing = self.player.running
         if playing:
             self.stop_play()
@@ -1586,12 +1524,11 @@ class Playback:
         if playing:
             self.start_play(keep=True)
         else:
-            self.play_changed()  # (Rendered ahead's sound made while stopped: old)
+            self.play_changed()  # Rendered ahead's sound is out of date now
         self.schedule_autosave()
 
     def on_edo_tuning(self, ev=None):
-        """Settings → Sound's 31-EDO tuning (C pinned / A = Hz; user 2026-11-12): a wrong Hz goes back to the one in
-        use; a change is heard at once (playing: started again from where it is, like the channel 10 tick)."""
+        """Applies the 31-EDO tuning from Settings → Sound; a wrong Hz goes back to the one in use (user 2026-11-12)."""
         from files.playback import EDO_A_RANGE, edo_tuning, set_edo_a
         try:
             v = round(float(self.edo_a_var.get().strip().replace(",", ".")), 1)
@@ -1608,30 +1545,30 @@ class Playback:
         if playing:
             self.stop_play()
         self.scrub_end()
-        if self.out.name == BUILTIN and self.out.handle:  # (its 31-EDO channels are tuned at open: again now)
+        if self.out.name == BUILTIN and self.out.handle:  # tuned only at open, so tune again now
             self.out.handle.tune(edo_tuning())
-        elif self.out.edo_bent is not None:  # (Kestrel: tuned again now)
+        elif self.out.edo_bent is not None:
             self.out.tune_edo()
-        # (Kestrel / Rendered ahead: right-drag listening's own Built-in synth too, hunt 2026-11-13: it kept the
-        # tuning it opened with while the keys moved by the new whole keys)
+        # right-drag synth tuned too
         side = getattr(self, "_scrub_side", None)
         if side is not None and side is not self.out and side.handle is not None and hasattr(side.handle, "tune"):
             side.handle.tune(edo_tuning())
         if playing:
             self.start_play(keep=True)
         else:
-            self.play_changed()  # (Rendered ahead's sound made while stopped: old)
+            self.play_changed()  # Rendered ahead's sound is out of date now
         self.schedule_autosave()
 
     def note_builtin(self):
-        """Built-in BASSMIDI's settings in the logs (errors.note), once it has been opened."""
+        """Writes the built-in synth's settings to the log once it has opened."""
         if self.synth is not None:
             errors.note("Built-in BASSMIDI", f"voice limit {self.play_voices}, lower it by itself "
                                              f"{'on' if self.play_guard.get() else 'off'}, limiter "
                                              f"{self.limiter_heard()} (ceiling {self.play_ceiling_db:g} dB)")
 
     def limiter_heard(self):
-        """Built-in's limiter as it plays (without Kestrel's stage = our own OmniMIDI-style one)."""
+        """Returns the limiter's name as it plays, for the log; falls back to our own limiter when Kestrel's stage is
+        missing."""
         from files.kestrel import linked_here, omni_here
         from files.synth import LIMIT_OFF, LIMIT_OMNI, stage_ready
         mode = self.play_limiter.get()
@@ -1648,7 +1585,8 @@ class Playback:
         self.schedule_autosave()
 
     def scrub(self, t_from, t_to):
-        """Right-drag listening: sound the notes under the mouse (tick t_to) and any it just swept past."""
+        """Right-drag listening: sounds the notes under the mouse at tick t_to and those swept past; returns False if
+        the device can't open."""
         self.fresh_builtin()
         out = self.scrub_out()
         if not out.handle:
@@ -1657,55 +1595,54 @@ class Playback:
                 self.status.config(text=err)
                 return False
         lo, hi = min(t_from, t_to), max(t_from, t_to)
-        now = {}  # (channel, key) -> (start of the latest note there, velocity); channel -1 - n = a 31-EDO row on n
+        now = {}  # (channel, key) -> (latest note start, velocity); channel -1 - n = 31-EDO row n
         from roll.roll_draw import TRACK_FADE
-        seen = TRACK_FADE[0] > 0  # (like Domino: every note shown is heard, the track list's faint tracks too;
-        near = self.roll.visible_notes(lo, hi)  # Faint 0 % = not shown, not heard; user 2026-11-01)
+        seen = TRACK_FADE[0] > 0  # every note shown is heard, faint tracks too
+        near = self.roll.visible_notes(lo, hi)  # faint 0 % = not shown, not heard (user 2026-11-01)
         if not seen:
             near = near[near[:, 3] >= -1]
-        wrapped = self.scrub_wrapped()  # (Wrap on: the kept notes where they land, heard like Play hears them)
+        wrapped = self.scrub_wrapped()  # Wrap on: the kept notes where they land, as Play hears them
         if len(wrapped):
             ws, we = wrapped[:, 0], wrapped[:, 1]
             wrapped = wrapped[((lo <= ws) & (ws <= hi)) | ((ws <= t_to) & (t_to < we))]
             if len(wrapped):
                 near = np.concatenate([np.asarray(near, np.int64), np.asarray(wrapped, np.int64)])
         s_, e_ = near[:, 0], near[:, 1]
-        tuned = out.tuned  # (31-EDO: a row + its channel's place in its group: scrub_note)
+        tuned = out.tuned  # 31-EDO: row + channel's place in its group
         now.update(swept_keys(near[((lo <= s_) & (s_ <= hi)) | ((s_ <= t_to) & (t_to < e_))], tuned,
                               self.picture_use10))
         held = self._scrub_held
-        vels = self.__dict__.setdefault("_scrub_vels", {})  # (each held key's velocity as struck)
+        vels = self.__dict__.setdefault("_scrub_vels", {})  # each held key's velocity as struck
         restrike, near_tol = False, 0
-        # (a loaded MIDI's notes drawn on top there; Spiderweb's own win a key both sound; 31-EDO: its notes played
-        # as written, like playback plays them, Spiderweb's own rows tuned beside them; Loaded MIDI ticked: tuned too)
+        # loaded MIDI notes drawn on top; our own win a key both sound; 31-EDO: loaded notes play as written, ours tuned
+        # beside them
         if self.loaded is not None:
             from roll.roll_loaded import scrub_notes
-            ppq_lm = self.loaded.ppq / self.ppq  # (its own ticks; faint tracks at 0 %: not shown, not heard)
+            ppq_lm = self.loaded.ppq / self.ppq  # in its own ticks; faint tracks at 0 % are skipped
             got, rough = scrub_notes(self.roll, self.loaded, lo * ppq_lm, hi * ppq_lm, t_to * ppq_lm, seen,
                                      (t_to > t_from) - (t_to < t_from))
-            # (read off another picture than the last move: a start within its column is the same note, hunt
-            # 2026-12-19: zooming while dragging struck one twice)
+            # zoom changed since the last move: a start within the column tolerance is the same note
             src, was = getattr(self.roll, "_scrub_src", None), getattr(self, "_scrub_src_was", None)
             if src and was and src[0] != was[0]:
                 near_tol = max(src[1], was[1])
             self._scrub_src_was = src
-            # (exact after rough: keys still sounding at the rough loudness struck again as shown, hunt 2026-12-19)
+            # exact after rough: a key sounding at rough loudness is struck again
             restrike = getattr(self, "_scrub_was_rough", False) and not rough
             self._scrub_was_rough = rough
-            drums = out.name == BUILTIN  # (its channel 10 = drums, as playback plays it: Built-in BASSMIDI's
-            edo = tuned and self.edo_loaded()  # own drum channel; other MIDI outs' channel 10 is drums already;
-            for (ch, p), (s, v) in got.items():  # 31-EDO's Loaded MIDI tick: rows, like playback plays them)
+            drums = out.name == BUILTIN  # channel 10 = drums, as playback plays it, on the built-in synth
+            edo = tuned and self.edo_loaded()  # other outs' channel 10 already plays as drums
+            for (ch, p), (s, v) in got.items():  # 31-EDO loaded-MIDI tick: rows as playback plays them
                 k = (-1 - edo_place(ch), p) if edo else (LIVE_DRUMS_CODE if drums and ch == 9 else ch, p)
-                if k not in now:  # (sounding without a start in this sweep: held on as it is, a new key sounds)
+                if k not in now:  # sounding without a start this sweep: held as it is; a new key sounds
                     now[k] = (held.get(k, -1) if s is None else -2 - s, v)
-            if rough:  # (too many notes to read in time: every key drawn, one loudness; user 2026-10-25)
+            if rough:  # too many notes to read in time: every key at one loudness (user 2026-10-25)
                 self.status.config(text=tr("app.scrub_rough"))
-                self.scrub_wait(t_to)  # (asked again while held still: exact as soon as it's read)
-            else:  # (exact again: the read-ahead came, hunt 2026-12-19)
+                self.scrub_wait(t_to)  # asked again while held still; exact once read
+            else:  # exact again once the read-ahead arrives
                 self.scrub_rough_gone()
         if out.edo and out.name != BUILTIN and now and not held:
             self.status.config(text=tr("app.edo31_audio_builtin_only"))
-        self.scrub_controls(out, t_to)  # (before the notes: they sound with the channel's settings there)
+        self.scrub_controls(out, t_to)  # before the notes: they sound with the channel's settings
         for k in [k for k in held if k not in now]:
             scrub_note(out, *k, 0)
             del held[k]
@@ -1714,19 +1651,19 @@ class Playback:
             h = held.get(k)
             same = h == s or (near_tol and h is not None and s is not None and h < -1 and s < -1
                               and abs(h - s) < near_tol)
-            if not same or (restrike and vels.get(k) != v):  # a new note on this key (back-to-back spam notes
-                if k in held:                                # each sound)
+            if not same or (restrike and vels.get(k) != v):  # new note on this key; back-to-back notes each sound
+                if k in held:  # stop the held one first
                     scrub_note(out, *k, 0)
                 scrub_note(out, *k, v)
                 vels[k] = v
             held[k] = s
-        self.roll.scrub_t = t_to / self.ppq  # (a line of its own: the play line stays where it is, user)
+        self.roll.scrub_t = t_to / self.ppq  # own line: the play line stays where it is (user)
         self.roll.draw_playhead()
         return True
 
     def tap_key(self, key):
-        """A piano key pressed while picking Glissando keys: it sounds until the button is let go (tap_end; user
-        11-02: as long as it's held) on the MIDI out right-drag listening uses."""
+        """Play a Glissando key's note on the listening MIDI out until let go (user 2026-11-02: as long as it's
+        held)."""
         self.tap_end()
         self.scrub_back()
         self.fresh_builtin()
@@ -1741,85 +1678,82 @@ class Playback:
         self._tap = (out, ch, key)
 
     def tap_end(self):
-        """The held piano key's note-off (tap_key), if one sounds."""
+        """Note-off for the key held by tap_key, if one sounds."""
         tap, self._tap = getattr(self, "_tap", None), None
-        if tap and tap[0].handle:  # (closed meanwhile: nothing is sounding)
+        if tap and tap[0].handle:  # port may be closed: nothing sounds
             scrub_note(*tap, 0)
 
     def scrub_device(self):
-        """The MIDI out listening opens: Built-in BASSMIDI for Kestrel (sounds ~0.1 s late) and Rendered ahead (can't
-        make what the mouse decides ahead; user 2026-11-03), else the one picked."""
+        """Listening MIDI out: Built-in BASSMIDI for Kestrel (Kestrel sounds ~0.1 s late) and Rendered ahead (user
+        2026-11-03: it can't render what the mouse decides ahead), else the one picked."""
         dev = self.midi_device.get()
         return BUILTIN if dev in (KESTREL, AHEAD) else dev
 
     def scrub_out(self):
-        """Right-drag listening's MIDI out (piano keys, the Hz bass window's keys too): the one picked, but with
-        Kestrel (GPU) or Rendered ahead picked Built-in BASSMIDI's own synth (user 2026-10-27: listening stays on
-        BASSMIDI; Kestrel sounds ~0.1 s late; 2026-11-03: Rendered ahead too, never a second copy of the soundfont:
-        make_live opens it on the app's one Synth, the one Rendered ahead's BASSMIDI engine uses)."""
+        """MIDI out for right-drag listening (piano keys, Hz bass keys): the one picked, but Kestrel (GPU) and Rendered
+        ahead use Built-in BASSMIDI's own synth (user 2026-10-27; 2026-11-03: no second soundfont copy, it shares
+        make_live's synth)."""
         if self.midi_device.get() not in (KESTREL, AHEAD):
             return self.out
         side = getattr(self, "_scrub_side", None)
         if side is None:
             from files.playback import MidiOut
             side = self._scrub_side = MidiOut(self.make_live)
-        side.edo = self.out.edo  # (31-EDO's sound works there)
+        side.edo = self.out.edo  # so 31-EDO sounds here too
         side.edo_drums = self.out.edo_drums
         return side
 
     def scrub_wait(self, t):
-        """Rough listening at tick t: listened to again there every SCRUB_POLL_MS while the drag holds still, so the
-        exact notes are heard (and the next read started) as soon as they're read (hunt 2026-12-19: held still it
-        stayed rough for good)."""
+        """Listen at tick t. While the drag holds still, listen again every SCRUB_POLL_MS so the exact notes replace the
+        rough ones."""
         self._scrub_at = t
         if getattr(self, "_scrub_poll", None) is None:
             self._scrub_poll = self.after(SCRUB_POLL_MS, self._scrub_again)
 
     def _scrub_again(self):
         self._scrub_poll = None
-        if self.roll.scrub_t is not None:  # (the drag still on)
+        if self.roll.scrub_t is not None:
             self.scrub(self._scrub_at, self._scrub_at)
 
     def scrub_rough_gone(self):
-        """The "listening roughly" status taken away while it's still the one shown."""
+        """Clear the "listening roughly" status if it is still the one shown."""
         if self.status.cget("text") == tr("app.scrub_rough"):
             self.status.config(text="")
 
     def scrub_controls(self, out, t_to):
-        """Right-drag listening's controllers (user 2026-12-19): each channel's CCs, instrument, bend and pressure as
-        they stand at the mouse (tick t_to), like Play's catch-up: a loaded MIDI's unmuted tracks', pasted notes' and
-        Hz basses' own (the later change wins a channel's control); only what changed is sent, put back by
-        scrub_back. Not in 31-EDO (its channels are laid out apart)."""
+        """Send each channel's controllers (CCs, instrument, bend, pressure) at tick t_to, like Play's catch-up (user
+        2026-12-19). The later change wins; only changes are sent. Skipped in 31-EDO."""
         if out.tuned:
             return
         got = getattr(self, "_scrub_cc", None)
         if got is None:
             got = self._scrub_cc = self._scrub_states()
         if not got:
-            self.scrub_back()  # (the last drag's may still stand)
+            self.scrub_back()  # last drag's controllers may still stand
             return
         v = t = None
         for state, scale, loaded in got:
             sv, st = state.at(int(t_to * scale))
-            if loaded and out.name == BUILTIN:  # (its channel 10 on Built-in's drum channel, as its notes)
+            if loaded and out.name == BUILTIN:  # loaded MIDI's channel 10 goes to Built-in's drum channel, as its notes
+            # do
                 sv, st = sv.copy(), st.copy()
                 sv[state.DRUMS], st[state.DRUMS] = sv[9], st[9]
                 sv[9], st[9] = -1, -1
             st = np.where(sv >= 0, st / scale, -1.0)
             if v is None:
                 v, t = sv.copy(), st
-            else:  # (the later change wins; on the same tick your own)
+            else:  # later change wins; ties go to the later state
                 win = (sv >= 0) & (st >= t)
                 v[win], t[win] = sv[win], st[win]
         sent, on = getattr(self, "_scrub_sent", None), (out, out.handle, out.route)
-        if sent is None or self._scrub_on != on:  # (another synth, or opened anew: it has none of them)
+        if sent is None or self._scrub_on != on:  # new synth or reopened port: it has none of them
             sent = self._scrub_sent = np.full_like(v, -1)
             self._scrub_on = on
         self._send_controls(out, v, sent)
 
     @staticmethod
     def _send_controls(out, v, sent):
-        """control_messages for every row of v (CcState.at's) differing from sent; sent updated."""
+        """Send control_messages for each row of v that differs from sent; update sent."""
         from files.playback import CcState, control_messages
         for r in np.flatnonzero((v != sent).any(axis=1)).tolist():
             ch = LIVE_DRUMS_CODE if r == CcState.DRUMS else r
@@ -1828,8 +1762,8 @@ class Playback:
             sent[r] = v[r]
 
     def _scrub_states(self):
-        """[(CcState, its ticks a project tick, a loaded MIDI's)] for scrub_controls: the loaded MIDI's (kept on it)
-        and the pasted notes' + Hz basses' own (made once a drag)."""
+        """List of (CcState, ticks per project tick, loaded?) for scrub_controls: the loaded MIDI's, then pasted notes'
+        and Hz basses' (made once per drag)."""
         from files.playback import CcState
         got = []
         if self.loaded is not None:
@@ -1838,14 +1772,14 @@ class Playback:
                 state = scrub_ccs(self.loaded, self.track_list.loaded_mutes(), self.loaded_map)
                 if len(state):
                     got.append((state, self.loaded.ppq / self.ppq, True))
-            except Exception:  # (a file that changed / went: no controllers, the notes still sound)
+            except Exception:  # file changed or gone: no controllers, the notes still sound
                 import sys
                 errors.write_log(*sys.exc_info(), "(right-drag listening: a loaded MIDI's controllers)")
         mine = {i for i, sh in enumerate(self.shapes) if "cc" in sh or has_cc(sh.get("hz") or {})}
         if mine:
             try:
                 _, bpm, _ = self.read_project()
-            except ValueError:  # (a project number being typed)
+            except ValueError:  # a project number still being typed
                 return got
             msgs = cc_list(self.cc_messages(self.ppq, bpm, mine), self.picture_use10)
             if msgs:
@@ -1853,8 +1787,7 @@ class Playback:
         return got
 
     def scrub_back(self):
-        """Every channel's controllers right-drag listening changed back as players start them (SCRUB_START): before
-        anything else sounds on that MIDI out."""
+        """Put back every controller that right-drag listening changed, before anything else sounds on that MIDI out."""
         sent, self._scrub_sent = getattr(self, "_scrub_sent", None), None
         if sent is None:
             return
@@ -1864,9 +1797,9 @@ class Playback:
         self._scrub_on = None
 
     def scrub_end(self, ring=False):
-        """Right-drag listening over. ring = the mouse let go: the notes fade out with their controllers still as they
-        were (user 2026-12-25: a very low volume put back at once made the fade-out loud), scrub_back later; only the
-        pedals go up now (their notes would never end). While playing: all back now, the song shares the channels."""
+        """End right-drag listening. ring = mouse let go: notes fade out with their controllers kept (user 2026-12-25:
+        putting a low volume back at once made the fade loud); only the pedals go up now (else their notes never end);
+        scrub_back puts the rest back later. While playing, all go back now: the song shares the channels."""
         out = self.scrub_out()
         for ch, p in self._scrub_held:
             scrub_note(out, ch, p, 0)
@@ -1876,7 +1809,7 @@ class Playback:
             self.scrub_back()
         elif sent is not None and self._scrub_on == (out, out.handle, out.route):
             up = sent.copy()
-            up[:, [64, 66, 69]] = -1  # (sustain, sostenuto, hold 2)
+            up[:, [64, 66, 69]] = -1  # sustain, sostenuto, hold 2
             self._send_controls(out, up, sent)
         self._scrub_cc = None
         self.scrub_rough_gone()
@@ -1887,7 +1820,7 @@ class Playback:
         self._scrub_was_rough = False
         self.__dict__.get("_scrub_vels", {}).clear()
         job = getattr(self.roll, "_scrub_job", None)
-        if job is not None and not job.done:  # (let go: its read stopped, hunt 2026-12-19; the roll reads its own)
+        if job is not None and not job.done:  # stop its read on let go; the roll reads its own
             job.stop = True
         if self.roll.scrub_t is not None:
             self.roll.scrub_t = None

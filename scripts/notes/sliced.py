@@ -26,17 +26,15 @@ from notes.custom import CENTRE_KEYS, frame_to_bp, frame_to_uv, moved_at
 from notes.paths import dedupe, dot_segment_notes, path_notes
 from notes.pen import shape_band, thick_of
 
-# what makes a line kind's path (besides its points): changed = no longer the piece it was (end_dot too: "Last note"
-# changed on a piece is about its own last note)
+# keys that define the path: changing one makes the piece a shape of its own
 OUTLINE = ("kind", "pts", "k", "smooth", "tumour", "tumours", "gaps", "splits", "sharp", "sym", "shape", "pattern",
            "end_dot", "thick", "pk", "pen", "ink")
-CUSTOM_OUTLINE = ("kind", "pts", "strokes", "areas", "round")  # a custom shape's (its strokes are in its frame)
-FUNNEL_OUTLINE = ("kind", "pts", "starts")  # a funnel's (its curves are in "starts"; cut through its notes, knife_in_two)
+CUSTOM_OUTLINE = ("kind", "pts", "strokes", "areas", "round")  # custom shape: strokes are in its frame
+FUNNEL_OUTLINE = ("kind", "pts", "starts")  # funnel: its curves are in starts
 VELOCITY = ("vel0", "vel1", "vel_env")
-GATE = ("gate", "range")  # a custom piece's spam gate: the whole's until it's changed (slice shares out a Range)
-BIG = 1 << 30  # a joined curve's piece k has the spots k * BIG + ...
-WHOLE_TOOLS = ("glue", "fx")  # the whole's glue and note tool pages: done on the whole, then the pieces cut (user:
-# slicing keeps the look; the piece's own glue / pages added later go on its part)
+GATE = ("gate", "range")  # spam gate: the whole's until changed
+BIG = 1 << 30  # joined curve: piece k's spots are k * BIG + ...
+WHOLE_TOOLS = ("glue", "fx")  # glue and tool pages: done on the whole before the cut (user: slicing keeps the look)
 
 
 def keys_of(sh):
@@ -47,20 +45,16 @@ SET_SKIP = set(OUTLINE) | set(VELOCITY) | set(WHOLE_TOOLS) | {"cut", "name", "cu
 
 
 def settings_of(sh):
-    """A line's settings besides its outline, velocity, glue / pages (its Sustain, Gate steps, Colours, ...): a cut
-    keeps the whole's (whole["_set"]) and each piece's right after the cut (cut["set_at"]), so a piece's notes come
-    from the whole exactly as it was, its own changes since on top (notes/cut_share.py; a cut rewrites some per
-    piece: a Gate subtract / extend graph across the shape, Sustain stops, "only touching" marks)."""
+    """Line's settings (not outline, velocity or pages) as a copy."""
     return {k: json.loads(json.dumps(v)) for k, v in sh.items() if k not in SET_SKIP and not k.startswith("_")}
 
 
-GONE = "\0gone"  # (own_was: a setting the piece didn't have right after its cut)
+GONE = "\0gone"  # setting the piece didn't have right after its cut
 
 
 def own_was(*pieces):
-    """What these pieces changed since their cut: {setting: its value right after the cut (GONE: none)}; a piece cut
-    again / joined hands it to the new pieces (cut["own_was"]), so their own change stays theirs (hunt 2026-11-19:
-    Sustain off on a piece came back after slicing it again). None: nothing changed."""
+    """What these pieces changed since their cut: {setting: value after the cut (GONE: none)}, or None. A piece cut
+    again / joined passes it on as cut["own_was"], or its own change comes back (Sustain off)."""
     out = {}
     for sh in pieces:
         cut = sh.get("cut") or {}
@@ -76,8 +70,7 @@ def own_was(*pieces):
 
 
 def whole_value(sh, key):
-    """A piece's setting as its WHOLE had it, when the piece hasn't changed it since the cut (a cut rewrites a Gate
-    subtract / extend graph per piece: Join compares the whole's, hunt 2026-11-19), else its own."""
+    """A piece's setting as its whole had it, unless the piece changed it since the cut."""
     cut = sh.get("cut") or {}
     ws, at = (cut.get("whole") or {}).get("_set"), cut.get("set_at")
     if isinstance(ws, dict) and isinstance(at, dict) and sh.get(key) == at.get(key):
@@ -86,18 +79,15 @@ def whole_value(sh, key):
 
 
 def snap_piece(sh):
-    """A line cut through its notes while it had Notes by snap (knife_in_two marks it "sided"): drawn and picked on
-    its side of the knife only, like a funnel piece, also once unticked (hunt 2026-10-28: it drew the whole line over
-    the other piece); pages pieces keep the whole drawing (user 2026-10-06)."""
+    """Snap-cut line: drawn and picked on its side only, also once Notes by snap is unticked; pages pieces keep the
+    whole (user 2026-10-06)."""
     from notes.tumour import LINE_KINDS
     cut = sh.get("cut") or {}
     return sh["kind"] in LINE_KINDS and bool(cut.get("knife")) and bool(cut.get("sided"))
 
 
 def piece_knives(sh):
-    """A funnel piece's Slice cuts where they are now [[b0, k0, db, dk, side]] (it keeps the whole funnel's notes
-    on its side of them, knife_cut), else None (not a funnel piece, or its outline changed). Flipped / turned (a
-    flip / turn step, steps_kept): the cuts flipped / turned along with its drawing."""
+    """A funnel piece's current Slice cuts [[b0, k0, db, dk, side]], or None."""
     cut = sh.get("cut")
     if not cut or not (sh["kind"] == "funnel" or snap_piece(sh)):
         return None
@@ -113,8 +103,7 @@ def piece_knives(sh):
 
 
 def change_of(frm, to):
-    """The change (matrix m, shift t: p -> m p + t) taking the points frm to the points to (a flip / turn moves every
-    point the same way), or None when it can't be told (points all on one line)."""
+    """The change (m, t: p -> m p + t) from points frm to points to; None if it can't be told."""
     p = np.asarray(frm, float).reshape(-1, 2)
     q = np.asarray(to, float).reshape(-1, 2)
     a = np.column_stack([p, np.ones(len(p))])
@@ -125,12 +114,12 @@ def change_of(frm, to):
 
 
 def carried_knives(knives, frm, to):
-    """Knives on a drawing with the points frm, on the same drawing flipped / turned to the points to."""
+    """Knives on the drawing frm, moved to the points to."""
     ch = change_of(frm, to)
     if ch is None:
         return knives
     m, t = ch
-    flip = 1 if np.linalg.det(m) > 0 else -1  # (a flip swaps the sides)
+    flip = 1 if np.linalg.det(m) > 0 else -1  # a flip swaps the sides
     out = []
     for b0, k0, db, dk, sd in knives:
         o = m @ [b0, k0] + t
@@ -140,7 +129,7 @@ def carried_knives(knives, frm, to):
 
 
 def carried_mark(m, ch):
-    """A cut mark (where it is now) flipped / turned by the change ch (change_of)."""
+    """A cut mark moved by the change ch (change_of)."""
     mat, t = ch
 
     def pt(p):
@@ -158,12 +147,10 @@ def carried_mark(m, ch):
 
 
 def turned_piece(sh, frm, change):
-    """A funnel piece flipped / turned as a piece (user: a flip made it the whole funnel again, two of them on top of
-    each other): sh (its drawing changed already, from the points frm) gets the funnel it was cut from changed the same
-    way (change(shape) does it to a copy), its cuts and marks along. Changes sh; False when it can't (not such a
-    piece: it becomes a shape of its own as before)."""
+    """Turns a funnel piece's whole and cuts with it (sh's points already changed from frm); False if it can't (user: a
+    flip made it the whole again)."""
     cut = sh.get("cut")
-    if not cut or sh["kind"] != "funnel" or whole_made(cut):  # (pages / glue: a flip / turn step, steps_kept)
+    if not cut or sh["kind"] != "funnel" or whole_made(cut):  # pages / glue: a flip / turn step instead
         return False
     d = moved_by(dict(sh, pts=frm))
     ch = change_of(frm, sh["pts"]) if d is not None else None
@@ -183,13 +170,13 @@ def turned_piece(sh, frm, change):
 
 
 def on_side(knives, b, p):
-    """Is the spot (beat, key) on the kept side of every knife (knife_cut's sides; right on one counts)?"""
+    """Is the spot (beat, key) on the kept side of every knife?"""
     return all(sd * (db * (p - k0) - dk * (b - b0)) >= -1e-9 for b0, k0, db, dk, sd in knives)
 
 
 def clip_strokes(strokes, knives):
-    """(beat, key) polylines with the parts past any knife left out (user: a funnel piece shows only its side of the
-    funnel). Nothing left = the strokes as they were (the piece still has to be seen and picked)."""
+    """(beat, key) polylines cut at the knives; the strokes as they were if nothing is left (user: a funnel piece shows
+    only its side)."""
     out = []
     for st in strokes:
         pieces = [[tuple(p) for p in st]]
@@ -201,7 +188,7 @@ def clip_strokes(strokes, knives):
                 run, w = [], None
                 for p in pc:
                     v = f(p)
-                    if w is not None and (v >= 0) != (w >= 0):  # (crossing it: the spot where)
+                    if w is not None and (v >= 0) != (w >= 0):  # the crossing spot
                         t = w / (w - v)
                         x = (q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t)
                         if v >= 0:
@@ -230,21 +217,18 @@ def velocity(sh, keys=VELOCITY):
 
 
 def tools(sh):
-    """sh's glue and note tool pages (for a whole: done before its pieces are cut)."""
+    """sh's glue and note tool pages."""
     return velocity(sh, WHOLE_TOOLS)
 
 
 def inner(sh):
-    """A whole that is a piece itself (a piece with its own pages sliced again, knife_in_two): its cut, else {}."""
+    """A whole that is a piece itself: its cut, else {}."""
     return {"cut": json.loads(json.dumps(sh["cut"]))} if sh.get("cut") else {}
 
 
 def completed(sh):
-    """A piece that's becoming a shape of its own (its outline changed, Turn into a complete shape): it takes the
-    whole's glue (the boxes inside it) and note tool pages, before its own, so they now work on its own notes.
-    Changes sh; its "cut" is dropped (hunt 2026-11-07: its cut group kept as "cut_of", so the other pieces keep their
-    channels; a stirred / Per chord / run piece keeps the cut as "colour_cut": flipped only, it still takes the
-    whole's colours, flipped_back)."""
+    """Piece -> shape of its own: takes the whole's glue and tool pages, drops its cut; its key stays as cut_of so the
+    other pieces keep their channels."""
     key = cut_group(sh)
     cut = sh.pop("cut", None)
     if key:
@@ -253,23 +237,23 @@ def completed(sh):
     if cut and (rc.get("stir") or rc.get("liquify") or rc.get("warp") or rc.get("by")):
         sh["colour_cut"] = cut
     whole = (cut or {}).get("whole") or {}
-    if whole.get("cut"):  # (cut from a piece: its own whole's pages / glue first, then its own)
+    if whole.get("cut"):  # cut from a piece: that piece's pages first
         whole = json.loads(json.dumps(whole))
         completed(whole)
     from notes.fx import chained, glue_groups, regrouped
     wfx = json.loads(json.dumps(whole.get("fx") or []))
     gl, own = whole.get("glue"), sh.get("glue")
-    if gl is True and isinstance(own, list):  # (glue on all of it, done at its own place: as a box, hunt 11-07)
+    if gl is True and isinstance(own, list):  # glue on all of it: made a box
         from notes.glue import ALL
         gl = [list(ALL)]
-    if gl and own is not True:  # (the boxes inside it as it was when cut, as shares of its own box)
+    if gl and own is not True:  # boxes as they were when cut, as shares of its own box
         from notes.engine import cached_arrays
         from notes.glue import for_part, glue_box
         a, b = glue_box(np.concatenate(cached_arrays(whole))), glue_box(np.concatenate(cached_arrays(cut["was"])))
         groups = glue_groups(gl, wfx)
-        if groups is None:  # (True: glues all of it)
+        if groups is None:  # glues all of it
             gl = for_part(gl, a, b)
-        else:  # (each glue place keeps its boxes: hunt 2026-11-07, the whole's glue moved after its pages)
+        else:  # each glue place keeps its own boxes
             gl, wfx = regrouped([for_part(g, a, b) or [] for g in groups], wfx)
             wfx = wfx or []
     elif own is True:
@@ -281,31 +265,27 @@ def completed(sh):
             sh["fx"] = fx
     if gl:
         sh["glue"] = True if gl is True or own is True else gl + (own or [])
-        if sh["glue"] is True and sh.get("fx"):  # (glue on everything: one place, the last (the piece's), glues all)
+        if sh["glue"] is True and sh.get("fx"):  # glue on everything: one place, the last one
             first = [k for k, st in enumerate(sh["fx"]) if st["tool"] == "glue"][-1:]
             sh["fx"] = [{"tool": "glue"} if [k] == first else st for k, st in enumerate(sh["fx"])
                         if st["tool"] != "glue" or [k] == first]
 
 
 def whole_made(cut):
-    """Do a piece's notes come from the glue / note tool pages of the shape it was cut from (or that one is a piece
-    itself)?"""
+    """True if the whole's glue, pages or cut make the piece's notes."""
     whole = cut.get("whole") or {}
     return bool(whole.get("fx") or whole.get("glue") or whole.get("cut"))
 
 
 def steps_kept(sh):
-    """sh is a piece whose notes come from its whole's glue / pages or its Ripples rings (the piece keeps the
-    whole's fill): flipping / turning it is a flip / turn step on its notes, like on a shape with pages (user,
-    2026-10-07: it became a shape of its own, all the whole's notes back), and it stays a piece (its notes are made
-    from its drawing turned / flipped back: engine.as_made)."""
+    """A piece whose notes come from its whole's glue, pages or Ripples: flip / turn is a step on its notes (user
+    2026-10-07: it used to become a shape of its own)."""
     return bool(sh.get("cut")) and (whole_made(sh["cut"]) or bool(sh.get("ripples")))
 
 
 def split_here_ok(sh):
-    """Can Split here cut sh? Not a piece flipped / turned as a shape with pages, or one cut through its notes after
-    its own pages (its notes don't follow a spot on the drawing any more: the Slice tool cuts it). Nor a thick
-    freehand stroke or its piece (its band's notes follow no one spot either)."""
+    """Can Split here cut sh? Not thick strokes or their pieces, a piece whose outline changed, or a piece cut from a
+    piece."""
     cut = sh.get("cut")
     if thick_of(sh) or thick_of((cut or {}).get("whole") or {}):
         return False
@@ -313,7 +293,7 @@ def split_here_ok(sh):
 
 
 def close(a, b):
-    """a == b, numbers within a little (a drawing turned / flipped back isn't exact to the last digit)."""
+    """a == b, with numbers close (within 1e-9 relative)."""
     if isinstance(a, bool) or isinstance(b, bool) or a is None or b is None:
         return a == b
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
@@ -326,8 +306,8 @@ def close(a, b):
 
 
 def moved_by(sh):
-    """How far a sliced piece was moved since it was cut, (beats, keys); None when it isn't a piece any more (its
-    outline changed) or never was. (Flipped / turned with steps: moved_by(engine.as_made(sh)).)"""
+    """How far a piece moved since its cut: (beats, keys); None if it isn't a piece. Flipped / turned with steps:
+    moved_by(engine.as_made(sh))."""
     cut = sh.get("cut")
     if not cut:
         return None
@@ -336,25 +316,21 @@ def moved_by(sh):
             or any(not close(sh.get(k), was.get(k)) for k in keys_of(sh) if k != "pts")):
         return None
     if sh.get("range") and cut.get("gate") is not None and not close(velocity(sh, GATE), cut["gate"]):
-        return None  # (its gate Range changed: a Range runs across the shape, so over the whole's outline it'd give
-    # the wrong gates at each spot; made from the piece itself, like an outline change; hunt 2026-11-01)
+        return None  # gate Range changed: no longer the whole's gates
     d = np.asarray(sh["pts"], float) - np.asarray(was["pts"], float)
-    if not len(d) or np.abs(d - d[0]).max() > 1e-6:  # (a save file trims the last digits)
+    if not len(d) or np.abs(d - d[0]).max() > 1e-6:  # a save file trims the last digits
         return None
     return float(d[0, 0]), float(d[0, 1])
 
 
-PEN_KEYS = ("thick", "pk", "pen")  # (a wide freehand pen's settings: what a piece may change and stay a piece)
+PEN_KEYS = ("thick", "pk", "pen")  # freehand pen settings a piece may change and stay a piece
 
 
 def pen_set(sh, key, value=None):
-    """Sets (None: takes away) a freehand pen setting on sh. A sliced piece stays a piece (user took A, hunt
-    2026-11-19: changing a piece's Thickness made it the whole stroke again, its notes doubled on the other side):
-    its "was" outline and its own copy of the whole change the same way, so the whole is made with the new pen and
-    cut where it was; the other pieces keep theirs."""
+    """Sets (None: removes) a freehand pen setting on sh and its whole; a piece stays a piece (user 2026-11-19)."""
     cut = sh.get("cut")
     piece = isinstance(cut, dict) and cut.get("whole") is not None and moved_by(sh) is not None
-    if piece:  # (its own copies: the pieces of one cut share the very same "whole" until saved)
+    if piece:  # own copies: pieces share one whole until saved
         cut = sh["cut"] = dict(cut, was=json.loads(json.dumps(cut["was"])), whole=json.loads(json.dumps(cut["whole"])))
     for d in [sh] + ([cut["was"], cut["whole"]] if piece else []):
         if value is None:
@@ -369,27 +345,23 @@ def moved(sh, d):
 
 
 def made_at_cut(sh, ppq, keys, make):
-    """A moved piece's (notes, tracks) (user, 2026-10-18: a sliced shape keeps its notes however it's moved): made
-    where it was cut, then moved along (Strum, Claw, Chop, Colours by time, the spam grid go by where the notes sit
-    in the song, and a Strum by the notes the piano roll's edges leave), cut off only at the edges where it is now.
-    make = engine's notes of a shape as it is. None: not a moved piece."""
+    """A moved piece's (notes, tracks) made where cut, then moved along (user 2026-10-18); None if not moved."""
     d = moved_by(sh)
     if d is None or abs(d[0]) < 1e-9 and abs(d[1]) < 1e-9:
         return None
     from notes.engine import cached_arrays, later_unit
     from notes.paths import rows_up_to
-    pts = np.concatenate(cached_arrays(sh["cut"]["whole"]))  # (the whole where it was cut: lifted onto the keys
-    ks = pts[:, 1]                                             # and after beat 0, so none of its notes go missing
-    up = max(0, math.ceil(-float(ks.min()) - 1e-9))            # there, and note tools never see a time before 0)
+    pts = np.concatenate(cached_arrays(sh["cut"]["whole"]))  # the whole, lifted onto the keys
+    ks = pts[:, 1]  # and after beat 0 so no notes go missing
+    up = max(0, math.ceil(-float(ks.min()) - 1e-9))  # note tools never see a time before 0
     t0 = float(pts[:, 0].min())
     unit = later_unit(sh["cut"]["whole"], ppq) if t0 < 0 else 0
     later = float((math.ceil(-t0 / unit - 1e-9) + 1) * unit) if t0 < 0 else 0.0
     room = max(keys, math.ceil(float(ks.max()) + 1e-9) + up + 1)
-    if abs(d[0] - later) < 1e-9 and abs(d[1] - up) < 1e-9:  # (lifted already: made as it is)
+    if abs(d[0] - later) < 1e-9 and abs(d[1] - up) < 1e-9:  # already lifted: made as it is
         return None
     here = moved(sh, (-d[0] + later, -d[1] + up))
-    # (a note across the beat 0 it shows at reads its velocity there, engine.from0_starts: where that beat 0 is in the
-    # frame it's made in, not the frame it shows in)
+    # beat 0 in the frame it's made in (engine.from0_starts)
     at0 = sh.get("_from0", 0.0) - d[0] + later
     here.pop("_from0", None)
     if at0 > 1e-9:
@@ -399,7 +371,7 @@ def made_at_cut(sh, ppq, keys, make):
     notes = notes.copy()
     notes[:, :2] += round((d[0] - later) * ppq)
     notes[:, 2] += round(d[1]) - up
-    if sh.get("_free"):  # (not cut at the edges: Recolour's box, engine.free_box)
+    if sh.get("_free"):  # not cut at the edges: Recolour's box
         return notes, tracks
     keep = (notes[:, 2] >= 0) & (notes[:, 2] < keys) & (notes[:, 1] > 0)
     notes = notes[keep]
@@ -408,9 +380,7 @@ def made_at_cut(sh, ppq, keys, make):
 
 
 def source(sh):
-    """A sliced piece -> (the shape its notes are made from: the whole, moved as far as the piece was, with its
-    glue and note tool pages and the piece's other settings; its part; whether its velocities are the whole's), else
-    None. (The piece's own glue / pages go on its part afterwards.)"""
+    """A sliced piece -> (its notes' source: shape, part, whether velocities are the whole's), else None."""
     d = moved_by(sh)
     if d is None:
         return None
@@ -418,35 +388,33 @@ def source(sh):
     same_vel = cut.get("vel") is not None and close(velocity(sh), cut["vel"])
     own = keys_of(sh) + VELOCITY + (GATE if sh["kind"] == "custom" else ()) + WHOLE_TOOLS
     src = {k: v for k, v in sh.items() if k not in own and k != "cut"}
-    whole = cut["whole"]  # (its outline: the moved points are a new list already, only the rest copied; writing a long
+    whole = cut["whole"]  # only the rest is copied; the moved points are new
     src.update({k: json.loads(json.dumps(whole[k])) for k in keys_of(whole) if k in whole and k != "pts"})
-    src["pts"] = [[b + d[0], p + d[1]] for b, p in whole["pts"]]  # line's points out per piece made slicing crawl)
+    src["pts"] = [[b + d[0], p + d[1]] for b, p in whole["pts"]]  # per-piece copies of a long line's points made
+    # slicing crawl
     src.update(tools(cut["whole"]))
-    if src.get("_glue_off"):  # (the piece's Glue is switched off: the whole's too, steps.expanded)
+    if src.get("_glue_off"):  # piece's Glue off: the whole's too
         src.pop("glue", None)
-    src.update(inner(cut["whole"]))  # (cut from a piece: that one's own cut; moved along with it)
+    src.update(inner(cut["whole"]))  # cut from a piece: that piece's cut, moved along
     src.update(velocity(cut["whole"] if same_vel else sh))
-    if src.get("glue"):  # (the piece has a glue place of its own ("_noglue0", steps.expanded): that is not the whole's;
-        src.pop("_noglue0", None)  # the whole is glued as it was when cut, or it came out in other pieces, case 405535632)
+    if src.get("glue"):  # the piece's own glue place (_noglue0) is not the whole's
+        src.pop("_noglue0", None)  # the whole is glued as it was when cut
     if sh.get("fx") and "_whole" not in src:
-        # (the piece's own fx entries (a velocity line drawn on it) are what its order's "fx" places name: laid on the
-        # whole's pages it ran Gate extend before the Strum page; the whole keeps its default order; sweep 119172338)
+        # the piece's own fx entries name places in its order: dropped so the whole keeps its default order
         src.pop("order", None)
-    if "_whole" in src:  # (the piece's Sustain / Gate extend / subtract ordered before the whole's pages: run on the
-        # whole, in that order, by its own runner; the piece leaves them out: steps.in_whole)
+    if "_whole" in src:  # its Sustain / Gate steps before the whole's pages run on the whole, in that order
         src.update(json.loads(json.dumps(src.pop("_whole"))))
         src.pop("_run", None)
         src.pop("_noglue0", None)
     again = src.pop("_whole_colours", None)
     if isinstance(again, dict):
-        # (engine.fx_notes, a stirred piece whose whole ran colour steps between its pages: the whole made WITH those
-        # colours, in the order it ran them, so the pages after them (a glue) treat the colours as the whole's did;
-        # the piece's Recolour counts its colours in the PIECE's box (rc "whole"), the whole in its own: left out)
+        # the whole's colour steps are kept in the order it ran them (engine.fx_notes); the piece's Recolour box is left
+        # out
         was = src.pop("_order_was", None)
         src.pop("_run", None)
         src.pop("_noglue0", None)
         rc = {k: v for k, v in again.items() if k not in ("whole", "frame", "cut_frame")}
-        then = again.get("cut_frame")  # (the whole as flipped when it was cut, like stirred_piece)
+        then = again.get("cut_frame")  # the whole as flipped when cut
         if then and tuple(then) != (1, 0, 0, 1):
             rc["frame"] = list(then)
         if was:
@@ -457,19 +425,18 @@ def source(sh):
     if sh["kind"] == "custom":
         same_gate = cut.get("gate") is not None and close(velocity(sh, GATE), cut["gate"])
         src.update(velocity(cut["whole"] if same_gate else sh, GATE))
-        for key in CENTRE_KEYS:  # (Nested's / Tiles' / Ripples' centre points kept in the piece's box: the same
-            to_uv = frame_to_uv(src["pts"]) if (src.get(key) or {}).get("at") else None  # spots in the whole's,
-            if to_uv:  # which the notes are made from)
+        for key in CENTRE_KEYS:  # centre points (Nested, Tiles, Ripples) kept in the piece's box, made in the whole's
+        # spots
+            to_uv = frame_to_uv(src["pts"]) if (src.get(key) or {}).get("at") else None
+            if to_uv:
                 to_bp = frame_to_bp(sh["pts"])
                 src[key] = moved_at(src[key], lambda u, v: to_uv(*to_bp(u, v)))
     return src, cut["part"], same_vel
 
 
 def flipped_back(sh, side, up):
-    """A recoloured piece made a shape of its own by a flip (sh["colour_cut"] = its cut, completed): sh as the piece
-    it was, unflipped where it sits now (side / up: flipped sideways / upside down since the cut), so
-    engine.stirred_piece can still look its colours up in the whole (hunt 2026-11-07). None: its outline changed in
-    another way."""
+    """A recoloured piece made a shape of its own by a flip: the piece as it was, unflipped; None if its outline changed
+    otherwise."""
     cut = sh.get("colour_cut")
     if not cut or not side and not up:
         return None
@@ -482,24 +449,21 @@ def flipped_back(sh, side, up):
         rel = pts[:, ax] + was[:, ax] if flip else pts[:, ax] - was[:, ax]
         if np.abs(rel - rel[0]).max() > 1e-6:
             return None
-        back[:, ax] = was[:, ax] + (pts[:, ax].min() - was[:, ax].min())  # (unflipped on the same spot)
+        back[:, ax] = was[:, ax] + (pts[:, ax].min() - was[:, ax].min())
     out = dict(sh, cut=cut, pts=back.tolist())
     out.pop("colour_cut", None)
     return out if moved_by(out) is not None else None
 
 
 def cut_group(sh):
-    """A sliced piece -> a key its fellow pieces share (cut from one whole), else None: with "Overlapping shapes
-    keep their colours" the pieces move to other channels as one shape, like a paste's pieces. A piece turned into
-    plain notes keeps its key ("cut_of"), so the pieces left stay on its channels (sweep 2026-11-06: a Lasso turning
-    one piece plain sent the other back to its first channels)."""
+    """The key the sliced piece's fellow pieces share (cut_of when plain), else None."""
     cut = sh.get("cut")
     if not cut or not cut.get("whole"):
         return sh.get("cut_of")
-    if cut.get("id"):  # (the cut's own key: copies of one drawing cut together stay apart, sweep 69994088)
+    if cut.get("id"):  # the cut's own key: copies cut together stay apart
         return cut["id"]
     whole = cut["whole"]
-    got = _groups.get(id(whole))  # (pieces share one whole: worked out once, not per piece per redraw)
+    got = _groups.get(id(whole))  # worked out once per whole, not per piece per redraw
     if got is None or got[0] is not whole:
         if len(_groups) > 256:
             _groups.clear()
@@ -508,7 +472,7 @@ def cut_group(sh):
     return got[1]
 
 
-_groups = {}  # id(whole) -> (whole, its key): cut_group's
+_groups = {}  # id(whole) -> (whole, key) cache
 
 
 def new_cut_id():
@@ -517,20 +481,18 @@ def new_cut_id():
 
 
 def keyed_pieces(old, parts):
-    """Pieces cut from shape old share ONE key (cut["id"]): old's own group when it's a piece already (its other
-    pieces keep theirs), else a new one. Keyed by the drawing alone, exact copies of one shape (Ctrl+D) cut together
-    became one shape: their stacked notes merged into one (sweep 2026-11-12, seed 69994088)."""
+    """Gives the pieces cut from old one shared key (cut["id"]): old's own key if it is a piece, else a new one."""
     key = cut_group(old) or new_cut_id()
     for p in parts:
         if isinstance(p.get("cut"), dict):
             p["cut"] = dict(p["cut"], id=key)
 
 
-CUTS_MOST = 10000  # (cuts kept on a line piece: clean_cuts)
+CUTS_MOST = 10000  # cap on cuts kept per line piece
 
 
 def clean_cuts(cuts):
-    """A line piece's cut["cuts"] from a file: [[u, None | [[first key, last key], ...]], ...] sorted, else []."""
+    """A piece's cut["cuts"] from a file: [[u, rows or None], ...] sorted; [] if bad."""
     out = []
     try:
         for c in cuts[:CUTS_MOST]:
@@ -542,11 +504,8 @@ def clean_cuts(cuts):
 
 
 def sync_cuts(shapes):
-    """Every line piece of one cut shape (cut["id"]) gets the SAME list of the cuts parting its pieces, with the rows
-    each took in (LASSO = ONLY ROWS IN ITS BOX, user 2026-11-19; cut_share): the cuts are the pieces' part
-    ends still there (a join took one away; a cut on a sibling added one), rows from any piece that knows them
-    (else None = every row, a cut from before the lists). So no two pieces both hold a held note or both leave it
-    out (hunt 2026-11-19). Changes only pieces whose list differs (a new cut dict). -> changed anything."""
+    """Same cut list on every line piece of one cut, each with the rows it took (user 2026-11-19: Lasso = only its box's
+    rows); -> changed?"""
     from notes.tumour import LINE_KINDS
     groups = {}
     for i, sh in enumerate(shapes):
@@ -558,7 +517,7 @@ def sync_cuts(shapes):
     seen = {}
     for key, members in groups.items():
         sig = [(shapes[i]["cut"], str(shapes[i]["cut"]["part"])) for i in members]
-        last = _SYNCED.get(key)  # (the same cut dicts as last time (held, so never another's id): nothing to do)
+        last = _SYNCED.get(key)  # same cut dicts as last time: nothing to do
         if last is not None and len(last) == len(sig) and all(a[0] is b[0] and a[1] == b[1] for a, b in zip(last, sig)):
             seen[key] = last
             continue
@@ -569,28 +528,26 @@ def sync_cuts(shapes):
             for u in (a, b):
                 if u:
                     ends.add(round(float(u), 9))
-                    exact.setdefault(round(float(u), 9), float(u))  # (the pieces' own ends as they are: cut_share
-                    # compares them with its parts' owners, a rounded one fell inside the piece before)
+                    exact.setdefault(round(float(u), 9), float(u))  # the exact ends: cut_share compares them with the
+                    # parts' owners
             for u, r in c.get("cuts") or ():
                 if r is not None:
                     rows.setdefault(round(float(u), 9), r)
-        # (only where a Lasso cut it: with every cut taking in every row, the piece's own ends say it all, and a line
-        # sliced into hundreds of pieces would keep hundreds of cuts on each)
+        # lists only where a Lasso cut it: otherwise hundreds of pieces would each keep hundreds of cuts
         want = [[u, rows.get(u)] for u in sorted(ends)] if any(u in rows for u in ends) else None
         from notes import cut_share
         full = None
-        if cut_share.SHARE[0]:  # (pieces sharing the whole's notes read EVERY cut of their shape, cut["group"]: one
-            full = [[exact[u], rows.get(u)] for u in sorted(ends)]  # list object shared by all its pieces, PLAN.md)
+        if cut_share.SHARE[0]:  # pieces sharing the whole's notes read every cut of the shape (cut["group"])
+            full = [[exact[u], rows.get(u)] for u in sorted(ends)]  # one list object shared by all pieces
         first = shapes[members[0]]["cut"].get("whole")
         for i in members:
             c = shapes[i]["cut"]
-            if c.get("whole") is not first and c.get("whole") == first:  # (equal wholes made ONE shared dict (a file
-                c = shapes[i]["cut"] = dict(c, whole=first)  # load cleans each piece's): undo steps keep it once
+            if c.get("whole") is not first and c.get("whole") == first:  # equal wholes from a file become one shared
+            # dict
+                c = shapes[i]["cut"] = dict(c, whole=first)  # undo steps keep it once
                 changed = True
             if "set_at" not in c and isinstance((c.get("whole") or {}).get("_set"), dict):
-                # (the piece's settings right after its cut (every cut is followed by this): what it changes later is
-                # its own, on top of the whole's, cut_share; settings_of. What the piece it came from had changed
-                # (own_was) stays a change)
+                # settings right after the cut: later changes are the piece's own (own_was stays a change)
                 at = settings_of(shapes[i])
                 for k, v in (c.get("own_was") or {}).items():
                     if v == GONE:
@@ -613,13 +570,11 @@ def sync_cuts(shapes):
     return changed
 
 
-_SYNCED = {}  # cut key -> [(each piece's cut dict, its part)] as sync_cuts last left them
+_SYNCED = {}  # cut key -> [(cut dict, part)] as sync_cuts last left them
 
 
 def fresh_cut_ids(copies):
-    """Copied / duplicated pieces: a new key per group copied (pieces copied together stay together), so a copy is a
-    shape of its own, not one with the pieces it was copied from (keep colours: editing one changed the other's note
-    lengths, sweep 2026-11-11)."""
+    """Give copied pieces fresh cut ids: one per group copied together, so a copy is its own shape."""
     fresh = {}
     for sh in copies:
         if isinstance(sh.get("cut"), dict) and sh["cut"].get("whole"):
@@ -637,16 +592,13 @@ def _paths_here(sh):
 
 
 def paths_of(sh):
-    """The paths a line kind's notes are made from, each first to last point in time (engine.kind_notes_tracks).
-    A line reaching before beat 0 / under key 0 is MADE lifted (engine.past_edges): its paths are taken there too and
-    moved back, so a Slice / Lasso numbers its spots as the notes are made. A closed line's ends often meet only to
-    a hair: lifted, the hair went the other way (turned round / closed), and a cut's spots landed elsewhere on the
-    pieces (sweep 2026-11-20, cases 111186465 / 211186577 / 672320163)."""
+    """A line's paths, first to last point in time; lifted past beat 0 / key 0 so spots are numbered, then moved back. A
+    closed line's ends meeting by a hair flip when lifted: unlifted paths are used if the lift changes lengths."""
     here = _paths_here(sh)
-    if sh.get("_free") or "pts" not in sh:  # (made where it is: lifted already, or not a drawn line)
+    if sh.get("_free") or "pts" not in sh:  # already lifted, or not a drawn line
         return here
     from notes.engine import past_edges
-    try:  # (a line's lift needs neither the PPQ nor the key count: LATER_STEP, whole keys under 0)
+    try:  # a line's lift needs neither PPQ nor key count (fixed values)
         got = past_edges(sh, 1 << 20, 960)
     except Exception:
         got = None
@@ -659,12 +611,12 @@ def paths_of(sh):
 
 
 def spotted_notes(sh, ppq, end_dot):
-    """A line kind's (start, end, key) notes, as engine.kind_notes_tracks makes them, and each one's spot."""
-    if thick_of(sh):  # (a wide pen's band: cut by the knife only, so every note on spot 0: the whole part; in
-        notes = shape_band(sh, ppq)  # DRAWING order like engine's, its width from speed goes along it)
+    """A line kind's (start, end, key) notes and each one's spot."""
+    if thick_of(sh):  # a wide pen's band: all notes on spot 0 (cut by the knife only)
+        notes = shape_band(sh, ppq)  # in drawing order, like engine's
         return notes, np.zeros(len(notes))
     paths = paths_of(sh)
-    if len(paths) > 1:  # a joined curve's pieces: each like a line
+    if len(paths) > 1:  # a joined curve: each piece like a line
         got = [path_notes(a * [ppq, 1], end_dot, where=True) for a in paths]
         return (np.concatenate([np.asarray(n, np.int64).reshape(-1, 3) for n, _ in got]),
                 np.concatenate([u + k * BIG for k, (_, u) in enumerate(got)]))
@@ -675,89 +627,78 @@ def spotted_notes(sh, ppq, end_dot):
 
 
 def with_whole_velocity(src, sh):
-    """source()'s src for piece sh with the velocities the piece had when it was cut (the whole's)."""
+    """source()'s src for a piece, with the whole's velocities from when it was cut."""
     out = {k: v for k, v in src.items() if k not in VELOCITY}
     out.update(velocity(sh["cut"]["whole"]))
     return out
 
 
 def own_velocities(sh, made, frac):
-    """A piece with velocities of its own: made = its notes' velocities as the whole's glue / pages left them (made
-    from the piece's own line), frac = each note's start over the piece's own time (0..1). The plain line is used
-    only where it differs from the line the piece had when cut (drawn over in the velocity pane, typed in the panel);
-    elsewhere the pages' velocities stay (user 2026-11-02: a velocity line over part of a sliced Chop piece reset
-    every Chop piece's velocity)."""
+    """Own velocities: the plain line only where it changed since the cut, else the pages' values (user 2026-11-02)."""
     from notes.envelope import env_values, velocity_env
     env = velocity_env(sh)
     vals = env_values(env, frac)
     was = sh["cut"].get("vel")
     if not was or "vel0" not in was:
         return np.clip(np.round(np.round(vals, 6)), 1, 127).astype(np.int64)
-    # ("vel_add": the velocity pane's − / + moved the whole line by that much since the cut: every note made from
-    # the whole goes along, its pages' differences kept; hunt 2026-11-23, they all took the plain line's value)
+    # pane's - / + moves since the cut: the pages' differences stay
     add = vel_add(sh["cut"])
     changed = np.abs(vals - env_values(velocity_env(was), frac) - add) > 1e-6
     return np.where(changed, np.clip(np.round(np.round(vals, 6)), 1, 127),
                     np.clip(np.asarray(made) + add, 1, 127)).astype(np.int64)
 
 
-VEL_ADD_MOST = 126  # (− / + steps a piece can be moved by since its cut)
+VEL_ADD_MOST = 126  # steps the pane's - / + can move a piece's line
 
 
 def vel_add(cut):
-    """How much a piece's whole line was moved by the velocity pane's − / + since it was cut (whole numbers)."""
+    """A piece's velocity-pane offset since its cut (whole steps, clamped)."""
     v = cut.get("vel_add") if isinstance(cut, dict) else None
     return max(-VEL_ADD_MOST, min(VEL_ADD_MOST, v)) if isinstance(v, int) and not isinstance(v, bool) else 0
 
 
 def piece_notes(sh, ppq, keys, make):
-    """A custom piece's (notes, tracks): the whole's (make = engine.kind_notes_tracks), cut at every cut like a knife went
-    through them (user: a spam note across it leaves a sliver; spam keeps the whole's grid, an Empty shape's cut side
-    makes no notes), the parts on its side kept; velocities over its own time when they were changed. None: not a
-    piece any more. (Also a line piece cut from a piece with pages of its own: its whole's notes, its knife cuts.)"""
+    """A piece's (notes, tracks): the whole's notes cut at every cut (line pieces too; spam keeps the whole's grid),
+    with its own velocities when changed (user: a note across a cut leaves a sliver). None: not a piece any more."""
     got = source(sh)
     if got is None:
         return None
     src, halves, same_vel = got
     if sh["kind"] != "custom":
         halves = sh["cut"].get("knife") or []
-    # (a plain drawn piece with a velocity of its own: the whole made with the velocities it had when cut, shared by
-    # every piece. Its own line only sets the last column, which own_velocities replaces below anyway; made with each
-    # piece's own line, 180 pieces under one velocity line made the whole 180 times: 4.7 s to open, 2026-11-08)
+    # one shared whole made with the velocities from the cut (per piece it is slow)
     plain_vel = not same_vel and sh["kind"] == "custom" and not any(src.get(k) for k in VELOCITY_LATE)
     if plain_vel:
         src = with_whole_velocity(src, sh)
     key = (json.dumps(src, sort_keys=True), ppq, keys)
-    whole = _wholes.get(key)  # (got once: the notes may be made in a background thread too, see App.notes_made)
+    whole = _wholes.get(key)  # the notes may be made in a background thread too
     if whole is None:
         if len(_wholes) > 8:
             _wholes.clear()
         whole = _wholes[key] = make(src, ppq, keys)
-    start0 = None  # (with its own velocities: where each note started before the knives cut it)
+    start0 = None  # each note's start before the cuts (for its own velocities)
     if same_vel or sh["cut"].get("mould") or not len(whole[0]):
-        notes, tracks = whole_cut(whole, halves, moved_by(sh), ppq)  # (the cuts went along with it)
+        notes, tracks = whole_cut(whole, halves, moved_by(sh), ppq)  # same velocities: no start column
     else:
         notes, tracks = whole_cut(_with_starts(whole), halves, moved_by(sh), ppq)
         notes, start0 = np.ascontiguousarray(notes[:, :4]), notes[:, 4]
-    if sh["cut"].get("mould"):  # (cut with a shape, mould.py)
+    if sh["cut"].get("mould"):
         from notes.mould import mould_cut
         notes, tracks = mould_cut(notes, tracks, sh["cut"]["mould"], moved_by(sh), ppq)
-    if not same_vel and len(notes):  # (its own velocities: over its own time, as a shape of its own)
+    if not same_vel and len(notes):  # own velocities: spread over the piece's own time
         from notes.engine import cached_arrays
         t = np.concatenate(cached_arrays(sh))[:, 0] * ppq
         span = max(t.max() - t.min(), 1e-9)
         frac = np.clip((notes[:, 0] - t.min()) / span, 0, 1)
-        if start0 is not None:  # (a note a cut shortened reads the line where it STARTED, like a line piece's: its
-            # line keeps the part before its start (u < 0); sweep 492780640, the right half read it at the cut)
+        if start0 is not None:  # a cut-shortened note reads the line at its start, not at the cut
             was_cut = start0 < notes[:, 0]
             pos = drawn_spots(sh, start0, notes[:, 0], float(t.min()) * 1.0, float(t.min()) + span)
             frac = np.where(was_cut, np.minimum((pos - t.min()) / span, 1), frac)
         made = notes[:, 3]
-        if plain_vel:  # (made from the whole as it was when cut already)
+        if plain_vel:  # already made with the cut velocities
             notes[:, 3] = own_velocities(sh, made, frac)
             return notes, tracks
-        # (its notes as made with the velocities it had when cut, the whole's (with pages: as they left them); src
-        # holds the piece's own line, stretched over the whole's time: partial sweep 11-02)
+        # made with the cut's velocities (src's own line stretched over the whole's time)
         was_src = with_whole_velocity(src, sh)
         key = (json.dumps(was_src, sort_keys=True), ppq, keys)
         if key not in _wholes:
@@ -774,13 +715,12 @@ def piece_notes(sh, ppq, keys, make):
     return notes, tracks
 
 
-_wholes = {}  # the whole shape's notes, shared by its pieces
-_starts = {}  # id(a whole's notes) -> (them, (them + their starts as a 5th column, tracks)): _with_starts'
+_wholes = {}
+_starts = {}  # cache: id of a whole's notes -> (notes, (notes with starts as a 5th column, tracks))
 
 
 def _with_starts(whole):
-    """A whole's (notes, tracks) with each note's start copied into a last column (knife_cut keeps other columns), kept
-    once a whole so whole_cut's sorted-by-start window is kept for it too."""
+    """A whole's (notes, tracks) with each note's start as a 5th column; cached per whole."""
     notes, tracks = whole
     got = _starts.get(id(notes))
     if got is None or got[0] is not notes:
@@ -788,17 +728,15 @@ def _with_starts(whole):
             _starts.clear()
         got = _starts[id(notes)] = (notes, (np.column_stack([notes[:, :4], notes[:, 0]]), tracks))
     return got[1]
-# (settings that use a note's velocity after it's made: a piece with these makes its whole with its own line)
+# settings that read a note's velocity after it's made
 VELOCITY_LATE = ("fx", "glue", "hz", "sustain", "subtract", "extend", "strips", "recolour")
-_by_start = {}  # id(a whole's notes) -> (them, order by start, starts in that order, longest note, lowest, top key)
-WINDOW_LEAST = 4096  # (fewer notes: knife_cut on them all)
+_by_start = {}  # cache: id of a whole's notes -> (notes, order by start, starts, longest, lowest key, top key)
+WINDOW_LEAST = 4096  # below this many notes: knife_cut on all of them
 
 
 def whole_cut(whole, halves, d, ppq):
-    """knife_cut of a whole's (notes, tracks) for one piece, looking only at the notes that can be on its side of its
-    cuts: the whole's notes sorted by start once, each cut's tick range over the whole's keys bounds the starts (a
-    piece's notes made in time ~ its own notes, not the whole's: 720 pieces of a 640k-note drawing). Exactly
-    knife_cut's notes (a superset of rows goes in, in their order)."""
+    """knife_cut of a whole's (notes, tracks) for one piece, looking only at notes in its range (sorted by start, found
+    by binary search)."""
     notes, tracks = whole
     if len(notes) < WINDOW_LEAST or not halves:
         return knife_cut(notes, tracks, halves, d, ppq)
@@ -811,23 +749,24 @@ def whole_cut(whole, halves, d, ppq):
         got = _by_start[id(notes)] = (notes, order, starts, int((notes[:, 1] - notes[:, 0]).max()),
                                      int(notes[:, 2].min()), int(notes[:, 2].max()))
     _, order, starts, longest, k_lo, k_hi = got
-    left, right = -np.inf, np.inf  # (kept notes end after left, start before right; ticks)
+    left, right = -np.inf, np.inf  # kept notes end after left and start before right (ticks)
     mb, mk = d
     for b0, k0, db, dk, sd in halves:
         slope = -dk / ppq
         if abs(slope) < 1e-15:
             continue
         b0, k0 = b0 + mb, k0 + mk
-        xs = [-(db * (kk - k0) + dk * b0) / slope for kk in (k_lo, k_hi)]  # (the cut's tick on the lowest / top row)
+        xs = [-(db * (kk - k0) + dk * b0) / slope for kk in (k_lo, k_hi)]  # the cut's tick on the lowest and top key
+        # rows
         if (slope > 0) == (sd > 0):
             left = max(left, min(xs))
         else:
             right = min(right, max(xs))
     if left == -np.inf and right == np.inf:
         return knife_cut(notes, tracks, halves, d, ppq)
-    # (whole ticks searched: a float made NumPy copy every start to floats each time)
+    # whole ticks: a float made NumPy convert every start each time
     if not (math.isfinite(left) or left == -np.inf) or not (math.isfinite(right) or right == np.inf):
-        return knife_cut(notes, tracks, halves, d, ppq)  # (a NaN: no window)
+        return knife_cut(notes, tracks, halves, d, ppq)  # NaN bound: no window
     far = 2 ** 62
     a = 0 if left == -np.inf else int(np.searchsorted(
         starts, min(far, max(-far, math.floor(left) - longest - 2)), side="left"))
@@ -839,13 +778,11 @@ def whole_cut(whole, halves, d, ppq):
     return knife_cut(notes[rows], None if tracks is None else np.asarray(tracks)[rows], halves, d, ppq)
 
 
-KNIFE_SAMPLE = 256  # (notes looked at to put a piece's cuts tightest first)
+KNIFE_SAMPLE = 256  # notes sampled to sort cuts tightest first
 
 
 def knife_order(k, lo, hi, halves, d, ppq):
-    """The halves' order for knife_cut: those keeping fewest of a spread-out sample of the notes first (the result
-    doesn't depend on the order; a piece of a shape sliced 180 times carries ~180 cuts, and only its own last two
-    keep it small: cutting all notes 180 times made opening such a project take 17 s, 2026-11-08)."""
+    """Order of the halves for knife_cut: those keeping fewest sampled notes first (the result doesn't depend on it)."""
     step = max(1, len(k) // KNIFE_SAMPLE)
     ks, ls, hs = k[::step], lo[::step], hi[::step]
     h = np.asarray(halves, float).reshape(-1, 5)
@@ -862,14 +799,11 @@ def knife_order(k, lo, hi, halves, d, ppq):
 
 
 def knife_free(k, lo, hi, halves, d, ppq):
-    """Which halves change none of these notes (knife_cut can leave them out: same result): a cut whose tick on the
-    notes' lowest and top rows is clearly before every start (keeping the later side) / after every end (keeping the
-    earlier side); a flat one with every row on its kept side. A piece of a shape sliced 720 times carries ~720 cuts
-    of which ~2 touch its own notes."""
+    """Which halves change none of these notes (knife_cut can skip them: same result)."""
     h = np.asarray(halves, float).reshape(-1, 5)
     b0, k0, db, dk, sd = h[:, 0] + d[0], h[:, 1] + d[1], h[:, 2], h[:, 3], h[:, 4]
     k_lo, k_hi, lo_min, hi_max = k.min(), k.max(), lo.min(), hi.max()
-    c_lo = db * (k_lo - k0) + dk * b0  # (c0 on the lowest / top row)
+    c_lo = db * (k_lo - k0) + dk * b0  # c0 on the lowest / top rows
     c_hi = db * (k_hi - k0) + dk * b0
     slope = -dk / ppq
     flat = np.abs(slope) < 1e-15
@@ -884,18 +818,12 @@ def knife_free(k, lo, hi, halves, d, ppq):
     return np.where(flat, flat_free, cut_free)
 
 
-REACH_KEYS = 8192  # (needed_halves compares cuts over keys -REACH_KEYS .. REACH_KEYS: far past any note row)
-LEAST_GAP = 1e-6  # beats (x (1 + how far out)): a cut counts as inside another only this far inside on every key
+REACH_KEYS = 8192  # key range cuts are compared over (far past any note row)
+LEAST_GAP = 1e-6  # beats, scaled by how far out: a cut is inside another only past this margin
 
 
 def needed_halves(halves):
-    """A custom piece's cuts [b0, k0, db, dk, side] without the ones another cut of the piece makes useless: on every
-    key row (any key a note can have) a slanted cut keeps the notes after / before the tick where it crosses the row;
-    one keeping strictly less on every row (the cut to its right keeping the later side, say) leaves nothing for it
-    to do: knife_cut gives exactly the same notes without it (it only ever takes the largest start / smallest end).
-    Slicing a drawing piece by piece kept every earlier cut on every piece (720 pieces = 720 cuts each: slow to
-    slice / open / undo, files growing with pieces x pieces, 2026-11-09); now ~2. Flat cuts are always kept. Order
-    kept."""
+    """A custom piece's cuts without those another cut makes useless (order kept; flat cuts always kept)."""
     if len(halves) < 2:
         return halves
     h = np.asarray(halves, float).reshape(-1, 5)
@@ -903,19 +831,19 @@ def needed_halves(halves):
     slanted = np.abs(dk) > 1e-6
     with np.errstate(divide="ignore", invalid="ignore"):
         tilt = np.where(slanted, db / np.where(slanted, dk, 1.0), 0.0)
-    ends = [b0 + tilt * (k - k0) for k in (-REACH_KEYS, REACH_KEYS)]  # (each cut's beat on the far rows)
-    later = (dk < 0) == (sd > 0)  # (keeps the later side: knife_cut raises starts)
+    ends = [b0 + tilt * (k - k0) for k in (-REACH_KEYS, REACH_KEYS)]  # each cut's beat at the far key rows
+    later = (dk < 0) == (sd > 0)  # keeps the later side (raises starts)
     drop = np.zeros(len(h), bool)
     for want in (True, False):
         idx = np.flatnonzero(slanted & (later == want))
         if len(idx) < 2:
             continue
-        x, y = (ends[0][idx], ends[1][idx]) if want else (-ends[0][idx], -ends[1][idx])  # (earlier side: mirrored)
-        # (useless: another one at least LEAST_GAP further in on both far rows, so on every row between)
-        gap = LEAST_GAP * (1 + np.abs(x) + np.abs(y))  # (far past float noise however far out the rows reach)
+        x, y = (ends[0][idx], ends[1][idx]) if want else (-ends[0][idx], -ends[1][idx])  # earlier side: mirrored
+        # useless when another cut is LEAST_GAP further in on both far rows
+        gap = LEAST_GAP * (1 + np.abs(x) + np.abs(y))  # well above float noise, however far out
         o = np.argsort(x, kind="stable")
         xs, ys = x[o], y[o]
-        best = np.maximum.accumulate(ys[::-1])[::-1]  # (the furthest in on the top row among those from here on)
+        best = np.maximum.accumulate(ys[::-1])[::-1]  # furthest in on the top row, among cuts from here on
         at = np.searchsorted(xs, x + gap, side="left")
         has = at < len(xs)
         drop[idx[has]] = best[np.minimum(at[has], len(xs) - 1)] >= y[has] + gap[has]
@@ -925,16 +853,13 @@ def needed_halves(halves):
 
 
 def knife_cut(notes, tracks, halves, d, ppq):
-    """Notes (start, end, key, any other columns) and tracks cut like a knife went through them: each half
-    [b0, k0, db, dk, side] keeps what's on its side of the line through (b0, k0) going (db, dk) (beats, keys; moved
-    by d since), a note across it cut in two there. Many halves: tightest first, notes already gone dropped as it
-    goes (a note with end <= start never comes back: later halves only raise starts / lower ends; same result)."""
+    """Trims notes to each half's kept side; returns (notes, tracks) with empty ones dropped."""
     k = notes[:, 2].astype(float)
     lo, hi = notes[:, 0].astype(float), notes[:, 1].astype(float)
     keep = np.ones(len(notes), bool)
     mb, mk = d
     order = range(len(halves))
-    where = None  # (rows still in play, when dropped as it goes)
+    where = None  # rows still in play (when some are dropped as it goes)
     if len(halves) > 4 and len(notes):
         if len(notes) > 4 * KNIFE_SAMPLE:
             order = knife_order(k, lo, hi, halves, d, ppq)
@@ -944,21 +869,21 @@ def knife_cut(notes, tracks, halves, d, ppq):
     for j in order:
         b0, k0, db, dk, sd = halves[j]
         b0, k0 = b0 + mb, k0 + mk
-        # which side of the cut (beat, key) is on: db * (key - k0) - dk * (beat - b0) >= 0 is side 1, < 0 side -1
-        # (a spot right on it goes to side 1 only); on a key row that's c0 + slope * tick
+        # side +1 when c0 >= 0, else -1; c0 + slope * tick on a key row
+        # a spot exactly on the cut is kept by side +1 only
         c0 = db * (k - k0) + dk * b0
         slope = -dk / ppq
-        if abs(slope) < 1e-15:  # (a flat cut: whole rows on one side)
+        if abs(slope) < 1e-15:  # flat cut: whole rows on one side
             keep &= (c0 >= 0) if sd > 0 else (c0 < 0)
         else:
-            x = -c0 / slope  # the tick where the cut crosses the row's middle
+            x = -c0 / slope  # tick where the cut crosses this row
             if (slope > 0) == (sd > 0):
                 lo = np.maximum(lo, x)
             else:
                 hi = np.minimum(hi, x)
         if where is not None:
             live = keep & (hi > lo)
-            if live.sum() * 4 < len(live) * 3:  # (a quarter gone: drop them before the next cuts)
+            if live.sum() * 4 < len(live) * 3:  # a quarter gone: drop them now, before the next cuts
                 k, lo, hi, where = k[live], lo[live], hi[live], where[live]
                 keep = np.ones(len(where), bool)
     lo, hi = np.round(lo), np.round(hi)
@@ -974,11 +899,8 @@ def knife_cut(notes, tracks, halves, d, ppq):
 
 
 def tooled(sh):
-    """Do sh's notes come from glue / note tool pages or a Ripples fill (its own, or its whole's for a piece)? Then
-    the Slice tool cuts its notes, not its drawing (user, 2026-10-06: they can sit far off the drawing; Ripples: its
-    rings grow past it, and half a drawn heart would grow other rings). Notes by snap too (user 2026-10-28: a knife
-    through a staircase cuts its notes where it goes, slanted or flat; each piece drawn on its side only). A freehand
-    stroke with a Thickness too (pen.py: its band's notes; drawn on its side like Notes by snap)."""
+    """True when the Slice tool cuts sh's notes, not its drawing: pages / glue / Ripples / snap / thick band (user
+    2026-10-06; snap: user 2026-10-28)."""
     def notes_apart(s):
         return bool(s.get("fx") or s.get("glue") or s.get("ripples") or s.get("by_snap") or thick_of(s))
     if notes_apart(sh):
@@ -988,11 +910,8 @@ def tooled(sh):
 
 
 def notes_across(notes, a, b, ppq):
-    """Does the knife a-b (beats, keys) cut the notes: it touches them (on some key row inside a-b it goes through a
-    note or between the row's notes), every note the endless line through it goes through is inside a-b (user: only
-    the notes it really cuts; a row it passes between notes elsewhere just ends up on its side), and notes are left on
-    both sides? -> the stretch of it over the notes it touches [[a', b']] (its mark), else None. "crossed": it
-    touched some notes (if it didn't cut)."""
+    """The stretch [[a', b']] of the knife a-b that cuts the notes (its mark; user: only the notes it really cuts), else
+    None; crossed = it touched some notes."""
     if not len(notes):
         return None, False
     a, b = np.asarray(a, float), np.asarray(b, float)
@@ -1003,7 +922,7 @@ def notes_across(notes, a, b, ppq):
     last = np.full(len(keys), -np.inf)
     np.minimum.at(first, at, notes[:, 0] / ppq)
     np.maximum.at(last, at, notes[:, 1] / ppq)
-    if abs(dk) < 1e-12:  # (flat: between key rows, it has to go past the notes of the rows beside it)
+    if abs(dk) < 1e-12:  # flat knife: judged by the notes of the rows beside it
         if abs(db) < 1e-12:
             return None, False
         near = np.abs(keys - a[1]) <= 1
@@ -1013,18 +932,18 @@ def notes_across(notes, a, b, ppq):
         if s0 < -1e-9 or s1 > 1 + 1e-9:
             return None, crossed
     else:
-        s = (keys - a[1]) / dk  # (where along a-b it crosses each row's middle)
+        s = (keys - a[1]) / dk  # where along a-b it crosses each row
         x = a[0] + db * s
         on = (s >= -1e-9) & (s <= 1 + 1e-9)
-        between = (x > first) & (x < last)  # (notes of the row on both sides)
+        between = (x > first) & (x < last)  # notes on both sides of the knife on this row
         tick = np.round(x * ppq)[at]
-        through = np.zeros(len(keys), bool)  # (rows where it goes through a note: knife_cut cuts it in two)
+        through = np.zeros(len(keys), bool)  # rows where it goes through a note
         through[at[(notes[:, 0] < tick) & (notes[:, 1] > tick)]] = True
         crossed = bool((between & on).any())
         if not crossed or (through & ~on).any():
             return None, crossed
         s = s[between & on]
-        half = 0.5 / abs(dk)  # (half a key row either side)
+        half = 0.5 / abs(dk)  # half a key row each side
         s0, s1 = max(0.0, s.min() - half), min(1.0, s.max() + half)
     if not all(len(knife_cut(notes, None, [[a[0], a[1], db, dk, sd]], (0, 0), ppq)[0]) for sd in (1, -1)):
         return None, crossed
@@ -1032,10 +951,8 @@ def notes_across(notes, a, b, ppq):
 
 
 def knife_hits(notes, a, b, ppq):
-    """Where the knife a-b goes across a line's notes (beats, keys): the middle of each run of key rows next to each
-    other where it goes through a note, none: the row where it passes nearest one (a flat knife: where the notes of the
-    rows beside it meet). Its marks go there, short like a cut line's (user, 2026-10-07: the stretch over every row it
-    passed between notes reached far past them)."""
+    """Where the knife a-b goes across a line's notes: a run of key rows it goes through, else the nearest row; [[beat,
+    key]] list (user 2026-10-07: short marks)."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     db, dk = b - a
     if not len(notes) or abs(db) + abs(dk) < 1e-12:
@@ -1058,7 +975,7 @@ def knife_hits(notes, a, b, ppq):
     s = (keys - a[1]) / dk
     x = a[0] + db * s
     on = (s >= -1e-9) & (s <= 1 + 1e-9)
-    far = np.full(len(keys), np.inf)  # (how far it passes from the row's nearest note, in beats; 0 = through one)
+    far = np.full(len(keys), np.inf)  # beats from the row's nearest note; 0 = through one
     np.minimum.at(far, at, np.maximum(np.maximum(t0 - x[at], x[at] - t1), 0))
     far[~on] = np.inf
     if not np.isfinite(far).any():
@@ -1072,17 +989,13 @@ def knife_hits(notes, a, b, ppq):
 
 
 def knife_in_two(sh, halves, a, b, segs, hits=()):
-    """sh (a line kind or custom shape with pages / glue, maybe a piece already) cut by the Slice tool through its
-    NOTES along a-b: halves = two copies of it, each made a piece keeping the whole's notes on its side; their drawing
-    stays the whole's. segs: the knife's stretch over the notes (the mark; a line's: drawn short at each of hits,
-    knife_hits)."""
+    """Sets up two halves of sh cut along a-b: each keeps the whole's notes on its side."""
     import uuid
     custom = sh["kind"] == "custom"
     got = source(sh)
-    mould = None  # (cut with a shape before, kept: mould.py)
+    mould = None  # a shape cut before, kept (mould.py)
     if sh.get("cut") and (sh.get("fx") or sh.get("glue") or not got):
-        # a piece with pages / glue of its own (or flipped / turned with steps): the halves are cut from it as it is,
-        # its notes after them (user, 2026-10-07: cut before them, the halves' notes changed)
+        # pages / glue / flip / turn of its own: cut from it as it is, its notes made after (user 2026-10-07)
         d = moved_by(sh)
         marks = [moved_mark(m, d) for m in sh["cut"].get("marks", [])] if d else []
         part, knives, own = [0.0, None], [], False
@@ -1101,7 +1014,7 @@ def knife_in_two(sh, halves, a, b, segs, hits=()):
                                                                                cut.get("knife", []))]
         own = cut.get("own_vel") or cut.get("vel") is not None and not same_vel
         whole = dict(outline(src), **velocity(cut["whole"]), **tools(cut["whole"]), **inner(src))
-        if not custom and isinstance(cut["whole"].get("_set"), dict):  # (the whole's own settings: settings_of)
+        if not custom and isinstance(cut["whole"].get("_set"), dict):  # the whole's settings (settings_of)
             whole["_set"] = cut["whole"]["_set"]
         if custom:
             whole.update(velocity(src, GATE))
@@ -1115,7 +1028,7 @@ def knife_in_two(sh, halves, a, b, segs, hits=()):
             whole["_set"] = settings_of(sh)
         if custom:
             whole.update(velocity(sh, GATE))
-        for h in halves:  # (the whole's glue / pages are done before the cut now)
+        for h in halves:  # the whole's glue / pages are done before the cut
             for k in WHOLE_TOOLS:
                 h.pop(k, None)
     a, b = np.asarray(a, float), np.asarray(b, float)
@@ -1129,7 +1042,7 @@ def knife_in_two(sh, halves, a, b, segs, hits=()):
         knife = knives + [[float(a[0]), float(a[1]), float(b[0] - a[0]), float(b[1] - a[1]), sd]]
         h["cut"] = {"whole": whole, "was": outline(h), "part": needed_halves(knife) if custom else part, "vel": None,
                     "marks": mine + [new]}
-        changes = own_was(sh) if got and not custom else None  # (the piece cut again: its changes stay the halves')
+        changes = own_was(sh) if got and not custom else None  # a piece cut again: its own changes go to the halves
         if changes:
             h["cut"]["own_was"] = changes
         if custom:
@@ -1137,7 +1050,7 @@ def knife_in_two(sh, halves, a, b, segs, hits=()):
         else:
             h["cut"]["knife"] = knife
             if sh.get("by_snap") or thick_of(sh) or (sh.get("cut") or {}).get("sided"):
-                h["cut"]["sided"] = True  # (drawn on its side only: snap_piece)
+                h["cut"]["sided"] = True  # drawn on its side only (snap_piece)
         if mould:
             h["cut"]["mould"] = json.loads(json.dumps(mould))
         if own:
@@ -1145,21 +1058,21 @@ def knife_in_two(sh, halves, a, b, segs, hits=()):
 
 
 def knife_side(pt, a, b):
-    """Which side of the knife a-b a spot is on, as knife_cut counts it (+1 / -1; 0 = on it)."""
+    """Side of knife a-b a spot is on, as knife_cut counts it: 1, -1, or 0 on it."""
     c = (b[0] - a[0]) * (pt[1] - a[1]) - (b[1] - a[1]) * (pt[0] - a[0])
     return 0 if abs(c) < 1e-9 else (1 if c > 0 else -1)
 
 
 def run_origins(sh, notes, ppq):
-    """A sliced Fill piece's chop (user: the rhythm goes on across the cut): where each of its notes' run started in
-    the whole shape (chop.run_starts there), or None."""
+    """A sliced Fill piece's notes' run starts (chop.run_starts) in its whole, or None (user: the rhythm goes on across
+    the cut)."""
     from notes.chop import run_starts
     from notes.engine import kind_notes_tracks
     got = source(sh)
     if got is None:
         return None
     text = json.dumps(got[0], sort_keys=True)
-    # (a copy of the list: the background notes thread may add one meanwhile, audit)
+    # copy the list: a background thread may add to it
     whole = next((v[0] for k, v in list(_wholes.items()) if k[0] == text and k[1] == ppq), None)
     if whole is None:
         whole = kind_notes_tracks(got[0], ppq, 256)[0]
@@ -1175,8 +1088,8 @@ def run_origins(sh, notes, ppq):
 
 
 def wraps(part):
-    """A piece of a CLOSED line running across its start: part [a, b] with a > b = spots from a to the end, then from
-    the start to b (a Lasso biting a closed line round its start: one piece, user 2026-11-20, hunt 10-23)."""
+    """True when a piece of a closed line runs across its start (a > b: spots from a to the end, then from the start to
+    b; user 2026-11-20)."""
     return part[1] is not None and part[0] is not None and part[0] > part[1]
 
 
@@ -1188,13 +1101,12 @@ def in_part(u, part):
 
 
 def along(u, part, end):
-    """Spot u's place along the piece (part) from its start: a wrapping piece's spots before b count after the end
-    (end: the closed line's last spot)."""
+    """u's place along part: a wrapping piece's spots before its start come after end (the closed line's last spot)."""
     return u + end if wraps(part) and u < part[0] else u
 
 
 def closed_line(src):
-    """The line kind's path is one closed loop (its last point on its first): (True, its last spot)."""
+    """(True, last spot) if the path is one closed loop, its last point on its first."""
     paths = paths_of(src)
     if len(paths) != 1 or len(paths[0]) < 3:
         return False, 0.0
@@ -1211,9 +1123,8 @@ def beat_on(a, r):
 
 
 def spot_of(sh, at, scale, part=None):
-    """The spot on sh's path nearest the point at (beat, key); scale = (px per beat, px per key) to measure in.
-    part: only there."""
-    if part is not None and wraps(part):  # (both stretches of a piece across a closed line's start)
+    """The spot on sh's path nearest (beat, key), measured with scale; part limits it to that stretch."""
+    if part is not None and wraps(part):  # wrapping piece: two stretches, check both
         got = [_spot_of(sh, at, scale, p) for p in ([part[0], None], [0.0, part[1]])]
         got = [g for g in got if g]
         return min(got)[1] if got else 0.0
@@ -1247,10 +1158,7 @@ def _spot_of(sh, at, scale, part):
 
 
 def spot_on_line(sh, at, way, scale, part, near):
-    """near (spot_of's nearest spot to at) moved to where sh's path really crosses the knife: the line through at (beat,
-    key) going way (the Slice's / Lasso's edge). at came from the PIECE's own drawing, which after earlier cuts differs
-    a hair from the whole's path: the nearest spot then sat up to a tick off the line (sweep 272320129: a Slice cut a
-    curve's note at 3912, not 3911). The crossing nearest `near` within a few pixels, else near as it was."""
+    """near moved onto sh's path's real crossing with the knife through at (direction way), within 6 px; else near."""
     d = np.asarray(way, float)
     if not np.all(np.isfinite(d)) or not np.any(d):
         return near
@@ -1279,10 +1187,8 @@ def spot_on_line(sh, at, way, scale, part, near):
 
 
 def line_crossings(sh, a, b):
-    """Where the segment a-b (beat, key) crosses line kind sh's path (its whole's, a piece: every spot on it):
-    [(spot u, (beat, key))] along the path. A Slice's spots read straight off the path: picking each crossing's
-    piece / spot by the nearest point took another loop's crossing a key away where a spiral passes close to itself
-    (an empty piece, a cut at the wrong place; case 872320488)."""
+    """Crossings of segment a-b with the whole's path (sh's source): [(spot u, (beat, key))] in path order. u comes from
+    the path's index, never the nearest point: a spiral passes close to itself (case 872320488)."""
     got = source(sh)
     src = got[0] if got else sh
     a0 = np.asarray(a, float)
@@ -1296,8 +1202,8 @@ def line_crossings(sh, a, b):
         ok = np.abs(den) > 1e-12
         w = a0 - p0
         sd = np.where(ok, den, 1)
-        t = np.where(ok, (w[:, 0] * d[1] - w[:, 1] * d[0]) / sd, -1.0)  # (along the path's piece)
-        s = np.where(ok, (w[:, 0] * r[:, 1] - w[:, 1] * r[:, 0]) / sd, -1.0)  # (along the knife)
+        t = np.where(ok, (w[:, 0] * d[1] - w[:, 1] * d[0]) / sd, -1.0)  # fraction along the path piece
+        s = np.where(ok, (w[:, 0] * r[:, 1] - w[:, 1] * r[:, 0]) / sd, -1.0)  # fraction along the knife
         for j in np.flatnonzero(ok & (t >= 0) & (t < 1) & (s >= 0) & (s <= 1)):
             pt = p0[j] + r[j] * t[j]
             out.append((k * BIG + int(j) + float(t[j]), (float(pt[0]), float(pt[1]))))
@@ -1306,8 +1212,7 @@ def line_crossings(sh, a, b):
 
 
 def _ends_way(src, path, part, scale):
-    """True: path (a half's drawing, cut end last) starts at part's start end on src's path; False: at its other end;
-    None: can't tell (both ends one place: a closed line)."""
+    """True if path starts at part's start on src's path, False at its other end, None if both ends are one place."""
     paths = paths_of(src)
 
     def at(u):
@@ -1323,13 +1228,13 @@ def _ends_way(src, path, part, scale):
     b = at(float(part[1])) if part[1] is not None else np.asarray(paths[-1][-1], float)
     p0 = np.asarray(path[0], float)
     da, db = float(np.hypot(*((p0 - a) * sc))), float(np.hypot(*((p0 - b) * sc)))
-    if abs(da - db) < 1.0:  # (pixels)
+    if abs(da - db) < 1.0:  # 1 px or less apart: can't tell
         return None
     return da < db
 
 
 def spot_inside(sh, u):
-    """u strictly inside the part line kind sh holds (a whole: anywhere but its ends)."""
+    """u strictly inside sh's part (a whole: anywhere but its ends)."""
     part = sh["cut"]["part"] if isinstance(sh.get("cut"), dict) and sh["cut"].get("part") else [0.0, None]
     if wraps(part):
         return u > part[0] + 1e-9 or u < part[1] - 1e-9
@@ -1337,8 +1242,7 @@ def spot_inside(sh, u):
 
 
 def cut_in_two(sh, halves, at, scale, mark, u=None):
-    """sh (a line kind, maybe a piece already) cut in two at at (beat, key): each half made a piece of the shape sh
-    was cut from (or of sh). mark: {"kind", "dir"?} for the cut's marks."""
+    """Cuts sh in two at (beat, key); halves become pieces of sh's source (or sh). mark: the cut's mark dict."""
     import uuid
     from notes.engine import cached_path
     got = source(sh)
@@ -1346,28 +1250,25 @@ def cut_in_two(sh, halves, at, scale, mark, u=None):
         src, part, same_vel = got
         cut = sh["cut"]
         d = moved_by(sh)
-        # (a moved piece stays moved by the same d: the whole, marks, cuts and mould stay where it was cut and the
-        # halves' "was" goes back by d. Making the whole again where the piece sits made its notes up to a tick
-        # off from the ones it showed, far from the cut: notes are made at the cut and shifted by whole ticks, user
-        # rule "a sliced piece keeps its notes however it's moved"; sweep family cut-lost-moved)
+        # a moved piece keeps its notes (user rule): the whole stays where it was cut, moved back by d.
         marks = [dict(m) for m in cut.get("marks", [])]
-        # (its velocities changed since it was cut: the halves keep their own, cut from its)
+        # velocities changed since the cut: the halves keep their own
         own = cut.get("own_vel") or cut.get("vel") is not None and not same_vel
         whole = dict(outline(cut["whole"]), **velocity(cut["whole"]), **tools(cut["whole"]), **inner(cut["whole"]))
-        if isinstance(cut["whole"].get("_set"), dict):  # (the whole's own settings, as when first cut)
+        if isinstance(cut["whole"].get("_set"), dict):
             whole["_set"] = cut["whole"]["_set"]
-        if whole == cut["whole"]:  # (the same whole: the SAME dict, shared with the other pieces; an undo step
-            whole = cut["whole"]  # keeps one whole for them all, history._part; never changed in place)
-        # (cut through its notes by the Slice tool before: both halves keep that cut)
+        if whole == cut["whole"]:  # same whole: reuse the one dict the pieces share
+            whole = cut["whole"]  # never changed in place; undo keeps it (history._part)
+        # cut through its notes before: both halves keep it
         knives = [[b0, k0, db, dk, sd] for b0, k0, db, dk, sd in cut.get("knife", [])]
     else:
         d = (0.0, 0.0)
         src, part, marks, own, knives = sh, [0.0, None], [], False, []
         whole = dict(outline(sh), **velocity(sh), **tools(sh), _set=settings_of(sh))
-        for h in halves:  # (the whole's glue / pages are done before the cut now)
+        for h in halves:  # halves drop the whole's glue / pages (done before the cut)
             for k in WHOLE_TOOLS:
                 h.pop(k, None)
-    uc = spot_of(src, at, scale, part) if u is None else float(u)  # (u: the spot itself, line_crossings)
+    uc = spot_of(src, at, scale, part) if u is None else float(u)  # u given: the spot is known already (line_crossings)
     if mark.get("dir") is not None and u is None:
         uc = spot_on_line(src, at, mark["dir"], scale, part, uc)
     mids = []
@@ -1375,49 +1276,47 @@ def cut_in_two(sh, halves, at, scale, mark, u=None):
         path = cached_path(h)
         mids.append(spot_of(src, path[len(path) // 2], scale, part))
     new = dict(mark, id=uuid.uuid4().hex[:12], at=[float(at[0]) - d[0], float(at[1]) - d[1]], u=uc)
-    rows = new.pop("rows", None)  # (a Lasso's: the key rows it took in at the cut, where the whole sits like "at")
+    rows = new.pop("rows", None)  # Lasso: its key rows, taken in at the cut; the whole sits like at
     dk = int(round(d[1]))
     rec = [uc, None if rows is None else [[int(a) - dk, int(b) - dk] for a, b in rows]]
     cuts = [c for c in ((cut.get("cuts") or []) if got else []) if abs(c[0] - uc) > 1e-9] + [rec]
     end = closed_line(src)[1] if wraps(part) else 0.0
     order = sorted(range(2), key=lambda i: along(mids[i], part, end))
-    if u is not None:  # (the spot known: the half starting where the piece's drawing starts holds the part's start
-        # end (the drawing may run either way along the path). By the halves' middles a spiral's middle sat nearer
-        # another loop: sides swapped, the next cuts sliced the wrong drawing, case 671275067)
+    if u is not None:  # spot known: the half whose drawing starts at the part's start end comes first (middles can swap
+        # on a spiral)
         first = _ends_way(src, cached_path(halves[0]), part, scale)
         if first is not None:
             order = [0, 1] if first else [1, 0]
     for i, (a, b) in zip(order, ((part[0], uc), (uc, part[1]))):
         h = halves[i]
-        # (a cut through the notes, its stretch over them: both halves have notes along it)
+        # cut through notes: both halves keep the marks on their stretch
         mine = [m for m in marks if m.get("segs") or (
             (m["u"] >= a - 1e-9 or m["u"] <= b + 1e-9) if wraps([a, b]) else
             m["u"] >= a - 1e-9 and (b is None or m["u"] <= b + 1e-9))]
         was = outline(h) if not (d[0] or d[1]) else moved(outline(h), (-d[0], -d[1]))
         h["cut"] = {"whole": whole, "was": was, "part": [a, b], "vel": None, "marks": mine + [new],
                     "cuts": json.loads(json.dumps(sorted(cuts, key=lambda c: c[0])))}
-        changes = own_was(sh) if got else None  # (what the piece cut again had changed stays the halves' own)
+        changes = own_was(sh) if got else None  # changes since the piece was cut stay the halves' own
         if changes:
             h["cut"]["own_was"] = changes
-        floor = list(cut.get("from") or []) if got else []  # (cut_through's floor: the starts it came from)
+        floor = list(cut.get("from") or []) if got else []  # floor: the starts it was cut from (cut_through)
         if a == uc and part[0]:
             floor.append(part[0])
         if floor:
             h["cut"]["from"] = floor
         if knives:
             h["cut"]["knife"] = json.loads(json.dumps(knives))
-        if got and cut.get("mould"):  # (cut with a shape before: both halves keep that, mould.py)
+        if got and cut.get("mould"):  # cut with a shape before: halves keep the mould (mould.py)
             h["cut"]["mould"] = json.loads(json.dumps(cut["mould"]))
         if own:
             h["cut"]["own_vel"] = True
 
 
-CANT = "can't"  # rejoined: pieces cut through their notes that can't become one piece
+CANT = "can't"  # can't: pieces cut through their notes that can't rejoin into one piece
 
 
 def whole_recolour(src, olds):
-    """The Recolour of the shape these pieces were cut from: their Recolour without the whole's box each remembers
-    (recolour.carried), when every piece has the same one. None: nothing to give back."""
+    """The source's Recolour minus the box each piece remembers, when all pieces share it; else None."""
     from notes.recolour import is_recoloured
     if src.get("cut") or not is_recoloured(src):
         return None
@@ -1431,31 +1330,25 @@ def whole_recolour(src, olds):
 
 
 def with_edge_pages(olds, new):
-    """new (the join of these pieces of one shape) with the note tool pages the pieces share, edge Strum pages too:
-    Join drops those (the new shape's edges differ, user 2026-11-08), but pieces of one shape joined back into it
-    keep its edges."""
+    """new plus the pages the pieces share, edge Strum too (plain Join drops them: user 2026-11-08)."""
     from notes.convert import has_edge_strum
     fx = olds[0].get("fx")
     if any(has_edge_strum(sh) for sh in olds) and all(sh.get("fx") == fx for sh in olds):
         new = dict(new, fx=json.loads(json.dumps(fx)))
-    team = olds[0].get("team")  # (the colour turn + repeat of a shape unlinked from an Add between group: kept)
+    team = olds[0].get("team")  # kept: the colour turn and repeat
     if team is not None and all(sh.get("team") == team for sh in olds):
         new = dict(new, team=json.loads(json.dumps(team)))
     return new
 
 
 def piece_recolour(olds):
-    """The Recolour of a bigger piece made of these pieces of one shape: the pieces' own, alike, with the whole's box
-    they each remember (rc "whole": the whole's start / end / lowest / highest key counted from the piece's own, then
-    its width / height) counted from the bigger piece's box, which covers theirs. None: nothing to give back (not
-    alike, flipped or turned since, a piece without its box while others have it)."""
+    """Recolour of a bigger piece joined from these pieces: their shared Recolour, box counted from the bigger piece;
+    else None."""
     from notes.recolour import SAME, clean_recolour
     rcs = [sh.get("recolour") for sh in olds]
     if not all(isinstance(r, dict) for r in rcs):
         return None
-    # (a flip made BEFORE the cut (frame = cut_frame, sideways / upside down; or pieces whose box isn't carried yet)
-    # still counts the same: the box's ends keep their meaning, so a closed line's two end pieces joined across its
-    # start kept their Stir; one flipped since the cut, or turned, is not given back)
+    # a flip made before the cut still counts; one flipped or turned since is not given back
     for r in rcs:
         frame, then = tuple(r.get("frame") or SAME), r.get("cut_frame")
         if frame != SAME and (frame[1] or frame[2] or then is not None and tuple(then) != frame):
@@ -1468,18 +1361,16 @@ def piece_recolour(olds):
     if any(ws):
         if not all(isinstance(w, list) and len(w) == 6 for w in ws):
             return None
-        w0 = ws[0]  # (the whole's own width / height: the same seen from any piece)
+        w0 = ws[0]  # the whole's width / height: the same from any piece
         far = max(w[0] for w in ws), min(w[1] for w in ws), max(w[2] for w in ws), min(w[3] for w in ws)
         out["whole"] = list(far) + [w0[4] + w0[1] - w0[0] - far[1] + far[0], w0[5] + w0[3] - w0[2] - far[3] + far[2]]
     return clean_recolour(out)
 
 
 def rejoined(olds, new, join=None):
-    """Join of pieces of one shape that follow on from each other, or lie on both sides of a Slice cut through its
-    notes (and were moved together, if at all): all of them = that shape back as it was (with new's other settings:
-    the join's), else one bigger piece (its drawing: new, the joined curve; join(shapes) joins some of them when
-    others lie on top of them). None: not such pieces (a normal join); CANT: pieces cut through their notes that
-    don't make one piece (a normal join would draw the drawing twice and lose their notes)."""
+    """Joins pieces of one shape back: the whole shape if they make all of it, else one bigger piece; None if not such
+    pieces; CANT if they can't make one. CANT is never a normal join: that would draw the drawing twice and lose their
+    notes."""
     got = [source(sh) for sh in olds]
     fail = CANT if any((sh.get("cut") or {}).get("knife") or (sh.get("cut") or {}).get("mould") for sh in olds) else None
     if not all(got):
@@ -1487,7 +1378,7 @@ def rejoined(olds, new, join=None):
     wholes = [json.dumps(dict(outline(g[0]), **tools(g[0]), cut=g[0].get("cut")), sort_keys=True) for g in got]
     if len(set(wholes)) > 1:
         return fail
-    keep = None  # cut with a shape (mould.py): pieces of one side stay that side; its two sides = the shape back
+    keep = None  # mould cut: pieces on one side stay on that side; both sides together = the shape back
     two = False
     if fail and any(sh["cut"].get("mould") for sh in olds):
         from notes.mould import moved_mould
@@ -1517,18 +1408,18 @@ def rejoined(olds, new, join=None):
         out.update(outline(src))
         if same_vel:
             out.update(velocity(src))
-        if src.get("fx"):  # (its pages first, then the ones the pieces had alike; its glue's place)
+        if src.get("fx"):  # its pages first, then the ones the pieces had alike; glue kept
             from notes.fx import chained
             out["fx"] = chained(json.loads(json.dumps(src["fx"])), out.get("fx"), False) or []
         if src.get("glue"):
             out["glue"] = json.loads(json.dumps(src["glue"]))
-        if src.get("cut"):  # (a piece itself: the one these were cut from)
+        if src.get("cut"):  # a piece itself: keep its cut
             out["cut"] = json.loads(json.dumps(src["cut"]))
         rc = whole_recolour(src, olds)
-        if rc:  # (the shape's Recolour / Stir back: a join of drawings alone has none, sweep join-split-join)
+        if rc:  # the shape's Recolour / Stir back; a join of drawings alone has none
             out["recolour"] = rc
         return out
-    drawings = {}  # (pieces cut through their notes keep the same drawing: once)
+    drawings = {}  # cut-through pieces share one drawing
     for sh in olds:
         drawings.setdefault(json.dumps(outline(sh), sort_keys=True), sh)
     if len(drawings) == 1:
@@ -1540,13 +1431,12 @@ def rejoined(olds, new, join=None):
         if new is None:
             return fail
         new = with_edge_pages(olds, new)
-    # (pieces moved together without a knife cut: the whole + marks stay where it was cut and the drawing is what
-    # moved, as before the pieces were cut; the whole shifted by the move made the notes 1 tick off, sweep join-split-join)
+    # pieces moved together, no knife cut: whole and marks stay where cut; only the drawing moved
     ds = [moved_by(sh) for sh in olds]
     stay = (not knives and not keep and not src.get("cut") and all(close(list(d), list(ds[0])) for d in ds)
             and (abs(ds[0][0]) > 1e-9 or abs(ds[0][1]) > 1e-9))
     marks = {}
-    for sh in olds:  # (the cuts joined up again are gone)
+    for sh in olds:  # cuts joined back up are gone
         d = moved_by(sh)
         for m in sh["cut"].get("marks", []):
             m = m if stay else moved_mark(m, d)
@@ -1561,14 +1451,14 @@ def rejoined(olds, new, join=None):
         was = outline(moved(new, (-ds[0][0], -ds[0][1])))
     if src.get("cut"):
         whole["cut"] = json.loads(json.dumps(src["cut"]))
-    if isinstance(olds[0]["cut"]["whole"].get("_set"), dict):  # (the whole's own settings: settings_of)
+    if isinstance(olds[0]["cut"]["whole"].get("_set"), dict):  # keep the whole's settings (settings_of)
         whole["_set"] = olds[0]["cut"]["whole"]["_set"]
     out = dict(new, cut={"whole": whole, "was": was, "part": list(part), "vel": None,
                          "marks": list(marks.values())})
-    changes = own_was(*olds)  # (what the joined pieces had changed since their cut stays the bigger piece's own)
+    changes = own_was(*olds)  # changes since the cut stay the bigger piece's own
     if changes:
         out["cut"]["own_was"] = changes
-    known = {}  # (the pieces' cuts + rows: sync_cuts keeps the ones still parting pieces)
+    known = {}  # keep the cuts still parting pieces (sync_cuts)
     for sh in olds:
         for u, r in sh["cut"].get("cuts") or ():
             if r is not None or u not in known:
@@ -1576,21 +1466,20 @@ def rejoined(olds, new, join=None):
     if known:
         out["cut"]["cuts"] = [[u, known[u]] for u in sorted(known)]
     floor = next((sh["cut"].get("from") for sh, g in zip(olds, got) if g[1][0] == part[0]), None)
-    if floor:  # (the first piece's floor: cut_through)
+    if floor:  # floor of the first piece (cut_through)
         out["cut"]["from"] = floor
-    if olds[0]["cut"].get("id"):  # (still one of those pieces: their key, keyed_pieces)
+    if olds[0]["cut"].get("id"):  # still one of those pieces: keep its key (keyed_pieces)
         out["cut"]["id"] = olds[0]["cut"]["id"]
     if knives:
         out["cut"]["knife"] = knives
     if keep:
         out["cut"]["mould"] = keep
     rc = piece_recolour(olds)
-    if rc:  # (the pieces' Stir / Recolour back on the bigger piece: a join of drawings alone has none)
+    if rc:  # the pieces' Stir / Recolour back; a join of drawings alone has none
         out["recolour"] = rc
     if same_vel:
-        # (the whole's line over the bigger piece's time, as a cut gives it (joined.piece_velocity): the joined
-        # drawing's line samples the pieces' lines and lost a jump in the whole's line (two points on one spot), so
-        # a velocity line drawn on it later changed notes outside it; sweep 106583784)
+        # the whole's velocity line over the bigger piece's time, as a cut gives it (piece_velocity); sampling lost a
+        # jump
         from notes.engine import cached_arrays
         from notes.joined import piece_velocity
         t_new, t_src = (np.concatenate(cached_arrays(s))[:, 0] for s in (out, src))
@@ -1599,15 +1488,13 @@ def rejoined(olds, new, join=None):
         out["cut"]["vel"] = velocity(out)
     else:
         out["cut"]["own_vel"] = True
-        carry_drawn(olds, out)  # (velocity lines drawn on the pieces stay where they were drawn)
-        carry_was(olds, out)  # (and the line each had when cut, so the pages' velocities stay where it's unchanged)
+        carry_drawn(olds, out)  # velocity lines drawn on the pieces stay where drawn
+        carry_was(olds, out)  # and each piece's line at its cut, so page velocities stay put
     return out
 
 
 def merged_parts(items, closed=False):
-    """Pieces of one shape, [part, knives] each (knives where they are now), joined as far as they go: two pieces
-    next to each other on the path with the same cuts through their notes, or the two sides of one such cut with
-    the same part, become one. closed: a closed line, its end meeting its start (a piece may run across it)."""
+    """Joins pieces of one shape ([part, knives] each) as far as they go; closed: the line's end meets its start."""
     items = [[list(p), list(k)] for p, k in items]
     again = True
     while again:
@@ -1626,12 +1513,11 @@ def merged_parts(items, closed=False):
 
 
 def _merged_round(x, y):
-    """x ending at a closed line's end, y starting at its start: one piece across the start; together all of it =
-    the whole line."""
+    """x ends at a closed line's end, y starts at its start: one piece across the start."""
     (pa, ka), (pb, kb) = x, y
     if pa[1] is not None or abs(pb[0] or 0.0) > 1e-9 or ka or kb or pb[1] is None:
         return None
-    if abs(pb[1] - pa[0]) <= 1e-9:  # (the two leave nothing out)
+    if abs(pb[1] - pa[0]) <= 1e-9:  # nothing left out: the whole line
         return [[0.0, None], ka]
     return [[pa[0], pb[1]], ka]
 
@@ -1640,10 +1526,10 @@ def _merged(x, y):
     (pa, ka), (pb, kb) = x, y
     if pa[1] is not None and abs(pa[1] - pb[0]) <= 1e-9 and _same_knives(ka, kb):
         if wraps(pa) and (pb[1] is None or not wraps(pb) and pb[1] >= pa[0] - 1e-9):
-            return [[0.0, None], ka]  # (round the closed line to where it began: all of it)
+            return [[0.0, None], ka]  # wraps round to where it began: all of it
         got = [pa[0], pb[1]]
         if got[1] is not None and abs(got[0] - got[1]) <= 1e-9:
-            return [[0.0, None], ka]  # (a wrapping piece + the rest)
+            return [[0.0, None], ka]  # the pieces together cover the whole line
         return [got, ka]
     if abs(pa[0] - pb[0]) > 1e-9 or (pa[1] is None) != (pb[1] is None) or (
             pa[1] is not None and abs(pa[1] - pb[1]) > 1e-9):
@@ -1670,7 +1556,7 @@ def _same_knives(a, b):
 
 
 def on_knife(m, k):
-    """Is the mark m (where it is now) the mark of the cut through the notes k?"""
+    """True if mark m sits on the cut through the notes k."""
     b0, k0, db, dk, _ = k
     n = math.hypot(db, dk) or 1
     dx, dy = m.get("dir") or (db, dk)
@@ -1679,39 +1565,36 @@ def on_knife(m, k):
 
 
 def fresh_marks(copies):
-    """Copied pieces keep their cut marks, but no faint line goes from them to the pieces they were copied from (user):
-    their marks get new ids (the same among the copies, so pieces copied together still pair up). Pieces sliced from
-    pasted notes the same: copies get a paste id of their own (they get channels apart from the originals)."""
+    """Gives copied pieces new mark and paste ids (same among the copies), so no faint line links them to the originals
+    (user)."""
     import uuid
     new = {}
     for sh in copies:
         from notes.loaded import drop_extract
-        drop_extract(sh)  # (a copy of an Extract shape hides no loaded notes: the plan's choice; merges' parts too)
+        drop_extract(sh)  # a copy of an Extract shape hides no loaded notes (merged parts too)
         for m in (sh.get("cut") or {}).get("marks", []):
             m["id"] = new.setdefault(m["id"], uuid.uuid4().hex[:12])
         if sh.get("made") == "leftovers" and isinstance(sh.get("own_slots"), list):
-            sh.pop("own_slots")  # (a copy of Merge leftovers takes its own channels, like a paste's copy: user
-            # 2026-11-12; pinned to the original's slots, copy and original changed each other)
-        for t in _with_parts(sh):  # (a merged shape's pasted parts too: user 2026-11-12, a copy takes its own
-            if "paste" in t:      # channels; sharing the id made copy + original one paste, sweep 177535815)
+            sh.pop("own_slots")  # copy of Merge leftovers takes its own channels (user 2026-11-12): sharing the
+            # original's slots linked them
+        for t in _with_parts(sh):  # merged parts too: their paste ids are new as well (user 2026-11-12)
+            if "paste" in t:  # shared ids made copy and original one paste
                 t["paste"] = new.setdefault(("paste", t["paste"]), uuid.uuid4().hex[:12])
     fresh_cut_ids(copies)
 
 
 def _with_parts(sh):
-    """sh and every part merged into it (parts of parts too)."""
+    """sh and every part merged into it, parts of parts too."""
     out, todo = [], [sh]
     while todo:
         t = todo.pop()
         out.append(t)
         todo.extend(p for p in (t.get("merge") or {}).get("parts", []) if isinstance(p, dict))
-    return out  # (pieces of a drawing too: the copies a shape of their own)
+    return out  # drawing pieces count too
 
 
 def slice_in_two(sh, halves, a, b):
-    """A custom shape (maybe a piece already) cut in two along a-b (beats, keys) by the Slice tool (slice.py made the
-    halves): each half made a piece of the shape sh was cut from (or of sh), keeping the notes on its side. Its mark:
-    the cut line's parts inside the shape."""
+    """Cuts shape sh in two along a-b (beat, key) for the Slice tool; each half keeps the notes on its side."""
     import uuid
     from notes.engine import cached_path, cached_strokes
     from notes.slice import crossings, inside, side
@@ -1721,14 +1604,14 @@ def slice_in_two(sh, halves, a, b):
         cut = sh["cut"]
         d = moved_by(sh)
         marks = [moved_mark(m, d) for m in cut.get("marks", [])]
-        part = [[b0 + d[0], k0 + d[1], db, dk, sd] for b0, k0, db, dk, sd in part]  # (where its cuts are now)
+        part = [[b0 + d[0], k0 + d[1], db, dk, sd] for b0, k0, db, dk, sd in part]  # moved to where its cuts are now
         own = cut.get("own_vel") or cut.get("vel") is not None and not same_vel
-        whole = dict(outline(src), **velocity(cut["whole"]), **velocity(src, GATE),  # (its gate as it makes notes)
+        whole = dict(outline(src), **velocity(cut["whole"]), **velocity(src, GATE),  # its gate as it makes notes
                      **tools(cut["whole"]), **inner(src))
     else:
         part, marks, own = [], [], False
         whole = dict(outline(sh), **velocity(sh), **velocity(sh, GATE), **tools(sh))
-        for h in halves:  # (the whole's glue / pages are done before the cut now)
+        for h in halves:  # halves drop the whole's glue / pages (done before the cut)
             for k in WHOLE_TOOLS:
                 h.pop(k, None)
     polys = [np.asarray(st, float) for st in cached_strokes(sh)]
@@ -1753,7 +1636,7 @@ def slice_in_two(sh, halves, a, b):
 
 
 def moved_mark(m, d):
-    """A mark as it is now, its piece moved by d since it was cut."""
+    """A mark moved by d (the piece's move since it was cut)."""
     out = dict(m, at=[m["at"][0] + d[0], m["at"][1] + d[1]])
     if m.get("segs"):
         out["segs"] = [[[x + d[0], y + d[1]] for x, y in sg] for sg in m["segs"]]
@@ -1762,21 +1645,19 @@ def moved_mark(m, d):
     return out
 
 
-DRAWN_MOST = 64  # (velocity lines remembered on a piece: drawn_spots)
+DRAWN_MOST = 64  # newest lines kept per piece
 
 
 def note_drawn(sh, u0, u1):
-    """A velocity line drawn on piece sh over u0..u1 of its own time: remembered (cut["drawn"], newest last)."""
+    """Remember a velocity line drawn on sh over u0..u1 (its own time), newest last."""
     cut = sh.get("cut")
     if isinstance(cut, dict):
         cut["drawn"] = (cut.get("drawn") or [])[-(DRAWN_MOST - 1):] + [[float(min(u0, u1)), float(max(u0, u1))]]
 
 
 def drawn_spots(sh, at, shown, t_lo, t_hi):
-    """Where a piece's notes read its velocity line (ticks): at (where each started, before a cut went through it),
-    except a cut half whose own shown start a velocity line drawn on the piece covers LATER than any line over where
-    it started (user 2026-11-13: a line drawn over only the right half sets it; the halves keep one velocity
-    until then). shown: each note's start now; t_lo..t_hi: the piece's own time (u = 0..1)."""
+    """where each note reads its velocity (ticks): its start, or its shown start where a later drawn line covers it
+    (user 2026-11-13)."""
     drawn = (sh.get("cut") or {}).get("drawn") if isinstance(sh.get("cut"), dict) else None
     at = np.asarray(at)
     if not drawn or not len(at) or t_hi <= t_lo:
@@ -1796,8 +1677,7 @@ def drawn_spots(sh, at, shown, t_lo, t_hi):
 
 
 def carry_drawn(olds, new):
-    """The velocity lines drawn on pieces olds (cut["drawn"]: stretches of their own time) kept on new, a piece made
-    of them or out of one of them (Split + Join): the same stretches of the song, in new's own time (drawn_spots)."""
+    """Move the drawn lines of olds onto new, same song stretches."""
     cut = new.get("cut")
     if not isinstance(cut, dict):
         return
@@ -1816,16 +1696,14 @@ def carry_drawn(olds, new):
         for a, b in drawn:
             got.append([(o0 + a * (o1 - o0) - n0) / (n1 - n0), (o0 + b * (o1 - o0) - n0) / (n1 - n0)])
     same = [k for k, g in enumerate(got) if not any(abs(g[0] - h[0]) <= 1e-9 and abs(g[1] - h[1]) <= 1e-9
-                                                   for h in got[k + 1:])]  # (the same stretch twice: its last)
+                                                   for h in got[k + 1:])]  # repeats: keep the last
     got = [got[k] for k in same]
     if got:
         cut["drawn"] = got[-DRAWN_MOST:]
 
 
 def carry_was(olds, new):
-    """The lines pieces olds had when they were cut (cut["vel"]) joined into one for new, a piece made of them:
-    own_velocities then finds only the stretches drawn over, as before, and the rest keeps the pages' velocities.
-    Not when a piece has no such line."""
+    """Join the cut-time lines of olds into new's cut["vel"], if all of olds have one."""
     cut = new.get("cut")
     if not isinstance(cut, dict) or cut.get("vel") is not None:
         return
@@ -1845,17 +1723,14 @@ def carry_was(olds, new):
 
 
 def keep_velocity(sh):
-    """After a new piece got its velocities (joined.piece_velocity): they're the whole's, so its notes take the
-    whole's own (exact) until they're changed (source)."""
+    """Store sh's current velocity as its cut line, unless it has its own."""
     cut = sh.get("cut")
     if cut and not cut.get("own_vel"):
         cut["vel"] = velocity(sh)
 
 
 def keep_was(sh, old, new_span, old_span):
-    """A new piece of old, a piece with a velocity of its own: it keeps the line old had when cut (over its own
-    time), so own_velocities still finds only the stretches drawn over and the rest keeps the pages' velocities
-    (sweep 2026-11-06: slicing such a piece again gave every note of both halves the plain line)."""
+    """Keep old's cut line on sh (own-velocity pieces), re-timed to its span."""
     from notes.joined import piece_velocity
     cut, was = sh.get("cut"), (old.get("cut") or {}).get("vel")
     if not (cut and cut.get("own_vel") and cut.get("vel") is None and was and "vel0" in was):
@@ -1866,11 +1741,10 @@ def keep_was(sh, old, new_span, old_span):
 
 
 def pack_wholes(shapes):
-    """Shapes for a project file: the pieces of one shape point to ONE copy of it (user: the file shouldn't grow
-    with every piece): cut["whole"] = {"ref": n} -> (shapes, the wholes)."""
+    """Shapes -> (shapes, wholes): pieces of one whole share one copy (user: keep the file small)."""
     table, out = {}, []
     for sh in shapes:
-        for key in CUT_KEYS:  # (a completed stirred piece's "colour_cut" too: the same whole as its fellow pieces)
+        for key in CUT_KEYS:
             cut = sh.get(key)
             if cut and isinstance(cut.get("whole"), dict):
                 n = table.setdefault(json.dumps(cut["whole"], sort_keys=True), len(table))
@@ -1883,7 +1757,7 @@ CUT_KEYS = ("cut", "colour_cut")
 
 
 def unpack_wholes(sh, wholes):
-    """A shape read from a project file with its piece's whole put back (pack_wholes)."""
+    """Put a packed piece's whole back from the file's wholes list."""
     for key in CUT_KEYS:
         cut = sh.get(key) if isinstance(sh, dict) else None
         if isinstance(cut, dict) and isinstance(cut.get("whole"), dict) and "ref" in cut["whole"]:
@@ -1895,7 +1769,7 @@ def unpack_wholes(sh, wholes):
 
 
 def clean_cut(c):
-    """sh["cut"] from a file, made valid (None: dropped, the piece is a shape of its own)."""
+    """Valid cut from a file's data; None when invalid (the piece becomes a shape)."""
     from notes.engine import clean_shape
     from notes.tumour import LINE_KINDS
 
@@ -1903,7 +1777,7 @@ def clean_cut(c):
         return [float(p[0]), float(p[1])]
     try:
         whole, was = clean_shape(dict(c["whole"])), clean_shape(dict(c["was"]))
-        # (a line kind's piece can be another line kind: a polyline's last two points are a line)
+        # line kinds may differ
         if not whole or not was or (whole["kind"] == "custom") != (was["kind"] == "custom") or (
                 (whole["kind"] == "funnel") != (was["kind"] == "funnel")) or not (
                 whole["kind"] in LINE_KINDS or whole["kind"] == "funnel" or whole["kind"] == "custom"
@@ -1913,7 +1787,7 @@ def clean_cut(c):
             part = [[float(x) for x in h[:4]] + [1 if h[4] > 0 else -1] for h in c["part"]]
             if not part or any(len(h) != 5 for h in c["part"]):
                 return None
-            part = needed_halves(part)  # (older files kept every earlier cut on every piece: same notes without)
+            part = needed_halves(part)  # older files kept every earlier cut: drop the unneeded ones
         else:
             part = [float(c["part"][0]), None if c["part"][1] is None else float(c["part"][1])]
             knife = [[float(x) for x in h[:4]] + [1 if h[4] > 0 else -1] for h in c.get("knife") or []]
@@ -1931,19 +1805,20 @@ def clean_cut(c):
                 mk["hits"] = [pt(p) for p in m["hits"]]
             marks.append(mk)
         snaps = {}
-        for key, keys in (("vel", VELOCITY), ("gate", GATE)):  # (as the piece's own would come out of a file)
+        for key, keys in (("vel", VELOCITY), ("gate", GATE)):  # cleaned like a file load
             v = c.get(key)
             snaps[key] = velocity(clean_shape(dict(c["was"], **v)) or {}, keys) if isinstance(v, dict) else None
-        if (snaps["vel"] or {}).get("vel_env"):  # (older files: every earlier cut's point before its start, as the
-            from notes.joined import thin_lead  # piece's own line: engine.clean_shape)
+        if (snaps["vel"] or {}).get("vel_env"):  # older files: thin the lead-in points
+            from notes.joined import thin_lead  # as engine.clean_shape does
             snaps["vel"]["vel_env"] = thin_lead(snaps["vel"]["vel_env"])
     except (KeyError, TypeError, ValueError, IndexError, AttributeError):
         return None
     out = {"whole": dict(outline(whole), **velocity(whole), **(velocity(whole, GATE) if whole["kind"] == "custom"
                                                                else {}), **tools(whole), **inner(whole)),
            "was": outline(was), "part": part, "vel": snaps["vel"], "marks": marks}
-    try:  # (the whole's own settings and the piece's right after the cut, settings_of: cleaned like a shape's)
-        for at, key in ((c["whole"], "_set"), (c, "set_at")):  # (the file's whole: the cleaned one has no "_set")
+    try:  # whole's and piece's settings, cleaned like a shape's
+        for at, key in ((c["whole"], "_set"), (c, "set_at")):  # read from the raw file's whole (the cleaned one has no
+        # "_set")
             if isinstance(at.get(key), dict) and whole["kind"] != "custom":
                 got = settings_of(clean_shape(dict(outline(whole), **velocity(whole), **at[key])) or {})
                 (out["whole"] if key == "_set" else out)[key] = got
@@ -1963,22 +1838,22 @@ def clean_cut(c):
             return None
     if c.get("own_vel"):
         out["own_vel"] = True
-    if vel_add(c):  # (− / + since the cut: own_velocities)
+    if vel_add(c):  # minus / plus changes since the cut
         out["vel_add"] = vel_add(c)
-    if isinstance(c.get("drawn"), list):  # (velocity lines drawn on it since: drawn_spots)
+    if isinstance(c.get("drawn"), list):  # drawn lines since the cut, newest DRAWN_MOST kept
         try:
             got = [[float(a), float(b)] for a, b in c["drawn"][-DRAWN_MOST:]]
         except (TypeError, ValueError):
             got = []
         if got:
             out["drawn"] = got
-    if isinstance(c.get("id"), str) and c["id"]:  # (its cut's key: keyed_pieces)
+    if isinstance(c.get("id"), str) and c["id"]:  # id, cut to 32 characters
         out["id"] = c["id"][:32]
-    if whole["kind"] in LINE_KINDS and isinstance(c.get("cuts"), list):  # (its shape's cuts + rows: held_cuts)
+    if whole["kind"] in LINE_KINDS and isinstance(c.get("cuts"), list):  # cuts a line shape keeps
         got = clean_cuts(c["cuts"])
         if got:
             out["cuts"] = got
-    if whole["kind"] != "custom" and isinstance(c.get("from"), list):  # (cut_through's floor)
+    if whole["kind"] != "custom" and isinstance(c.get("from"), list):  # cut_through's floor, at most 10000
         try:
             got = [float(u) for u in c["from"][:10000]]
         except (TypeError, ValueError):

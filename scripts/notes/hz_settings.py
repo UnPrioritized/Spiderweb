@@ -8,43 +8,40 @@ import numpy as np
 
 
 HZ_DEFAULTS = {"key": 33, "cents": 0.0}
-MIN_LEN = 1 / 65536  # beats: a tone is never shorter (under a tick at the highest PPQ: one tick is always possible)
-BPM_LIMITS = (60_000_000 / 0xFFFFFF * 0.999, 60_000_000.0)  # (notes.tempo's MIN_BPM / MAX_BPM: what a file holds)
-LONGEST = 1e7  # beats: a tone starting or lasting past this is a changed file (engine.BEATS_FAR), left out
-TUNE = 50.0  # cents: how far a placed tone's own tune goes, up or down (half a key)
-AUTO = 3.0  # cents: Auto gates' threshold to start with
-AUTO_MOST = 50.0  # ... and the highest (past half a key, a fixed tone is nearer the next key than its own)
-RING_MOST = 60.0  # seconds: the longest CC run-on typed (hz["ring"]; hz_cc.ring_of)
-VEL_FX = ("volume", "sweep", "wah", "tremolo", "octave")  # the effects that change the velocity
-WAVES = {"sine": lambda p: (1.0 + np.cos(2.0 * np.pi * p)) / 2.0,  # the waveforms: loudness over one wave (p 0..1)
+MIN_LEN = 1 / 65536  # beats: shortest tone; under one tick at the highest PPQ
+BPM_LIMITS = (60_000_000 / 0xFFFFFF * 0.999, 60_000_000.0)  # BPM a MIDI file can hold (notes.tempo's limits)
+LONGEST = 1e7  # beats: a tone past this is a changed file (engine.BEATS_FAR); left out
+TUNE = 50.0  # cents: how far a placed tone can be tuned, either way
+AUTO = 3.0  # cents: Auto gates' starting threshold
+AUTO_MOST = 50.0  # cents: Auto gates' highest threshold; past half a key the tone is nearer the next key
+RING_MOST = 60.0  # seconds: longest CC run-on typed (hz["ring"])
+VEL_FX = ("volume", "sweep", "wah", "tremolo", "octave")  # effects that change velocity
+WAVES = {"sine": lambda p: (1.0 + np.cos(2.0 * np.pi * p)) / 2.0,  # waveforms: loudness at p (0..1) over one wave
          "square": lambda p: (p < 0.5).astype(float),
          "saw": lambda p: 1.0 - p,
          "triangle": lambda p: 1.0 - np.abs(2.0 * p - 1.0)}
-# the effects that change the notes a Hz bass makes
+# effects that change the notes
 NOTE_FX = ("slant", "groups", "offpitch", "noisy", "height", "height_rand", "vibrato", "pitch") + VEL_FX + tuple(WAVES)
-# ... and the CC lines: no notes, they become MIDI messages on the channels the Hz bass's notes are on (hz_cc.py):
-# Cutoff (CC 74), Expression (CC 11), Channel volume (CC 7), Pan (CC 10), Pitch wheel (pitch bend, WHEEL_KEYS)
+# CC lines: no notes; sent as MIDI controllers on the notes' channels (hz_cc.py)
 CC_FX = ("cc_cutoff", "cc_expression", "cc_volume", "cc_pan", "cc_wheel")
-FX = NOTE_FX + CC_FX  # the effects a Hz bass can have
-WHEEL_KEYS = 12  # the Pitch wheel line's top / bottom: this many keys up / down (sent as the bend range, RPN 0)
-CC_DB = 60.0  # Expression / Channel volume lines: dB from the bottom (silent at 0) to the top (full)
-# the value where an effect does nothing (0 for the others); the CC lines' = where a player starts (CC_START)
+FX = NOTE_FX + CC_FX
+WHEEL_KEYS = 12  # Pitch wheel line: keys up / down at its ends (sent as the bend range)
+CC_DB = 60.0  # Expression / Channel volume: dB from silent (0) to full (top)
+# value where an effect does nothing (0 for the others); CC lines: where a player starts (CC_START)
 NEUTRAL = {"volume": 1.0, "pitch": 0.5, "height": 0.5, "cc_cutoff": 0.5, "cc_expression": 1.0, "cc_volume": 0.93,
            "cc_pan": 0.5, "cc_wheel": 0.5}
 FLAT, RAMP, FULL = [[0.0, 0.5], [1.0, 0.5]], [[0.0, 0.0], [1.0, 1.0]], [[0.0, 1.0], [1.0, 1.0]]
-# the line an effect starts with, u = 0..1 over the tones (or what's in view when there are none); a CC line: flat
-# where it changes nothing
+# line an effect starts with, u 0..1 over the tones (or the view if none); CC lines flat
 FX_START = dict({name: RAMP for name in NOTE_FX}, offpitch=FLAT, tremolo=FLAT, vibrato=FLAT, volume=FULL, pitch=FLAT,
                 height=FLAT, **{name: [[0.0, NEUTRAL[name]], [1.0, NEUTRAL[name]]] for name in CC_FX})
-CC_NUMBER = {"cc_cutoff": 74, "cc_expression": 11, "cc_volume": 7, "cc_pan": 10}  # (Pitch wheel: a pitch bend)
-CC_START = {"cc_cutoff": 64, "cc_expression": 127, "cc_volume": 100, "cc_pan": 64, "cc_wheel": 8192}  # (players'
-# own starting values: every channel a Hz bass's CC lines used is put back to them after the lines end, user)
+CC_NUMBER = {"cc_cutoff": 74, "cc_expression": 11, "cc_volume": 7, "cc_pan": 10}  # (Pitch wheel is a pitch bend, so not
+# here)
+CC_START = {"cc_cutoff": 64, "cc_expression": 127, "cc_volume": 100, "cc_pan": 64, "cc_wheel": 8192}  # players' own
+# starting values; every channel goes back to these after the CC lines (user)
 
 
 def cc_midi(name, value):
-    """A CC line's values (0..1, an array) as the MIDI values sent: Cutoff / Pan 0..127 (0.5 = 64), Expression /
-    Channel volume by loudness (CC_DB dB from 0 to 1 along the General MIDI curve, 40 log10(v / 127) dB; 0 = 0,
-    silent), Pitch wheel 0..16383 (0.5 = 8192)."""
+    """CC line values (0..1) in, MIDI values out (an array)."""
     v = np.clip(np.asarray(value, float), 0.0, 1.0)
     if name == "cc_wheel":
         return np.minimum(16383, np.floor(v * 16384)).astype(np.int64)
@@ -56,56 +53,53 @@ def cc_midi(name, value):
 
 
 def cc_db(value):
-    """An Expression / Channel volume line's value as the dB its MIDI value gives (None: silent)."""
+    """CC line value in, its dB out (None when silent)."""
     cc = int(cc_midi("cc_volume", value))
     return 40.0 * math.log10(cc / 127.0) if cc else None
-SUB = 16  # waveforms: hits in one wave
-SOFT = 0.003  # ... a hit with less than this much of the full loudness is left out (velocity 7 of 127)
-VIBRATO = 0.05  # "vibrato" at 1: the pitch goes this much (x the tone) up and down
-VIBRATO_RATE = 2.5  # ... times a beat (unless hz["lfo"]["vibrato_rate"])
-WAH = 8.0  # "wah" at 1: this many loud stripes over the keys
-TREMOLO = 8.0  # "tremolo" at 1: this many times a beat
-TREMOLO_DEPTH = 0.9  # ... how much quieter it gets (unless hz["lfo"]["tremolo_depth"])
-# hz["lfo"]: what each can be; tremolo_wait / tremolo_rise = beats from each note's start before the tremolo comes
-# in, and how long it then takes to reach its depth (the vibrato's are in its line); sweep_track = the Tone box's
-# Key track: how far the Sweep's loud part follows each note's pitch (1 = one key row up for every key the note is
-# above the Hz bass's own tone, like a filter's key tracking; -1 = down); bend_range = the Pitch box's Range: whole
-# keys the "pitch" line goes up at 1 and down at 0 (missing = PITCH; bend_range())
+SUB = 16  # waveforms: hits per wave
+SOFT = 0.003  # hits quieter than this share of full are left out
+VIBRATO = 0.05  # vibrato at 1: pitch moves this share of the tone up and down
+VIBRATO_RATE = 2.5  # per beat, unless hz["lfo"]["vibrato_rate"]
+WAH = 8.0  # wah at 1: loud stripes over the keys
+TREMOLO = 8.0  # tremolo at 1: times per beat
+TREMOLO_DEPTH = 0.9  # how much quieter at the bottom, unless hz["lfo"]["tremolo_depth"]
+# hz["lfo"]: tremolo_wait / tremolo_rise = beats before it starts / to reach full depth; sweep_track = how far the Sweep
+# follows the note's key (-1 down, 1 up); bend_range = keys the Pitch line goes up at 1 and down at 0 (missing = PITCH)
 LFO = {"vibrato_rate": (0.0, 64.0), "tremolo_depth": (0.0, 1.0), "tremolo_wait": (0.0, 64.0),
        "tremolo_rise": (0.0, 64.0), "sweep_track": (-1.0, 1.0), "bend_range": (1.0, 48.0)}
-# ... and how the synth window's Rate knobs move (vibrato_timing / tremolo_timing; not missing = "free"): free, or
-# only to note lengths (straight, triplets, dotted). Only the knobs care: the rate itself is still times a beat
+# Rate knob snapping (vibrato_timing / tremolo_timing; missing = free): free, or note lengths (straight, triplet,
+# dotted)
 TIMINGS = ("free", "straight", "triplet", "dotted")
-BEND = 0.98  # how far a line between two points can be bent (1 = a step)
-LOOP = (1 / 256, 1024.0)  # beats: how short and how long one repeat of a repeating effect can be
-FROM_MODES = ("note", "restart")  # hz["from"]: once from each note's start / repeating, starting over at each note
-# ready-made shapes for one repeat (u 0..1 over it, value); "sine" and "steps" (random) are made in loop_shape
+BEND = 0.98  # how far a line between two points can bend (1 = a step)
+LOOP = (1 / 256, 1024.0)  # beats: shortest and longest one repeat can be
+FROM_MODES = ("note", "restart")  # hz["from"]: counted from each note's start once, or restarting at each note
+# ready-made repeat shapes (u 0..1, value); sine and steps are made in loop_shape
 LOOP_SHAPES = {"sine": None, "triangle": [(0, 0), (0.5, 1), (1, 0)], "saw_up": [(0, 0), (1, 1)],
                "saw_down": [(0, 1), (1, 0)], "square": [(0, 1), (0.5, 1), (0.5, 0), (1, 0)],
                "pump": [(0, 0), (0.1, 0.35), (0.35, 0.85), (1, 1)], "steps": None}
-# ... and for one per note (envelopes, made in loop_shape: they depend on the effect); picking one plays it once per note
+# envelopes, one per note, made in loop_shape
 ENVELOPES = ("drop", "rise", "pluck")
 FAST = 0.5  # their bend: fast first, then settling ((1 - u)^2, the drop the user heard best)
-GROUPS = 6  # "groups" at 1
-NOTE_BEND_MOST = 127.0  # keys a note's own bend line (tone["bend"]) goes each way at most: the Range knob is the
-# Pitch line's only (user 2026-10-28: a bend is repeat spacing, no pitch wheel to limit it)
-WOBBLE_SHAPES = ("sine", "triangle", "saw", "square", "random", "pluck")  # a wobble's wave (hz_lines.wave_of; missing = sine)
-# a new Random wobble's "seed" = a whole number of these (hz_lines.random_heights: the wave at such a number starts on
-# the line); a run cut in two / going on adds the waves gone by, so it goes on with the same heights
+GROUPS = 6  # "groups" at 1: this many groups
+NOTE_BEND_MOST = 127.0  # keys a note's own bend line goes each way at most (tone["bend"])
+# the Range knob only moves the Pitch line, not this (user 2026-10-28)
+WOBBLE_SHAPES = ("sine", "triangle", "saw", "square", "random", "pluck")  # wobble wave shapes; missing = sine
+# (hz_lines.wave_of)
+# Random wobble seed: a whole number of these; the wave there starts on the line; kept when a run is cut or goes on
 WOBBLE_SEED_STEP = 1 << 16
-WOBBLE_RATE = 4.0  # a new wobble's waves a beat (the plugin's default, user 2026-10-28)
-WOBBLE_RATE_MOST = 64.0  # waves a beat at most
-PITCH = 12.0  # "pitch": keys up at 1 (and down at 0; 0.5 = the tone as placed), unless hz["lfo"]["bend_range"]
-OFF_PITCH = 0.02  # "offpitch" at 1: the highest key's tone is this much (x the tone) below the lowest key's
-HEIGHT_MOST = 4.0  # "height" at 1: the drawn wave shape this many times as tall (0.5 = as drawn, 0 = flat)
-# hz["height_from"] (the key row that stays put while the height changes; missing = the middle one): 0..1 among keys
+WOBBLE_RATE = 4.0  # default waves a beat for a new wobble (user 2026-10-28)
+WOBBLE_RATE_MOST = 64.0  # most waves a beat
+PITCH = 12.0  # "pitch" line: keys up at 1, down at 0 (0.5 = as placed); hz["lfo"]["bend_range"] overrides
+OFF_PITCH = 0.02  # "offpitch" at 1: the highest key sits this share of the tone below the lowest
+HEIGHT_MOST = 4.0  # "height" at 1: drawn wave this many times as tall (0.5 = as drawn, 0 = flat)
+# hz["height_from"]: key row that stays put as the height changes (0..1 among keys; missing = middle)
 HEIGHT_FROM = {"middle": 0.5, "bottom": 0.0, "top": 1.0}
-# hz["mode"] (the Wave box's Mode): kind -> its settings (lowest, highest, where its knob starts). fm: the wave's
-# place pushed back and forth by a wobble `ratio` x the tone, `depth` (x FM_INDEX) falling to 0 over `time` beats
-# from each note's start (0: stays); pulse: only the first `width` of each wave, widening to half and back `rate`
-# times a beat; sync: the wave started over `amount` times as fast inside each wave of the tone (rising from 1x over
-# `time` beats); growl: every repeat late by turns over `every` waves, up to `amount` x GROWL of a wave (a lower
-# tone under it); crush: every note moved onto a grid of `amount`^2 x CRUSH beats (uneven waves, gritty).
+# hz["mode"]: kind -> its settings (lowest, highest, where its knob starts); times in beats, rates in times a beat.
+# fm: the wave's place pushed by a wobble ratio x the tone, depth falling to 0 over time (0: stays)
+# pulse: only the first width of each wave, widening to half and back at rate
+# sync: the wave restarted amount times as fast, rising over time
+# growl: every repeat late by turns over every waves, up to amount x GROWL of a wave
+# crush: notes moved onto a grid of amount^2 x CRUSH beats
 MODES = {"fm": {"depth": (0.0, 1.0, 0.4), "ratio": (0.25, 16.0, 1.0), "time": (0.0, 64.0, 0.0)},
          "pulse": {"width": (0.02, 0.5, 0.25), "rate": (0.0, 64.0, 0.0)},
          "sync": {"amount": (1.0, 8.0, 3.0), "time": (0.0, 64.0, 0.0)},
@@ -114,82 +108,74 @@ MODES = {"fm": {"depth": (0.0, 1.0, 0.4), "ratio": (0.25, 16.0, 1.0), "time": (0
 FM_INDEX = 5.0
 GROWL = 0.5
 CRUSH = 1 / 40
-# hz["osc2"] (OSC B): its settings (lowest, highest, where its knob starts): octave / semi = whole octaves / keys from
-# the note, fine = cents, level = how loud (as Volume: 0 = silent), shape = its waveform's amount (as a waveform line)
+# hz["osc2"] (OSC B): octave / semi = octaves / keys from the note; fine = cents; level = loudness; shape = waveform
+# amount
 OSC2 = {"shape": (0.0, 1.0, 1.0), "octave": (-3.0, 3.0, 0.0), "semi": (-12.0, 12.0, 0.0), "fine": (-100.0, 100.0, 0.0),
         "level": (0.0, 1.0, 1.0)}
-# hz["rack"] (the Effects tab, in the order added; "off": True = switched off, kept): kind -> its settings (lowest,
-# highest, where its knob starts). chorus: every other key's tone goes up to `depth` cents and back `rate` times a
-# beat (no extra notes); echo: the whole sound again `repeats` times, `time` beats apart, each `fade` as loud as the
-# one before; reverb: each note's tone rings on `length` beats after it ends, starting `level` as loud and fading,
-# its waves landing more and more scattered (up to `scatter` x half a wave); flanger: a `mix` share of the keys
-# (spread evenly: 0.5 = every other key) hits late by up to `depth` x a wave and back, `rate` times a beat (no extra
-# notes); compressor: the whole sound's loudness over `threshold` dB is cut down to 1 / `ratio` of how far it's over,
-# the cut reached over `attack` beats as it gets louder and let go over `release` beats as it gets quieter, then
-# everything made `gain` dB louder (never past full): the quiet parts come up next to the loud ones
+# hz["rack"] (Effects tab, in the order added; "off": True = switched off, kept): kind -> its settings (lowest, highest,
+# where its knob starts). Times in beats, rates in times a beat:
+# chorus: every other key up to depth cents higher and back; echo: repeats, time apart, each fade as loud as the one
+# before; reverb: rings on for length, starting level as loud, waves scattered up to scatter x half a wave; flanger: a
+# mix share of the keys
+# (0.5 = every other key) hits late by up to depth x a wave and back; compressor: over threshold dB cut to 1 / ratio of
+# how far it's over (reached in attack, let go in release), then gain dB louder
 RACK = {"chorus": {"depth": (0.0, 100.0, 15.0), "rate": (0.0, 64.0, 0.5)},
         "flanger": {"rate": (0.0, 64.0, 0.25), "depth": (0.0, 1.0, 0.5), "mix": (0.0, 1.0, 0.5)},
         "echo": {"time": (1 / 64, 64.0, 0.75), "repeats": (1.0, 8.0, 3.0), "fade": (0.0, 1.0, 0.5)},
         "reverb": {"length": (1 / 16, 64.0, 2.0), "scatter": (0.0, 1.0, 0.5), "level": (0.0, 1.0, 0.5)},
         "compressor": {"threshold": (-48.0, 0.0, -12.0), "ratio": (1.0, 20.0, 4.0), "attack": (0.0, 64.0, 0.0),
                        "release": (0.0, 64.0, 0.25), "gain": (0.0, 24.0, 9.0)}}
-# hz["arp"] (the Arpeggio box; there only while it's on): every note (or the notes placed together, a chord) becomes a
-# fast run through its pitches: `chord` = "placed" (the notes placed together) or a chord's steps in keys on each
-# note; `octaves` = the same again 1, 2... octaves up; `pattern` = the order; `speed` = notes a beat, each `gate` of
-# its step long (1 = touching); `swing` = the steps between the grid's beats (counted from the Hz bass's start) come
-# late, by up to half a step at 1 (the step before it that much longer, its own that much shorter)
+# hz["arp"] (only while on): notes become fast runs through their pitches. chord = "placed" or chord steps; octaves =
+# repeats up; pattern = order; speed = notes a beat; gate = share of each step played; swing = off-grid steps come late
 ARP = {"speed": (0.25, 32.0, 4.0), "octaves": (1.0, 4.0, 1.0), "gate": (0.05, 1.0, 1.0), "swing": (0.0, 1.0, 0.0)}
 ARP_PATTERNS = ("up", "down", "updown", "random", "steps")
-# hz["arp"]["steps"] (only with the "steps" pattern): the run's own steps, looped, one every 1 / speed beats; each =
-# {"note": which held note (1 = the lowest; more than are held = counted round again; 0 = a rest), "octave": moved
-# that many octaves, "level": how loud (0..1), "length": of the step (times Gate), "tie": True = it lasts on through
-# the next step (which plays nothing new)}. Octaves = the steps played again 1, 2... octaves up in turn. Always STEPS
-# of them; hz["arp"]["count"] = how many play (those past it kept for when it grows, as a synth's, hunt).
-STEPS = 16  # ... how many
+# hz["arp"]["steps"]: own steps, looped; each = {note: held note (0 = rest), octave, level 0..1, length: share of Gate,
+# tie: True = lasts into the next}; count = how many play
+STEPS = 16
 STEP = {"note": (0, 8, 1), "octave": (-2, 2, 0), "level": (0.0, 1.0, 1.0), "length": (0.05, 1.0, 1.0)}
-START_STEPS = tuple({"note": 1 + i % 4, "octave": 0, "level": 1.0, "length": 1.0} for i in range(STEPS))  # (notes
-START_COUNT = 8  # 1 to 4 in turn; 8 of them playing)
-# hz["arp"]["scale"]: the run's notes moved to the nearest note of the scale (counted from hz["arp"]["root"], 0 = C)
+START_STEPS = tuple({"note": 1 + i % 4, "octave": 0, "level": 1.0, "length": 1.0} for i in range(STEPS))  # starting
+# steps: notes 1 to 4 in turn
+START_COUNT = 8  # how many of them play at first
+# scale: the run's notes snap to the nearest scale note (from hz["arp"]["root"], 0 = C)
 SCALES = {"major": (0, 2, 4, 5, 7, 9, 11), "minor": (0, 2, 3, 5, 7, 8, 10), "harmonic": (0, 2, 3, 5, 7, 8, 11),
           "dorian": (0, 2, 3, 5, 7, 9, 10), "phrygian": (0, 1, 3, 5, 7, 8, 10), "mixolydian": (0, 2, 4, 5, 7, 9, 10),
           "pentatonic": (0, 2, 4, 7, 9), "minor_pentatonic": (0, 3, 5, 7, 10), "blues": (0, 3, 5, 6, 7, 10)}
 CHORDS = {"placed": (0,), "octave": (0, 12), "fifth": (0, 7), "major": (0, 4, 7), "minor": (0, 3, 7),
           "seventh": (0, 4, 7, 10), "sus4": (0, 5, 7)}
-OFF_BOXES = ("volume", "wave", "pitch", "vibrato", "tremolo", "tone", "filter", "character", "voice")  # boxes that
-# switch off
-VOICES = 8  # hz["voice"]: the most copies
-DETUNE = 100.0  # ... the most cents between the lowest and the highest copy
-GLIDE = 64.0  # ... the longest glide, in beats
-SLIDE_BEND = 0.95  # a slide's own bend goes this far each way (hz_glide.slide_part; 1 would be a jump)
-GLIDE_CURVE = 0.5  # ... its curve when there's none: -1 = slow first, 0 = straight, 1 = fast first (glide_left)
-BLEND = 0.5  # ... how loud the middle copies are next to the outer ones when there's none: all the same (blend_gains)
-TRACE_POINTS = 256  # hz["trace"]: the most points of the drawn wave shape
-START_TRACE = ((0.0, 0.0), (0.0, 1.0))  # ... as it starts: straight up at the wave's start (every key together)
-CURVE_STEPS = 24  # ... a bent piece is made of this many straight ones (trace_line)
-FULL_LENGTH = {"pct": 100.0}  # hz["length"]: every repeat as long as it is made (left out of the saved Hz bass)
-LENGTH_BEATS = 1 << 16  # ... the most beats it can be (never longer than the note as made anyway)
-LENGTH_WAVE = 0.001  # ... the shortest share of a wave ({"wave": 0..1}; 0.1 %)
+OFF_BOXES = ("volume", "wave", "pitch", "vibrato", "tremolo", "tone", "filter", "character", "voice")  # boxes that can
+# be switched off
+VOICES = 8  # hz["voice"]: most copies
+DETUNE = 100.0  # most cents between the lowest and highest copy
+GLIDE = 64.0  # longest glide, in beats
+SLIDE_BEND = 0.95  # a slide's own bend each way (1 would be a jump)
+GLIDE_CURVE = 0.5  # glide curve when none is set: -1 slow first, 0 straight, 1 fast first
+BLEND = 0.5  # middle copies' loudness next to the outer ones when no blend is set
+TRACE_POINTS = 256  # hz["trace"]: most points of a drawn wave shape
+START_TRACE = ((0.0, 0.0), (0.0, 1.0))  # trace at start: straight up at the wave's start
+CURVE_STEPS = 24  # straight pieces a bent piece is made of (trace_line)
+FULL_LENGTH = {"pct": 100.0}  # hz["length"]: repeat length; left out of the save when full
+LENGTH_BEATS = 1 << 16  # most beats; never past the note
+LENGTH_WAVE = 0.001  # shortest share of a wave, {"wave": 0..1}
 
 
 def group_count(value):
-    """How many groups the keys take turns in at a "groups" value (an array or a number)."""
+    """Groups value (array or number) -> how many groups the keys take turns in."""
     return 1 + np.floor(np.asarray(value) * (GROUPS - 1) + 0.5).astype(np.int64)
 
 
 def hz_of(key, cents=0.0):
-    """The tone of a key in Hz (key 69 = 440 Hz)."""
+    """key and cents -> tone in Hz (key 69 = 440 Hz)."""
     return 440.0 * 2.0 ** ((key - 69 + cents / 100.0) / 12.0)
 
 
 def hz_gate(hz, bpm):
-    """The spam gate, in beats, that sounds like hz's tone at this BPM."""
-    return max(1e-6, float(f"{bpm / (60.0 * hz_of(hz['key'], hz['cents'])):.12g}"))  # (12 digits: as saved)
+    """Hz bass and BPM -> its spam gate in beats (sounds like its tone)."""
+    return max(1e-6, float(f"{bpm / (60.0 * hz_of(hz['key'], hz['cents'])):.12g}"))  # 12 digits, as saved
 
 
 def clean_tempo_steps(steps):
-    """hz["tempo"] checked: the tempo heard under the Hz bass when it was made (user 2026-10-23: it follows the
-    Conductor pane's tempo where it sits), [[beat from the shape's left edge, BPM], ...] from beat 0 on, each a
-    change, held to the next. None when no good or steady (one BPM: hz["bpm"] alone, as before)."""
+    """Tempo steps [[beat, BPM], ...] -> checked tempo line (user 2026-10-23: follows the Conductor's tempo); None when
+    bad or steady."""
     out = []
     for p in steps if isinstance(steps, list) else ():
         try:
@@ -203,8 +189,8 @@ def clean_tempo_steps(steps):
     return out if len(out) > 1 and out[0][0] == 0 else None
 
 
-_LINES = {}  # id(tempo line) -> (the line, its beats, its BPMs, as lists and arrays, its key): read once, not per wave
-_KEYED = {}  # tempo_key -> the line
+_LINES = {}  # id of a tempo line -> its beats, BPMs and key; read once, not per wave
+_KEYED = {}  # tempo key -> the line
 
 
 def _line(steps):
@@ -218,8 +204,7 @@ def _line(steps):
 
 
 def tempo_key(steps):
-    """A short number standing for a tempo line's content (a remembered result's key, instead of writing out
-    thousands of steps every redraw); keyed_tempo gives the line back."""
+    """Tempo line -> a short key for its content (keyed_tempo gives the line back)."""
     key = _line(steps)[5]
     if key not in _KEYED:
         if len(_KEYED) > 64:
@@ -233,8 +218,7 @@ def keyed_tempo(key):
 
 
 def tempo_at(hz, beats):
-    """The BPM a Hz bass was made for at beats from its left edge (a number or an array): its tempo line (held
-    before the first step and after the last), else its one BPM."""
+    """Hz bass and beats (number or array) -> its BPM there; held before the first step and after the last."""
     steps = hz.get("tempo")
     if not steps:
         return hz["bpm"] if np.isscalar(beats) else np.full(np.shape(beats), float(hz["bpm"]))
@@ -245,7 +229,7 @@ def tempo_at(hz, beats):
 
 
 def tempo_changes(hz, b0, b1):
-    """The beats (from the left edge) inside b0..b1 where a Hz bass's tempo line changes, in order ([] = steady)."""
+    """Hz bass and span b0..b1 -> beats inside it where the tempo changes, in order ([] = steady)."""
     steps = hz.get("tempo")
     if not steps:
         return []
@@ -254,8 +238,7 @@ def tempo_changes(hz, b0, b1):
 
 
 def shifted_tempo(steps, d):
-    """A tempo line for the left edge moved d beats to the LEFT (d < 0: to the right), each step on the same song
-    beat; before the old start: its first BPM. None when it's steady there."""
+    """Tempo steps and d -> the line for the left edge moved d beats (d < 0: right); None when steady."""
     if not steps:
         return None
     moved = [[b + d, v] for b, v in steps]
@@ -265,8 +248,7 @@ def shifted_tempo(steps, d):
 
 
 def clean_point(p):
-    """A line's point checked: [beat, value] or [beat, value, bend of the line from it to the next] (bend -BEND..BEND,
-    or "hold"), None if it's no good."""
+    """Point [beat, value(, bend or "hold")] -> the checked point; None when bad."""
     u, v = float(p[0]), float(p[1])
     if not (math.isfinite(u) and math.isfinite(v)):
         return None
@@ -280,8 +262,7 @@ def clean_point(p):
 
 
 def clean_line(pts):
-    """A line over the notes checked (the layer's loudness line, hz["loud"]): [[beat, value(, bend)], ...] in
-    order, or [] when it's no good."""
+    """Layer loudness points -> checked and sorted; [] when bad."""
     try:
         got = [clean_point(p) for p in pts or ()]
     except (TypeError, ValueError, AttributeError, IndexError):
@@ -290,8 +271,7 @@ def clean_line(pts):
 
 
 def clean_vel(pts):
-    """A note's loudness line checked (tone["vel"]): [[u, velocity], ...] in order, u = 0..1 along the note (a point
-    may sit just outside it), velocity 1..127; None when it's no good or empty."""
+    """Velocity points [[u, velocity]] -> checked and sorted; None when bad or empty."""
     try:
         got = [[float(u), float(v)] for u, v in pts or ()]
     except (TypeError, ValueError):
@@ -301,10 +281,7 @@ def clean_vel(pts):
 
 
 def clean_handles(h):
-    """A bend point's Bézier handles checked (stage H, 2026-11-13): [in share, in keys, out share, out keys] = the
-    handle back towards the point before (share of that piece's length: 0..1 as dragged, up to SHARE_MOST after an
-    exact split, keep_forward; keys up from the point) and the one on towards the next; None when it's no good or all
-    at 0 (no handles)."""
+    """Handles [in share, in keys, out share, out keys] -> checked; None when bad or all 0."""
     try:
         f0, k0, f1, k1 = (float(v) for v in h)
     except (TypeError, ValueError):
@@ -317,19 +294,16 @@ def clean_handles(h):
     return got if any(abs(v) > 1e-12 for v in got) else None
 
 
-SHARE_MOST = 64.0  # clean_handles: a handle's share of its piece at most (past 1 only from an exact split, keep_forward)
+SHARE_MOST = 64.0  # most a handle's share of its piece (past 1 only after an exact split)
 
 
 def goes_forward(s1, s2):
-    """True when a Bézier piece whose first point's handle on is s1 of the piece and the next point's handle back s2
-    only ever moves forward in time (hunt 2026-11-13, user took A: shares may pass 1 after an exact split; the cubic's
-    time speed a(1-t)^2 + 2b(1-t)t + c t^2, a = s1, b = 1 - s1 - s2, c = s2, never below 0)."""
+    """Handle shares s1, s2 of one piece -> True when time only moves forward (user took A, 2026-11-13)."""
     return 1.0 - s1 - s2 >= -math.sqrt(max(0.0, s1 * s2)) - 1e-12
 
 
 def keep_forward(pts):
-    """A bend line's Bézier pieces each made to go forward in time (in place): a piece that wouldn't (a side dropped
-    next to one past 1, a handle dragged) gets both its shares held to 1 at most (always forward, the old limit)."""
+    """Bend points -> the same list, each piece made to run forward in time (in place)."""
     for p, q in zip(pts, pts[1:]):
         hp = p[-1].get("h") if len(p) > 2 and isinstance(p[-1], dict) else None
         hq = q[-1].get("h") if len(q) > 2 and isinstance(q[-1], dict) else None
@@ -343,11 +317,7 @@ def keep_forward(pts):
 
 
 def clean_bend(pts):
-    """A note's own bend line checked (tone["bend"]): [[u, keys(, curve(, "s"))(, {"h": handles})], ...] in order,
-    u = 0..1 along the note, keys up (below 0: down) as far as NOTE_BEND_MOST, curve = how the piece to the next
-    point bends (-SLIDE_BEND..SLIDE_BEND, hz_lines.bent_part; missing = straight), "s" = that curve as an S (each
-    half, the Sketch tool's); {"h": [...]} last = the point's Bézier handles (clean_handles; a point with them always
-    has its curve number, 0 = none); None when it's no good or empty."""
+    """Note bend points [[u, keys, curve, "s", handles]] -> checked and sorted; None when bad or empty."""
     most = NOTE_BEND_MOST
     out = []
     try:
@@ -360,7 +330,7 @@ def clean_bend(pts):
                 got = [min(1.0, max(0.0, u)), min(most, max(-most, k))]
                 if curve:
                     got.append(min(SLIDE_BEND, max(-SLIDE_BEND, curve)))
-                    if len(p) > 3 and p[3] == "s":  # (an S: hz_lines.S_CURVE)
+                    if len(p) > 3 and p[3] == "s":  # an S curve (hz_lines.S_CURVE)
                         got.append("s")
                 h = clean_handles(h) if h is not None else None
                 if h:
@@ -374,9 +344,8 @@ def clean_bend(pts):
 
 
 def clean_env(pts):
-    """A wobble's depth line checked (its "env", stage B 2026-11-13): [[share 0..1 of the run, keys 0..NOTE_BEND_MOST
-    (, curve -SLIDE_BEND..SLIDE_BEND)], ...] in order, first at 0, last at 1; None when it's no good or holds
-    nothing a plain [start, end] depth pair doesn't (two points, straight)."""
+    """Wobble depth points [[share, keys(, curve)]] -> checked; None when bad or no better than a plain start / end
+    pair."""
     out = []
     try:
         for p in pts or ():
@@ -393,14 +362,12 @@ def clean_env(pts):
     if len(out) < 2:
         return None
     out[0][0], out[-1][0] = 0.0, 1.0
-    del out[-1][2:]  # (no piece after the last point)
+    del out[-1][2:]  # no piece after the last point
     return out if len(out) > 2 or len(out[0]) > 2 else None
 
 
 def clean_speed(pts):
-    """A wobble's speed line checked (its "speed", stage C 2026-11-13): [[share 0..1 of the run, speed 0..1 of its
-    rate (, curve -SLIDE_BEND..SLIDE_BEND)], ...] in order, first at 0, last at 1; None when it's no good or is the
-    run's own even full speed (two points at 1, straight)."""
+    """Wobble speed points [[share, speed(, curve)]] -> checked; None when bad or plain full speed."""
     out = []
     try:
         for p in pts or ():
@@ -421,15 +388,13 @@ def clean_speed(pts):
     return None if len(out) == 2 and len(out[0]) == 2 and out[0][1] == out[1][1] == 1.0 else out
 
 
-SPEED_LOCKS = ("start", "end", "both")  # a wobble's "lock": which end of its speed line keeps its speed (stage C)
-WAVE_DRAWN = "drawn"  # a wobble's "shape" when its wave is one drawn by hand (the LFO window, stage I): its "wave"
-WAVE_POINTS_MOST = 128  # ... the most points a drawn wave keeps
+SPEED_LOCKS = ("start", "end", "both")  # wobble "lock": which end of the speed line keeps its speed
+WAVE_DRAWN = "drawn"  # wobble "shape" for a hand-drawn wave (kept in "wave")
+WAVE_POINTS_MOST = 128  # most points a drawn wave keeps
 
 
 def clean_wave(pts):
-    """A drawn wobble wave checked (a wobble's "wave", the LFO window's wave editor, stage I 2026-11-13): [[x 0..1 of
-    one wave, y -1..1(, curve -SLIDE_BEND..SLIDE_BEND)], ...] in order (two at one x = a jump), first at 0, last at 1,
-    at most WAVE_POINTS_MOST; None when it's no good."""
+    """Wave points [[x 0..1, y -1..1(, curve)]] -> checked and sorted; None when bad."""
     out = []
     try:
         for p in pts or ():
@@ -442,7 +407,7 @@ def clean_wave(pts):
                 out.append(got)
     except (TypeError, ValueError, IndexError):
         return None
-    out.sort(key=lambda p: p[0])  # (stable: a jump's two points keep their order)
+    out.sort(key=lambda p: p[0])  # stable: a jump's two points keep their order
     if len(out) < 2 or len(out) > WAVE_POINTS_MOST:
         return None
     out[0][0], out[-1][0] = 0.0, 1.0
@@ -451,14 +416,12 @@ def clean_wave(pts):
 
 
 def clean_wobble(runs):
-    """A note's wobbles checked (tone["wobble"], the Sketch tool's; heard in hz_lines.note_bend until baked):
-    [{"at": [u0, u1] along the note, "depth": [keys at u0, at u1] each way, "rate": waves a beat(, "shape":
-    WOBBLE_SHAPES but sine, "flip": True = going down first, "phase": waves gone before u0, "free": True = speed set
-    with Ctrl, "nudge": waves the user moved its wave on (0..1, the Phase menu items), "seed": a Random wave's
-    heights (a whole number, WOBBLE_SEED_STEP), "env": the depth line's own points (clean_env; "depth" = its ends),
-    "speed": its speed line (clean_speed), "lock": SPEED_LOCKS, "wave": a drawn wave (clean_wave) with "shape"
-    WAVE_DRAWN)}]
-    in order; runs with no length or depth left out; None when none is left."""
+    """A note's wobbles tone["wobble"] checked (runs with no length or depth left out; None = none left):
+    [{"at": [u0, u1] along the note, "depth": [keys at u0, at u1] each way, "rate": waves a beat, and maybe:
+    "shape": WOBBLE_SHAPES but sine, "flip": going down first, "phase": waves gone before u0, "free": speed set with
+    Ctrl, "nudge": how far the user moved its wave (0..1), "seed": a Random wave's heights, "env": the depth line
+    (clean_env), "speed": its speed line (clean_speed), "lock": SPEED_LOCKS, "wave": the drawn wave (clean_wave) of
+    shape WAVE_DRAWN}]"""
     out = []
     for w in runs or ():
         try:
@@ -471,7 +434,7 @@ def clean_wobble(runs):
             seed = w.get("seed")
         except (TypeError, ValueError, KeyError, IndexError, AttributeError):
             continue
-        if env:  # (the depth line's own points win; "depth" = its ends)
+        if env:  # the depth line's points win over "depth"
             d = [env[0][1], env[-1][1]]
         if not (len(d) == 2 and all(map(math.isfinite, d + [u0, u1, rate, phase, nudge]))) or u1 - u0 <= 1e-9 \
                 or rate <= 0 or max([*d, *(p[1] for p in env or ())]) <= 0:
@@ -481,11 +444,11 @@ def clean_wobble(runs):
             run["env"] = env
         if w.get("shape") in WOBBLE_SHAPES[1:]:
             run["shape"] = w["shape"]
-        elif w.get("shape") == WAVE_DRAWN and clean_wave(w.get("wave")):  # (a drawn wave: kept IN the wobble, so a
-            run["shape"], run["wave"] = WAVE_DRAWN, clean_wave(w["wave"])  # project opens without the shape bank)
+        elif w.get("shape") == WAVE_DRAWN and clean_wave(w.get("wave")):  # a drawn wave is kept in the wobble
+            run["shape"], run["wave"] = WAVE_DRAWN, clean_wave(w["wave"])  # so a project opens without the shape bank
         if w.get("flip") is True:
             run["flip"] = True
-        if w.get("free") is True:  # (its speed set freely with Ctrl: hz_lines.fit_wobbles leaves it alone)
+        if w.get("free") is True:  # speed set with Ctrl; fit_wobbles leaves it alone
             run["free"] = True
         if phase:
             run["phase"] = phase
@@ -503,23 +466,21 @@ def clean_wobble(runs):
 
 
 def clean_fx(fx):
-    """Effects checked: {effect: [[beat, value(, bend)], ...]} in order, beats from 0, values 0..1. Effects with no
-    points are left out."""
+    """Effects {name: [[beat, value(, bend)]]} -> checked; values 0..1, empty effects left out."""
     out = {}
     for name in FX:
         try:
             pts = [clean_point(p) for p in fx.get(name) or ()]
         except (TypeError, ValueError, AttributeError, IndexError):
             continue
-        pts = sorted((p for p in pts if p), key=lambda p: p[0])  # (two at one spot: a step)
+        pts = sorted((p for p in pts if p), key=lambda p: p[0])  # two points at one beat make a step
         if pts:
             out[name] = pts
     return out
 
 
 def clean_loop(loop, fx):
-    """Repeats checked: {effect: beats one repeat lasts} for the effects in fx only; a repeating effect's points
-    are put inside one repeat (fx is changed)."""
+    """Repeats {effect: beats} -> checked, for the effects in fx; fx's points moved inside one repeat (fx changed)."""
     out = {}
     for name, every in (loop.items() if isinstance(loop, dict) else ()):
         try:
@@ -533,19 +494,19 @@ def clean_loop(loop, fx):
 
 
 def clean_from(froms, loop):
-    """Effects counted from each note checked: {effect: "note" / "restart"} for repeating effects only."""
+    """Counted-from-note modes {effect: mode} -> checked, for repeating effects only."""
     froms = froms if isinstance(froms, dict) else {}
     return {name: froms[name] for name in FX if name in loop and froms.get(name) in FROM_MODES}
 
 
 def clean_fit(fit, froms):
-    """Effects stretched over each note checked: those counted from each note, in FX order."""
+    """Stretched effects list -> checked, in FX order, only those counted from each note."""
     fit = fit if isinstance(fit, list) else ()
     return [name for name in FX if name in froms and name in fit]
 
 
 def clean_lfo(lfo):
-    """The synth window's settings for the wobbling effects checked (hz["lfo"], see LFO): the good ones."""
+    """Synth window's wobble settings (hz["lfo"]) -> the valid ones."""
     out = {}
     for key, (lo, hi) in LFO.items():
         try:
@@ -561,17 +522,16 @@ def clean_lfo(lfo):
 
 
 def bend_range(hz):
-    """Keys the "pitch" line bends up at 1 and down at 0 (the Pitch box's Range)."""
+    """hz -> the pitch line's bend range (the Pitch box's Range)."""
     return (hz.get("lfo") or {}).get("bend_range", PITCH)
 
 
 def clean_voice(voice):
-    """The Voice box's settings checked (hz["voice"], see the docstring): only what does something (one copy: no
-    detune; no glide: no "touching")."""
+    """hz["voice"] -> the Voice box's settings that do something, checked."""
     voice = voice if isinstance(voice, dict) else {}
     out = {}
 
-    def num(key, plain):  # (one that's no good: as if it weren't there)
+    def num(key, plain):
         try:
             v = float(voice.get(key, plain))
         except (TypeError, ValueError):
@@ -602,16 +562,14 @@ def clean_voice(voice):
 
 
 def clean_mode(mode):
-    """The Wave box's mode checked (hz["mode"], see MODES): {"kind", its settings (each within its range; missing =
-    where its knob starts)}, or {} (no mode)."""
+    """hz["mode"] -> {"kind", its settings} checked, or {} for no mode."""
     if not isinstance(mode, dict) or mode.get("kind") not in MODES:
         return {}
     return {"kind": mode["kind"], **clean_settings(mode, MODES[mode["kind"]])}
 
 
 def clean_settings(got, table):
-    """Settings checked against their (lowest, highest, start) table: each within its range (missing / no good = its
-    start); counts whole."""
+    """Each setting clamped to its (lowest, highest, start) range; counts rounded to whole."""
     out = {}
     for key, (lo, hi, start) in table.items():
         try:
@@ -624,9 +582,8 @@ def clean_settings(got, table):
 
 
 def clean_osc2(osc):
-    """OSC B checked (hz["osc2"], see OSC2): {"wave" (a waveform or "none"), its settings, "split": True (only when
-    the key rows take turns), "a_off": True (only when OSC A is switched off: OSC B alone), "mode" (as clean_mode,
-    only with one)}, or {} (off)."""
+    """hz["osc2"] -> OSC B checked: wave ("none" if unknown), its settings, split and a_off (only when True), mode (only
+    with one); {} when off."""
     if not isinstance(osc, dict):
         return {}
     out = {"wave": osc["wave"] if osc.get("wave") in WAVES else "none", **clean_settings(osc, OSC2)}
@@ -640,13 +597,13 @@ def clean_osc2(osc):
 
 
 def osc2_shift(osc):
-    """OSC B's tone from the note's, in keys."""
+    """OSC B's pitch offset in keys: octave, semitones and fine cents added up."""
     return 12.0 * osc["octave"] + osc["semi"] + osc["fine"] / 100.0
 
 
 def clean_arp(arp):
-    """The Arpeggio box checked (hz["arp"], see ARP): {pattern, chord, speed, octaves, gate, swing (left out at 0),
-    scale and root (only with a scale, see SCALES), steps (only with the "steps" pattern, see STEPS)}, or {} (off)."""
+    """hz["arp"] -> the Arpeggio box's settings checked, or {} when off; scale and root only with a scale, steps only
+    with the "steps" pattern."""
     if not isinstance(arp, dict):
         return {}
     out = {"pattern": arp.get("pattern") if arp.get("pattern") in ARP_PATTERNS else "up",
@@ -665,8 +622,7 @@ def clean_arp(arp):
 
 
 def clean_count(count, steps=None):
-    """How many of the Arpeggio's steps play (1..STEPS); none: as many as were given (made before the count was
-    saved on its own), else START_COUNT."""
+    """Step count (1..STEPS); without one, the steps given, else START_COUNT."""
     if isinstance(count, (int, float)) and not isinstance(count, bool) and math.isfinite(count):
         return int(min(STEPS, max(1, round(count))))
     given = len([s for s in steps if isinstance(s, dict)]) if isinstance(steps, list) else 0
@@ -674,7 +630,7 @@ def clean_count(count, steps=None):
 
 
 def clean_steps(steps):
-    """The Arpeggio's own steps checked (see STEPS): always STEPS of them (missing ones as START_STEPS)."""
+    """Arpeggio steps checked, padded to STEPS with START_STEPS."""
     out = []
     for s in steps if isinstance(steps, list) else ():
         if not isinstance(s, dict) or len(out) >= STEPS:
@@ -692,8 +648,7 @@ def clean_steps(steps):
 
 
 def clean_rack(rack):
-    """The Effects tab checked (hz["rack"], see RACK): [{"kind", its settings, "off": True when switched off}] in
-    order, each kind once."""
+    """hz["rack"] -> effects checked, in order, each kind once; "off" kept only when True."""
     out, seen = [], set()
     for e in rack if isinstance(rack, list) else ():
         if isinstance(e, dict) and e.get("kind") in RACK and e["kind"] not in seen:
@@ -704,13 +659,12 @@ def clean_rack(rack):
 
 
 def rack_on(hz, kind):
-    """The Effects tab's `kind` when it's there and on, else None."""
+    """The effect of `kind` from hz's rack if it's on, else None."""
     return next((e for e in hz.get("rack") or () if e["kind"] == kind and not e.get("off")), None)
 
 
 def clean_extra(hz):
-    """The synth window's own settings of a Hz bass (EXTRAS, not lines) checked: {name: its settings} for those that
-    do something."""
+    """hz -> the synth window's settings (EXTRAS) that do something, checked, by name."""
     out = {}
     for name in EXTRAS:
         got = CLEAN_EXTRA[name](hz.get(name))
@@ -720,10 +674,8 @@ def clean_extra(hz):
 
 
 def clean_trace(trace):
-    """The drawn wave shape checked (hz["trace"]): [[x, y], ...] in drawing order, x = where in one wave (0..1), y =
-    how high among the keys (0..1); 2..TRACE_POINTS points, or [] when it's as it starts (START_TRACE). A point may
-    have a bend [x, y, bx, by]: the piece coming to it is a curve whose middle is (bx, by) off the straight middle
-    (trace_line)."""
+    """hz["trace"] -> the drawn wave as [x, y] points (2 to TRACE_POINTS; the straight start line kept as its 2 points),
+    bent points as [x, y, bx, by]."""
     out = []
     for p in trace if isinstance(trace, list) else ():
         try:
@@ -737,43 +689,42 @@ def clean_trace(trace):
                 q += [min(1.0, max(-1.0, bx)), min(1.0, max(-1.0, by))]
             out.append(q)
     out = out[:TRACE_POINTS]
-    return out if len(out) >= 2 else []  # (as it starts kept: a layer's own straight line over the main one)
+    return out if len(out) >= 2 else []  # Under 2 points: [] (the trace then counts as not drawn). A straight 2-point
+    # line is kept: it overrides the main shape.
 
 
 def layer_trace(hz):
-    """The drawn wave shape a layer plays: its own (hz["trace"]), else the Hz bass's main one (hz["main_trace"],
-    every layer's; user 2026-10-14). None = straight up, as it starts (the old sound: no KeyGrid needed for it)."""
+    """hz -> the wave shape a layer plays: its own, else the Hz bass's main one (every layer's; user 2026-10-14); None =
+    straight up."""
     got = hz.get("trace") or hz.get("main_trace")
     return None if not got or got == [list(p) for p in START_TRACE] else got
 
 
 def clean_length(length):
-    """A Note length checked (hz["length"], the Hz bass's; hz["own_length"], a layer's own): {"wave": 0..1} = each
-    repeat lasts that share of one wave of its tone (shown as %; a typed fraction kept exact, user), {"pct": 1..100,
-    whole} = that share of how long it does now, {"beats": > 0} = that long (typed and shown in whole ticks; kept in
-    beats so a PPQ change keeps the look, user); never longer than it is now. None when broken."""
+    """hz length -> one of {"wave"}, {"pct"}, {"beats"} checked and clamped (a beats length kept in beats so a PPQ
+    change keeps the look, user); None when broken."""
     if not isinstance(length, dict):
         return None
     for unit, lo, hi in (("wave", LENGTH_WAVE, 1.0), ("pct", 1.0, 100.0), ("beats", MIN_LEN, LENGTH_BEATS)):
         v = length.get(unit)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
             v = max(lo, min(hi, v))
-            return {unit: float(round(v)) if unit == "pct" else float(v)}  # (whole %, user)
+            return {unit: float(round(v)) if unit == "pct" else float(v)}  # whole % (user).
     return None
 
 
 def length_ticks(length, ppq):
-    """A Note length in beats ({"beats": b}) as the whole ticks it gives at this PPQ (at least 1)."""
+    """A {"beats"} length -> whole ticks at this PPQ, at least 1."""
     return max(1, math.floor(length["beats"] * ppq + 0.5))
 
 
 def trace_line(trace, steps=CURVE_STEPS):
-    """The drawn wave shape as straight pieces: [[x, y], ...], each bent piece cut into `steps` (a curve through its
-    bent middle, clamped to 0..1)."""
+    """Wave shape -> straight [x, y] pieces; bent pieces cut into `steps` along their curve."""
     out = [[trace[0][0], trace[0][1]]]
     for a, b in zip(trace, trace[1:]):
         if len(b) >= 4:
-            cx = 2.0 * b[2] + (a[0] + b[0]) / 2.0  # (the curve's pull point: its middle is halfway to it)
+            cx = 2.0 * b[2] + (a[0] + b[0]) / 2.0  # pull point: twice the bend off the middle, so the curve's middle
+            # lands on the bend.
             cy = 2.0 * b[3] + (a[1] + b[1]) / 2.0
             for i in range(1, steps):
                 t = i / steps
@@ -785,11 +736,7 @@ def trace_line(trace, steps=CURVE_STEPS):
 
 
 def trace_hits(line, y):
-    """Where in each wave (0..1) a key row whose middle is at y (0..1 among the shape's keys) hits, drawn wave shape
-    `line` (trace_line: straight pieces): once wherever the line crosses the row, the line stretched so its lowest
-    point is the lowest key and its highest the highest (every key gets at least one hit). A point right on the row
-    counts once (each piece from its start, not its end; the last one both). A flat line: every key once, at its
-    first point."""
+    """Key row at y -> the wave positions (0..1) where the stretched line crosses it."""
     a = np.asarray(line, float)
     lo, hi = a[:, 1].min(), a[:, 1].max()
     if hi - lo < 1e-12:
@@ -804,43 +751,39 @@ def trace_hits(line, y):
 
 
 def height_times(v):
-    """The "height" line's value (0..1) as how many times as tall as drawn the wave shape is: 0.5 = 1x, 0 = flat,
-    1 = HEIGHT_MOST (in a straight line from 0.5 to each end)."""
+    """Height line value (0..1) -> times as tall as drawn (0.5 = 1x, 0 flat, 1 = HEIGHT_MOST)."""
     v = np.asarray(v, float)
     return np.where(v <= 0.5, 2.0 * v, 1.0 + (v - 0.5) * 2.0 * (HEIGHT_MOST - 1.0))
 
 
 def height_value(times):
-    """height_times turned back: the "height" line's value (0..1) for a shape `times` x as tall as drawn."""
+    """Times as tall -> the height line value (0..1); inverse of height_times."""
     times = min(HEIGHT_MOST, max(0.0, float(times)))
     return times / 2.0 if times <= 1.0 else 0.5 + (times - 1.0) / (2.0 * (HEIGHT_MOST - 1.0))
 
 
 def clean_height_from(got):
-    """hz["height_from"] checked: "bottom" / "top", else None (the middle)."""
+    """hz["height_from"] -> "bottom", "top", or None (the middle)."""
     return got if got in ("bottom", "top") else None
 
 
 def height_hits(line, y, times, at, rows):
-    """trace_hits for every repeat at once, the drawn wave shape `times` x as tall (an array, one per repeat),
-    squashed or stretched round `at` (0..1 among the keys: the row that stays put). Never flatter than one key row
-    of `rows`, so the row at `at` still plays. Taller than the keys: the part past the lowest / highest key is cut
-    off (no new keys); shorter: the keys it no longer reaches have no hits. Returns (repeat of each hit, where in
-    its wave 0..1), in repeat order, each repeat's hits in trace_hits' order."""
+    """Hits of every repeat at once, the shape stretched to `times` x as tall round row `at` -> (repeat of each hit,
+    position in its wave 0..1). Times never below one key row (1/rows), so row `at` still plays."""
     a = np.asarray(line, float)
     lo, hi = a[:, 1].min(), a[:, 1].max()
     times = np.maximum(np.asarray(times, float), 1.0 / max(1, rows))
-    level = at + (y - at) / times  # (where on the line as drawn, 0..1 from its lowest point, this row is)
+    level = at + (y - at) / times  # row's place on the drawn line (0..1 from its lowest point).
     level = np.where(np.abs(level) < 1e-9, 0.0, np.where(np.abs(level - 1.0) < 1e-9, 1.0, level))
     inside = (level >= 0.0) & (level <= 1.0)
-    if hi - lo < 1e-12:  # (a flat line: every key once, at its first point)
+    if hi - lo < 1e-12:  # a flat line: each key once, at its first point.
         which = np.flatnonzero(inside)
         return which, np.full(len(which), float(a[0, 0]))
     x0, y0, x1, y1 = a[:-1, 0], a[:-1, 1], a[1:, 0], a[1:, 1]
     last = np.arange(len(x0)) == len(x0) - 1
     which, xs = [], []
     rows_of = np.flatnonzero(inside)
-    step = max(1, 4_000_000 // max(1, len(x0)))  # (repeats x pieces kept small)
+    step = max(1, 4_000_000 // max(1, len(x0)))  # chunks of repeats, so the array stays small.
     for s in range(0, len(rows_of), step):
         r = rows_of[s:s + step]
         yy = (lo + level[r] * (hi - lo))[:, None]
@@ -856,8 +799,7 @@ def height_hits(line, y, times, at, rows):
 
 
 def wave_draws(head, number):
-    """A random number 0..1 for each wave, the same for every key row (a wave = its chain of slides' start beat in
-    the song, head, and its number along the chain), and the same every time the notes are made."""
+    """Wave head + number -> a fixed random 0..1 per wave, same for every key row and every rebuild."""
     z = (np.round(np.asarray(head, float) * 65536).astype(np.int64).astype(np.uint64) * np.uint64(0x9E3779B97F4A7C15)
          + np.asarray(number, np.int64).astype(np.uint64) * np.uint64(0xBF58476D1CE4E5B9) + np.uint64(0x94D049BB133111EB))
     z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
@@ -867,7 +809,7 @@ def wave_draws(head, number):
 
 
 def copies(hz):
-    """The tones of the Voice box's copies, in cents from the note's (one copy: [0])."""
+    """hz -> each Voice copy's detune in cents ([0] for one copy)."""
     v = hz.get("voice") or {}
     n = v.get("voices", 1)
     if n < 2:
@@ -876,21 +818,19 @@ def copies(hz):
 
 
 def blend_gains(hz):
-    """How loud each Voice copy is (copies' order), as a synth's unison Blend: the middle one (two, with an even
-    count) full and the outer ones quieter below BLEND, the other way round above it (0 = only the middle ones,
-    1 = only the outer ones); at BLEND (or one copy) all full."""
+    """hz -> each Voice copy's loudness (copies' order) for Blend: below BLEND the outer copies fade, above it the
+    middle ones; all full at BLEND."""
     v = hz.get("voice") or {}
     n, b = v.get("voices", 1), v.get("blend", BLEND)
-    if n < 3:  # (two copies are both "the middle two": nothing to blend)
+    if n < 3:  # two copies are both middle: nothing to blend.
         return np.ones(n)
     middle = np.isin(np.arange(n), ((n - 1) // 2, n // 2))
     return np.where(middle, min(1.0, 2.0 * (1.0 - b)), min(1.0, 2.0 * b))
 
 
 def clean_bypass(kept):
-    """The settings of the synth window's boxes switched off (Bypass) checked: hz["bypass"] = {"mode": as hz["mode"],
-    "voice": as hz["voice"], "boxes": the boxes switched off (OFF_BOXES; so a box stays off while its knobs do
-    nothing)}, kept here while off, where nothing that makes the notes reads them."""
+    """hz["bypass"] -> the switched-off boxes' settings checked: mode, voice, and the boxes (OFF_BOXES), kept while
+    off."""
     kept = kept if isinstance(kept, dict) else {}
     out = {}
     for name, clean in (("mode", clean_mode), ("voice", clean_voice)):
@@ -905,15 +845,12 @@ def clean_bypass(kept):
 
 
 def clean_kept(kept):
-    """The synth window's knobs that do nothing right now (an Arpeggio off, Sweep unticked, Detune with one voice...)
-    checked: hz["kept"] = {knob: its value (a number, True / False, a short name, or "arp_steps": the Arpeggio's
-    steps as in hz["arp"]["steps"])}, so they're there again later, as
-    in a synth (user); nothing that makes the notes reads them (the window checks each against its knob)."""
+    """hz["kept"] -> knob values that do nothing right now, checked, kept as in a synth (user); at most 200."""
     out = {}
     for k, v in (kept.items() if isinstance(kept, dict) else ()):
         if not isinstance(k, str) or len(k) > 40 or len(out) >= 200:
             continue
-        if k == "arp_steps":  # (the Arpeggio's own steps while another Pattern is picked)
+        if k == "arp_steps":  # Arpeggio steps kept while another pattern is picked.
             if isinstance(v, list) and v:
                 out[k] = clean_steps(v)
         elif isinstance(v, bool) or isinstance(v, str) and len(v) <= 40:
@@ -923,13 +860,12 @@ def clean_kept(kept):
     return out
 
 
-MACROS = 4  # the synth window's macro knobs
+MACROS = 4
 
 
 def clean_macro(macro):
-    """The synth window's macros checked: hz["macro"] = {"values": each macro knob 0..1 (MACROS of them), "links":
-    [[macro, knob, amount -1..1 of the knob's turn at the macro all the way]], "base": {knob: its own value, the
-    macros' turns added to it}}. Only the window reads it: the knobs' lines already hold what the macros do."""
+    """hz["macro"] -> {"values" (0..1 each), "links" [macro, knob, amount], "base" {knob: its own value}} checked. Only
+    the window reads it: the knobs' lines already hold what the macros do."""
     macro = macro if isinstance(macro, dict) else {}
     vals = macro.get("values") if isinstance(macro.get("values"), list) else []
     vals = [min(1.0, max(0.0, float(v))) if isinstance(v, (int, float)) and not isinstance(v, bool)
@@ -951,12 +887,11 @@ def clean_macro(macro):
     return {"values": vals, "links": links, "base": base}
 
 
-# hz["mod"] (the synth window's MOD tab, the matrix): sources that move effect lines over time. LFO 3 / LFO 4 (LFO 1
-# and 2 are the Vibrato and the Tremolo): one of LOOP_SHAPES, `rate` times a beat, MOD_LFO_MODES: "free" = counted
-# from the shape's left edge (like a repeating line), "restart" = starting over at each note, "once" = one wave from
-# each note's start, then staying on its last value. ENV 2 / ENV 3 (ENV 1 is the Volume box): attack / decay /
-# release in beats, sustain 0..1, from each note's start (as the Volume knobs' line: adsr_line). "velocity" = each
-# note's own loudness (an Arpeggio step's), "note" = its pitch (0 = key 0, 1 = key 127). Each source gives 0..1.
+# hz["mod"], the MOD tab: sources moving effect lines over time, each gives 0..1 (LFO 1 / 2 = Vibrato / Tremolo, ENV 1 =
+# the Volume box).
+# MOD_LFO_MODES: "free" = counted from the shape's left edge, "restart" = starting over at each note, "once" = one wave
+# from each note's start, then staying on its last value. Envelopes in beats from each note's start; "velocity" = the
+# note's own loudness, "note" = its pitch (key / 127).
 MOD_LFOS, MOD_ENVS = ("lfo3", "lfo4"), ("env2", "env3")
 MOD_SOURCES = MOD_LFOS + MOD_ENVS + ("velocity", "note")
 MOD_LFO = {"rate": (0.0, 64.0, 1.0)}
@@ -964,50 +899,43 @@ MOD_LFO_SHAPES = tuple(LOOP_SHAPES)
 MOD_LFO_MODES = ("free", "restart", "once")
 MOD_ENV = {"attack": (0.0, 64.0, 0.0), "decay": (0.0, 64.0, 1.0), "sustain": (0.0, 1.0, 0.0),
            "release": (0.0, 64.0, 0.0)}
-MOD_LINKS = 64  # links at most
-# a link moves its effect's line, or (none: the box does nothing) the effect from where it does nothing (live), but
-# these only while their box is on (Sweep ticked, a waveform picked), like a synth's filter / oscillator switched off
+MOD_LINKS = 64
+# Effects that only move while their box is on (Sweep ticked, a waveform picked).
 MOD_NEED_LINE = ("sweep", "wave") + tuple(WAVES)
-MOD_LINES = FX + ("wave",)  # "wave" = whichever waveform's line there is (the Wave box's Shape)
-# the knobs that make no line a link can move too (engine rework, user 2026-10-09), each read where the engine uses it
-# (setting_at): knob -> (lowest, highest, top of its curve or None = straight). A link adds amount x the source of
-# the knob's whole turn to where it points (along its curve), kept within lowest..highest. Each Mode's amount knob
-# (MODE_AMOUNTS), OSC A's as "fm_depth", OSC B's as "osc2_fm_depth"
+MOD_LINES = FX + ("wave",)  # "wave" = the line of the waveform picked in the Wave box.
+# knobs with no line that links can move too (engine rework, user 2026-10-09).
+# knob -> (lowest, highest, curve top or None = straight); a link adds amount x the knob's whole turn, kept in range.
+# each Mode's amount knob (MODE_AMOUNTS), with an "osc2_" prefix for OSC B.
 MODE_AMOUNTS = {"fm": "depth", "pulse": "width", "sync": "amount", "growl": "amount", "crush": "amount"}
 MOD_SETTINGS = dict({"tremolo_depth": (*LFO["tremolo_depth"], None), "sweep_track": (*LFO["sweep_track"], None),
                      "blend": (0.0, 1.0, None), "osc2_shape": (*OSC2["shape"][:2], None),
                      "osc2_level": (*OSC2["level"][:2], None)},
                     **{f"{osc}{kind}_{k}": (*MODES[kind][k][:2], None) for osc in ("", "osc2_")
                        for kind, k in MODE_AMOUNTS.items()})
-# ... the Effects tab's (knob = effect_setting). Its effects work on the whole sound, not on each note (as a synth's
-# effects after the voices): sources counted from each note follow the newest note (mod_value with no tone)
-TIME_TOP, TIME_MOST = 4.0, 64.0  # (a time knob: beats along a curve up to TIME_TOP, typed up to TIME_MOST)
-RATE_TOP = 10.0  # (a Rate knob: times a beat along a curve up to this)
-# (Chorus / Flanger Rate: their waves added up over the whole sound, KeyGrid.rack_turns)
-# (Echo Time: each repeat's echoes as far apart as it says when that repeat plays; Reverb Length: read as each note
-# ends)
+# Effects tab knobs (MOD_RACK): the effects act on the whole sound, so per-note sources follow the newest note.
+TIME_TOP, TIME_MOST = 4.0, 64.0  # time knobs: beats; curve up to TIME_TOP, typed up to TIME_MOST.
+RATE_TOP = 10.0  # Rate knobs: times a beat, along a curve up to this.
+# Chorus / Flanger rates: their waves add up over the whole sound.
+# Echo time: each repeat's spacing is read when it plays; Reverb length: as each note ends.
 RACK_MOD = {"chorus": ("depth", "rate"), "flanger": ("depth", "mix", "rate"), "echo": ("fade", "time"),
             "reverb": ("level", "scatter", "length"),
             "compressor": ("threshold", "ratio", "gain", "attack", "release")}
-RACK_CURVES = {("compressor", "ratio"): RACK["compressor"]["ratio"][1],  # (curved knobs: their top)
+RACK_CURVES = {("compressor", "ratio"): RACK["compressor"]["ratio"][1],  # curve tops of the curved knobs.
                ("compressor", "attack"): TIME_TOP, ("compressor", "release"): TIME_TOP,
                ("chorus", "rate"): RATE_TOP, ("flanger", "rate"): RATE_TOP, ("echo", "time"): TIME_TOP,
                ("reverb", "length"): TIME_TOP}
 MOD_RACK = {f"{kind}_{k}": (kind, k) for kind, ks in RACK_MOD.items() for k in ks}
 MOD_SETTINGS.update({name: (*RACK[kind][k][:2], RACK_CURVES.get((kind, k))) for name, (kind, k) in MOD_RACK.items()})
-# ... the time knobs (beats; along a curve up to TIME_TOP, typed up to TIME_MOST): a running envelope's stage gets
-# shorter or longer as they move (timed_line). The Volume box's Attack / Decay / Release (ADSR_KNOBS) only while
-# the Volume line is as its knobs make it (knob_adsr)
+# Time knobs that stretch a running envelope (timed_line); the Volume box's ADSR_KNOBS only while its line is as the
+# knobs make it.
 ADSR_KNOBS = ("attack", "decay", "release")
 MOD_SETTINGS.update({name: (0.0, TIME_MOST, TIME_TOP) for name in ADSR_KNOBS})
-# The Filter box (window/hz_knobs.py; the Cutoff line, a MIDI CC): its knobs as it wrote the line (hz["filter"],
-# hz_lines.filter_line) and those the MOD tab moves (timed_line, while the line is as the box made it): the times as
-# the Volume box's, Amount / Sustain read at every step. Like the CC lines they make no notes (without_cc).
+# Filter box: its knobs as written to the Cutoff line (hz["filter"]); MOD moves them; these CC lines make no notes.
 FILTER_START = {"cutoff": 0.5, "amount": 0.0, "attack": 0.0, "decay": 0.5, "sustain": 0.0, "release": 0.0}
 FILTER_KNOBS = ("filter_attack", "filter_decay", "filter_release", "filter_amount", "filter_sustain")
-CC_TARGETS = CC_FX + FILTER_KNOBS  # (MOD links that only change MIDI CC)
-TIME_STEP = 1 / 1024  # beats: how finely a moved envelope is worked out (fewer steps on very long notes)
-# the synth window's box each effect is in: a box switched off (hz["bypass"]["boxes"]) stops its links too
+CC_TARGETS = CC_FX + FILTER_KNOBS  # MOD targets that only change MIDI CC.
+TIME_STEP = 1 / 1024  # beats per step for a moved envelope; fewer steps on very long notes.
+# Box each effect sits in; a box switched off (bypass) stops its links too.
 MOD_BOXES = dict({w: "wave" for w in tuple(WAVES) + ("wave", "octave")}, volume="volume", pitch="pitch", vibrato="vibrato",
                  tremolo="tremolo", sweep="tone", wah="tone", slant="character", offpitch="character",
                  noisy="character", groups="character", height="character", height_rand="character",
@@ -1015,19 +943,16 @@ MOD_BOXES = dict({w: "wave" for w in tuple(WAVES) + ("wave", "octave")}, volume=
 
 
 def mod_start():
-    """hz["mod"] as it starts: every source at its knobs' start, nothing linked."""
+    """hz["mod"] at its start: every source at its knobs' start, no links."""
     lfo = dict({k: s for k, (_, _, s) in MOD_LFO.items()}, shape="sine", mode="free", timing="free")
     return {"lfo": [dict(lfo) for _ in MOD_LFOS], "env": [{k: s for k, (_, _, s) in MOD_ENV.items()}
                                                           for _ in MOD_ENVS], "links": []}
 
 
 def clean_mod(mod):
-    """The MOD tab checked: hz["mod"] = {"lfo": [LFO 3, LFO 4: {shape, rate, mode, timing (only the knob cares, as
-    LFO's)}], "env": [ENV 2, ENV 3: MOD_ENV], "links": [{"from": a MOD_SOURCES, "to": an effect (MOD_TARGETS), "amount": -1..1
-    of the line's whole height at the source's top, "bipolar": True = the source swings both ways round the line
-    (left out when False), "knob": the synth window's knob it was linked on (only the window reads it)}], "phase":
-    beats the Free LFOs count late by (the shape's left edge moved, shifted_hz: they stay in step with the song)},
-    or {} when it's all as it starts."""
+    """hz["mod"] (the MOD tab) checked, {} when all as it starts: "lfo": [LFO 3, LFO 4], "env": [ENV 2, ENV 3], "phase":
+    beats the Free LFOs count late by, "links": [{"from": MOD_SOURCES, "to": MOD_TARGETS, "amount": -1..1 of the line's
+    height, "bipolar": swings both ways, "knob": where it was linked (only the window reads it)}]"""
     mod = mod if isinstance(mod, dict) else {}
     out = mod_start()
     for i, got in enumerate((mod.get("lfo") if isinstance(mod.get("lfo"), list) else [])[:len(MOD_LFOS)]):
@@ -1042,11 +967,11 @@ def clean_mod(mod):
             out["env"][i].update(clean_settings(got, MOD_ENV))
     seen = set()
     for link in mod.get("links") if isinstance(mod.get("links"), list) else ():
-        if isinstance(link, dict) and link.get("to") in WAVES:  # (a waveform's own name: the Shape knob's "wave")
+        if isinstance(link, dict) and link.get("to") in WAVES:  # a waveform name as the target means "wave".
             link = dict(link, to="wave")
         if not (isinstance(link, dict) and link.get("from") in MOD_SOURCES and link.get("to") in MOD_TARGETS):
             continue
-        if link["to"] == f"{link['from']}_rate":  # (an LFO moving its own Rate: never)
+        if link["to"] == f"{link['from']}_rate":  # an LFO can't move its own rate.
             continue
         a = link.get("amount")
         if (isinstance(a, (int, float)) and not isinstance(a, bool) and math.isfinite(a)
@@ -1063,8 +988,7 @@ def clean_mod(mod):
 
 
 def clean_filter(f):
-    """hz["filter"] checked: the Filter box's knobs as it wrote the Cutoff line ({cutoff 0..1, amount -1..1, attack /
-    decay / release in beats, sustain 0..1}), else None."""
+    """hz["filter"] -> the Filter box's knobs checked, or None."""
     if not isinstance(f, dict):
         return None
     out = {}
@@ -1077,13 +1001,12 @@ def clean_filter(f):
     return out
 
 
-# "Boost with CC" (user 2026-10-23): the Tremolo / Volume box's CC boost knob = an Expression line (CC 11) made from
-# that effect ON TOP of its notes (hz_cc.boost_db): hz["boost"] = {effect: how much of it, 0..1}
+# Boost with CC (user 2026-10-23): the Tremolo / Volume boost knob makes an Expression line (CC 11) on top of the notes.
 BOOST_FX = ("tremolo", "volume")
 
 
 def clean_boost(b):
-    """hz["boost"] checked: {effect of BOOST_FX: 0..1} for those boosted, else None."""
+    """hz["boost"] -> {effect: 0..1} for those boosted, else None."""
     if not isinstance(b, dict):
         return None
     out = {}
@@ -1095,8 +1018,7 @@ def clean_boost(b):
 
 
 def boosted(src):
-    """The effects of a layer its CC boost sends (hz["boost"]): heard lines only (not switched off; a Volume line
-    full all along does nothing), on notes placed (none: the shape's plain notes have no effects to boost)."""
+    """Layer's effects its CC boost reaches: heard, not switched off, and on placed notes."""
     boost, fx, off = src.get("boost") or {}, src.get("fx") or {}, src.get("off") or ()
     if not src.get("tones"):
         return []
@@ -1107,12 +1029,11 @@ def boosted(src):
 CLEAN_EXTRA = {"voice": clean_voice, "mode": clean_mode, "rack": clean_rack, "arp": clean_arp, "bypass": clean_bypass,
                "kept": clean_kept, "macro": clean_macro, "osc2": clean_osc2, "mod": clean_mod, "trace": clean_trace,
                "own_length": clean_length, "height_from": clean_height_from, "filter": clean_filter, "boost": clean_boost}
-EXTRAS = tuple(CLEAN_EXTRA)  # the synth window's own settings (not lines), each checked by its CLEAN_EXTRA
+EXTRAS = tuple(CLEAN_EXTRA)  # synth window settings that aren't lines.
 
 
 def clean_sustain(sustain, loop, froms, fit):
-    """Sustain points checked: {effect: beat in its repeat (0..its length)} for effects played once per note, not
-    stretched."""
+    """Sustain points -> {effect: beat in its repeat} for per-note effects only, checked."""
     out = {}
     for name, b in (sustain.items() if isinstance(sustain, dict) else ()):
         try:
@@ -1125,17 +1046,15 @@ def clean_sustain(sustain, loop, froms, fit):
 
 
 def without_cc(hz):
-    """hz (every layer) without its CC lines and the MOD links to them: they make no notes, so the notes are made
-    from this (a CC line drawn makes nothing again, and nothing of it reaches the notes: its sustain fall, a repeat).
-    hz itself when it has none."""
+    """hz (every layer) without its CC lines and their MOD links; hz itself when it has none."""
     def strip(src):
         links = (src.get("mod") or {}).get("links") or ()
         if (not any(n in CC_FX for n in src.get("fx") or ()) and not any(l.get("to") in CC_TARGETS for l in links)
                 and "filter" not in src and "boost" not in src):
             return src
         out = dict(src)
-        out.pop("filter", None)  # (the Filter box's knobs: only the Cutoff line's)
-        out.pop("boost", None)  # (the CC boost: only the Expression line's)
+        out.pop("filter", None)
+        out.pop("boost", None)
         for key in ("fx", "loop", "from", "sustain", "amount"):
             if isinstance(src.get(key), dict):
                 out[key] = {k: v for k, v in src[key].items() if k not in CC_FX}
@@ -1158,10 +1077,8 @@ def without_cc(hz):
 
 
 def has_cc(hz):
-    """True when a heard layer of the Hz bass sends CC: a CC line not switched off (Bypass), or the MOD tab moving
-    the Filter box's knobs while the box is on (live gives it its Cutoff line), or a CC boost on a heard effect.
-    Lines switched off or only in muted layers send nothing, so they count as none (Own channel per note then
-    changes nothing)."""
+    """True when a heard layer sends CC: a line not switched off, a CC boost, or a MOD link to the Filter's knobs while
+    the box is on."""
     for src in heard_layers(hz):
         off = src.get("off") or ()
         if any(n in CC_FX and n not in off for n in src.get("fx") or ()) or boosted(src) or (
@@ -1172,60 +1089,51 @@ def has_cc(hz):
 
 
 def own_channels(hz):
-    """True when the Hz bass plays each note on a channel of its own (the Voice box's "CC: Own channel per note",
-    hz["cc_own"], every layer's; hz_cc.voices): only while it sends CC and has notes placed (a Hz bass playing
-    across its shape is one voice), else its notes are as without it."""
+    """True when each note gets its own channel: the Own channel flag, CC sent, and notes placed."""
     return (isinstance(hz, dict) and hz.get("cc_own") is True and has_cc(hz)
             and any(l.get("tones") for l in layers_of(hz)))
 
 
 def clean_off(off, fx):
-    """The effects switched off (Bypass: their lines kept, no effect) checked: those in fx, in FX order."""
+    """Switched-off effects that are in fx, in FX order."""
     off = off if isinstance(off, list) else ()
     return [name for name in FX if name in fx and name in off]
 
 
-# the envelope-like things whose time knobs the MOD tab moves (timed_line): name -> its knobs, how they're read. The
-# lines' (from them, as their knobs make them), then those worked out in KeyGrid: the Tremolo's Delay / Rise (how
-# much of it has come in), each Mode's Time (FM's depth falling, Sync's rise: how far through it)
+# line name -> its time knobs (the MOD tab moves them)
 TIMED_NAMES = {"volume": ADSR_KNOBS, "pitch": ("time",), "sweep": ("sweep_time",), "cc_cutoff": FILTER_KNOBS,
                "vibrato": ("vibrato_wait", "vibrato_delay"), "tremolo_in": ("tremolo_wait", "tremolo_rise"),
                **{f"{osc}{kind}_in": (f"{osc}{kind}_time",) for osc in ("", "osc2_") for kind in ("fm", "sync")}}
 TIMED_KNOBS = {k: line for line, knobs in TIMED_NAMES.items() for k in knobs}
 MOD_SETTINGS.update({name: (0.0, TIME_MOST, TIME_TOP) for name in TIMED_KNOBS},
                     glide=(0.0, GLIDE, TIME_TOP), curve=(-1.0, 1.0, None))
-MOD_SETTINGS.update(filter_amount=(-1.0, 1.0, None), filter_sustain=(0.0, 1.0, None))  # (not times)
-# ... the speed knobs: how far through its waves each repeat is gets added up repeat by repeat (KeyGrid "_turns"), so
-# a speed moving makes the wave go faster or slower from where it is, never jump. Vibrato Rate (from each stretch's
-# start, as before), each Mode's Pulse Rate (from the note's start) and FM Ratio (wave by wave over the stretch)
+MOD_SETTINGS.update(filter_amount=(-1.0, 1.0, None), filter_sustain=(0.0, 1.0, None))  # not times
+# speed knobs: added up repeat by repeat, so a change never makes the wave jump
 SPEED_KNOBS = ("vibrato_rate",) + tuple(f"{osc}{k}" for osc in ("", "osc2_") for k in ("pulse_rate", "fm_ratio"))
 MOD_SETTINGS.update(vibrato_rate=(*LFO["vibrato_rate"], RATE_TOP),
                     **{f"{osc}pulse_rate": (*MODES["pulse"]["rate"][:2], RATE_TOP) for osc in ("", "osc2_")},
                     **{f"{osc}fm_ratio": (*MODES["fm"]["ratio"][:2], MODES["fm"]["ratio"][1]) for osc in ("", "osc2_")})
-# ... and the MOD tab's own LFO 3 / LFO 4 Rate (moved_lfo; never by the LFO itself: clean_mod)
+# the MOD tab's LFO rates (an LFO never moves its own)
 LFO_RATES = {f"{src}_rate": src for src in MOD_LFOS}
 MOD_SETTINGS.update({name: (*MOD_LFO["rate"][:2], RATE_TOP) for name in LFO_RATES})
-# ... the tuning: the Voice box's Detune (each repeat's own spread) and Random start (read once, as each note starts),
-# OSC B's Octave / Semi (whole octaves / keys, as their knobs) and Fine, bending its tone as the Pitch line does
-# (KeyGrid.osc2_keys)
+# Detune (each repeat's own spread), Random start (read once, as each note starts)
+# OSC B's Octave / Semi / Fine: bends its tone like the Pitch line
+# read by KeyGrid.osc2_keys
 OSC2_TUNE = ("osc2_octave", "osc2_semi", "osc2_fine")
 MOD_SETTINGS.update(detune=(0.0, DETUNE, None), random=(0.0, 1.0, None),
                     **{name: (*OSC2[name[5:]][:2], None) for name in OSC2_TUNE})
-# ... and the Arpeggio box's Speed (its steps added up, so the run goes faster or slower from where it is), Gate and
-# Swing (read as each step starts): arp_moved
+# Arpeggio Speed (added up like the wave speeds), Gate and Swing (read per step)
 ARP_KNOBS = ("arp_speed", "arp_gate", "arp_swing")
 MOD_SETTINGS.update(arp_speed=(*ARP["speed"][:2], ARP["speed"][1]), arp_gate=(*ARP["gate"][:2], None),
                     arp_swing=(*ARP["swing"][:2], None))
 MOD_TARGETS = MOD_LINES + tuple(MOD_SETTINGS)
-# (knobs the engine reads once for a whole note or the whole sound, not for each repeat: KeyGrid.moved leaves them
-# out)
+# read once per note or sound, not per repeat (KeyGrid.moved skips them)
 NOT_EACH = set(TIMED_KNOBS) | {"glide", "curve", "compressor_attack", "compressor_release", "reverb_length",
                                *LFO_RATES, *OSC2_TUNE, *ARP_KNOBS}
 
 
 def old_fx(tones):
-    """Effects saved on each tone (before they were one line over all of them): their points joined into one
-    line per effect, at beats."""
+    """Old per-tone effects joined into one line per effect, in beats."""
     out = {}
     for n in sorted((n for n in tones if isinstance(n, dict) and isinstance(n.get("fx"), dict)),
                     key=lambda n: n.get("t", 0)):
@@ -1239,13 +1147,11 @@ def old_fx(tones):
 
 
 def has_fx(hz):
-    """True when every key needs its own repeats (KeyGrid): placed tones with effects, several copies (Voice), a
-    Random start, a wave mode, OSC B, a drawn wave shape or Arpeggio steps quieter than full (as played, or still to
-    be played). The CC lines (CC_FX) and MOD links to them make no notes: not counted."""
+    """True when each key needs its own repeats (KeyGrid); CC lines and their links don't count."""
     arp = hz.get("arp") or {}
     quiet = (any(n.get("level", 1.0) != 1.0 or n.get("vel") for n in hz.get("tones") or ())
              or any(s["level"] != 1.0 for s in (arp.get("steps") or ())[:arp.get("count", STEPS)])
-             or bool(hz.get("loud")))  # (loudness lines: each note's, the layer's)
+             or bool(hz.get("loud")))  # loudness lines (note's and layer's)
     return ((any(name not in CC_FX for name in hz.get("fx") or ()) or len(copies(hz)) > 1
              or bool((hz.get("voice") or {}).get("random"))
              or bool(hz.get("mode")) or bool(hz.get("osc2")) or bool(layer_trace(hz)) or quiet
@@ -1254,10 +1160,9 @@ def has_fx(hz):
 
 
 def clean_slide(s):
-    """A saved slide checked: {"id", "out", "in"} + its own "bend" (-SLIDE_BEND..SLIDE_BEND; missing = untouched,
-    it follows the Glide curve) and "kind": "double" (an S; missing = one curve). Raises like float() when broken."""
+    """A saved slide checked: {"id", "out", "in"} plus optional "bend" and "kind"; raises when broken."""
     out = {"id": int(s["id"]), "out": max(0.0, float(s["out"])), "in": max(0.0, float(s["in"]))}
-    try:  # (a broken bend alone is left out: the slide follows the Glide curve, the note stays)
+    try:  # a broken bend is dropped; the slide follows the Glide curve
         bend = float(s["bend"]) if s.get("bend") is not None else math.nan
     except (TypeError, ValueError):
         bend = math.nan
@@ -1269,7 +1174,7 @@ def clean_slide(s):
 
 
 def clean_tones(tones):
-    """Placed tones checked and put in order (by start, then key)."""
+    """Placed tones checked, sorted by start then key."""
     out, old = [], []
     for n in tones if isinstance(tones, list) else ():
         try:
@@ -1301,11 +1206,11 @@ def clean_tones(tones):
     order = sorted(range(len(out)), key=lambda i: (out[i]["t"], out[i]["key"]))
     out, old = [out[i] for i in order], [old[i] for i in order]
     seen = set()
-    for n in out:  # every tone its own number
+    for n in out:
         if n["id"] <= 0 or n["id"] in seen:
             n["id"] = max([m["id"] for m in out] + [0]) + 1
         seen.add(n["id"])
-    # saved before slides were their own thing (a lead in / out on each tone): it slid to the next tone on its line
+    # old saves: a tone's lead in/out became a slide to the next tone on its line
     lines = []
     for n, leads in zip(out, old):
         if leads is None:
@@ -1319,7 +1224,7 @@ def clean_tones(tones):
                 break
         else:
             lines.append([(n, leads)])
-    for n in out:  # no slide to a tone that's gone, none twice
+    for n in out:  # drop slides to gone tones and repeats
         kept = {}
         for s in n["to"]:
             if s["id"] in seen and s["id"] != n["id"]:
@@ -1329,7 +1234,7 @@ def clean_tones(tones):
 
 
 def clean_hz(hz):
-    """A saved "hz" checked, or None."""
+    """A saved hz checked; None when broken."""
     try:
         out = {"key": int(hz["key"]), "cents": float(hz.get("cents", 0.0)), "bpm": float(hz["bpm"])}
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
@@ -1337,9 +1242,9 @@ def clean_hz(hz):
     if not (0 <= out["key"] <= 255 and abs(out["cents"]) <= 1200 and BPM_LIMITS[0] <= out["bpm"] <= BPM_LIMITS[1]):
         return None
     steps = clean_tempo_steps(hz.get("tempo"))
-    if steps:  # (made under a changing tempo: "bpm" = the one at its left edge)
+    if steps:  # with a changing tempo, bpm = its first step
         out["tempo"], out["bpm"] = steps, steps[0][1]
-        if isinstance(hz.get("tempo_ppq"), int) and 1 <= hz["tempo_ppq"] <= 65535:  # (the PPQ it was read at)
+        if isinstance(hz.get("tempo_ppq"), int) and 1 <= hz["tempo_ppq"] <= 65535:  # the PPQ the tempo was read at
             out["tempo_ppq"] = hz["tempo_ppq"]
     if hz.get("fixed") is True:
         out["fixed"] = True
@@ -1386,16 +1291,16 @@ def clean_hz(hz):
         out["stick"] = True
     if hz.get("cc_own") is True:
         out["cc_own"] = True
-    if hz.get("fine") is True:  # (finer gates in Keep timing parts: the export only, hz_fine.py)
+    if hz.get("fine") is True:  # finer gates for the export only (hz_fine.py)
         out["fine"] = True
-    ring = hz.get("ring")  # (the CC lines' run-on typed, seconds; missing = Auto)
+    ring = hz.get("ring")  # CC run-on, seconds; missing = Auto
     if isinstance(ring, (int, float)) and not isinstance(ring, bool) and math.isfinite(ring):
         out["ring"] = max(0.0, min(RING_MOST, float(ring)))
     main_trace = clean_trace(hz.get("main_trace"))
     if main_trace and main_trace != [list(p) for p in START_TRACE]:
         out["main_trace"] = main_trace
     loud = clean_line(hz.get("loud")) if isinstance(hz.get("loud"), list) else []
-    if any(p[1] != 1.0 for p in loud):  # (at 100 % all along: it changes nothing, left out)
+    if any(p[1] != 1.0 for p in loud):  # all 100 %: changes nothing, so left out
         out["loud"] = loud
     layers = clean_layers(hz, out)
     if layers:
@@ -1409,20 +1314,16 @@ def clean_hz(hz):
 
 # ---------------------------------------------------------------- layers
 
-# one layer's own ("tones", "loud" and "own_length" = its notes, loudness line and Note length: not its sound, which
-# Copy sound to copies)
+# Copy sound copies SOUND minus NOT_SOUND (its notes, loudness line, Note length).
 SOUND = ("tones", "fx", "loop", "off", "amount", "from", "fit", "sustain", "lfo", "loud") + EXTRAS
 NOT_SOUND = ("tones", "loud", "own_length")
-LAYERS = 64  # the most layers in one Hz bass (user, 2026-10-09: was 16)
-LAYER_NAME = 40  # characters: the longest layer name
+LAYERS = 64  # the most layers in one Hz bass (user 2026-10-09: 64, was 16)
+LAYER_NAME = 40  # longest layer name, in characters
 
 
 def clean_layers(hz, out):
-    """hz["layers"] checked: (layers, picked number) or None. A Hz bass with layers keeps the PICKED layer's notes
-    and sound where one without has them (hz["tones"], hz["fx"]...: everything that edits them works on it) and
-    hz["layers"] = [{"name", "colour" (a number in the piano roll's note colours), "mute": True?, "solo": True?,
-    and for every layer but the picked one its own SOUND}, ...] in order; hz["layer"] = the picked one's number.
-    out = hz checked so far (the shared settings, the picked layer's sound)."""
+    """hz["layers"] checked: (layers, picked) or None. Each layer: {"name", "colour", "mute"?, "solo"?, + sound unless
+    picked}; the picked one's notes and sound stay in hz itself."""
     got = hz.get("layers")
     if not isinstance(got, list) or not got:
         return None
@@ -1452,7 +1353,7 @@ def clean_layers(hz, out):
 
 
 def layers_of(hz):
-    """Every layer of a Hz bass as a Hz bass of its own (no "layers" in it), in order; one without layers: [hz]."""
+    """Each layer as a Hz bass of its own, in order; [hz] when there are no layers."""
     got = hz.get("layers")
     if not got:
         return [hz]
@@ -1463,8 +1364,7 @@ def layers_of(hz):
 
 
 def heard_layers(hz):
-    """The layers that make notes: those with notes, not muted (any soloed: only those). None has notes: the Hz
-    bass as it is (its one tone, no layers)."""
+    """Layers that make notes (not muted; only soloed ones if any solo); the picked one or hz when none has notes."""
     every = layers_of(hz)
     if not hz.get("layers") or not any(l.get("tones") for l in every):
         return [every[hz.get("layer", 0)] if hz.get("layers") else hz]
@@ -1473,12 +1373,12 @@ def heard_layers(hz):
 
 
 def all_tones(hz):
-    """The notes of every layer of a Hz bass, one list."""
+    """Notes of every layer, one list."""
     return [n for l in layers_of(hz) for n in l.get("tones") or ()]
 
 
 def with_layers(hz, every, picked=None):
-    """hz with its layers' sounds (layers_of's list, each changed) put back, picked (default: as it was) on top."""
+    """hz rebuilt from layers_of's list; picked (default: as it was) becomes the top sound."""
     if not hz.get("layers"):
         return every[0]
     picked = hz.get("layer", 0) if picked is None else picked
@@ -1493,17 +1393,15 @@ def with_layers(hz, every, picked=None):
 
 
 def each_layer(hz, fn):
-    """hz with fn(layer's Hz bass) done to every layer (e.g. moved: every layer's notes and lines alike)."""
+    """hz with fn applied to every layer's Hz bass."""
     return with_layers(hz, [fn(l) for l in layers_of(hz)])
 
 
 # ---------------------------------------------------------------- stretched in time (Change visual time signature)
 
 def stretched_hz(hz, f):
-    """hz for its shape stretched f times in beats while the tempo goes f times as fast (Change visual time signature,
-    user 2026-11-12: the same sound, other bar lines): every time in beats x f, every rate "times a beat" / f, its
-    tempo x f (each wave the same seconds long, so it stays in tune). Seconds (CC run-on), Hz, cents, shares along a
-    note (u) and values stay. A copy."""
+    """hz stretched f times in beats, tempo x f (user 2026-11-12: same sound, other bar lines); times x f, rates / f,
+    seconds / Hz / cents / shares unchanged; a copy."""
     import copy
     if abs(f - 1.0) < 1e-12:
         return hz
@@ -1515,7 +1413,7 @@ def stretched_hz(hz, f):
 
 
 def _times(d, keys, f, rate=False):
-    """d's numbers under keys x f (rate: / f)."""
+    """d's numbers under keys x f (rate: / f)"""
     if not isinstance(d, dict):
         return
     for k in keys:
@@ -1535,9 +1433,9 @@ def _stretched_layer(src, f):
         tones.append(n)
     if "tones" in src:
         src["tones"] = tones
-    if src.get("fx"):  # (effect lines: beats from the left edge, or within one repeat)
+    if src.get("fx"):  # effect points: beats from the left edge, or within one repeat
         src["fx"] = {k: [[p[0] * f, *p[1:]] for p in pts] for k, pts in src["fx"].items()}
-    for key in ("loop", "sustain"):  # (a repeat's length / a sustain point: beats)
+    for key in ("loop", "sustain"):  # repeat length and sustain points: beats
         if src.get(key):
             src[key] = {k: v * f for k, v in src[key].items()}
     if src.get("loud"):
@@ -1546,18 +1444,20 @@ def _stretched_layer(src, f):
         if isinstance(src.get(key), (dict, list)):
             src[key] = copy_of(src[key])
     fx = src.get("fx") or {}
-    if "vibrato" in fx:  # (its rate: times a beat, the knob's or the usual one)
+    if "vibrato" in fx:  # rate in times a beat, the knob's or the default
         lfo = src["lfo"] = dict(src.get("lfo") or {})
         lfo["vibrato_rate"] = min(LFO["vibrato_rate"][1], lfo.get("vibrato_rate", VIBRATO_RATE) / f)
-    if "tremolo" in fx and all(p[1] / f <= 1.0 for p in fx["tremolo"]):  # (its line = how fast: x TREMOLO a beat;
-        fx["tremolo"] = [[p[0], p[1] / f, *p[2:]] for p in fx["tremolo"]]  # can't go past 1: the net decides)
+    if "tremolo" in fx and all(p[1] / f <= 1.0 for p in fx["tremolo"]):  # Tremolo line = speed in TREMOLO times a beat;
+    # scaled only if every point stays at 1 or below.
+        fx["tremolo"] = [[p[0], p[1] / f, *p[2:]] for p in fx["tremolo"]]
     _times(src.get("lfo"), ("tremolo_wait", "tremolo_rise"), f)
     for voice in (src.get("voice"), (src.get("bypass") or {}).get("voice")):
         _times(voice, ("glide",), f)
     for mode in (src.get("mode"), (src.get("osc2") or {}).get("mode"), (src.get("bypass") or {}).get("mode")):
         _times(mode, ("time",), f)
         _times(mode, ("rate",), f, rate=True)
-        if isinstance(mode, dict) and mode.get("kind") == "crush":  # (its grid = amount^2 x CRUSH beats)
+        if isinstance(mode, dict) and mode.get("kind") == "crush":  # crush grid = amount^2 x CRUSH beats, so amount x
+        # sqrt(f), at most 1
             mode["amount"] = min(1.0, mode["amount"] * math.sqrt(f))
     _times(src.get("arp"), ("speed",), f, rate=True)
     for e in src.get("rack") or ():

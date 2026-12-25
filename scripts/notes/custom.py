@@ -3683,8 +3683,7 @@ def line_edge(sh, notes, ppq, inside=False):
         line = _off_borders(sh, line, ppq)
         if len(line):
             line = line[~covered(line, cut_out(line, filled))]
-        if len(line) and sh.get("union"):  # Overlaps cancel out: only line pieces mostly on the filled edge or beside
-            # it.
+        if len(line) and sh.get("union"):  # Overlaps cancel out OFF: only pieces mostly on the filled edge or beside it
             line = line[_mostly_on(line, rim)]
         if len(line):  # Spam / bands: over the fill only; else past it only beside a filled key.
             line = _within(line, filled if inside or wide else beside)

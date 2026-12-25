@@ -39,7 +39,7 @@ from roll.roll_draw import TRACK_FADE
 from roll.roll_shared import (BOX_STILL, COLOURS_16, MAX_SX, MIN_SX, SELECT_CURSOR, SLOT_COLORS, PlayFollow,
                               draw_boxes as outline_boxes, grab_while_panning, recheck_pointer, slot_colours)
 from roll.tiles import see_through
-from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
+from window.widgets import bind_double
 from window import look, sizing
 from window.notes_wait import stale_ok
 from window.track_windows import AddTracksBox, PropertiesBox
@@ -47,53 +47,52 @@ from window.track_pictures import (MUTED_CODE, SQUARE, TILE, AllJob, BehindWindo
                                    moved_on, moved_to, notes_on, old_owners, row_mask, shape_ids, small_mask, squares, sync_onion)
 from window.widgets import Tooltip, bad, good, read_number
 
-VIEW_FAR = float(MOST_TICK)  # beats: the list's view never past this (a loaded MIDI's farthest tick at PPQ 1)
-NAME_W = 150    # the names' column (x scale)
-RULER_H = 28    # the ruler: signatures on top, bar numbers under them
-ROW_H = 26      # a row's height at first; zoomed up / down between ROW_LEAST and ROW_MOST
+VIEW_FAR = float(MOST_TICK)  # view's far end, in beats (a loaded MIDI's last tick at PPQ 1)
+NAME_W = 150  # names column width, before scaling
+RULER_H = 28  # ruler height, before scaling
+ROW_H = 26  # row height at first; zoom changes it between ROW_LEAST and ROW_MOST
 ROW_LEAST, ROW_MOST = 8, 160
-ALL_H = 40      # the All tracks row's height at least (taller than a track, user 2026-10-26: not read as one more)
-ALL_ROW, CONDUCTOR_ROW = -2, -1  # row_at's answers for the two rows on top
-PAD = 3         # free pixels above / below a row's notes
-WHEEL_ROWS = 4  # tracks a wheel notch scrolls (Domino's)
-COLUMN = 28     # bar numbers closer than this many pixels: several bars per column (2, 4, 8...)
-TIP_SHAPES = 8  # shapes named in a row's tip at most
-FAINT = 25      # % the tracks shown behind the current one are drawn at, at first (0 = hidden)
-ROWS_INLINE_S = 0.12  # a loaded MIDI's rows read exactly in the redraw itself for this long at most (the picture is
-# made again only after zooming or scrolling far: a slower one then beats rows changing look)
-TILES_BYTES = 128 << 20  # blocks kept at most (the oldest used go first)
-AHEAD_MS = 50  # scrolling resting this long = the squares around the view painted (paint_ahead)
-ALL_BLOCKS = 96  # the All tracks row's blocks of a loaded MIDI kept at most (keys x SQUARE each, the oldest used go)
-INDENT = 12  # px (x scale): a folder's sub-rows indented by this in the names (and its name after its ▾)
-FOLD_W = 14  # px (x scale): a press this near the names' left edge on a folder = opened / shut
-OPEN_MOST = 65534  # open folders read back from a saved view at most (a MIDI file's most tracks)
-# redraw's parts, bottom to top (TrackList.layer's tags; each name row is its own part in "names")
-# (never "all" / "current": Tk's own tags, "all" = every item: deleting it blanked the whole list)
-# (boxes over the Conductor row: boxes on it, user 2026-11-05; they never reach above it)
+ALL_H = 40  # All tracks row's minimum height: taller than a track, so it doesn't read as one more (user 2026-10-26)
+ALL_ROW, CONDUCTOR_ROW = -2, -1  # row_at's answers for the two top rows
+PAD = 3  # free pixels above and below a row's notes
+WHEEL_ROWS = 4  # tracks one wheel notch scrolls
+COLUMN = 28  # bar numbers closer than this many pixels share a column: 2, 4, 8... bars
+TIP_SHAPES = 8  # shapes named in a row's tip, at most
+FAINT = 25  # % the tracks behind the current one are drawn at first (0 = hidden)
+ROWS_INLINE_S = 0.12  # seconds a loaded MIDI's rows may take inside a redraw; slower reads go to the background so rows
+# keep their look
+TILES_BYTES = 128 << 20  # bytes of blocks kept at most; the oldest used go first
+AHEAD_MS = 50  # ms of scroll rest before the squares around the view are painted
+ALL_BLOCKS = 96  # blocks kept for the All tracks row of a loaded MIDI (oldest used go first)
+INDENT = 12  # px, before scaling: indent of a folder's sub-rows in the names
+FOLD_W = 14  # px, before scaling: a press this near a folder's left edge opens / shuts it
+OPEN_MOST = 65534  # most open folders read back from a saved view (a MIDI's track count)
+# redraw parts, bottom to top (each name row is its own part in "names")
+# never "all" / "current": Tk's own tags
+# boxes sit on the Conductor row, never above it (user 2026-11-05)
 LAYER_ORDER = ("pic", "ruler", "allrow", "cond", "boxes", "names_bg", "names", "names_top", "move", "playhead")
-SQUARES_KEPT = 96 # squares of each picture kept at least (twice the ones in use when more)
-MENU_CLICK_S = 0.25  # a press this soon after the right-click menu closed = the click that closed it (Windows)
-MOVE_PX = 5  # a press on a track's name moved this far (x scale) = dragging the tracks to another place
-EDGE_MS = 40  # how often the list scrolls while tracks are dragged past its top / bottom
-HOVER_MS = 500  # a dragged channel / track rested this long on a row's middle = lit: dropped INTO that track (user
-#                 2026-10-28: passing over never makes a mixed track by accident; 0.3 s was too short)
-INTO_UP = 3  # px (x scale): the line INTO an open folder sits this much higher than the line between tracks
-#              (check-in C: at a folder's end the two must look apart)
-FILL_TILE = 256  # px: a Select box's see-through fill is put on in squares this big (one small picture per size)
+SQUARES_KEPT = 96  # squares kept per picture: at least this many, or twice those in use
+MENU_CLICK_S = 0.25  # seconds: a press this soon after the right-click menu closed is the click that closed it
+# (Windows)
+MOVE_PX = 5  # px, before scaling: how far a name press must move to drag tracks
+EDGE_MS = 40  # ms between scroll steps while dragged tracks are past the top or bottom
+HOVER_MS = 500  # ms a dragged channel / track rests on a row's middle to drop INTO it; passing over never mixes a track
+# by accident (user 2026-10-28)
+INTO_UP = 3  # px, before scaling: the line INTO an open folder sits this much higher, so a folder's end looks apart
+FILL_TILE = 256  # px: size of the squares a Select box's see-through fill is painted in
 
 
-MARK_NOTES = 32  # notes a mute remembers its music by across an undo / redo (TrackList.mute_marks)
+MARK_NOTES = 32  # notes a mute remembers its music by, across undo / redo
 
 
 def note_keys(notes):
-    """One number per note (its shape, start, key) to find it again after the notes are made anew."""
+    """Notes -> one number per note from its shape, start and key."""
     return notes[:, 5] * (1 << 44) + (notes[:, 2] & 0xFFF) * (1 << 32) + (notes[:, 0] & 0xFFFFFFFF)
 
 
 def lone_keys(notes, keys, at):
-    """Which of the notes at (indexes) have a note_keys number no other note has: a shape laid on two tracks (a
-    layered paste) has the same note on both, and following such a note moved a mute onto the other track too
-    (speed hunt 2026-10-29, undo muted a track). Counted among the notes of those notes' shapes only."""
+    """Which of the notes at (indexes) have a note_keys number no other note of their shapes has. Without this, a mute
+    following a note laid on two tracks moved onto the other track too."""
     if not len(at):
         return np.zeros(0, bool)
     mine = keys[np.isin(notes[:, 5], np.unique(notes[at, 5]))]
@@ -103,8 +102,8 @@ def lone_keys(notes, keys, at):
 
 
 def lone_among(keys, at):
-    """lone_keys for many notes at once (several mutes' notes): one pass over every note. The same answer: a
-    note_keys number holds its shape, so only notes of the same shape can share it."""
+    """notes, keys, at (indexes) -> lone_keys for many notes at once, one pass; same answer: note_keys holds the shape,
+    so only same-shape notes can share a key"""
     if not len(at):
         return np.zeros(0, bool)
     want = np.unique(keys[at])
@@ -120,87 +119,80 @@ class TrackList(tk.Canvas):
         self.app, self.scale = app, scale
         self.name_w, self.ruler_h = round(NAME_W * scale), round(RULER_H * scale)
         self.row_h = round(ROW_H * scale)
-        self.view_t, self.sx = 0.0, None  # beat at the picture's left edge, pixels per beat (None: fitted when shown)
-        self.top = 0       # pixels the track rows are scrolled up
-        self.current = None  # the highlighted track's slot (None: the Conductor row / nothing)
-        self.current_ch = None  # ... only this channel of it (a folder's sub-row clicked), None = the whole track
-        # the Conductor row highlighted (user 11-05, like Domino): the piano roll keeps showing current's notes, Tab
-        # goes to the Conductor pane; any track / All tracks highlighted again turns it off (set_conductor)
+        self.view_t, self.sx = 0.0, None  # beat at the left edge; pixels per beat (None = fitted when shown)
+        self.top = 0  # pixels scrolled up
+        self.current = None  # highlighted track's slot (None = Conductor row or nothing)
+        self.current_ch = None  # only this channel of it (a folder's sub-row), None = the whole track
+        # Conductor row highlighted: the piano roll keeps showing current's notes and Tab goes to the Conductor pane;
+        # any other highlight turns it off (user 2026-11-05)
         self.conductor_on = False
-        # folders (PLAN #11 B, user 2026-10-28): tracks holding notes on 2+ channels whose sub-rows show (track ids);
-        # each row's channels (row_chans) and the lines shown (lines) kept while what they come from stays
+        # folders: tracks with notes on 2+ channels whose sub-rows show (track ids); their channels and lines are kept
+        # while their source stays (user 2026-10-28)
         self.open = set()
         self._chans = self._lines = None
-        self.owners = set()  # id() of the shapes with notes on it (follow: it keeps showing them when channels change)
-        # slots shown faintly behind each track on the piano roll ("Show multiple tracks"; per track, user
-        # 2026-10-26: {track: its set}; behind = the highlighted one's. One shared set = other editors' way)
+        self.owners = set()  # id() of the shapes with notes on it; kept when channels change
+        # slots shown faintly behind each track on the piano roll, per track: {track: its set} (user 2026-10-26)
         self._behind = {}
-        self.onion = app.onion  # ... while this is on (the main toolbar's toggle; off = one track)
+        self.onion = app.onion  # the main toolbar's toggle; off = one track
         self.onion.trace_add("write", lambda *_: self.shown_changed())
-        self.selected = set()  # tracks Ctrl+clicked along with the highlighted one (like Domino's; the right-click
-        # menu works on them all), never the highlighted one itself
-        self.anchor = None  # where a Shift+click's range starts: (the last plain / Ctrl+clicked track, the
-        # highlighted one then)
-        # folders' sub-rows Ctrl / Shift clicked along with the highlighted one (current + current_ch): {(track,
-        # channel)}, dragged together (PLAN #11 check-in C); a new highlight drops them (current's setter)
+        self.selected = set()  # tracks Ctrl+clicked with the highlighted one (never the highlighted one itself)
+        self.anchor = None  # where a Shift+click's range starts: the last plain or Ctrl+clicked track
+        # sub-rows picked with the highlighted one: {(track, channel)}, dragged together; a new highlight drops them
         self.sel_ch = set()
-        self._sub_anchor = None  # (track, channel) a Shift+click's sub-row range starts from
-        self._sweep = None  # a drag from a speaker over the rows: (muted or not, the last row it reached)
-        # a press on a track's name, dragged = the tracks moved (group C): {"y", "on" (dragging), "gap" (the row the
-        # line is above), "keep" (pressed on one of several selected: a click without a drag picks it alone),
-        # "s", "job" (scrolling at an edge)}
+        self._sub_anchor = None  # (track, channel) where a Shift+click's sub-row range starts
+        self._sweep = None  # a drag from a speaker over the rows: (muted or not, last row reached)
+        # dragging state: {y, on (dragging), gap (row above the line), keep (one of several selected), s, job
+        # (scrolling)}
         self._move = None
-        # the Select boxes kept in the picture (group E, like Domino's): [{"t0", "t1" (beats), "rows": (first, last)
-        # row, or None = a ruler band over every row}]; the one being dragged: {"x", "y", "t" (pressed beat), "row",
-        # "band", "ctrl", "shift" (at the press), "pick" (Ctrl / Shift click on a row: tracks picked if no drag),
-        # "on" (dragged far enough), "box" (as it'd be kept now)}
+        # [{t0, t1 (beats), rows (None: all)}]; drag: {x, y, t, row, band (ruler: all rows), ctrl, shift, pick (picks if
+        # no drag), on, box}
         self.boxes, self._box = [], None
-        self._fills = OrderedDict()  # (w, h) -> the boxes' see-through fill picture of that size
-        self.muted = set()   # slots not played (the speaker in their row; playback only, never the files)
+        self._fills = OrderedDict()  # (w, h) -> that size's see-through fill picture
+        self.muted = set()  # slots not played (playback only, never the files)
         self.faint = FAINT
         self.faint_var = tk.StringVar(value=str(FAINT))
-        # the track list's own snap (like Domino's; Bar at first), shown by the toolbar's Snap while the list shows
+        # the list's own snap, starting at Bar
         self.snap = tk.StringVar(value="bar")
         self.snap.trace_add("write", lambda *_: app.schedule_autosave())
-        self.picker = None  # the "Show multiple tracks" window while open
-        self.bars = ()     # its scrollbars (zoombar.add_zoom_bars)
-        self._made = None  # (rendered, pad, use10) the tracks below were worked out for
-        self._slots = np.zeros(0, np.int64)  # the tracks: their slots, in order
-        self._filled = self._slots  # the slots with notes (own_tracks.counted: a track of yours counts only these)
-        self._all = self._slots  # every row's track: a loaded MIDI's (-1 - its number), yours (HAND + id), slots
-        self.lead = 0  # rows before Spiderweb's own part (a loaded MIDI's tracks and yours among them)
+        self.picker = None
+        self.bars = ()  # scrollbars (from zoombar.add_zoom_bars)
+        self._made = None  # the inputs tracks() was last worked out for
+        self._slots = np.zeros(0, np.int64)  # the tracks' slots, in order
+        self._filled = self._slots  # slots with notes (own_tracks.counted)
+        self._all = self._slots  # every row's track: a loaded MIDI's (-1 - number), yours (HAND + id), or a slot
+        self.lead = 0  # rows before Spiderweb's own part
         self._file_row = np.zeros(0, np.int64)  # a loaded MIDI's track number -> its row
-        self._part_row = {}  # a loaded track's part (its file_order entry, PLAN #11 D) -> its row
-        self._hand = {}  # id -> the own track (added by hand, files/own_tracks.py) of each such row
-        self.menu_shut = 0.0  # when the right-click menu last closed (perf_counter)
+        self._part_row = {}  # a loaded track's part (its file_order entry) -> its row
+        self._hand = {}  # id -> the hand-added track of each such row
+        self.menu_shut = 0.0  # perf_counter time the right-click menu last closed
         self._row_of = np.zeros(0, np.int64)  # slot -> row (-1: none)
-        self._ids = []  # id() of the shapes when the tracks were worked out (their notes' owner numbers)
-        self._sheet = None  # paint's squares: {"key", "tiles" {(column, row): Photo}} (tiled; None = paint again)
-        self._tempo_sheet = None  # the same of the Conductor row's
-        self._all_sheet = None  # the same of the All tracks row's
-        self._all_place, self._all_blocks = None, OrderedDict()  # loaded_tops' blocks and what they were made for
-        self._all_ex, self._all_job = None, None  # all_exact's blocks (+ what for) and its background read
+        self._ids = []  # id() of the shapes when tracks() last ran
+        self._sheet = None  # {"key", "tiles": {(column, row): Photo}}; None = paint again
+        self._tempo_sheet = None  # same, for the Conductor row
+        self._all_sheet = None  # same, for the All tracks row
+        self._all_place, self._all_blocks = None, OrderedDict()  # loaded_tops' blocks, with what they were made for
+        self._all_ex, self._all_job = None, None  # all_exact's blocks, with what for, and its background read
         self._pics = None  # (LoadedMidi, small_pics' arrays)
-        # a loaded MIDI's exact rows: the zoom they're for, {(row, block): keys x TILE mask, False = unreadable}
-        # (oldest used first), their bytes, the background reading
+        # a loaded MIDI's exact rows: the zoom they're for, {(row, block): keys x TILE mask; False = unreadable}
+        # the blocks' bytes; oldest used first; the background read
         self._row_place, self._tiles, self._tile_bytes, self._row_job = None, OrderedDict(), 0, None
-        self._heard = None  # (key, heard()'s answer) for the tempo line it was worked out for
+        self._heard = None  # (key, heard()'s answer) for the tempo line
         self._tip_memo = (None, "")  # (row, notes, shape count) -> row_tip's text
-        self._fonts = {}  # font -> (tk font, its measuring function: measurer)
+        self._fonts = {}  # font -> (tk font, its measurer)
         self._pan = None
         self.play_follow = PlayFollow(app)
         self._job = None
-        # redraw's parts (layer): name -> what was drawn last time; while one is drawn, its items are written down
-        # here instead of sent (_rec), the names drawn this redraw (_drawn)
+        # redraw parts: name -> what was drawn last; items go to _rec while a part is drawn; _drawn = names drawn this
+        # redraw
         self._layers, self._rec, self._drawn, self._moved = {}, None, set(), False
-        self._grey_key = self._line_key = None  # (the grey + play line as drawn last: draw_playhead)
-        self._names_off = 0  # (how far up the name rows' items are moved now: draw_names)
-        self._ahead = None  # (paint_ahead waiting)
+        self._grey_key = self._line_key = None  # grey + play line as drawn last (draw_playhead)
+        self._names_off = 0  # how far up the name rows are moved now (draw_names)
+        self._ahead = None  # paint_ahead waiting
         self.tip = Tooltip(self, "")
-        # (the window's edge dragged: window/sizing.py)
+        # window edge dragged (window/sizing.py)
         self.bind("<Configure>", lambda e: sizing.live(self.app, self.redraw) or self.request_redraw())
-        # (shown again by Tab at the same size: no <Configure>, and the redraw asked for before it was mapped did
-        # nothing: the old picture stayed, user 2026-10-23)
+        # Map: shown again at the same size (no Configure); a redraw asked before mapping did nothing, so the old
+        # picture stayed (user 2026-10-23)
         self.bind("<Map>", lambda e: self.request_redraw())
         self.bind("<ButtonPress-1>", self.on_press)
         self.bind("<B1-Motion>", self.on_drag)
@@ -220,35 +212,34 @@ class TrackList(tk.Canvas):
         return self._current
 
     @current.setter
-    def current(self, s):  # (another highlight: the whole track; a folder's sub-row click sets current_ch after)
+    def current(self, s):  # a new highlight: the whole track (a sub-row click sets current_ch after)
         self._current, self.current_ch, self.sel_ch = s, None, set()
 
     def picked_chans(self):
-        """The folders' sub-rows picked: the highlighted one (a sub-row clicked) + the ones selected with it."""
+        """-> {(track, channel)} of the picked folder sub-rows, the highlighted one included"""
         out = set(self.sel_ch)
         if self.current is not None and self.current_ch is not None:
             out.add((self.current, self.current_ch))
         return out
 
     def shown_pairs(self):
-        """The Ch rows the piano roll shows when Ch rows are picked (user 2026-10-28, E3: every picked one while its
-        folder is open): {(track id, channel)}, None = no Ch row highlighted."""
+        """-> {(track id, channel)} of the picked Ch rows the piano roll shows (user 2026-10-28), or None when none is
+        highlighted"""
         if self.shown_ch() is None:
             return None
         return {p for p in self.picked_chans() if self.line_of(*p) is not None}
 
     def sub_click(self, row, c, ctrl, shift):
-        """Ctrl / Shift click on a folder's sub-row, like select_click for tracks (check-in C 2026-10-28: several
-        channels picked and dragged together): Ctrl = that one in / out, Shift = the sub-rows from the last one
-        clicked to it (any folders between), Ctrl+Shift = added. The highlight stays on a picked one."""
+        """row, channel, ctrl, shift -> picks a folder's sub-row: Ctrl toggles it, Shift takes the range from the last
+        one clicked"""
         pair = (int(self.tracks()[row]), c)
-        if self.current_ch is None:  # (tracks picked: tracks OR Ch rows, never both: a new pick, hunt C B)
+        if self.current_ch is None:  # tracks or Ch rows are picked, never both
             self.current, self.selected, self.anchor = pair[0], set(), None
             self.current_ch, self._sub_anchor = c, pair
             return self.shown_changed()
         group = self.picked_chans()
         anchor = self._sub_anchor
-        if anchor is None or self.line_of(*anchor) is None:  # (none yet: from the highlighted sub-row)
+        if anchor is None or self.line_of(*anchor) is None:  # none yet: start from the highlighted sub-row
             anchor = (self.current, self.current_ch) if self.current_ch is not None else None
         if shift and anchor is not None and self.line_of(*anchor) is not None:
             a, b = sorted((self.line_of(*anchor), self.line_of(*pair)))
@@ -272,8 +263,7 @@ class TrackList(tk.Canvas):
         self.shown_changed()
 
     def shown_ch(self):
-        """The one channel of the highlighted track the piano roll shows (its sub-row clicked and still listed), None
-        = the whole track."""
+        """-> the highlighted track's channel the piano roll shows, or None for the whole track"""
         if self.current is None or self.current_ch is None or self.line_of(self.current, self.current_ch) is None:
             return None
         return self.current_ch
@@ -281,7 +271,7 @@ class TrackList(tk.Canvas):
     # ------------------------------------------------------------ the tracks
 
     def tracks(self):
-        """The slots written as tracks, in order (worked out again only when the notes change)."""
+        """-> the slots written as tracks, in order; recomputed only when the notes change"""
         app = self.app
         n, pad, use10, lm, own = app.rendered, app.pad_tracks(), app.picture_use10, app.loaded, app.own_written()
         waiting, order = app.waiting_rows(), (app.file_order, tuple(app.file_gone), app.least_tracks(), app.file_props)
@@ -289,9 +279,9 @@ class TrackList(tk.Canvas):
         if made is None or made[0] is not n or made[1:] != (pad, use10, id(lm), own, waiting, order):
             slots = track_slots(n, pad, order[2]).astype(np.int64)  # (a new project's empty Track 1 too)
             size = int(slots.max()) + 1 if len(slots) else 0
-            # (a loaded MIDI's tracks first (their numbers -1, -2, ...), the tracks added by hand among them and among
-            # Spiderweb's: own_tracks.full_plan, the exports' order)
-            self._filled = app.filled_slots(n)  # (tracks with notes: own_tracks.counted; Remove overlaps' emptied too)
+            # a loaded MIDI's tracks first (numbers -1, -2, ...), then hand-added tracks among the rest
+            # (own_tracks.full_plan)
+            self._filled = app.filled_slots(n)  # tracks with notes (own_tracks.counted; Remove overlaps' emptied too)
             files = app.file_rows()
             rows = [-1 - k for k in waiting] + full_plan(files, slots, own, self._filled)
             self._hand = {HAND + t["id"]: t for t in own}
@@ -299,11 +289,11 @@ class TrackList(tk.Canvas):
             row_of = np.full(size, -1, np.int64)
             row_of[slots] = np.flatnonzero((every >= 0) & (every < HAND))
             file_row = np.full(len(lm.tracks) if lm is not None else max(waiting, default=-1) + 1, -1, np.int64)
-            plain = (every < 0) & (every > -1 - PART)  # (a part's row: _part_row, PLAN #11 D)
+            plain = (every < 0) & (every > -1 - PART)  # a part's row (_part_row)
             file_row[-1 - every[plain]] = np.flatnonzero(plain)
             self._part_row = {int(-1 - every[r]): int(r) for r in np.flatnonzero(every <= -1 - PART).tolist()}
-            # muted / picked tracks keep their music when the tracks are handed out again (like the highlight:
-            # follow; hunt 10-23, user picked A), else they're let go, never moved onto other music
+            # muted / picked tracks keep their music when handed out again (user picked A), else let go, never moved
+            # onto other music
             shapes = self.app.shapes
             if made is not None and (self.muted or self._behind):
                 old, ids = made[0], self._ids
@@ -312,22 +302,24 @@ class TrackList(tk.Canvas):
 
                 def keep(s):
                     nonlocal new_tracks
-                    if s < 0 or s >= HAND:  # (a loaded MIDI's / an own track: never handed out again)
+                    if s < 0 or s >= HAND:  # a loaded MIDI's or own track: never handed out again
                         return s
                     had = {ids[i] for i in owners.get(s, ()) if i < len(ids)}
-                    if not any(id(sh) in had for sh in shapes):  # (an empty track, or shapes made anew by undo:
-                        return s                                   # kept on its number, like the highlight)
-                    if new_tracks is None:  # (worked out once for every mute, not per track: user 2026-11-18,
-                        new_tracks = track_ids(n[:, 4])  # a solo over 256 tracks took 0.4-6 s after each edit)
+                    if not any(id(sh) in had for sh in shapes):  # empty track, or shapes made anew by undo: kept on its
+                    # number, like the highlight
+                        return s
+                    if new_tracks is None:  # once for all mutes, not per track: a solo over 256 tracks took 0.4-6 s per
+                    # edit (user 2026-11-18)
+                        new_tracks = track_ids(n[:, 4])
                     key = frozenset(had)
-                    if key not in went:  # (shapes with the same ids: where their notes are now, once)
+                    if key not in went:  # shapes with the same ids: where their notes are now, once
                         went[key] = notes_on(shapes, n[:, 5], new_tracks, had)
                     return moved_on(went[key], s)
                 self.map_muted(keep)
                 self.map_behind(keep)
             self._ids = [id(sh) for sh in shapes]
             self._slots, self._row_of, self._file_row, self._rows_of_notes = slots, row_of, file_row, None
-            # (rows before Spiderweb's own part: a loaded MIDI's tracks and yours among them)
+            # rows before Spiderweb's own part
             self.lead = len(rows) - len(plan(slots, among_file(own, len(files))[1] if files else own, self._filled))
             self._all = every
             self._made = (n, pad, use10, id(lm), own, waiting, order)
@@ -339,23 +331,23 @@ class TrackList(tk.Canvas):
                     return -1 - s in self._part_row
                 return -s - 1 < len(file_row) and file_row[-s - 1] >= 0 if s < 0 else s < size and row_of[s] >= 0
             if self.current is not None and not there(self.current):
-                self.current = None  # (its track is gone)
+                self.current = None
             self.map_behind(lambda s: s if there(s) else None)
             self.map_muted(lambda s: s if there(s) else None)
             self.selected = {s for s in self.selected if there(s)}
-            last = len(every) - 1  # (rows gone: the boxes kept on the rows left)
+            last = len(every) - 1  # rows gone: boxes stay on the rows left
             self.boxes = [b if b["rows"] is None else dict(b, rows=(b["rows"][0], min(b["rows"][1], last)))
                           for b in self.boxes if b["rows"] is None or b["rows"][0] <= last]
         return self._all
 
     def row_of_id(self, s):
-        """The row of track s (a slot, or a loaded MIDI's track as -1 - its number); None = not listed."""
+        """s (a slot, or -1 - the MIDI track number) -> its row, or None if not listed"""
         self.tracks()
         if s is None:
             return None
-        if s <= -1 - PART:  # (a loaded track's part, PLAN #11 D)
+        if s <= -1 - PART:  # a loaded track's part
             return self._part_row.get(-1 - s)
-        if s < 0:  # (-1: not listed, e.g. removed)
+        if s < 0:  # not listed (e.g. removed)
             return int(self._file_row[-s - 1]) if -s - 1 < len(self._file_row) and self._file_row[-s - 1] >= 0 \
                 else None
         if s >= HAND:
@@ -364,10 +356,8 @@ class TrackList(tk.Canvas):
         return int(self._row_of[s]) if s < len(self._row_of) and self._row_of[s] >= 0 else None
 
     def row_chans(self):
-        """Each row's channels with notes, as tuples: a loaded MIDI's track from the loading pass's counts
-        (Track Properties' channel: that one) + Spiderweb's notes drawn into it, Spiderweb's tracks from their notes.
-        2 or more = a mixed track (a folder). Sorted, but a track of yours in its "order" (sub-rows dragged, PLAN
-        #11: own_tracks.ordered)."""
+        """-> each row's channels with notes, as tuples (sorted, except a track's own order); 2 or more = a mixed
+        track"""
         self.tracks()
         lm, use10 = self.app.loaded, self.app.picture_use10
         key = (id(self._made[0]), id(self._all), id(lm), lm.hide_ver if lm is not None else None, use10)
@@ -376,8 +366,8 @@ class TrackList(tk.Canvas):
             return got[1]
         sets = [set() for _ in range(len(self._all))]
         n = self._made[0]
-        if len(n):  # (a note's row and channel go by its slot alone: worked out once per slot, not per note)
-            slots = np.unique(self.app.slot_pairs(n)[1])  # (worked out once per notes, App.slot_pairs)
+        if len(n):  # a note's row and channel go by its slot: once per slot, not per note
+            slots = np.unique(self.app.slot_pairs(n)[1])  # App.slot_pairs, once per notes
             rows = self.rows_of(slots)
             ok = rows >= 0
             for p in np.unique(rows[ok] * 16 + channels_of(slots[ok], use10)).tolist():
@@ -385,7 +375,7 @@ class TrackList(tk.Canvas):
         if lm is not None:
             moved = lm.rechannel
             for row in np.flatnonzero(self._all < 0).tolist():
-                k, only = self.file_part(int(self._all[row]))  # (a part / a track with parts: their channels)
+                k, only = self.file_part(int(self._all[row]))  # a part, or a track with parts: their channels
                 if k >= len(lm.tracks) or not lm.tracks[k].notes:
                     continue
                 if moved is not None and k < len(moved) and moved[k] >= 0:
@@ -393,23 +383,22 @@ class TrackList(tk.Canvas):
                 else:
                     got = set(np.flatnonzero(lm.tracks[k].chn).tolist())
                 sets[row] |= got if only is None else got & only
-        # (a track of yours: its order's channels listed even without notes, empty "Ch n" rows: check-in C)
+        # a track of yours lists its order's channels even without notes (empty "Ch n" rows)
         orders = [self._hand.get(int(s), {}).get("order") or () if s >= 0 else self.loaded_order(int(s))
                   for s in self._all.tolist()]
-        # (a loaded row's order: only the channels it holds, never listed empty)
+        # a loaded row's order: only the channels it holds
         out = [tuple(ordered(o, x | set(o) if s >= 0 else x)) for o, x, s in zip(orders, sets, self._all.tolist())]
         self._chans = (key, out)
         return out
 
     def mixed(self, row):
-        """Does the track in row hold notes on 2+ channels?"""
+        """row -> whether that track holds notes on 2+ channels"""
         chans = self.row_chans()
         return 0 <= row < len(chans) and len(chans[row]) > 1
 
     def lines(self):
-        """The lines shown, top down: (each line's row, its channel (-1 = the track's own line), each row's first
-        line + the line count at the end, the open sub-rows' keys row * 16 + channel (sorted) and their lines).
-        An open folder's sub-rows (one per channel, in channel order) follow its track's line."""
+        """-> (rows, channels (-1 = track line), each row's first line, sorted sub-row keys row * 16 + channel, their
+        lines), top down"""
         chans = self.row_chans()
         key = (chans, frozenset(self.open))
         got = self._lines
@@ -425,12 +414,12 @@ class TrackList(tk.Canvas):
             rows, chs = np.array(rows, np.int64), np.array(chs, np.int64)
             sub = np.flatnonzero(chs >= 0)
             keys = rows[sub] * 16 + chs[sub]
-            by = np.argsort(keys, kind="stable")  # (sorted for searchsorted: a folder's own order isn't, C1)
+            by = np.argsort(keys, kind="stable")  # sorted for searchsorted (a folder's own order isn't)
             got = self._lines = (key, (rows, chs, np.array(first + [len(rows)], np.int64), keys[by], sub[by]))
         return got[1]
 
     def line_of(self, s, ch=None):
-        """The line of track s (ch: its sub-row of that channel, None when that folder is shut); None = not listed."""
+        """s, ch -> its line (ch: that sub-row; None if the folder is shut or not listed)"""
         row = self.row_of_id(s)
         if row is None:
             return None
@@ -441,11 +430,11 @@ class TrackList(tk.Canvas):
         return int(sub[at]) if at < len(keys) and keys[at] == row * 16 + ch else None
 
     def toggle_open(self, s):
-        """A folder opened / shut (its ▾); kept with the view (state)."""
+        """s -> opens or shuts a folder; the state is saved with the view"""
         self.open ^= {s}
-        if s not in self.open:  # (its Ch rows can't show: unpicked, E3 hunt; picks stay tracks OR Ch rows)
+        if s not in self.open:  # a shut folder's Ch rows can't show, so they're unpicked
             if self.current == s and self.current_ch is not None:
-                self.current = s  # (the track alone: the other picked Ch rows go too)
+                self.current = s  # the track alone: other picked Ch rows go too
                 self.shown_changed()
             elif any(p[0] == s for p in self.sel_ch):
                 self.sel_ch = {p for p in self.sel_ch if p[0] != s}
@@ -454,19 +443,19 @@ class TrackList(tk.Canvas):
         self.app.schedule_autosave()
 
     def file_at(self, row):
-        """The loaded MIDI's track number in row (a row number), else None."""
+        """row -> the loaded MIDI's track number in it, or None"""
         s = int(self._all[row]) if 0 <= row < len(self._all) else 0
-        return key_track(-1 - s) if s < 0 else None  # (a part's: its track's, PLAN #11 D)
+        return key_track(-1 - s) if s < 0 else None  # a part's: its track's number
 
     def note_rows(self):
-        """Each of Spiderweb's notes' row (-1: none), worked out when asked."""
+        """-> each note's row (-1 = none), worked out on first use"""
         self.tracks()
         if self._rows_of_notes is None:
             self._rows_of_notes = self.rows_of(self._made[0][:, 4])
         return self._rows_of_notes
 
     def rows_of(self, slots):
-        """The row of notes on these slots (-1: none)."""
+        """slots -> each one's row (-1 = none)"""
         self.tracks()
         mine = self._all
         slots = np.asarray(slots, np.int64)
@@ -475,15 +464,15 @@ class TrackList(tk.Canvas):
         auto = tid < HAND
         ok = auto & (tid >= 0) & (tid < len(self._row_of))
         out[ok] = self._row_of[tid[ok]]
-        inside = (tid < 0) & (-1 - tid < len(self._file_row))  # (drawn into a loaded MIDI's track: its row)
+        inside = (tid < 0) & (-1 - tid < len(self._file_row))  # drawn into a loaded MIDI's track: that track's row
         out[inside] = self._file_row[-1 - tid[inside]]
-        if self._part_row and inside.any():  # (on a part's channel: the part's row, PLAN #11 D)
+        if self._part_row and inside.any():  # on a part's channel: the part's row
             ch = channels_of(slots, self.app.picture_use10)
             for k, row in self._part_row.items():
                 _, chs = self.file_part(-1 - k)
                 out[inside & (tid == -1 - key_track(k)) & np.isin(ch, list(chs))] = row
         hand_rows = np.flatnonzero(mine >= HAND)
-        if not auto.all() and len(hand_rows):  # (a track added by hand: its row)
+        if not auto.all() and len(hand_rows):  # a hand-added track: its row
             o = np.argsort(mine[hand_rows])
             ids = mine[hand_rows][o]
             at = np.searchsorted(ids, tid[~auto])
@@ -492,8 +481,7 @@ class TrackList(tk.Canvas):
         return out
 
     def forget(self):
-        """Another project opened: nothing muted, highlighted or picked behind, back at its start; the zoom stays
-        (user 2026-10-23: remembered)."""
+        """-> clears mutes, highlights and picks for a new project; the zoom stays (user 2026-10-23)"""
         self.current, self._behind, self.muted, self.owners, self.selected = None, {}, set(), set(), set()
         self.boxes, self._box, self.open = [], None, set()
         self.view_t, self.top, self._sheet = 0.0, 0, None
@@ -501,23 +489,22 @@ class TrackList(tk.Canvas):
         self.request_redraw()
 
     def unmuted(self, notes):
-        """notes without the muted tracks' / channels' (App.play_apart: playback only)."""
+        """notes -> the notes without muted tracks and channels (playback only)"""
         if self.muted:
-            self.tracks()  # (the notes were made again: the mutes follow their music)
+            self.tracks()  # notes made again: mutes follow their music
         if not self.muted or not len(notes):
             return notes
         tid = track_ids(notes[:, 4])
         whole, pairs = self.mutes_by_track()
         out = np.isin(tid, list(whole))
-        if pairs:  # (a folder's sub-row muted: that channel of the track)
+        if pairs:  # a muted sub-row: that channel of the track
             ch = channels_of(notes[:, 4], self.app.picture_use10)
             out |= np.isin(tid * 16 + ch, [s * 16 + c for s, c in pairs])
         return notes[~out]
 
     def mute_marks(self):
-        """Before an undo / redo: each mute with the music it covers (user 2026-10-28, E3 hunt: like Domino, undo never
-        mutes or un-mutes, but a mute goes along with its music when a step moves it back): a loaded row = its file
-        track's channels, else up to MARK_NOTES of its notes (shape number, start, key); None = nothing to follow."""
+        """-> (mute, its music) for each mute before undo / redo, so a mute follows its music (user 2026-10-28); None =
+        nothing to follow"""
         if not self.muted:
             return []
         self.tracks()
@@ -535,8 +522,7 @@ class TrackList(tk.Canvas):
             else:
                 want.append((m, row, c))
         if want:
-            # (every muted row's notes in one pass, not a pass over every note per mute: undo with 500 mutes over
-            # 2,000 tracks took seconds; the same marks as row by row)
+            # all muted rows' notes in one pass, not one pass per mute
             on = np.flatnonzero(np.isin(rows, [row for _, row, _ in want])) if len(r) else np.zeros(0, np.int64)
             on = on[np.argsort(rows[on], kind="stable")]
             ends = rows[on]
@@ -546,7 +532,7 @@ class TrackList(tk.Canvas):
                 if c is not None:
                     at = at[ch[at] == c]
                 heads.append(at)
-            first = [at[:MARK_NOTES * 4] for at in heads]  # (only notes found on this row alone: lone_keys)
+            first = [at[:MARK_NOTES * 4] for at in heads]  # only notes on this row alone (lone_among)
             lone = lone_among(keys, np.concatenate(first)) if first else np.zeros(0, bool)
             k = 0
             for (m, row, c), at, got in zip(want, heads, first):
@@ -557,8 +543,8 @@ class TrackList(tk.Canvas):
         return out
 
     def remute(self, marks):
-        """After an undo / redo: mute_marks' mutes put on wherever their music is now (a track whose every channel
-        ends up muted = the whole track); a mute with nothing to follow stays on its track."""
+        """marks -> puts the mutes from mute_marks on where their music is now; a track with every channel muted = the
+        whole track; no music to follow = stays on its track"""
         self.tracks()
         r, rows, chans = self.app.rendered, self.note_rows(), self.row_chans()
         keys = note_keys(r) if len(r) else np.zeros(0, np.int64)
@@ -568,7 +554,7 @@ class TrackList(tk.Canvas):
             if key is None:
                 (pairs.add(m) if isinstance(m, tuple) else whole.add(m))
             elif key[0] == "file":
-                if files is None:  # (the loaded rows by file track, once for every mute)
+                if files is None:  # loaded rows by file track, once for all mutes
                     files = {}
                     for row, s in enumerate(self._all.tolist()):
                         if s < 0:
@@ -576,14 +562,14 @@ class TrackList(tk.Canvas):
                 pairs |= {(int(s), c) for row, s in files.get(key[1], ()) for c in key[2] if c in chans[row]}
             else:
                 notes.append(key[1])
-        if notes:  # (every mute's notes in one pass: the same pairs as one mute at a time)
+        if notes:  # all mutes' notes in one pass
             at = np.flatnonzero(np.isin(keys, np.concatenate(notes)) & (rows >= 0))
-            at = at[lone_among(keys, at)]  # (a note now on two tracks shows neither: lone_keys)
+            at = at[lone_among(keys, at)]  # a note now on two tracks counts for neither
             pairs |= set(zip(self._all[rows[at]].tolist(), ch[at].tolist()))
         got = {}
         for s, c in pairs:
             got.setdefault(s, set()).add(c)
-        for s, cs in got.items():  # (every channel of a track muted: the track's own mute)
+        for s, cs in got.items():  # every channel of a track muted = the track's own mute
             row = self.row_of_id(s)
             if row is not None and chans[row] and cs >= set(chans[row]):
                 whole.add(s)
@@ -591,8 +577,7 @@ class TrackList(tk.Canvas):
         self.request_redraw()
 
     def mutes_by_track(self):
-        """(whole tracks muted, {(track id, channel)}) with a loaded track's PARTS (PLAN #11 D) as the channels of its
-        track (-1 - its number) they hold."""
+        """(whole tracks, {(track id, channel)} pairs) muted; a loaded track's parts count as its channels."""
         whole, pairs = set(), set()
         for m in self.muted:
             s, c = m if isinstance(m, tuple) else (m, None)
@@ -605,12 +590,12 @@ class TrackList(tk.Canvas):
         return whole, pairs
 
     def loaded_mutes(self):
-        """LoadedPlayer's muted(): the loaded MIDI's track numbers muted, (track number, channel) for one channel."""
+        """Loaded track numbers muted, plus (number, channel) pairs for single channels."""
         whole, pairs = self.mutes_by_track()
         return [-1 - s for s in whole if s < 0] + [(-1 - s, c) for s, c in pairs if s < 0]
 
     def loaded_order(self, s):
-        """A loaded row's Ch rows' order as dragged (a part: its channels' list; the track's own row: its "order")."""
+        """A loaded row's channel order as dragged: a part's channel list, else the track's order."""
         n, j = self.file_part(s)[0], key_part(-1 - s)
         p = self.app.file_props.get(n) or {}
         if j >= 0:
@@ -618,8 +603,8 @@ class TrackList(tk.Canvas):
         return p.get("order") or ()
 
     def shown_file(self):
-        """(track number, its channels shown: a sorted list, [] = every one) of the highlighted loaded row: a part,
-        a track with parts, one Ch row (PLAN #11 D hunt: Extract / Delete take only what shows); None = none."""
+        """(track number, channels shown: sorted, [] = all) of the highlighted loaded row; None = none. Extract / Delete
+        (load_extract) take only what shows."""
         if self.current is None or self.current >= 0:
             return None
         n, chs = self.file_part(self.current)
@@ -629,8 +614,7 @@ class TrackList(tk.Canvas):
         return n, sorted(chs) if chs is not None and len(chs) < 16 else []
 
     def shown_files(self):
-        """{track number: its channels shown (sorted, [] = every one)} of the loaded tracks the piano roll shows in
-        full: every picked Ch row's (E3 hunt), else the highlighted row's (shown_file); {} = none."""
+        """{track number: channels shown (sorted, [] = all)} for the loaded tracks the piano roll shows."""
         pairs = self.shown_pairs()
         if pairs:
             out = {}
@@ -642,7 +626,7 @@ class TrackList(tk.Canvas):
         return {got[0]: got[1]} if got is not None else {}
 
     def rows_chans(self, rows):
-        """{track number: its channels in rows (a sorted list, [] = every one)} of the loaded tracks there."""
+        """{track number: its channels in these rows, sorted; [] = all}."""
         out = {}
         for k in rows:
             s = int(self._all[k])
@@ -654,16 +638,14 @@ class TrackList(tk.Canvas):
         return {n: sorted(c) if c is not None and len(c) < 16 else [] for n, c in out.items()}
 
     def row_only(self, row):
-        """The channels a loaded row's picture reads: None = its whole track, a part / a track with parts (PLAN #11
-        D) its channels (one = that channel, so it shares a sub-row's read blocks)."""
+        """None = whole track; one channel = that channel; a part or track with parts = its channel set."""
         _, chs = self.file_part(int(self._all[row]))
         if chs is None:
             return None
         return next(iter(chs)) if len(chs) == 1 else chs
 
     def file_part(self, s):
-        """(track number in the file, the channels its row shows: None = all) of loaded track list id s: a PART
-        (PLAN #11 D) its channels, a track with parts the channels left to it."""
+        """Track id s (loaded): (track number, its channels or None = all)."""
         k = -1 - s
         n, j = key_track(k), key_part(k)
         parts = (self.app.file_props.get(n) or {}).get("parts") or ()
@@ -674,15 +656,14 @@ class TrackList(tk.Canvas):
         return n, None
 
     def muted_tracks(self):
-        """The whole tracks muted (track ids)."""
         return {m for m in self.muted if not isinstance(m, tuple)}
 
     def muted_chans(self):
-        """The single channels muted: {(track id, channel)} (a folder's sub-row's speaker)."""
+        """{(track id, channel)} single-channel mutes."""
         return {m for m in self.muted if isinstance(m, tuple)}
 
     def map_muted(self, fn):
-        """The mutes' tracks through fn (None = let go), a channel's mute keeping its channel."""
+        """Each muted track through fn (None drops it); a channel's mute keeps its channel."""
         out = set()
         for m in self.muted:
             s = fn(m[0] if isinstance(m, tuple) else m)
@@ -691,17 +672,17 @@ class TrackList(tk.Canvas):
         self.muted = out
 
     def toggle_mute(self, slot):
-        """A speaker clicked: slot = a track id, or (track id, channel) for a folder's sub-row. A folder's own
-        speaker is its channels' MASTER (user 2026-10-28): anything heard = all muted, all muted = all heard; a
-        channel heard again in a muted folder = the others stay muted."""
+        """Speaker clicked: slot is a track id or (track id, channel). A folder's speaker is its channels' master (user
+        decided on 2026-10-28): anything heard = all muted; all muted = all heard; a channel heard again leaves the
+        others muted."""
         if isinstance(slot, tuple):
             s, c = slot
             chans = self.chans_of(s)
-            if s in self.muted:  # (the whole track muted: every other channel stays muted on its own)
+            if s in self.muted:  # whole track muted: its other channels stay muted.
                 self.muted = (self.muted - {s}) | {(s, x) for x in chans if x != c}
             else:
                 self.muted ^= {slot}
-                if chans and all((s, x) in self.muted for x in chans):  # (every channel muted = the track)
+                if chans and all((s, x) in self.muted for x in chans):
                     self.muted = {m for m in self.muted if not (isinstance(m, tuple) and m[0] == s)} | {s}
         else:
             was = self.mute_state(slot)
@@ -712,12 +693,12 @@ class TrackList(tk.Canvas):
         self.app.play_changed()
 
     def chans_of(self, s):
-        """Track s's channels with notes (row_chans)."""
+        """Track s's channels that have notes."""
         row = self.row_of_id(s)
         return () if row is None else self.row_chans()[row]
 
     def mute_state(self, s):
-        """Track s's speaker: 0 = heard, 1 = some of its channels muted (a folder), 2 = muted."""
+        """0 = heard, 1 = some channels muted, 2 = muted."""
         if s in self.muted:
             return 2
         chans = self.chans_of(s)
@@ -727,12 +708,12 @@ class TrackList(tk.Canvas):
     # ------------------------------------------------------------ settings (autosaved, no undo step)
 
     def state(self):
-        """Kept in the autosave's window settings: Faint, the snap and the view (user 2026-10-23: zoom remembered,
-        like Domino's; never fitted again once there is one)."""
+        """Saved in the autosave: faint, snap, row height and view. Zoom is remembered like Domino's, never fitted again
+        once there is one (user decided on 2026-10-23)."""
         out = {"faint": self.faint, "snap": self.snap.get(), "row_h": round(self.row_h / self.scale, 3)}
         if self.sx is not None:
             out.update(sx=self.sx, t=self.view_t, top=round(self.top / self.scale))
-        if self.open:  # (folders opened: track ids, a loaded MIDI's -1 - n, yours HAND + id)
+        if self.open:  # open folders: track ids; loaded tracks -1 - n; own tracks HAND + id.
             out["open"] = sorted(self.open)
         return out
 
@@ -749,15 +730,15 @@ class TrackList(tk.Canvas):
             self.row_h = round(min(ROW_MOST, max(ROW_LEAST, data["row_h"])) * self.scale)
         if num(data.get("sx")) and MIN_SX <= data["sx"] <= MAX_SX:
             self.sx = float(data["sx"])
-            # (past the piano roll's far limit = a damaged file: the bar lines' loop never ended there, hunt 10-23)
+            # past VIEW_FAR a damaged file would make the bar-line loop never end.
             self.view_t = min(VIEW_FAR, max(0.0, float(data["t"]))) if num(data.get("t")) else 0.0
             self.top = min(10 ** 9, max(0, round(data["top"] * self.scale))) if num(data.get("top")) else 0
         if isinstance(data.get("open"), list):
-            self.open = {v for v in data["open"][:OPEN_MOST]  # (parts' ids too, E3 hunt)
+            self.open = {v for v in data["open"][:OPEN_MOST]  # parts' ids too.
                          if type(v) is int and -HAND < v < HAND + ID_MOST}
 
     def on_faint(self, e):
-        """The Faint % box typed / stepped: the tracks behind drawn again that faint (0 = not drawn)."""
+        """Faint % box typed or stepped: redraw the faint tracks behind (0 = none drawn)."""
         v = read_number(self.faint_var.get(), 0, 100, whole=True)
         if v is None:
             return bad(e)
@@ -768,15 +749,15 @@ class TrackList(tk.Canvas):
             was, self.faint = self.faint, v
             TRACK_FADE[0] = v
             self.app.schedule_autosave()
-            if (was == 0) != (v == 0):  # (0: the tracks behind left out)
+            if (was == 0) != (v == 0):  # Going to or from 0 changes which tracks show: redraw the list.
                 self.app.track_view()
             roll = self.app.roll
-            roll._note_pic = roll._carry = roll._draft_base = None  # (pictures painted with the old colours)
+            roll._note_pic = roll._carry = roll._draft_base = None  # the painted pictures use the old colours.
             roll.request_redraw()
 
     def snapped(self, beat):
-        """beat on the track list's snap: Bar = the nearest bar line (by the time signatures), a note length = its
-        steps from the bar's start, Off = as it is."""
+        """Beat on the track list's snap: Bar = nearest bar line, a note length = its steps from the bar start, Off =
+        unchanged."""
         snap, sigs = self.snap.get(), sigs_of(self.app.tempo)
         if snap == "off":
             return beat
@@ -790,7 +771,7 @@ class TrackList(tk.Canvas):
 
     @property
     def behind(self):
-        """The tracks shown behind the highlighted one (each track keeps its own)."""
+        """Tracks shown behind the highlighted one, kept per track."""
         return self._behind.get(self.current, set())
 
     @behind.setter
@@ -802,30 +783,30 @@ class TrackList(tk.Canvas):
             self._behind.pop(self.current, None)
 
     def map_behind(self, fn):
-        """Every track's picks (and the track itself) through fn: a track's new id, None = gone."""
+        """Every track's picks (and the track itself) through fn: new id, or None = gone."""
         out = {}
         for k, v in self._behind.items():
             gone = k is not None and fn(k) is None
-            k = None if k is None else fn(k)  # (None: picked while no track was highlighted)
+            k = None if k is None else fn(k)  # None key: picked with no track highlighted.
             got = {s for s in map(fn, v) if s is not None}
             if not gone and got:
                 out.setdefault(k, set()).update(got)
         self._behind = out
 
     def set_behind(self, slots):
-        """The tracks shown behind the highlighted one; picking some switches the main toolbar's toggle on. All
-        tracks highlighted: nothing (picks belong to a track)."""
+        """Sets the tracks shown behind the highlighted one; picking some turns Multiple tracks on. No track
+        highlighted: nothing."""
         if self.current is None:
             return
         grew = bool(set(slots) - self.behind)
         self.behind = set(slots)
         if grew and not self.onion.get():
-            self.onion.set(True)  # (its trace redraws)
+            self.onion.set(True)  # the toggle's trace redraws the view.
         else:
             self.shown_changed()
 
     def behind_near(self, step):
-        """Show multiple tracks ▾ Previous / Next track: the track before / after the highlighted one."""
+        """Previous / Next: the track before or after the highlighted one, shown behind it."""
         slots = [int(s) for s in self.tracks()]
         if self.current not in slots:
             return
@@ -834,14 +815,14 @@ class TrackList(tk.Canvas):
             self.set_behind({slots[at]})
 
     def behind_alike(self):
-        """... Tracks of the same colour: every track whose notes have the highlighted one's colour (channel)."""
+        """Picks every track whose notes have the highlighted one's colour."""
         if self.current is None:
             return
         colour = self.colour_of(self.current)
         self.set_behind({int(s) for s in self.tracks() if int(s) != self.current and self.colour_of(int(s)) == colour})
 
     def shown_changed(self):
-        """Which tracks show changed: the list, the picker and the piano roll (when it shows one track) again."""
+        """Redraws everything that shows tracks: the list, the picker, the piano roll."""
         self.request_redraw()
         if self.picker:
             self.picker.fill()
@@ -850,25 +831,21 @@ class TrackList(tk.Canvas):
         self.app.roll.request_redraw()
 
     def follow(self, drawn, slots, sels):
-        """After the notes were made again, with a track highlighted (hunt 2026-10-23, user picked A + C):
-        - channels handed out again (an earlier shape drawn over others): the highlight goes to the track holding
-          most of the shapes it showed, so it keeps showing the same music;
-        - selected shapes (just drawn, pasted, moved) whose notes are all on hidden tracks: the highlight goes to
-          their track; spread over several tracks = nothing highlighted (every track shows), never a shape vanishing
-          under the mouse.
-        slots: each note's real track (drawn's own can be Channel per strip's colours)."""
+        """After the notes were made again, the highlight goes to the track holding most of its shapes, or to the
+        selected shapes' track if they're all on hidden ones; spread over several = none (user picked 2026-10-23).
+        slots: each note's real track."""
         if self.current is None or not len(drawn):
             return
         was = self.current
         got = (moved_to(self.app.shapes, drawn[:, 5], slots, self.owners, self.current) if 0 <= self.current < HAND
-               else None)  # (a loaded MIDI's / an own track keeps its place)
+               else None)  # only ordinary tracks move; loaded and own tracks keep their place.
         if got is not None:
             self.current = got
         if sels:
             at = np.isin(drawn[:, 5], list(sels))
             owner, slot = drawn[at, 5], slots[at]
             seen = np.isin(slot, list(self.shown_slots()))
-            lost = np.setdiff1d(np.unique(owner), np.unique(owner[seen]))  # (none of their notes shown)
+            lost = np.setdiff1d(np.unique(owner), np.unique(owner[seen]))  # no note of theirs is shown.
             if len(lost):
                 where = np.unique(slot[np.isin(owner, lost)])
                 self.current = int(where[0]) if len(where) == 1 else None
@@ -877,23 +854,22 @@ class TrackList(tk.Canvas):
             sync_onion(self.app)
 
     def shown_slots(self):
-        """The tracks the piano roll shows: the highlighted one + the ones behind it while Multiple tracks is on."""
+        """Tracks the piano roll shows: the highlighted one, plus those behind if Multiple tracks is on."""
         if self.current is None:
             return set()
         return {self.current} | (self.behind if self.onion.get() and self.faint > 0 else set())
 
     def filtered(self, drawn, slot, back):
-        """(the notes the piano roll paints, the owner number given to the faint ones or None): with a track
-        highlighted only its notes, the tracks picked behind it as faint copies (velocity -2 - v, owner back), the
-        rest left out; nothing highlighted = drawn as it is. slot: each note's real track."""
-        if self.current is None or not len(drawn):  # (nothing to work out: no cost on big songs, hunt 10-23)
+        """(notes to paint, owner of the faint copies or None): with a track highlighted, its notes plus faint copies of
+        those behind; else all."""
+        if self.current is None or not len(drawn):  # nothing to work out: skip the cost on big songs.
             self.owners = set()
             return drawn, None
         self.tracks()
-        if self.current is None:  # (its track is gone)
+        if self.current is None:  # the highlighted track is gone.
             self.owners = set()
             return drawn, None
-        # (the shapes it shows now: follow keeps showing them when channels are handed out again)
+        # the shapes shown now; follow() keeps them when channels are handed out again.
         mine = self.shown_mask(drawn, slot)
         self.owners = shape_ids(self.app.shapes, drawn[mine, 5])
         out = [drawn[mine]]
@@ -901,7 +877,7 @@ class TrackList(tk.Canvas):
         if behind:
             faint = drawn[np.isin(slot, behind)].copy()
             if len(faint):
-                # (-2 - velocity: painted faint in its velocity's shade; a mask's ghost (-1) stays one)
+                # faint copies: velocity -2 - v (its shade); a mask's ghost (-1) stays.
                 faint[:, 3] = np.where(faint[:, 3] > 0, -2 - faint[:, 3], faint[:, 3])
                 faint[:, 5] = back
                 out.insert(0, faint)
@@ -909,17 +885,17 @@ class TrackList(tk.Canvas):
         return out[0], None
 
     def shown_mask(self, drawn, slot):
-        """Which of drawn's notes the highlighted track shows in full: its own, only the channel picked (a folder's
-        sub-row clicked, user 2026-10-28). slot: each note's real track."""
+        """Which of drawn's notes the highlighted track shows in full: its own, or only the picked channel (user decided
+        on 2026-10-28)."""
         pairs = self.shown_pairs()
-        if pairs:  # (Ch rows picked: each of them, also other tracks' ones, E3)
+        if pairs:  # picked Ch rows: each one, also other tracks'.
             ch = channels_of(drawn[:, 4], self.app.picture_use10)
             mine = np.zeros(len(drawn), bool)
             for s, c in pairs:
                 mine |= (slot == (-1 - self.file_part(s)[0] if s < 0 else s)) & (ch == c)
             return mine
         n, chs = self.file_part(self.current) if self.current < 0 else (None, None)
-        if chs is not None:  # (a loaded track's part / a track with parts: its channels of the track, PLAN #11 D)
+        if chs is not None:  # a loaded part or track with parts: its channels only.
             return (slot == -1 - n) & np.isin(channels_of(drawn[:, 4], self.app.picture_use10), list(chs))
         return slot == self.current
 
@@ -930,13 +906,13 @@ class TrackList(tk.Canvas):
         self.picker = BehindWindow(self)
 
     def name_of(self, row):
-        """A loaded MIDI's track: the name it has in the file, else "Track n" (like Spiderweb's own)."""
+        """A loaded track's name in the file, else "Track n" (as Spiderweb's own)."""
         self.tracks()
         if self.file_at(row) is not None:
             name = self.app.file_tracks().get(self.file_at(row), {}).get("name")
             if name:
                 return name
-            # (unnamed: its number in the file, wherever it's dragged; user 2026-10-28: place numbers shifted)
+            # unnamed: its number in the file, wherever it's dragged (user decided on 2026-10-28).
             return tr("tracks.name", n=self.file_at(row) + 1)
         else:
             own = self.own_track(int(self.tracks()[row]))
@@ -945,10 +921,8 @@ class TrackList(tk.Canvas):
         return tr("tracks.name", n=row + 1)
 
     def mixed_written(self, own_only=False):
-        """(names, any order dragged) of the tracks the export writes holding notes on 2+ channels BY YOUR DOING
-        (PLAN #11 E1): yours, a loaded track's part / a loaded track with parts or channels you added; a loaded
-        track left as the file had it isn't named (its MIDI was like that). Order dragged = a folder's Ch rows not
-        in channel order (a MIDI keeps none inside a track). own_only: yours alone (Domino exports: no loaded notes)."""
+        """(names, moved): the tracks the export writes on 2+ channels by your doing (yours, or a loaded track's parts /
+        channels you added); moved = Ch rows out of channel order. own_only: yours alone."""
         lm, names, moved = self.app.loaded, [], False
         for row, (s, chs) in enumerate(zip(self.tracks().tolist(), self.row_chans())):
             if len(chs) < 2 or (own_only and s < HAND):
@@ -959,7 +933,7 @@ class TrackList(tk.Canvas):
                 re = lm.rechannel
                 had = set() if t is None else {int(re[n])} if re is not None and n < len(re) and re[n] >= 0 \
                     else set(np.flatnonzero(t.chn).tolist())
-                if only is None and set(chs) <= had:  # (as the file had it: only its order may be yours, E3 hunt)
+                if only is None and set(chs) <= had:  # as the file had it: only its order may be yours.
                     moved |= list(chs) != sorted(chs)
                     continue
             names.append(self.name_of(row))
@@ -967,29 +941,29 @@ class TrackList(tk.Canvas):
         return names, moved
 
     def mixed_note(self, domino=False):
-        """The export message's lines about mixed tracks (mixed_written), "" for none."""
+        """Export message lines for mixed_written's tracks; "" if none."""
         names, moved = self.mixed_written(own_only=domino)
         shown = ", ".join(names[:10]) + (", …" if len(names) > 10 else "")
         return ((tr("tracks.mixed_dms" if domino else "tracks.mixed_export", names=shown) if names else "")
                 + (tr("tracks.mixed_order") if moved and not domino else ""))
 
     def own_track(self, s):
-        """The own track (added by hand) of track id s, or None."""
+        """Own track (added by hand) for id s, or None."""
         if s is None or s < HAND:
             return None
-        self.tracks()  # (the tracks as they are now: undo / redo changes them while the list isn't drawn)
+        self.tracks()  # refresh first: undo / redo change the tracks while the list isn't drawn.
         return self._hand.get(s)
 
     def file_channel(self, n):
-        """A loaded MIDI's track n's main channel (None: no notes); its MIDI not loaded: as saved (App.file_tracks)."""
+        """A loaded track's main channel (None: no notes); MIDI not loaded: as saved."""
         lm = self.app.loaded
         if lm is not None:
-            new = (self.app.file_props.get(n) or {}).get("ch")  # (Track Properties' channel, group E)
+            new = (self.app.file_props.get(n) or {}).get("ch")  # Track Properties' channel wins.
             return new if new is not None else lm.tracks[n].channel if n < len(lm.tracks) else None
         return self.app.file_tracks().get(n, {}).get("ch")
 
     def part_channel(self, s):
-        """A loaded row's channel: file_channel; a part / a track with parts (PLAN #11 D): its first one with notes."""
+        """A loaded row's channel: file_channel; a part or track with parts: its first channel with notes."""
         n, chs = self.file_part(s)
         if chs is None:
             return self.file_channel(n)
@@ -998,15 +972,14 @@ class TrackList(tk.Canvas):
         return got[0] if got else min(chs, default=None)
 
     def port_of(self, slot):
-        """A track's port (0 = A): yours as set in Track Properties, a loaded one's (its parts': their track's) as
-        the file or Track Properties has it; Spiderweb's: A."""
+        """A track's port (0 = A): from Track Properties or the file; parts use their track's; default A."""
         if slot < 0:
             return self.app.file_tracks().get(self.file_part(slot)[0], {}).get("port", 0)
         return self._hand[slot].get("port", 0) if slot >= HAND else 0
 
     def channel_of(self, slot, long=False):
-        """"Ch 3", or "B 3" on a port other than A (user 2026-10-30; long: "Port B, channel 3", for tips)."""
-        if slot < 0:  # (a loaded MIDI's track: its main channel; none without notes; a part's: its first)
+        """"Ch 3" or "B 3" off port A (user decided on 2026-10-30); long: "Port B, channel 3" for tips."""
+        if slot < 0:  # loaded track: its main channel, none without notes; a part: its first.
             ch = self.part_channel(slot)
             if ch is None:
                 return ""
@@ -1020,8 +993,8 @@ class TrackList(tk.Canvas):
         return tr("tracks.channel", ch=ch + 1)
 
     def colour_of(self, slot):
-        """The track's notes' colour: its channel's, as on the piano roll (the light look's darker edge colour shows
-        better on thin lines; the dark look's fill colour)."""
+        """The track's colour: its channel's. The light look uses the darker edge (thin lines); the dark look the
+        fill."""
         if slot < 0 or slot >= HAND:
             ch = self.file_channel(-1 - slot) if slot < 0 else self._hand[slot]["ch"]
             fill, edge = SLOT_COLORS[COLOURS_16[ch or 0]]
@@ -1033,16 +1006,16 @@ class TrackList(tk.Canvas):
     # ------------------------------------------------------------ view
 
     def area(self):
-        """(left, top) of the notes' part: right of the names, under the ruler, the All tracks and Conductor rows."""
+        """(left, top) of the notes area: right of the names, under the Conductor row."""
         return self.name_w, self.conductor_y() + self.row_h
 
     def all_h(self):
-        """The All tracks row's height: a bit taller than the tracks' (ALL_H at least, twice it at most)."""
+        """All tracks row height: a bit taller than a track row, between ALL_H and twice ALL_H."""
         s = self.scale
         return max(round(ALL_H * s), min(self.row_h + round(12 * s), round(2 * ALL_H * s)))
 
     def conductor_y(self):
-        """The Conductor row's top (under the All tracks row)."""
+        """Top of the Conductor row, under All tracks."""
         return self.ruler_h + self.all_h()
 
     def t2x(self, beat):
@@ -1052,17 +1025,17 @@ class TrackList(tk.Canvas):
         return self.view_t + (x - self.name_w) / self.sx
 
     def song_end(self):
-        """The last note's end in beats (at least 4 bars)."""
+        """Last note's end in beats, at least 16."""
         n = self.app.rendered
         end = int(n[:, 1].max()) / self.app.ppq if len(n) else 0.0
         lm = self.app.loaded
         if lm is not None:
-            from notes.loaded_shown import shown_end  # (as SHOWN: Change visual time signature)
+            from notes.loaded_shown import shown_end  # as shown: includes Change visual time signature.
             end = max(end, shown_end(self.app) / lm.ppq)
         return max(end, 16.0)
 
     def fit(self):
-        """The whole song across."""
+        """Zoom so the whole song fits across."""
         w = max(1, self.winfo_width() - self.name_w)
         self.view_t = 0.0
         self.sx = min(MAX_SX, max(MIN_SX, w / (self.song_end() * 1.02)))
@@ -1071,23 +1044,22 @@ class TrackList(tk.Canvas):
         return int(self.lines()[2][-1]) * self.row_h
 
     def row_y(self, row):
-        """Pixel (in the rows, from their top) of row's first line; row = the row count: below the last."""
+        """Pixel from the rows' top to row's first line; row count = below the last."""
         return int(self.lines()[2][row]) * self.row_h
 
     def gap_at(self, y):
-        """The track row a line between rows nearest y (pixels in the rows) is above (a folder's sub-rows belong
-        to the row above them: never split)."""
+        """Track row above the line nearest y (sub-rows stay with the row above)."""
         first = self.lines()[2]
         return int(np.searchsorted(first[:-1], round(y / self.row_h)))
 
     def clamp(self):
         h = self.winfo_height() - self.area()[1]
         self.top = max(0, min(self.top, self.rows_height() - max(h, self.row_h)))
-        if self.sx:  # (whole pixels: the kept picture moves by whole pixels, paint)
+        if self.sx:  # whole pixels, so the kept picture moves cleanly.
             self.view_t = max(0, round(min(self.view_t, VIEW_FAR) * self.sx)) / self.sx
 
     def bar_view(self, across):
-        """zoombar's: (start, end, total) of what's seen."""
+        """For the zoom bar: (start, end, total) of what's seen."""
         if across:
             if self.sx is None:
                 return None
@@ -1100,7 +1072,7 @@ class TrackList(tk.Canvas):
 
     def bar_move(self, across, a):
         if across:
-            self.view_t = max(0.0, round(a * self.sx) / self.sx)  # (whole pixels)
+            self.view_t = max(0.0, round(a * self.sx) / self.sx)  # whole pixels.
         else:
             self.top = round(a)
         self.clamp()
@@ -1111,17 +1083,17 @@ class TrackList(tk.Canvas):
             w = self.winfo_width() - self.name_w
             self.sx = min(MAX_SX, max(MIN_SX, w / max(b - a, 1e-9)))
             self.view_t = a if which == "end" else b - w / self.sx
-        else:  # (h pixels now show b - a of the rows' old pixels)
+        else:  # the visible height now shows b - a of the old rows.
             h = self.winfo_height() - self.area()[1]
             f = h / max(b - a, 1)
             self.row_h = round(min(ROW_MOST * self.scale, max(ROW_LEAST * self.scale, self.row_h * f)))
             self.top = round(a * f)
         self.clamp()
         self.request_redraw()
-        self.app.schedule_autosave()  # (the zoom is remembered: state)
+        self.app.schedule_autosave()
 
     def zoom_step(self, across, f, x=None):
-        """Zoom in (f > 1) / out around x (time) or the middle."""
+        """Zoom by f (above 1 = in) around x, or the middle; across = time, else track rows."""
         if across:
             if self.sx is None:
                 return
@@ -1140,11 +1112,11 @@ class TrackList(tk.Canvas):
 
     def on_wheel(self, e):
         notch = 1 if e.delta > 0 else -1
-        if e.state & 0x4:  # Ctrl: zoom across (+ Shift: the rows' height)
+        if e.state & 0x4:  # Ctrl: zoom time; Ctrl+Shift: row height.
             self.zoom_step(not e.state & 0x1, 1.25 if notch > 0 else 0.8, e.x)
-        elif e.state & 0x1:  # Shift: sideways
+        elif e.state & 0x1:
             self.bar_move(True, self.view_t - notch * 60 * self.scale / self.sx)
-        else:  # (4 tracks a notch, like Domino's track 1 -> 5; arrow keys still one, user 2026-11-07)
+        else:  # WHEEL_ROWS rows a notch, arrow keys move one (user decided on 2026-11-07).
             self.bar_move(False, self.top - notch * WHEEL_ROWS * self.row_h)
 
     def start_pan(self, e):
@@ -1162,7 +1134,7 @@ class TrackList(tk.Canvas):
     # ------------------------------------------------------------ mouse
 
     def row_at(self, y):
-        """The row under y: ALL_ROW / CONDUCTOR_ROW = the rows on top, None = the ruler / below the last track."""
+        """y -> ALL_ROW / CONDUCTOR_ROW / a track's row; None for the ruler or below the last track."""
         if y < self.ruler_h:
             return None
         if y < self.conductor_y():
@@ -1173,7 +1145,7 @@ class TrackList(tk.Canvas):
         return None if line is None else int(self.lines()[0][line])
 
     def line_at(self, y):
-        """The line under y (a track's own or a folder's sub-row), None = above the rows / below the last."""
+        """y -> the line (track or folder sub-row) under y; None above or below the rows."""
         if y < self.area()[1]:
             return None
         line = int((y - self.area()[1] + self.top) // self.row_h)
@@ -1182,14 +1154,15 @@ class TrackList(tk.Canvas):
     def on_press(self, e):
         self.focus_set()
         self.tip.use()
-        if time.perf_counter() - self.menu_shut < MENU_CLICK_S:  # (the click that closed the right-click menu:
-            return                                                # Windows hands it on, like the Tempo pane's)
-        playing = self.app.player.running  # (playing: the play line stays, user 2026-10-23)
+        if time.perf_counter() - self.menu_shut < MENU_CLICK_S:
+            return  # Windows sends this click here too: ignore it.
+        playing = self.app.player.running  # while playing, the play line stays put (user 2026-10-23)
         self._box = None
-        if e.y < self.ruler_h:  # the play line, on the track list's snap (Shift: free); dragged: a ruler band
+        if e.y < self.ruler_h:  # press on the ruler: set the play line (snapped, Shift: free); a drag makes a ruler
+        # band
             if e.x >= self.name_w and self.sx:
                 beat = max(0.0, self.x2t(e.x))
-                if not playing:  # (moved on the press also when it becomes a band, like the piano roll's ruler)
+                if not playing:  # the play line moves on press, even when it turns into a band
                     self.app.set_playhead(beat if e.state & 0x1 else self.snapped(beat))
                 self.box_press(e, beat, None, band=True)
             return
@@ -1198,81 +1171,77 @@ class TrackList(tk.Canvas):
         self.end_move()
         if row is None:
             return
-        c = -1  # (a folder's sub-row: its channel)
+        c = -1  # channel of a folder's sub-row; -1 when none
         if row >= 0:
             line = self.line_at(e.y)
             c = int(self.lines()[1][line]) if line is not None else -1
-            if c < 0 and e.x < self.name_w and self.on_fold(e.x) and self.mixed(row):  # (a folder's ▸ / ▾)
+            if c < 0 and e.x < self.name_w and self.on_fold(e.x) and self.mixed(row):  # a folder's open / shut arrow
                 return self.toggle_open(int(self.tracks()[row]))
-            if c >= 0 and self.on_speaker(e.x):  # (a sub-row's speaker: that channel muted / heard)
+            if c >= 0 and self.on_speaker(e.x):  # sub-row speaker: mute / unmute that channel
                 return self.toggle_mute((int(self.tracks()[row]), c))
-        if row >= 0 and self.on_speaker(e.x):  # its speaker: muted / heard; dragged on: every speaker crossed the
-            slot = int(self.tracks()[row])     # same (user 2026-10-26)
+        if row >= 0 and self.on_speaker(e.x):  # speaker: mute / unmute; a drag sets every speaker it crosses the same
+        # way
+            slot = int(self.tracks()[row])  # every speaker crossed gets the same (user 2026-10-26)
             self.toggle_mute(slot)
             self._sweep = (slot in self.muted, row)
             return
         picture = row >= 0 and e.x >= self.name_w and self.sx
-        if c >= 0 and e.state & 0x5 and not picture:  # Ctrl / Shift on a sub-row's name: several channels
+        if c >= 0 and e.state & 0x5 and not picture:
             return self.sub_click(row, c, e.state & 0x4, e.state & 0x1)
-        if row >= 0 and e.state & 0x5 and self.current is not None:  # Ctrl / Shift: several tracks (select)
-            if picture:  # (in the picture: dragged = a Select box, Ctrl adds it; let go without a drag = the click)
+        if row >= 0 and e.state & 0x5 and self.current is not None:
+            if picture:  # in the picture: a drag makes a Select box (Ctrl adds it); no drag = a click
                 return self.box_press(e, max(0.0, self.x2t(e.x)), row, pick=True)
             return self.select_click(row, e.state & 0x4, e.state & 0x1)
-        if picture and self.box_press(e, max(0.0, self.x2t(e.x)), row):  # (a drag on the picture: a Select box;
-            return  # a click: the play line + the track, as before; inside the boxes: box_release)
-        if row == CONDUCTOR_ROW and e.x >= self.name_w and self.sx and \
-                self.box_press(e, max(0.0, self.x2t(e.x)), row):  # (the Conductor's picture too, user 11-05)
+        if picture and self.box_press(e, max(0.0, self.x2t(e.x)), row):  # drag: Select box; click: play line and track
+        # (inside the boxes: box_release)
             return
-        if row >= 0 and e.x < self.name_w and c < 0:  # (a track's name: dragged = the tracks moved, group C)
+        if row == CONDUCTOR_ROW and e.x >= self.name_w and self.sx and \
+                self.box_press(e, max(0.0, self.x2t(e.x)), row):  # the Conductor row's picture also starts a Select box
+                # (user 2026-11-05)
+            return
+        if row >= 0 and e.x < self.name_w and c < 0:  # dragging a track name moves the tracks
             s, group = int(self.tracks()[row]), self.picked_tracks()
-            # (on one of several selected: they stay selected for the drag; let go without one = that track alone,
-            # like a file list)
+            # pressed on one of several selected: they stay picked; a click without a drag picks that one alone
             self._move = {"y": e.y, "on": False, "gap": None, "keep": s in group and len(group) > 1, "s": s,
                           "job": None, "ch": None, "into": None, "mid": None}
             if self._move["keep"]:
                 return
         if row >= 0 and e.x < self.name_w and c >= 0 and (int(self.tracks()[row]) >= HAND or (
                 int(self.tracks()[row]) < 0 and self.app.loaded is not None)):
-            # (a sub-row of your track: that channel (+ the others picked with it) dragged into another track / out on
-            # its own, PLAN #11 C2; a loaded track's: into its own track's rows / out as a part, D; pressed on one of
-            # several picked: a click without a drag picks it alone)
+            # dragging a channel row: into another track or out alone; a loaded track's channel: its own rows or out as
+            # a part
             s, group = int(self.tracks()[row]), self.picked_chans()
             self._move = {"y": e.y, "on": False, "gap": None, "keep": (s, c) in group and len(group) > 1, "s": s,
                           "job": None, "ch": c, "into": None, "mid": None}
             if self._move["keep"]:
                 return
-        if e.x >= self.name_w and self.sx and not playing:  # (like many MIDI programs: the play line there, snapped)
-            beat = max(0.0, self.x2t(e.x))  # (Shift: free, as the Select box's corner)
+        if e.x >= self.name_w and self.sx and not playing:  # a press on the picture sets the play line, snapped
+            beat = max(0.0, self.x2t(e.x))  # Shift: unsnapped
             self.app.set_playhead(self.ticked(beat) if e.state & 0x1 else self.snapped(beat))
-        if row == CONDUCTOR_ROW:  # (the tempo's row highlighted; the piano roll keeps what it showed)
+        if row == CONDUCTOR_ROW:  # Conductor row: highlight it; the piano roll keeps its view
             return self.set_conductor(True)
         self.set_conductor(False)
         self.current = None if row < 0 else int(self.tracks()[row])
-        if c >= 0:  # (a sub-row: only that channel shown, user 2026-10-28; a Shift+click's range starts here)
+        if c >= 0:  # sub-row: show only that channel (user 2026-10-28); a Shift range starts here
             self.current_ch = c
             self._sub_anchor = (self.current, c)
-        else:  # (a track: a Ch rows' Shift range starts again from a Ch row clicked next, hunt C)
+        else:  # track: a Shift range over Ch rows starts again from the next Ch row clicked
             self._sub_anchor = None
         self.selected, self.anchor = set(), (self.current, self.current)
         self.shown_changed()
 
     def select_click(self, row, ctrl, shift):
-        """Ctrl / Shift clicks on a track while one is highlighted, like a file list (user 2026-10-26; the
-        highlighted track keeps its deep blue, the others selected fainter):
-        - Ctrl+click: that track in or out of the selection, the next Shift range starts there (anchor);
-        - Shift+click: the tracks from the anchor to it, the rest dropped;
-        - Ctrl+Shift+click: the same tracks added to the selection.
-        Leaving out the highlighted track gives its deep blue to the first selected one left (never none)."""
+        """row, ctrl, shift -> updates the selection and highlight (Ctrl toggles, Shift selects from the anchor) (user
+        2026-10-26)."""
         rows = [int(s) for s in self.tracks()]
         slot = rows[row]
         self.set_conductor(False)
-        if self.current_ch is not None:  # (Ch rows picked: tracks OR Ch rows, never both: a new pick, hunt C B)
+        if self.current_ch is not None:  # picks are tracks or Ch rows, never both
             self.current, self.selected, self.anchor, self._sub_anchor = slot, set(), (slot, slot), None
             return self.shown_changed()
         group = set(self.picked_tracks())
         if shift:
-            # (the anchor counts while the highlight is the one it was set with: moved by Ctrl+wheel, a menu... =
-            # from the highlighted track)
+            # the anchor counts only while the highlight is unchanged (else from the highlighted track)
             anchor, was = self.anchor if self.anchor is not None else (None, None)
             at = rows.index(anchor if was == self.current and anchor in rows else self.current)
             a, b = sorted((at, row))
@@ -1280,7 +1249,7 @@ class TrackList(tk.Canvas):
             group = group | span if ctrl else span
         else:
             if slot in group and len(group) == 1:
-                return  # (the only one: stays highlighted)
+                return
             group ^= {slot}
         current = self.current if self.current in group else next(s for s in rows if s in group)
         self.selected = group - {current}
@@ -1295,20 +1264,19 @@ class TrackList(tk.Canvas):
     # ------------------------------------------------------------ Select boxes (group E)
 
     def box_press(self, e, beat, row, band=False, pick=False):
-        """A press on the picture (row) or the ruler (band): dragged = a Select box / a ruler band (box_drag). A
-        press outside the kept boxes drops them (Ctrl: kept, the new one added)."""
+        """press on a row or the ruler -> a pending box; outside the kept boxes it drops them (Ctrl keeps them)."""
         ctrl = bool(e.state & 0x4)
         inside = self.box_at(e.x, e.y)
         if not ctrl and not inside:
             self.drop_boxes()
-        # (inside the kept boxes: dragged = what they hold moved, Ctrl = copied; a plain click = nothing)
+        # inside a kept box: drag moves its contents, Ctrl copies; a plain click does nothing
         self._box = {"x": e.x, "y": e.y, "t": beat, "row": row, "band": band, "ctrl": ctrl,
                      "shift": bool(e.state & 0x1), "pick": pick, "on": False, "box": None, "move": inside,
                      "dt": 0.0, "drow": 0}
         return inside
 
     def box_at(self, x, y):
-        """True if (x, y) is inside a kept box (on the ruler: a ruler band)."""
+        """x, y -> True if inside a kept box (ruler: a ruler band)."""
         if not self.boxes or self.sx is None or x < self.name_w:
             return False
         t = self.x2t(x)
@@ -1317,14 +1285,12 @@ class TrackList(tk.Canvas):
             return any(b["rows"] is None and b["t0"] <= t <= b["t1"] for b in self.boxes)
         if row is None or row < CONDUCTOR_ROW:
             return False
-        # (a ruler band shows on the ruler only, user 2026-10-26: its notes are dragged from there)
+        # a ruler band counts only on the ruler (user 2026-10-26)
         return any(b["rows"] is not None and b["t0"] <= t <= b["t1"] and b["rows"][0] <= row <= b["rows"][1]
                    for b in self.boxes)
 
     def box_drag(self, e):
-        """The box being dragged: both corners on the NEAREST grid line (box_span: where the press put the play
-        line), whole rows; a ruler band's ends the same (the piano roll's ruler). Shift: whole ticks (each corner as
-        Shift was when it moved)."""
+        """event -> updates the box being dragged, corners snapped to the grid (Shift: ticks)."""
         b = self._box
         if not b["on"]:
             still = BOX_STILL * self.scale
@@ -1342,7 +1308,7 @@ class TrackList(tk.Canvas):
             top = self.area()[1]
             y = min(max(e.y, top), self.winfo_height() - 1)
             lines = self.lines()[0]
-            if e.y < top or not len(lines):  # (above the tracks: the Conductor row, user 11-05)
+            if e.y < top or not len(lines):  # above the tracks means the Conductor row (user 2026-11-05)
                 row = CONDUCTOR_ROW
             else:
                 row = int(lines[min(max(int((y - top + self.top) // self.row_h), 0), len(lines) - 1)])
@@ -1351,13 +1317,11 @@ class TrackList(tk.Canvas):
         self.request_redraw()
 
     def move_box_drag(self, b, e, t, shift):
-        """The kept boxes dragged by their inside: dt = their left side onto the NEAREST grid line (Shift: ticks;
-        the piano roll's box moves), never before beat 0; drow = rows, the boxes kept inside the list (a ruler band:
-        time only)."""
+        """event, beat, shift -> sets the move offset (dt in beats, drow in rows), never before beat 0."""
         left = min(x["t0"] for x in self.boxes)
         want = left + t - b["t"]
         b["dt"] = max(0.0, self.ticked(want) if shift else self.snapped(want)) - left
-        if any(x["rows"] is None or x["rows"][0] < 0 for x in self.boxes):  # (the Conductor's: time only)
+        if any(x["rows"] is None or x["rows"][0] < 0 for x in self.boxes):  # Conductor boxes move in time only
             b["drow"] = 0
         else:
             top = self.area()[1]
@@ -1371,15 +1335,14 @@ class TrackList(tk.Canvas):
         self.request_redraw()
 
     def box_release(self):
-        """Let go: the box kept (Ctrl: with the others); boxes and ruler bands are never kept together (the piano
-        roll's rule). No drag: a Ctrl / Shift click picks tracks (select_click)."""
+        """release -> keeps the new box (Ctrl adds it); a click without a drag picks tracks."""
         b, self._box = self._box, None
         if b["move"]:
             if b["on"] and (b["dt"] or b["drow"] or b["ctrl"]):
                 self.box_work("copy" if b["ctrl"] else "move", b["dt"], b["drow"])
             elif not b["on"] and b["pick"]:
                 self.select_click(b["row"], b["ctrl"], b["shift"])
-            # (a plain click inside: nothing, the play line and the highlight stay; user 2026-10-26)
+            # a plain click inside does nothing (user 2026-10-26)
             self.request_redraw()
             return
         if b["on"]:
@@ -1392,28 +1355,26 @@ class TrackList(tk.Canvas):
             self.select_click(b["row"], b["ctrl"], b["shift"])
 
     def box_tempo(self, kind):
-        """{"spans", "clip"} of the Conductor's changes in the boxes (a box from its row, a ruler band; user
-        2026-11-05), None when no box holds the Conductor row. Ctrl+C / X: the clip is the tempo copy from now."""
+        """-> {spans, clip} for the Conductor's changes in the boxes, or None when no box holds the Conductor row (user
+        2026-11-05)."""
         from window import track_tempo
         spans = track_tempo.tempo_spans(self.boxes)
         if not spans:
             return None
-        # (no change inside = nothing, like Domino: a held stretch pasted with notes would change the tempo there)
-        # (kept as the tempo copy only once the copy worked: tempo_only / App.put_clipboard; a refused copy left the
-        # old copies alone, hunt 2026-11-05)
+        # no tempo change inside: nothing (a held stretch would change the tempo when pasted)
+        # keep the tempo copy only if the copy worked
         clip = track_tempo.clip_of(self.app, spans) if track_tempo.changes(self.app, spans) else None
         return {"spans": spans, "clip": clip}
 
     def box_work(self, kind, dt=0.0, drow=0):
-        """Ctrl+C ("clip") / Ctrl+X ("cut") / Delete ("delete") / a drag of the boxes ("move" / "copy"): their
-        notes (track_moves.box_job) and the Conductor's changes they hold (track_tempo), one undo step."""
+        """kind, dt, drow -> clip / cut / delete / move / copy of the boxes' notes and tempo, one undo step."""
         from window.track_moves import box_job, has_notes, tempo_only
         from window.track_tempo import note_boxes
         if not self.boxes:
             return
         tempo = self.box_tempo(kind)
         if tempo is not None and tempo["clip"] is not None and kind in ("move", "copy"):
-            from window.track_tempo import sig_dt  # (a time signature moved lands on a bar line, all with it)
+            from window.track_tempo import sig_dt  # time signature moves land on a bar line too
             dt = sig_dt(self.app, tempo["spans"], dt, kind == "copy")
         notes = note_boxes(self.boxes)
         if tempo is not None and not has_notes(self.app, notes):
@@ -1421,7 +1382,7 @@ class TrackList(tk.Canvas):
         return box_job(self.app, notes, kind, dt, drow, tempo=tempo)
 
     def key_copy(self):
-        """Ctrl+C in the list: the Select boxes' notes (track_moves.clip_boxed) + the Conductor's changes."""
+        """Ctrl+C: copies the boxes (notes and tempo)."""
         self.box_work("clip")
 
     def key_cut(self):
@@ -1431,19 +1392,16 @@ class TrackList(tk.Canvas):
         self.box_work("delete")
 
     def key_paste(self, conductor=False):
-        """Ctrl+V in the list (Domino's): what was copied, at the play line, laid from the highlighted track down
-        (App.paste); a Select box round what came in. The Conductor row highlighted: the copied tempo there; a copy
-        holding notes and the Conductor's changes: both, the tempo the same distance from the notes as copied (user
-        2026-11-05)."""
+        """Ctrl+V: pastes the copy at the play line from the highlighted track down, a Select box round it. On the
+        Conductor row: the tempo there; a copy with both keeps their distance (user 2026-11-05)."""
         app = self.app
-        app.finish_copy()  # (a Ctrl+C's text still being made: waited for first)
+        app.finish_copy()  # wait until a copy in progress is ready
         clip = getattr(app, "tempo_clip", None)
-        # (a copy made in Domino / a shared line copied since Spiderweb's last copy comes in first, also with the
-        # Conductor row lit: the ONE PASTE rule, hunt 2026-11-05)
+        # a copy from Domino or the shared clipboard comes first
         own = app.shared_clip(quick=True) is None and not app.domino_newer()
         if own and (self.conductor_on or conductor or clip is not None and
                     clip.get("n", 0) > getattr(app, "shapes_stamp", 0)):
-            return self.paste_tempo(clip)  # (the Conductor row lit, or the tempo copied last)
+            return self.paste_tempo(clip)  # tempo paste if the Conductor row is lit or the tempo was copied last
         both = (own and clip is not None and clip.get("with") is not None and clip["with"] is app.clipboard
                 and app.clip_kind == "shapes")
         before = len(app.shapes)
@@ -1451,17 +1409,17 @@ class TrackList(tk.Canvas):
         app.paste()
         new = list(range(before, len(app.shapes)))
         tempo_at = None
-        if both and new and app.last_step() is not top:  # (in the paste's undo step)
+        if both and new and app.last_step() is not top:  # the tempo goes into the same undo step
             from notes.engine import cached_path
             start = min(b for sh in app.clipboard for b, _ in cached_path(sh))
             moved = min(b for i in new for b, _ in cached_path(app.shapes[i])) - start
             tempo_at = self.put_tempo(clip, clip["from"] + moved, tr("tempo.step_paste"))
-            if tempo_at is None:  # (Cancel / refused: the whole paste taken back, notes too, hunt 2026-11-15)
+            if tempo_at is None:  # tempo cancelled: undo the whole paste
                 self.request_redraw()
                 return
         shapes = [app.shapes[i] for i in new]
 
-        def boxed():  # (once the paste's notes are made: a big project's in the background, App.after_notes)
+        def boxed():  # box the pasted notes once they are made (may be later)
             now = [i for i, sh in enumerate(app.shapes) if any(sh is s for s in shapes)]
             r = app.rendered
             mine = np.isin(r[:, 5], now) if now and len(r) else np.zeros(len(r), bool)
@@ -1471,15 +1429,14 @@ class TrackList(tk.Canvas):
                 return
             t0, t1 = int(r[mine, 0].min()) / app.ppq, int(r[mine, 1].max()) / app.ppq
             lo = int(rows.min())
-            if tempo_at is not None:  # (the tempo came along: the box holds it too, so a drag / Delete takes both)
+            if tempo_at is not None:  # the box covers the tempo too
                 t0, t1, lo = min(t0, tempo_at), max(t1, tempo_at + clip["length"]), CONDUCTOR_ROW
             self.boxes = [{"t0": t0, "t1": t1, "rows": (lo, int(rows.max()))}]
             self.request_redraw()
         app.after_notes(boxed)
 
     def paste_tempo(self, clip):
-        """The copied tempo (a Conductor row box's or the Conductor pane's) at the play line, one undo step; a box on
-        the Conductor row round it."""
+        """clip -> pastes the tempo at the play line, one undo step, boxed."""
         app = self.app
         if not clip:
             app.status.config(text=tr("tempo.paste_nothing"))
@@ -1487,7 +1444,7 @@ class TrackList(tk.Canvas):
         name = tr("tempo.step_paste")
         app.push_undo(name=name)
         at = self.put_tempo(clip, app.playhead, name)
-        if at is None:  # (Cancel / refused: nothing pasted, the boxes stay, hunt 2026-11-15)
+        if at is None:  # cancelled: nothing pasted; boxes stay
             self.request_redraw()
             return
         self.boxes = [{"t0": at, "t1": at + clip["length"], "rows": (CONDUCTOR_ROW, CONDUCTOR_ROW)}] \
@@ -1495,16 +1452,16 @@ class TrackList(tk.Canvas):
         self.request_redraw()
 
     def put_tempo(self, clip, at, name):
-        """clip laid from beat at (on a tick; in the caller's undo step) -> where it went, None when cancelled /
-        refused (the caller's step taken back then)."""
+        """clip, beat, name -> the beat it landed on (snapped to a tick); None if cancelled or refused (the caller's
+        undo step is taken back then)."""
         from window import track_tempo
-        pane = track_tempo.visual(self.app)  # (never kept inside a Keep timing part: Draw: Heard tempo, hunt)
+        pane = track_tempo.visual(self.app)  # never lands inside a Keep-timing part
         at = pane.tick_beat(max(0.0, at), skip=pane.ed()["points"])
         got = track_tempo.put(self.app, clip, at, name) or {}
         return None if "why" in got else at
 
     def busy(self):
-        """A drag going on in the list (tracks, a box, speakers): its keys wait."""
+        """True while a drag in the list is going on (its keys wait)."""
         return self._move is not None or self._box is not None or self._sweep is not None
 
     def drop_boxes(self):
@@ -1513,12 +1470,12 @@ class TrackList(tk.Canvas):
             self.request_redraw()
 
     def ticked(self, beat):
-        """beat on whole ticks."""
+        """beat -> nearest tick, never below 0."""
         ppq = self.app.ppq
         return max(0.0, round(beat * ppq) / ppq)
 
     def grid_edge(self, beat, after):
-        """The grid line of the track list's snap at or before beat (after: at or after it)."""
+        """beat, after -> the snap grid line before it (after: at or after it)."""
         snap, sigs = self.snap.get(), sigs_of(self.app.tempo)
         if snap == "off":
             return self.ticked(beat)
@@ -1529,14 +1486,13 @@ class TrackList(tk.Canvas):
             return self.ticked(beat)
         at = where(sigs, beat)[2]
         k = (beat - at) / step
-        if after:  # (a bar's last step ends on the next bar line)
+        if after:  # a bar's last step ends at the next bar line
             return min(at + math.ceil(k - 1e-9) * step, bar_line(sigs, beat, after=True))
         return at + math.floor(k + 1e-9) * step
 
     def box_span(self, a, b, shift_a, shift_b):
-        """(lo, hi) beats of a box pressed at a, dragged to b: both corners on the NEAREST grid line, like the play
-        line the press puts there (user 2026-10-26: the play line = the box's start or end); never thinner than a
-        grid step (Shift: a tick)."""
+        """a, b, shifts -> (lo, hi) beats, snapped to the grid, a grid step wide at least (Shift: a tick) (user
+        2026-10-26)."""
         tick = 1 / self.app.ppq
         a = self.ticked(a if shift_a else self.snapped(a))
         if b >= a:
@@ -1550,31 +1506,31 @@ class TrackList(tk.Canvas):
         return max(0.0, lo), a
 
     def select_all(self):
-        """Ctrl+A in the track list (like Domino's): a ruler band from the song's start to the last note's end over
-        every track; the tracks' names stay as they are (user 2026-10-26: blue names = the TRACKS picked)."""
+        """Ctrl+A: a ruler band from 0 to the last note's end, over every track; track names stay as they are (user
+        2026-10-26)."""
         end = self.last_end()
         self._box = None
         self.boxes = [{"t0": 0.0, "t1": end, "rows": None}] if end > 0 else []
-        self.all_band = self.boxes[0] if self.boxes else None  # (a copy for Domino takes the tempo: copied_whole)
+        self.all_band = self.boxes[0] if self.boxes else None  # marks the whole band so a Domino copy takes the tempo
         self.request_redraw()
 
     def last_end(self):
-        """The last note's end in beats, any track (a loaded MIDI's too); 0 = no notes."""
+        """-> the last note's end in beats (loaded MIDI included); 0 if no notes."""
         n, ppq = self.app.rendered, self.app.ppq
         end = int(n[:, 1].max()) / ppq if len(n) else 0.0
         lm = self.app.loaded
         if lm is not None:
-            from notes.loaded_shown import shown_end  # (as SHOWN: Change visual time signature)
+            from notes.loaded_shown import shown_end  # as shown on screen (after Change visual time signature)
             end = max(end, shown_end(self.app) / lm.ppq)
         return end
 
     def box_rects(self):
-        """The kept boxes + the one being dragged on screen: [(x0, y0, x1, y1)] (a ruler band: on the ruler only,
-        bands_x; user 2026-10-26, like Domino's)."""
+        """-> [(x0, y0, x1, y1)] screen rects of the kept boxes and the one being dragged; ruler bands excluded (user
+        2026-10-26)."""
         top, rh = self.area()[1], self.row_h
         shown = self.boxes + ([self._box["box"]] if self._box is not None and self._box["box"] is not None else [])
         m = self._box if self._box is not None and self._box["move"] and self._box["on"] else None
-        if m is not None:  # (being moved: where they'd land)
+        if m is not None:  # while moving: show where they would land
             shown = [dict(b, t0=b["t0"] + m["dt"], t1=b["t1"] + m["dt"], rows=None if b["rows"] is None else
                           (b["rows"][0] + m["drow"], b["rows"][1] + m["drow"])) for b in self.boxes]
         out = []
@@ -1582,22 +1538,22 @@ class TrackList(tk.Canvas):
         for b in shown:
             if b["rows"] is None:
                 continue
-            r0, r1 = b["rows"]  # (a row's open sub-rows inside its box too)
-            # (the Conductor row (-1) stays put above the scrolled tracks: a box from it reaches down from there)
+            r0, r1 = b["rows"]  # open sub-rows count inside the box
+            # Conductor row (-1) stays above the scrolled tracks
             y0 = self.conductor_y() if r0 < 0 else max(top, top + first[r0] * rh - self.top)
             y1 = top if r1 < 0 else max(top, top + first[r1 + 1] * rh - self.top)
-            if y1 > y0:  # (scrolled away above: not drawn)
+            if y1 > y0:  # scrolled out of view: skip
                 out.append((self.t2x(b["t0"]), y0, self.t2x(b["t1"]), y1))
         return out
 
     def draw_boxes(self, w, h):
-        """The boxes over the picture: a see-through fill in tiles (one picture per size, kept) + the Select box's
-        outline (user 2026-10-26: outline + a light see-through fill)."""
+        """draws the boxes: tiled see-through fill and outline (user 2026-10-26)."""
         rects = self.box_rects()
         if not rects:
             return
         left, top = self.area()
-        top = self.conductor_y()  # (box_rects keeps track boxes under the Conductor row)
+        top = self.conductor_y()  # fill starts at the Conductor row's top, so a Conductor box is filled too
+        # (box_rects).
         tile = FILL_TILE
         for x0, y0, x1, y1 in rects:
             a, b = max(round(x0), left), min(round(x1), w)
@@ -1621,20 +1577,19 @@ class TrackList(tk.Canvas):
         return got
 
     def bands_x(self):
-        """[(x0, x1)] of the ruler bands on screen (the ruler black there, like the piano roll's)."""
+        """-> [(x0, x1)] of the ruler bands on screen."""
         shown = self.boxes + ([self._box["box"]] if self._box is not None and self._box["box"] is not None else [])
         m = self._box if self._box is not None and self._box["move"] and self._box["on"] else None
         dt = m["dt"] if m is not None else 0.0
         return [(self.t2x(b["t0"] + dt), self.t2x(b["t1"] + dt)) for b in shown if b["rows"] is None]
 
     def step_track(self, way):
-        """Ctrl+wheel on the piano roll / its panes (like Domino, user 2026-10-24): the next (way 1, wheel down) or
-        previous track highlighted, empty ones too; the All tracks row (nothing highlighted) above the first one; stops
-        at the top / last. The status line names it."""
+        """way (1 down, -1 up) -> moves the highlight to the next or previous track or sub-row; the status line names it
+        (user 2026-10-24)."""
         rows = self.tracks()
         if not len(rows):
             return
-        # (an open folder's Ch rows are steps too, user 2026-10-28 E3; a shut one = the track as one)
+        # open folder's Ch rows count as steps; a shut folder counts as one (user 2026-10-28).
         line_row, line_ch = self.lines()[:2]
         steps = [(None, None)] + [(int(rows[r]), None if c < 0 else int(c)) for r, c in zip(line_row.tolist(),
                                                                                            line_ch.tolist())]
@@ -1657,8 +1612,7 @@ class TrackList(tk.Canvas):
         self.app.status.config(text=tr("tracks.stepped", name=name, ch=ch) if ch else name)
 
     def show_all(self):
-        """The All tracks row highlighted (current None): the piano roll shows every track and Spiderweb picks new
-        shapes' channels (Esc, a click on the row, All tracks in the ▾ list)."""
+        """Highlights the All tracks row (current = None)."""
         self.selected = set()
         self.set_conductor(False)
         if self.current is not None:
@@ -1668,30 +1622,30 @@ class TrackList(tk.Canvas):
             self.request_redraw()
 
     def set_conductor(self, on):
-        """The Conductor row highlighted (on) or not; the tracks' highlight shows again when it goes, and the
-        Conductor pane gives the keys back (hunt 2026-11-05: after a Tab round trip a track's Ctrl+V pasted tempo)."""
+        """Highlights the Conductor row (on) or not; off gives the tracks their highlight and the keys back, or a
+        track's Ctrl+V pastes tempo."""
         app = self.app
         if not on and getattr(app, "key_pane", None) is getattr(app, "tempo_pane", None) is not None:
             app.key_pane = None
-        if not on and getattr(app, "tempo_by_row", False) and app.show_tempo.get():  # (pane opened by the
-            app.show_tempo.set(False)  # Conductor row's Tab: gone again with another track, user 2026-12-05)
+        if not on and getattr(app, "tempo_by_row", False) and app.show_tempo.get():  # the tempo pane opened from the
+        # Conductor row's Tab
+            app.show_tempo.set(False)  # closes it again when leaving the row (user 2026-12-05)
             app.toggle_tempo()
         if self.conductor_on != on:
             self.conductor_on = on
             self.request_redraw()
 
     def picked_tracks(self):
-        """The highlighted track and the ones selected with it, in the list's order (the right-click menu's). Ch rows
-        picked (a folder's sub-row highlighted) = no track: picks are tracks OR Ch rows, never both (hunt C,
-        user 2026-10-28 picked B: a lit "Ch 2" never takes its whole folder along)."""
+        """-> the selected tracks in list order (user 2026-10-28). Ch rows picked: the highlighted track is left out, so
+        a lit Ch never takes its whole folder along."""
         if self.current_ch is not None:
             return [int(s) for s in self.tracks() if int(s) in self.selected]
         group = self.selected | ({self.current} if self.current is not None else set())
         return [int(s) for s in self.tracks() if int(s) in group]
 
     def on_drag(self, e):
-        """A drag from a speaker: every track the mouse crosses gets what the pressed one got (muted or heard). From
-        a track's name: the tracks moved (move_drag)."""
+        """event -> a speaker drag mutes / unmutes each track crossed; a name drag moves tracks, a box drag moves the
+        box."""
         if self._move is not None:
             return self.move_drag(e.y)
         if self._box is not None:
@@ -1704,7 +1658,7 @@ class TrackList(tk.Canvas):
             row = len(self.tracks()) - 1 if e.y >= self.area()[1] else 0
         a, b = sorted((last, row))
         slots = {int(s) for s in self.tracks()[a:b + 1]}
-        # (a folder's speaker is its channels' master: all of them go along)
+        # a folder's speaker also mutes its channels
         new = {m for m in self.muted if not (isinstance(m, tuple) and m[0] in slots)}
         new = new | slots if on else new - slots
         self._sweep = (on, row)
@@ -1725,40 +1679,38 @@ class TrackList(tk.Canvas):
             if m["into"] is not None:
                 self.drop_into(m)
             elif m["gap"] is not None:
-                if m["ch"] is not None and self.loaded_drag(m):  # (a part row whole: moved like a track, hunt D)
+                if m["ch"] is not None and self.loaded_drag(m):  # a part row dragged whole moves like a track
                     self.parts_out(self.loaded_drag(m), m["gap"])
                 elif m["ch"] is not None:
                     self.channels_out(self.drag_parts(m), m["gap"])
                 else:
                     self.move_tracks(m["gap"])
-        elif m["keep"]:  # (a click on one of several selected tracks: that one alone, like a file list)
+        elif m["keep"]:  # a click on a selected track (no drag) keeps only that one
             self.current, self.selected, self.anchor = m["s"], set(), (m["s"], m["s"])
-            self.current_ch = m["ch"]  # (... one of several sub-rows: that channel alone)
+            self.current_ch = m["ch"]  # same for a sub-row: only that channel
             self.shown_changed()
 
     def on_escape(self, e):
-        """Esc: tracks being dragged stay where they were; else the All tracks row (user 2026-10-23: the Conductor
-        click alone was hidden)."""
-        if self._move is not None and self._move["on"] and e.state & 0x100:  # (still held: a release missed leaves
-            return self.end_move()                                          # no drag behind)
+        """Esc: end a drag or box drag; else drop kept Select boxes; else show the All tracks row (user 2026-10-23: the
+        Conductor click alone was hidden)."""
+        if self._move is not None and self._move["on"] and e.state & 0x100:  # a missed release: end the drag
+            return self.end_move()
         self.end_move()
-        if self._box is not None and e.state & 0x100:  # (a box being dragged: called off)
+        if self._box is not None and e.state & 0x100:
             self._box = None
             return self.request_redraw()
         self._box = None
-        if self.boxes:  # (the kept Select boxes go first, like the piano roll's)
+        if self.boxes:  # kept Select boxes go first
             return self.drop_boxes()
         self.show_all()
 
     def moving(self):
-        """The tracks a drag from a name moves: the highlighted one and the ones selected with it, a loaded MIDI's
-        too (D4; not while it waits for its MIDI: those rows stay first)."""
+        """Tracks a name drag moves: the picked ones; a loaded MIDI's only when one is loaded."""
         loaded = self.app.loaded is not None
         return [s for s in self.picked_tracks() if s >= 0 or loaded]
 
     def move_drag(self, y):
-        """Tracks dragged by a name (group C, like Domino's): a line between two rows shows where they land; past
-        the list's top / bottom it scrolls (move_edge)."""
+        """Tracks dragged by a name: a line shows the drop place; past the list's edge it scrolls."""
         m = self._move
         if not m["on"]:
             if abs(y - m["y"]) < MOVE_PX * self.scale:
@@ -1776,9 +1728,8 @@ class TrackList(tk.Canvas):
         self.request_redraw()
 
     def drag_parts(self, m):
-        """What m drags, as [(track id, [its channels])] top down: picked sub-rows (several: the ones picked with
-        the pressed one, check-in C) or the dragged tracks' every channel (an empty track of yours: its own one, it
-        comes in as an empty "Ch n" row, user 2026-10-28). Your channels only: a loaded MIDI's stay (stage D)."""
+        """[(track id, [channels])] top down that m drags: picked sub-rows, else each track's own channels; an empty
+        track comes in as an empty "Ch n" row (user 2026-10-28)."""
         chans = self.row_chans()
         if m["ch"] is not None:
             group = self.picked_chans()
@@ -1794,7 +1745,7 @@ class TrackList(tk.Canvas):
         for s in sorted(group, key=lambda s: self.row_of_id(s) if self.row_of_id(s) is not None else 0):
             row = self.row_of_id(s)
             if row is None or s < 0:
-                return []  # (a loaded MIDI's track among them: its channels don't move in C)
+                return []  # a loaded MIDI's track in the group: nothing moves
             own = self.own_track(s)
             got = list(chans[row]) or ([own["ch"]] if own is not None else
                                        [slot_track_channel(s, self.app.picture_use10)[1]] if s < HAND else [])
@@ -1802,17 +1753,16 @@ class TrackList(tk.Canvas):
         return out
 
     def can_take(self, m, row):
-        """May what m drags go INTO the track in row (PLAN #11 C2)? Your channels (picked sub-rows, or tracks of yours
-        / Spiderweb's: not a loaded MIDI's, its channels move in stage D) into any other track; sub-rows into their own
-        folder = a new place among its channels. An empty track only into one that keeps its channel list (not a
-        loaded one)."""
+        """Can m's drag go INTO the track in row? Own channels go into any other track; an empty one only into a track
+        of yours or Spiderweb's (not a loaded one)."""
         if not 0 <= row < len(self._all):
             return False
         dst = int(self._all[row])
         got = self.loaded_drag(m)
-        if got:  # (a loaded track's channels: only among its own track's rows, PLAN #11 D)
+        if got:  # a loaded track's channels: only among its own rows
             n = got[0][1]
-            return dst < 0 and self.file_part(dst)[0] == n and not (m["ch"] is None and dst == m["s"])                 and (any(s != dst for s, _, _ in got) or self.mixed(row))  # (its own folder's: a new order)
+            return dst < 0 and self.file_part(dst)[0] == n and not (m["ch"] is None and dst == m["s"])                 and (any(s != dst for s, _, _ in got) or self.mixed(row))  # within
+            # its own folder: a new order
         parts = self.drag_parts(m)
         if not parts:
             return False
@@ -1822,11 +1772,9 @@ class TrackList(tk.Canvas):
         return dst >= 0 or all(chans[self.row_of_id(s)] for s, _ in parts)
 
     def drop_spot(self, m, ly):
-        """Where a drag at ly (pixels in the rows) lands: m["gap"] = a row it goes above as a track (Domino's line),
-        or m["into"] = (row, place among its sub-rows or None = the end) = INTO that track. An open folder: between
-        its Ch rows / the upper half at its end = into (decision 7); its track line's lower half = its first place.
-        Any other track: the middle of its row rested on HOVER_MS = into (lit), so passing over never mixes one by
-        accident (user 2026-10-28); its edges = the line above / below."""
+        """Where a drag at pixel ly lands: m['gap'] = line above a row, or m['into'] = (row, place) to drop inside it.
+        Open folder: between its sub-rows or the lower half of its track line = into (decision 7). Other rows: the
+        middle, rested on, = into, so passing over never mixes tracks by accident (user 2026-10-28)."""
         rows, chs, first = self.lines()[:3]
         li = int(ly // self.row_h)
         f = ly / self.row_h - li
@@ -1834,8 +1782,8 @@ class TrackList(tk.Canvas):
         m["gap"] = min(max(self.gap_at(ly), 0), len(self.tracks()))
         if 0 <= li < len(rows) and self.can_take(m, int(rows[li])):
             row, c = int(rows[li]), int(chs[li])
-            folder = first[row + 1] - first[row] > 1  # (open, sub-rows listed)
-            if c >= 0:  # (between an open folder's Ch rows: the line there, not the one under the folder)
+            folder = first[row + 1] - first[row] > 1  # open folder: its sub-rows are listed
+            if c >= 0:  # between sub-rows: a line there, not under the folder
                 m["into"], m["gap"] = (row, li - int(first[row]) - 1 + (f >= 0.5)), None
             elif folder and f >= 0.5:
                 m["into"], m["gap"] = (row, 0), None
@@ -1850,7 +1798,7 @@ class TrackList(tk.Canvas):
             m["into"], m["gap"] = (mid, None), None
 
     def light_row(self):
-        """The row rested on long enough while dragging: lit = the drop goes into it."""
+        """Row rested on while dragging long enough: it lights up and the drop goes into it."""
         m = self._move
         if m is None or m["mid"] is None:
             return
@@ -1859,10 +1807,7 @@ class TrackList(tk.Canvas):
         self.request_redraw()
 
     def drop_into(self, m, parts=None, step=None):
-        """m's channels (drag_parts: picked sub-rows, or the dragged tracks' every channel) put into m["into"]'s
-        track in their top-down order (C2; check-in C: several at once): one undo step, ONE same-channel question
-        for every clash (decision 10). Automatic tracks touched = all made yours first (like a drag). Whole tracks
-        of yours moved in are emptied: they go."""
+        """Put m's (or given) channels into the track at m['into']: one undo step, one same-channel question."""
         from window.track_channels import (ask_clash, entry_of, forget_channels, free_channels, move_channels,
                                            set_order, tidy_tracks)
         app = self.app
@@ -1870,18 +1815,18 @@ class TrackList(tk.Canvas):
         dst = int(self._all[row])
         if parts is None and self.loaded_drag(m):
             got = self.loaded_drag(m)
-            if all(s == dst for s, _, _ in got):  # (Ch rows moved among their own folder's: only the order)
+            if all(s == dst for s, _, _ in got):  # same folder: only the order changes
                 return self.reorder_loaded(dst, [c for _, _, cs in got for c in cs], pos)
             return self.parts_into(got, dst)
-        parts = self.drag_parts(m) if parts is None else parts  # (Join: given)
+        parts = self.drag_parts(m) if parts is None else parts  # parts given by Join
         now = list(self.row_chans()[row])
         whole = m["ch"] is None
         if not parts:
             return
-        if all(s == dst for s, _ in parts):  # (sub-rows moved among their folder's: only the order)
+        if all(s == dst for s, _ in parts):  # same folder: only reorder
             return self.reorder(dst, [c for _, cs in parts for c in cs], pos, now)
-        # (into a loaded track's PART / a track with parts, hunt D: the file's track takes them, each channel shown
-        # on the row holding it; the whole track's channels count for the same-channel question)
+        # a loaded track's part, or a track with parts: the file's track takes them; the clash check counts the whole
+        # track's channels
         target, every = dst, set(now)
         if dst < 0 and self.file_part(dst)[1] is not None:
             n = self.file_part(dst)[0]
@@ -1890,7 +1835,7 @@ class TrackList(tk.Canvas):
                      and self.file_part(int(self._all[r]))[0] == n for c in x}
         seq = [(s, c) for s, cs in parts for c in cs]
         held, clash = set(every), []
-        for s, c in seq:  # (its own folder's channels only take a place)
+        for s, c in seq:  # channels from other tracks that are already here clash
             if s != dst:
                 if c in held:
                     clash.append((s, c))
@@ -1903,10 +1848,9 @@ class TrackList(tk.Canvas):
                 return
             autos, owners = got
         to = {}
-        if clash:  # (those channels are there already: Merge / Move / Cancel, C3)
+        if clash:  # clashing channels: ask Merge, Move or Cancel
             mine = {entry_of(s) for s, _ in parts if s >= HAND}
-            # (Merge is pressed by Enter when nothing would sound different: into a track of yours or Spiderweb's
-            # (made yours on the way), no CC lines; a loaded track's channel may play another instrument)
+            # Enter picks Merge only when calm: a track of yours with no CC or Hz shapes
             calm = dst >= 0 and not any("cc" in sh or "hz" in sh for sh in app.shapes if mine & set(into_ids(sh)))
             free = free_channels(app, held, len(clash))
             got = ask_clash(app, self.name_of(row), sorted({c for _, c in clash}), free, calm, need=len(clash))
@@ -1916,8 +1860,8 @@ class TrackList(tk.Canvas):
                 to = dict(zip(clash, free))
         app.roll.end_typing()
         app.push_undo(name=step or tr("tracks.into_step"))
-        app.own_tracks = self.named()  # (names stick: "Track n" as they show before tracks go)
-        if not autos and whole:  # (whole tracks going: the ones after them would shift, keep_places)
+        app.own_tracks = self.named()  # auto tracks keep the names shown
+        if not autos and whole:  # whole tracks leaving: keep the places of the rows after them
             self.keep_places(min(self.row_of_id(s) for s, _ in parts))
         if autos:
             rows = full_plan(app.file_rows(), self._slots, app.own_tracks, self._filled)
@@ -1927,51 +1871,50 @@ class TrackList(tk.Canvas):
             to = {(mine_now(s), c): n for (s, c), n in to.items()}
             was = {mine_now(s): w for s, w in was.items()}
             seq = [(mine_now(s), c) for s, c in seq]
-            dst, target = mine_now(dst), mine_now(target)  # (Spiderweb's track made yours: its new id, E3 hunt)
-        if target in self.muted:  # (a muted track taking channels: its own stay muted, the ones coming keep theirs)
+            dst, target = mine_now(dst), mine_now(target)  # the auto track's new id once made yours
+        if target in self.muted:  # a muted track keeps its mute; incoming channels keep theirs
             self.muted = (self.muted - {target}) | {(target, c) for c in now}
         srcs = [s for s, _ in parts]
-        # (a tinted track touched = yours, like a drag)
+        # a touched tinted track becomes yours
         app.own_tracks = [{k: v for k, v in t.items() if k != "auto"} if HAND + t["id"] in srcs + [dst] else t
                           for t in app.own_tracks]
         for s, cs in parts:
             if s != dst:
                 move_channels(app, s, set(cs), dst, {c: n for (x, c), n in to.items() if x == s})
                 forget_channels(app, s, cs)
-        # (in their order where dropped; a Moved clash only takes another number, a Merged one is the sub-row there)
+        # in drop order; a Moved clash takes a new number, a Merged one stays its sub-row
         arrived = []
         for s, c in seq:
             n = to.get((s, c), c)
             if (s == dst or (s, c) in to or c not in every) and n not in arrived:
                 arrived.append(n)
         set_order(app, dst, arrived, pos, now)
-        if target != dst and key_part(-1 - target) >= 0 and arrived:  # (a part: the new channels shown on it)
+        if target != dst and key_part(-1 - target) >= 0 and arrived:  # a part shows the new channels
             k, j = self.file_part(target)[0], key_part(-1 - target)
             p, props = app.file_props[k], dict(app.file_props)
             props[k] = dict(p, parts=[dict(q, chs=q["chs"] + [c for c in arrived if c not in q["chs"]])
                                       if q["id"] == j else q for q in p["parts"]])
             app.file_props = props
-        if whole:  # (whole tracks of yours moved in: empty now, gone like Domino's merge)
+        if whole:  # moved whole tracks are removed
             app.own_tracks = [t for t in app.own_tracks if HAND + t["id"] not in srcs or HAND + t["id"] == dst]
         tidy_tracks(app)
-        # (mutes go along: each channel muted there stays muted where it went)
+        # mutes move with their channels
         moved = {(target, to.get((s, c), c)) for s, c in seq if s != dst and (was.get(s) or (s, c) in self.muted)}
         self.muted = {x for x in self.muted if not (whole and x in srcs)
                       and not (isinstance(x, tuple) and (x[0], x[1]) in set(seq) and x[0] != dst)} | moved
         if whole and self.current in srcs:
             self.current = target
         if target in self.open or len(set(now) | set(arrived)) > 1:
-            self.open.add(target)  # (so you see where it went)
+            self.open.add(target)  # opens the target so the channels show
         self.own_changed()
 
     def channel_out(self, src, ch, gap):
-        """Channel ch of your track src dragged out to above row gap (channels_out)."""
+        """Channel ch of your track src dragged out above row gap."""
         self.channels_out([(src, [ch])], gap)
 
     def channels_out(self, parts, gap, step=None):
-        """Sub-rows of your tracks (parts: [(track, [channels])] top down) dragged out to above row gap: ONE TRACK
-        EACH there, side by side in that order (check-in C, user picked), its colours moved in (C2); the first
-        highlighted. One undo step."""
+        """Sub-rows of your tracks ([(track, [channels])] top down) dragged out above row gap: one new track each, side
+        by side in that order (user picked); one undo step."""
         from window.track_channels import forget_channels, move_channels, tidy_tracks
         app = self.app
         seq = [(s, c) for s, cs in parts for c in cs
@@ -1980,7 +1923,7 @@ class TrackList(tk.Canvas):
             return
         app.roll.end_typing()
         app.push_undo(name=step or tr("tracks.out_step"))
-        self.keep_places(gap)  # (Spiderweb's tracks from there on would shift: made yours when they can be)
+        self.keep_places(gap)  # later auto tracks would shift: make them yours first
         new, ids = add_tracks(self.named(), self._slots, self.own_row(gap - 1) if gap > 0 else -1,
                               [c for _, c in seq], app.own_next, self._filled, app.file_rows())
         app.own_next = max(ids) + 1
@@ -1988,17 +1931,17 @@ class TrackList(tk.Canvas):
         for (s, c), v in zip(seq, ids):
             move_channels(app, s, {c}, HAND + v)
             forget_channels(app, s, [c])
-            if (s, c) in self.muted or s in self.muted:  # (its mute goes along)
+            if (s, c) in self.muted or s in self.muted:  # mute goes along
                 self.muted = (self.muted - {(s, c)}) | {HAND + v}
         tidy_tracks(app)
         self.current = HAND + ids[0]
-        self.own_changed(then=lambda: self.name_new(ids))  # (named by their places with the new notes)
+        self.own_changed(then=lambda: self.name_new(ids))  # named by place once their notes arrive
 
     # ------------------------------------------------------------ Split / Join (PLAN #11 D)
 
     def split_track(self, s):
-        """Split into tracks: a mixed track = one track per channel where it was, in its sub-rows' order (the first
-        stays this track, the rest right after it); a loaded one's = parts (the file's notes stay). One undo step."""
+        """Split a mixed track into one track per channel, in sub-row order; a loaded one's split keeps the file's notes
+        as parts."""
         row = self.row_of_id(s)
         if row is None or not self.mixed(row):
             return
@@ -2009,7 +1952,7 @@ class TrackList(tk.Canvas):
         self.current = s
 
     def join_why(self, group):
-        """Join into a mixed track on group: None = it can, else the menu's label saying why not."""
+        """Why a Join into group is not possible: None when it is, else the menu label."""
         if len(group) < 2 or any(self.row_of_id(s) is None for s in group):
             return tr("tracks.join")
         top, *rest = sorted(group, key=self.row_of_id)
@@ -2023,9 +1966,8 @@ class TrackList(tk.Canvas):
         return None
 
     def join_tracks(self, group):
-        """Join into a mixed track: the picked tracks' channels into the topmost, in the list's top-down order (a
-        mixed one's sub-rows together), ONE same-channel question for all (drop_into); a loaded track's rows = its
-        parts joined (parts_into). One undo step."""
+        """Join the picked tracks' channels into the topmost one: one undo step, one clash question; a loaded track's
+        parts join as parts."""
         if self.join_why(group) is not None:
             return
         top, *rest = sorted(group, key=self.row_of_id)
@@ -2048,9 +1990,8 @@ class TrackList(tk.Canvas):
     # ------------------------------------------------------------ a loaded track's parts (PLAN #11 D)
 
     def loaded_drag(self, m):
-        """What m drags when it's a loaded MIDI's channels (user 2026-10-28: they keep the file's notes): [(track
-        list id, track number, [channels])] top down: picked sub-rows of loaded tracks, or dragged PART rows whole;
-        [] = anything else (yours, a loaded track's own row: moved as tracks)."""
+        """What m drags when it is a loaded MIDI's channels: [(track list id, track number, [channels])] top down; []
+        for anything else (user 2026-10-28: they keep the file's notes)."""
         if self.app.loaded is None:
             return []
         chans = self.row_chans()
@@ -2071,8 +2012,8 @@ class TrackList(tk.Canvas):
         return [(s, self.file_part(s)[0], list(chans[self.row_of_id(s)])) for s in group]
 
     def parts_out(self, got, gap, step=None):
-        """A loaded track's channels (loaded_drag's) dragged out above row gap: each a PART row of its own there, in
-        that order (one track each, like yours), the file's notes staying the file's; one undo step."""
+        """A loaded track's channels dragged out above row gap: one part row each, in that order; the file's notes stay;
+        one undo step."""
         app = self.app
         props = {n: dict(p, parts=[dict(q, chs=list(q["chs"])) for q in p.get("parts", ())])
                  for n, p in app.file_props.items()}
@@ -2080,14 +2021,14 @@ class TrackList(tk.Canvas):
         for s, n, cs in got:
             p = props.setdefault(n, {"name": None, "ch": None})
             parts = p.setdefault("parts", [])
-            for q in parts:  # (out of the part it was in)
+            for q in parts:  # taken out of the part they were in
                 q["chs"] = [c for c in q["chs"] if c not in cs]
             parts[:] = [q for q in parts if q["chs"]]
             for c in cs:
                 j = max((q["id"] for q in parts), default=-1) + 1
                 parts.append({"id": j, "chs": [c]})
                 new.append(part_key(n, j))
-                if s in self.muted or (s, c) in self.muted:  # (its mute goes along)
+                if s in self.muted or (s, c) in self.muted:  # mute goes along
                     mutes.add(-1 - part_key(n, j))
         if self.set_parts(props, new, gap, step or tr("tracks.out_step")):
             self.muted = {x for x in self.muted if not (isinstance(x, tuple) and any(
@@ -2095,8 +2036,8 @@ class TrackList(tk.Canvas):
             self.current = -1 - new[0]
 
     def parts_into(self, got, dst, step=None):
-        """A loaded track's channels (loaded_drag's) dropped INTO another row of the same track: into that part, or
-        back onto the track's own row; parts left empty go. One undo step."""
+        """A loaded track's channels dropped into another row of the same track: into that part or the track's own row;
+        one undo step."""
         app = self.app
         n, j = self.file_part(dst)[0], key_part(-1 - dst)
         p = app.file_props.get(n) or {}
@@ -2109,9 +2050,9 @@ class TrackList(tk.Canvas):
         if not props[n]["parts"]:
             props[n].pop("parts")
             if props[n].get("name") is None and props[n].get("ch") is None and not props[n].get("order"):
-                props.pop(n)  # (its Ch rows' order stays, hunt D)
+                props.pop(n)  # the Ch rows' order is kept
         muted = {(s, c) for s, _, cs in got for c in cs if s in self.muted or (s, c) in self.muted}
-        if dst in self.muted:  # (a muted row taking channels: its own stay muted, the ones coming keep theirs)
+        if dst in self.muted:  # a muted row keeps its mute; incoming channels keep theirs
             self.muted = (self.muted - {dst}) | {(dst, c) for c in self.row_chans()[self.row_of_id(dst)]}
         if self.set_parts(props, [], None, step or tr("tracks.into_step")):
             self.muted = {x for x in self.muted if not (isinstance(x, tuple) and (x[0], x[1]) in muted)} | {
@@ -2119,13 +2060,12 @@ class TrackList(tk.Canvas):
             if self.current in [s for s, _, _ in got] and self.row_of_id(self.current) is None:
                 self.current = dst
             if len(self.row_chans()[self.row_of_id(dst)]) > 1:
-                self.open.add(dst)  # (so you see where they went)
+                self.open.add(dst)  # opens the row so the parts show
             self.request_redraw()
 
     def reorder_loaded(self, s, chans, pos):
-        """A loaded folder's Ch rows dragged among themselves (chans in their order, to place pos; None = the end):
-        a new order kept in the project only (a MIDI has none inside a track; channels and notes unchanged). One
-        undo step; dropped where they were = nothing."""
+        """A loaded folder's Ch rows reordered among themselves: order kept in the project only; one undo step; no
+        change = nothing."""
         app = self.app
         now = list(self.row_chans()[self.row_of_id(s)])
         rest = [c for c in now if c not in chans]
@@ -2145,9 +2085,8 @@ class TrackList(tk.Canvas):
         self.set_parts(props, [], None, tr("tracks.order_step"))
 
     def set_parts(self, props, new, gap, step):
-        """app.file_props = props (parts changed) as one undo step: the new parts' rows (their file_order entries)
-        put above row gap (None: right after their track), parts gone left out; your tracks keep their places
-        among the file's rows (from_rows). False = nothing changed."""
+        """Set app.file_props = props as one undo step: new part rows go above row gap (None: after their track); False
+        if nothing changed."""
         app = self.app
         if props == app.file_props:
             return False
@@ -2157,10 +2096,10 @@ class TrackList(tk.Canvas):
                                        and int(self._all[gap]) in ids else len(full))
         live = set(part_keys(props, len(app.loaded.tracks)))
         gone = [r for r in (self.row_of_id(-1 - k) for k in self._part_row if k not in live) if r is not None]
-        first = gap if new else min(gone) if gone else None  # (the first row whose place changes, if any)
+        first = gap if new else min(gone) if gone else None  # first row whose place changes
         app.roll.end_typing()
         app.push_undo(name=step)
-        self.keep_places(first)  # (rows after it shift: Spiderweb's made yours when they can)
+        self.keep_places(first)  # rows after it shift: auto tracks there become yours
         rows = full_plan(app.file_rows(), self._slots, app.own_tracks, self._filled)
         if at is not None:
             rows = rows[:at] + [-1 - k for k in new] + rows[at:]
@@ -2172,8 +2111,7 @@ class TrackList(tk.Canvas):
         return True
 
     def reorder(self, s, chans, pos, now):
-        """Sub-rows dragged among their own folder's (your track s; chans in their order; now = the folder's order):
-        a new place, kept in the save only (PLAN #11 decision 8). One undo step; dropped where they were =
+        """Sub-rows of your track s reordered among its own: order kept in the save only; one undo step; unchanged =
         nothing."""
         from window.track_channels import set_order
         app = self.app
@@ -2201,7 +2139,7 @@ class TrackList(tk.Canvas):
             self.move_drag(y)
 
     def end_move(self):
-        """The drag of tracks over (or called off): its line goes."""
+        """End the drag of tracks (or cancel it): its line goes."""
         m, self._move = self._move, None
         if m is not None:
             if m["job"] is not None:
@@ -2212,16 +2150,14 @@ class TrackList(tk.Canvas):
                 self.request_redraw()
 
     def move_tracks(self, gap):
-        """The dragged tracks (moving) put together above row gap, in their order: one undo step. Spiderweb's
-        automatic tracks among them become yours first (take_tracks). A loaded MIDI's tracks moved = app.file_order
-        (the list and the export follow it; the piano roll keeps drawing in the file's order, user 2026-10-26 B).
-        Nothing moves when they're there already."""
+        """Put the dragged tracks together above row gap, in their order: one undo step; auto tracks become yours first;
+        a loaded MIDI's order goes to file_order, the piano roll keeps the file's order (user 2026-10-26 B)."""
         app = self.app
         group = self.moving()
-        # (every track, also tinted ones left out of the list)
+        # every track, also the tinted ones hidden from the list
         full = full_plan(app.file_rows(), self._slots, app.own_tracks, self._filled)
         ids = [r if type(r) is int else HAND + r["id"] for r in full]
-        # (above a row waiting for its MIDI, listed first: the top)
+        # a row waiting for its MIDI sorts first; a gap row not listed means the top
         at = (ids.index(int(self._all[gap])) if int(self._all[gap]) in ids else 0) if gap < len(self._all) \
             else len(full)
         rows = move_rows(full, {ids.index(s) for s in group if s in ids}, at)
@@ -2235,41 +2171,40 @@ class TrackList(tk.Canvas):
             autos, owners = got
         app.roll.end_typing()
         app.push_undo(name=tr("tracks.move_step"))
-        # (names stick: "Track n" as they show before the move; Spiderweb's tracks made yours when they can be)
+        # names stick as shown before the move
         if autos:
             taken, rows = self.take_named(autos, owners, rows)
-        else:  # (from the first row whose place changes)
+        else:  # from the first row whose place changes
             taken = self.keep_places(min([gap] + [self.row_of_id(s) for s in group if self.row_of_id(s) is not None]))
             rows = [{"id": taken[x]} if type(x) is int and x in taken else x for x in rows]
         moved = {s - HAND for s in group if s >= HAND} | set(taken.values())
-        # (a tinted track dragged = yours, like Properties)
+        # a dragged tinted track becomes yours
         app.own_tracks = [{k: v for k, v in t.items() if k != "auto"} if t["id"] in moved else t
                           for t in from_rows(rows, self._slots, app.own_tracks, self._filled)]
         if app.loaded is not None:
-            # (the removed ones after them: the order holds every track of the file)
+            # removed tracks follow, so file_order holds every track
             app.file_order = clean_file_order([-1 - r for r in rows if type(r) is int and r < 0] + app.file_gone)
         self.own_changed()
         if taken:
             app.status.config(text=trn("tracks.made_yours", len(taken), n=len(taken)))
 
     def snapshot(self, quiet=False):
-        """Touching an automatic track makes them ALL yours (dragged, Properties): (every automatic slot, the shapes on
-        them), or None when one can't go in (status line; quiet: none, keep_places)."""
+        """Touching an automatic track makes all of them yours: returns ([auto slots], [owner ids]), or None when one
+        can't go in."""
         from window.app import can_go_in, placed_on
         app = self.app
         r = app.rendered
-        # (EVERY automatic track is taken, empty ones too, with every shape on them: nothing pinned, no track split in
-        # two, nothing handed out again, only the order changes, like Domino's; user 2026-10-26, after pinned colours
-        # kept empty tracks between them and the music left behind got new channels / gap tracks)
+        # every automatic track is taken, empty ones too, with every shape on them: nothing pinned or split, only the
+        # order changes (user 2026-10-26: pinned colours kept empty tracks between them)
         autos = [int(s) for s in self._slots]
         owners = set(np.unique(r[r[:, 4] < OWN0, 5]).tolist()) if len(r) else set()
-        # (a shape with no notes of its own now, e.g. all merged into others' in Single channel: it'd come back on a
-        # track of Spiderweb's later)
+        # a shape with no notes left still gets its track taken, or it would come back on one of Spiderweb's
         noted = set(np.unique(r[:, 5]).tolist()) if len(r) else set()
         chans = app.own_channels()
         owners |= {i for i, sh in enumerate(app.shapes)
                    if i not in noted and can_go_in(sh) and not placed_on(sh, chans)}
-        owners |= {i for i, sh in enumerate(app.shapes) if any(v < 0 for v in placed_on(sh, chans))}  # (pinned)
+        owners |= {i for i, sh in enumerate(app.shapes) if any(v < 0 for v in placed_on(sh, chans))}  # pinned shapes
+        # count too
         owners = sorted(owners)
         if any(not can_go_in(app.shapes[i]) for i in owners if i < len(app.shapes)):
             if not quiet:
@@ -2278,11 +2213,9 @@ class TrackList(tk.Canvas):
         return autos, owners
 
     def keep_places(self, first=0):
-        """Before the list's order changes from row `first` on (a move, a drag in / out, Add / Remove Track; in the
-        undo step made already): when one of Spiderweb's automatic tracks is at or after it (its place number would
-        shift), they're made yours, named "Track n" as they show (user 2026-10-28: names stick; untouched order =
-        as before). Only when every shape on them can go in (an image / mask / Hz bass can't): else they all stay
-        Spiderweb's, counted by place, and nothing is refused. Yours are named either way. {slot: new id}."""
+        """Before the order changes from row first on, Spiderweb's tracks there become yours if every shape on them can
+        go in (an image / mask / Hz bass can't; user 2026-10-28: names stick). Else they stay Spiderweb's and nothing is
+        refused. Returns {slot: new id}."""
         app = self.app
         if first is None or not any(0 <= int(s) < HAND for s in self.tracks()[max(first, 0):]):
             app.own_tracks = self.named()
@@ -2293,35 +2226,34 @@ class TrackList(tk.Canvas):
             return {}
         rows = full_plan(app.file_rows(), self._slots, app.own_tracks, self._filled)
         taken, rows = self.take_named(*got, rows)
-        app.own_tracks = from_rows(rows, self._slots, app.own_tracks, self._filled)  # (in their places)
+        app.own_tracks = from_rows(rows, self._slots, app.own_tracks, self._filled)
         self.tracks()
         if taken:
             app.status.config(text=trn("tracks.made_yours", len(taken), n=len(taken)))
         return taken
 
     def take_all(self, autos, owners, rows):
-        """snapshot's tracks made yours (in the undo step made already): ({slot: its new id}, rows (full_plan's) with
-        them in place); the highlight, picks, mutes go along."""
+        """Makes the automatic tracks yours (in the undo step already made) and moves the highlight, picks and mutes
+        along. Returns ({slot: new id}, rows)."""
         app = self.app
         taken = self.take_tracks(autos, owners)
         if taken:
-            app.start_track = False  # (an empty Track 1 is yours now: not listed twice)
+            app.start_track = False  # empty Track 1 is yours now: not listed twice
             rows = [{"id": taken[x]} if type(x) is int and x in taken else x for x in rows]
 
-            def mine_now(s):  # (an automatic track taken: its new id)
+            def mine_now(s):
                 return HAND + taken[s] if s in taken else s
             self.current = None if self.current is None else mine_now(self.current)
             self.selected = set(map(mine_now, self.selected))
             self.map_muted(mine_now)
             self.map_behind(mine_now)
-            app.shapes_changed()  # (its shapes on the new tracks: the automatic tracks as they are after)
+            app.shapes_changed()
             app.after_notes(self.tracks)
         return taken, rows
 
     def take_tracks(self, autos, owners):
-        """Spiderweb's automatic tracks autos (slots) made yours (group C, user 2026-10-26: touching a track makes it
-        yours): a track of yours on each one's channel, and every shape with notes there (owners) laid on it, its
-        colours on other automatic tracks pinned there (B11). {slot: the new track's id}."""
+        """Makes the automatic tracks yours, each on its channel, and lays their shapes on them (user 2026-10-26:
+        touching a track makes it yours). Returns {slot: new id}."""
         from window.app import entry_slot, placed_on
         app = self.app
         use10, r, chans = app.picture_use10, app.rendered, app.own_channels()
@@ -2332,13 +2264,12 @@ class TrackList(tk.Canvas):
             own.append({"id": v, "name": "", "ch": slot_track_channel(s, use10)[1], "after": -1})
             taken[s] = v
         multi = app.channel_mode.get() == "auto"
-        # (the notes sorted by shape once, each shape's read from there: a search through every note per shape took
-        # 2 s with 1000 shapes, hunt 2026-10-26)
+        # Sorted once: a search per shape was slow.
         by = np.argsort(r[:, 5], kind="stable")
         whose = r[by, 5]
         for i in owners:
             sh = app.shapes[i]
-            if placed_on(sh, chans):  # (laid already: its entries on these tracks now go to the new ones)
+            if placed_on(sh, chans):  # Already laid: only its entries move to the new tracks.
                 rule = sh.get("slots10") if isinstance(sh.get("slots10"), bool) else None
                 for key in ("into", "into_rest"):
                     if sh.get(key) is not None:
@@ -2347,24 +2278,23 @@ class TrackList(tk.Canvas):
                 continue
             a, b = np.searchsorted(whose, [i, i + 1])
             mine = r[by[a:b]]
-            slots = app.colour_slots(sh, mine) if len(mine) else [autos[0]]  # (no notes now: the first one)
-            # (Single channel / As drawn: one track, all colours on it; a shape keeping its own channels in every
-            # mode, e.g. an Extract, keeps every track, hunt 2026-10-26; a Domino paste too, user 2026-11-01)
+            slots = app.colour_slots(sh, mine) if len(mine) else [autos[0]]  # no notes: the first track
+            # Single channel / As drawn: one track. A shape keeping its own channels, or a Domino paste (user
+            # 2026-11-01), keeps every track.
             entries = [taken.get(s, -1 - s) for s in (slots if multi or pinned_slots(sh, "single") or pasted_notes(sh)
                                                       else slots[:1])]
             for key in ("cols", "into_gap", "into_rest", "slots10"):
                 sh.pop(key, None)
             sh["into"] = entries
-            if any(v < 0 for v in entries):  # (fit_into's channel rule for automatic tracks it's pinned on)
+            if any(v < 0 for v in entries):  # channel rule as in fit_into
                 sh["slots10"] = bool(use10) and any(slot_track_channel(-1 - v, use10)[1] == 9
                                                      for v in entries if v < 0)
         app.own_tracks = own
         return taken
 
     def on_right(self, e):
-        """Right-click a speaker: only this track plays (solo), again: every track (like many MIDI programs).
-        The names (and below them): the tracks' menu (track_menu); the notes' picture / a ruler band: the edit menu
-        (edit_menu; user 2026-10-26, Domino's). Nothing while a drag is held (the piano roll's rule, hunt 10-26)."""
+        """Right-click a speaker: solo that track, again: all tracks. Names: track_menu; notes: edit_menu (user
+        2026-10-26: like Domino's). Nothing while a drag is held."""
         if self.busy() or getattr(e, "state", 0) & 0x100:
             return
         row = self.row_at(e.y)
@@ -2378,7 +2308,7 @@ class TrackList(tk.Canvas):
         line = self.line_at(e.y)
         c = int(self.lines()[1][line]) if line is not None else -1
         alone = every - {slot}
-        if c >= 0:  # (a folder's Ch row: only that channel heard, its folder's other channels muted too; hunt C)
+        if c >= 0:  # a folder's Ch row: its other channels muted too
             alone |= {(slot, x) for x in self.row_chans()[row] if x != c}
         self.muted = set() if self.muted == alone else alone
         self.tip.hide()
@@ -2386,16 +2316,15 @@ class TrackList(tk.Canvas):
         self.app.play_changed()
 
     def edit_menu(self, e):
-        """Right-click on the notes' picture: Cut / Copy / Paste / Delete, Copy to Domino, Select all, each what its
-        key does in the list. Outside the boxes: they're dropped first (like a click), the items needing one greyed.
-        The play line and the highlight stay."""
+        """Right-click on the notes: edit items. Outside the boxes they're dropped first; box items grey out when none
+        are left."""
         self.tip.hide()
         if self.busy():
             return
         if not self.box_at(e.x, e.y):
             self.drop_boxes()
         has = "normal" if self.boxes else "disabled"
-        on_cond = self.row_at(e.y) == CONDUCTOR_ROW  # (Paste there = the tempo, as with the row highlighted)
+        on_cond = self.row_at(e.y) == CONDUCTOR_ROW  # Paste on the Conductor row = the tempo
         menu = tk.Menu(self, tearoff=0)
         for item in ((tr("menu.cut"), tr("roll_menu.ctrl_x"), self.key_cut, has),
                      (tr("menu.copy"), tr("roll_menu.ctrl_c"), self.key_copy, has),
@@ -2412,22 +2341,19 @@ class TrackList(tk.Canvas):
             menu.tk_popup(e.x_root, e.y_root)
         finally:
             menu.grab_release()
-            self.menu_shut = time.perf_counter()  # (the click that closed it does nothing: on_press)
+            self.menu_shut = time.perf_counter()  # the click that closes a menu is ignored (on_press)
 
     # ------------------------------------------------------------ own tracks (added by hand: files/own_tracks.py)
 
     def track_menu(self, e, row):
-        """Right-click on a row / below them (like Domino's): the row is highlighted (All tracks: none), then Add
-        Track, Add Tracks…, Remove Track, Properties…. row: the track list row clicked (ALL_ROW / CONDUCTOR_ROW: new
-        tracks before them all; the Conductor row and None = below the tracks: the highlight stays). The play line
-        stays put."""
+        """Track list's right-click menu. row: the row clicked (None / Conductor row = below the tracks)."""
         self.tip.hide()
         s = int(self.tracks()[row]) if row is not None and row >= 0 else None
         line = self.line_at(e.y) if getattr(e, "y", None) is not None and s is not None else None
-        if line is not None and int(self.lines()[1][line]) >= 0:  # (a folder's Ch row: the channels' menu)
+        if line is not None and int(self.lines()[1][line]) >= 0:
             return self.ch_menu(e, row, int(self.lines()[1][line]))
-        # (on one of several selected tracks: they stay selected and the menu works on them all, like Domino's;
-        # else highlighted first, like a click; user 2026-10-26)
+        # On one of several picked tracks the menu works on them all; else the row is highlighted first (user
+        # 2026-10-26).
         if row not in (None, CONDUCTOR_ROW) and s not in self.picked_tracks():
             self.current, self.selected = s, set()
             self.shown_changed()
@@ -2438,7 +2364,7 @@ class TrackList(tk.Canvas):
         menu.add_command(label=tr("tracks.add_track"), command=lambda: self.add_own(row, [self.next_channel(row)]))
         menu.add_command(label=tr("tracks.add_tracks"), command=lambda: self.ask_add(row))
         menu.add_separator()
-        # (PLAN #11 D: Split on a folder alone, Join on 2+ picked)
+        # Split: a folder alone. Join: 2+ picked.
         menu.add_command(label=tr("tracks.split"), command=lambda: self.split_track(s),
                          state="normal" if len(group) == 1 and row is not None and row >= 0 and self.mixed(row)
                          else "disabled")
@@ -2448,7 +2374,7 @@ class TrackList(tk.Canvas):
         menu.add_separator()
         menu.add_command(label=tr("tracks.remove_track"), command=lambda: self.remove_tracks(gone),
                          state="normal" if gone else "disabled")
-        # (a folder: one channel for the track would put every channel's notes on it, user 2026-10-28)
+        # A folder: one channel would put all its channels' notes on the track (user 2026-10-28).
         mixed = row is not None and row >= 0 and self.mixed(row)
         menu.add_command(label=tr("tracks.properties_mixed" if mixed else "tracks.properties"),
                          command=lambda: self.ask_properties(s),
@@ -2457,12 +2383,11 @@ class TrackList(tk.Canvas):
             menu.tk_popup(e.x_root, e.y_root)
         finally:
             menu.grab_release()
-            self.menu_shut = time.perf_counter()  # (the click that closed it does nothing: on_press)
+            self.menu_shut = time.perf_counter()
 
     def ch_menu(self, e, row, c):
-        """Right-click on a folder's Ch row (hunt C, user 2026-10-28): picked like a click unless it's one of the Ch rows
-        picked; Add Track / Add Tracks… (after its track), Remove channel(s) = the picked Ch rows of your tracks
-        (remove_chans; a loaded MIDI's own channels move in stage D), Properties greyed (a channel isn't a track)."""
+        """Right-click on a folder's Ch row (user 2026-10-28): its channel menu; Properties greyed, a channel isn't a
+        track."""
         pair = (int(self.tracks()[row]), c)
         if pair not in self.picked_chans():
             self.current, self.selected = pair[0], set()
@@ -2474,7 +2399,7 @@ class TrackList(tk.Canvas):
         menu.add_command(label=tr("tracks.add_track"), command=lambda: self.add_own(row, [self.next_channel(row)]))
         menu.add_command(label=tr("tracks.add_tracks"), command=lambda: self.ask_add(row))
         menu.add_separator()
-        menu.add_command(label=trn("tracks.remove_chans", max(len(pairs), 1), n=len(pairs)),  # (yours only)
+        menu.add_command(label=trn("tracks.remove_chans", max(len(pairs), 1), n=len(pairs)),  # yours only
                          command=lambda: self.remove_chans(pairs), state="normal" if pairs else "disabled")
         menu.add_command(label=tr("tracks.properties"), state="disabled")
         try:
@@ -2484,9 +2409,8 @@ class TrackList(tk.Canvas):
             self.menu_shut = time.perf_counter()
 
     def remove_chans(self, pairs):
-        """Remove channel(s): the picked Ch rows (pairs (your track, channel)) gone with your notes on them, like
-        Remove Track for a track (remove_own): a shape wholly on them goes, one with other colours elsewhere keeps
-        those as plain notes on their tracks; an empty Ch row just goes. The tracks stay. One undo step."""
+        """Remove channel(s): picked Ch rows of your tracks, with their notes (partly used shapes keep the rest as plain
+        notes). The tracks stay. One undo step."""
         from window.app import colours_apart, placed_on
         from window.track_channels import forget_channels, laid_channels, tidy_tracks
         app = self.app
@@ -2500,19 +2424,19 @@ class TrackList(tk.Canvas):
             if not ids:
                 continue
             drop = [k for k, vc in enumerate(zip(ids, laid_channels(app, sh, ids, own))) if vc in want]
-            if not multi and not colours_apart(sh, "single"):  # (Single channel / As drawn: every colour on the
-                drop = list(range(len(ids))) if 0 in drop else []        # first one; a Domino paste keeps its tracks)
+            if not multi and not colours_apart(sh, "single"):  # Single channel / As drawn: one track for all colours.
+                drop = list(range(len(ids))) if 0 in drop else []  # a Domino paste keeps its tracks
             if drop:
                 hit[i] = (ids, drop)
         gone = {i for i, (ids, drop) in hit.items() if len(drop) == len(ids)}
         part = sorted(set(hit) - gone)
 
-        def keep_rows(rows_of):  # (plain_copies' rows: the 5th column = each note's colour's place in its list)
+        def keep_rows(rows_of):  # 5th column: each note's colour place in its list.
             return {i: rows[~np.isin(np.minimum(rows[:, 4], len(hit[i][0]) - 1), hit[i][1])]
                     for i, rows in rows_of.items()}
         app.roll.end_typing()
         plain = app.plain_copies(part, together=keep_rows) if part else {}
-        for i, sh in plain.items():  # (its colours left, in order: each on the track + channel it was on)
+        for i, sh in plain.items():  # Its other colours stay, each on its track and channel.
             ids, drop = hit[i]
             old = app.shapes[i]
             laid = laid_channels(app, old, ids, own)
@@ -2537,8 +2461,7 @@ class TrackList(tk.Canvas):
             app.status.config(text=" ".join(said))
 
     def own_row(self, row):
-        """A track list row as own_tracks.add_tracks' row (-1 = before them all: the Conductor / All tracks row;
-        None = after them all)."""
+        """Track list row as add_tracks' row: -1 = before them all, None = after them all."""
         if row is None:
             return None
         if row < 0:
@@ -2546,15 +2469,14 @@ class TrackList(tk.Canvas):
         own = self.app.own_tracks
         if len(self._hand) == len(own) and not self.app.waiting_rows():
             return row
-        # (tinted tracks left out of the list, App.own_written: the row among all of them; a row waiting for its
-        # MIDI, listed first: before them all)
+        # The list leaves out tinted tracks: count the row among all of them.
         s = int(self._all[row])
         full = [r if type(r) is int else HAND + r["id"]
                 for r in full_plan(self.app.file_rows(), self._slots, own, self._filled)]
         return full.index(s) if s in full else -1
 
     def row_channel(self, row):
-        """The channel (0-15) of the track in row, None for none (the Conductor row, a loaded track without notes)."""
+        """Channel (0-15) of the track in row; None if it has none."""
         if row is None or row < 0 or row >= len(self.tracks()):
             return None
         s = int(self.tracks()[row])
@@ -2565,9 +2487,8 @@ class TrackList(tk.Canvas):
         return slot_track_channel(s, self.app.picture_use10)[1]
 
     def next_channel(self, row=None):
-        """Add Track's channel, like Domino's: the lowest channel no track uses yet (Spiderweb's own, the ones added
-        by hand, a loaded MIDI's); all used: the one fewest tracks use (lowest first: 1, 2, 3... again, on port A,
-        user 2026-10-26: not port B). Channel 10 skipped while "Use channel 10" is off."""
+        """Add Track's channel: the least used, lowest first (user 2026-10-26: port A first, not B). Channel 10 only if
+        "Use channel 10" is on."""
         counts = [0] * 16
         for r in range(len(self.tracks())):
             ch = self.row_channel(r)
@@ -2577,17 +2498,15 @@ class TrackList(tk.Canvas):
         return min(chs, key=lambda c: (counts[c], c))
 
     def set_own(self, new, name):
-        """The own tracks replaced by new (one undo step called name)."""
+        """Replaces the own tracks with new, in one undo step named name."""
         app = self.app
         app.push_undo(name=name)
         app.own_tracks = new
         self.own_changed()
 
     def own_changed(self, then=None):
-        """The own tracks changed (set_own): the list, its picker and the notes again (a channel changed: the shapes
-        drawn into the track take it; shapes_changed does the status line, title and autosave). The notes first:
-        the old ones may belong to shapes Remove Track just deleted. The list once they're made (a big project:
-        made in the background, App.after_notes), then then()."""
+        """Refreshes after the own tracks changed: notes first (old ones may belong to deleted shapes), then the list,
+        then() last."""
         self.app.shapes_changed()
 
         def listed():
@@ -2598,19 +2517,16 @@ class TrackList(tk.Canvas):
         self.app.after_notes(listed)
 
     def named(self, own=None, ids=None):
-        """own (default: the app's) with the unnamed tracks of yours listed now named "Track n" by their place now
-        (ids: only those). NAMES STICK (user 2026-10-28: place numbers shifted when tracks moved): done as a track is
-        made, and before anything moves them (older projects, tinted tracks); written into the MIDI like a
-        Properties name."""
+        """Own tracks, unnamed ones named "Track n" by place (ids limits it). Call before anything moves tracks: names
+        stick (user 2026-10-28)."""
         own = self.app.own_tracks if own is None else own
         rows = {int(s): k for k, s in enumerate(self.tracks())}
         return [dict(t, name=clean_name(tr("tracks.name", n=rows[HAND + t["id"]] + 1)))
                 if not t["name"] and HAND + t["id"] in rows and (ids is None or t["id"] in ids) else t for t in own]
 
     def take_named(self, autos, owners, rows):
-        """take_all with names that stick (user 2026-10-28): every unnamed track of yours named by its place first,
-        then Spiderweb's automatic tracks made yours named by the place they had (taking them lists them last for a
-        moment). In the undo step made already."""
+        """take_all, with unnamed tracks named by place first; taken automatic tracks keep the place they had, read
+        before taking (user 2026-10-28)."""
         app = self.app
         app.own_tracks = self.named()
         was = {int(s): k for k, s in enumerate(self.tracks())}
@@ -2621,7 +2537,7 @@ class TrackList(tk.Canvas):
         return taken, rows
 
     def name_new(self, ids):
-        """The new tracks of yours ids named by where they show (named), in the undo step that made them."""
+        """Names the new tracks ids by place, in the undo step that made them."""
         got = self.named(ids=set(ids))
         if got != self.app.own_tracks:
             self.app.own_tracks = got
@@ -2629,22 +2545,21 @@ class TrackList(tk.Canvas):
             self.request_redraw()
 
     def add_own(self, row, chs, port=0):
-        """One track per channel in chs (all on port), after row (own_row), the first of them highlighted; named where
-        they show (the others named first: none shifts)."""
+        """One track per channel in chs, after row (own_row); the first one is highlighted."""
         app = self.app
         app.push_undo(name=tr("tracks.add_step" if len(chs) == 1 else "tracks.add_many_step"))
-        # (Spiderweb's tracks after it would shift: made yours when they can be; at the end nothing shifts)
+        # Spiderweb's tracks after it are made yours first: none shift.
         self.keep_places(None if row is None else max(row, -1) + 1)
         new, ids = add_tracks(self.named(), self._slots, self.own_row(row), chs, app.own_next, self._filled,
                               app.file_rows(), port)
         app.own_next = max(ids) + 1
         app.own_tracks = new
-        def shown():  # (once the notes are made: named by their places, highlighted, scrolled into view)
+        def shown():
             self.name_new(ids)
             self.current = HAND + ids[0]
             self.shown_changed()
             at = self.row_of_id(self.current)
-            if at is not None:  # (in view)
+            if at is not None:
                 y = self.row_y(at)
                 h = self.winfo_height() - self.area()[1]
                 if y < self.top or y + self.row_h > self.top + h:
@@ -2654,26 +2569,25 @@ class TrackList(tk.Canvas):
         self.own_changed(then=shown)
 
     def ask_add(self, row):
-        """Add Tracks…: one track per channel ticked in its window, after row."""
+        """row: the track it goes after; the channels come from its window."""
         got = AddTracksBox(self, self.app.picture_use10).run()
         if got:
             self.add_own(row, *got)
 
     def has_properties(self, s):
-        """Properties… works on it: yours, Spiderweb's (made yours first), a loaded MIDI's (loaded, not damaged)."""
+        """True if Properties works on track s: yours, Spiderweb's, or a whole loaded MIDI track (not a part)."""
         if s is None:
             return False
         if s >= 0:
             return True
         lm, n = self.app.loaded, -1 - s
-        if self.file_part(s)[1] is not None:  # (a part / a track with parts: their channels are fixed, PLAN #11 D)
+        if self.file_part(s)[1] is not None:  # Parts keep their channels: no Properties.
             return False
         return lm is not None and n < len(lm.mf.tracks) and lm.mf.tracks[n].whole
 
     def ask_properties(self, s):
-        """Properties…: its name, channel and port in a small window. Yours: changed as it is; a loaded MIDI's: kept
-        as the file's track's new name / channel / port (app.file_props, written again on export, group E);
-        Spiderweb's: every automatic track made yours first (dragging's rule), then it's changed."""
+        """Properties window for track s. A loaded MIDI's values go to app.file_props; Spiderweb's track is made yours
+        first."""
         if not self.has_properties(s):
             return
         own = self.own_track(s)
@@ -2694,9 +2608,10 @@ class TrackList(tk.Canvas):
             self.set_auto_properties(s, *got)
 
     def set_file_props(self, n, name, ch, port=None):
-        """A loaded MIDI's track n given a new name / channel / port (the file's own = none kept): one undo step."""
+        """Track n of the loaded MIDI: name / channel / port kept only where they differ from the file's. One undo
+        step."""
         t = self.app.loaded.tracks[n]
-        # (its own channel = nothing to change, unless its notes use several: OK puts them all on it, hunt 10-26)
+        # Several channels in its notes: OK puts them all on the chosen one.
         alone = np.count_nonzero(t.chn) <= 1
         had = self.app.file_props.get(n) or {}
         mine = {"name": None if name == (t.name or "") else name,
@@ -2704,7 +2619,7 @@ class TrackList(tk.Canvas):
         if port is not None and port != file_port(t):
             mine["port"] = port
         new = dict(self.app.file_props)
-        extra = {k: v for k, v in had.items() if k in ("parts", "order")}  # (kept as they were)
+        extra = {k: v for k, v in had.items() if k in ("parts", "order")}  # Parts and order are kept.
         if mine["name"] is None and mine["ch"] is None and "port" not in mine and not extra:
             new.pop(n, None)
         else:
@@ -2717,8 +2632,7 @@ class TrackList(tk.Canvas):
         self.own_changed()
 
     def set_auto_properties(self, s, name, ch, port=0):
-        """One of Spiderweb's tracks given a name / channel / port: every automatic track made yours (snapshot), then
-        this one changed, one undo step."""
+        """Spiderweb's track s gets name, channel, port. All automatic tracks are made yours first. One undo step."""
         app = self.app
         got = self.snapshot()
         if got is None:
@@ -2737,39 +2651,35 @@ class TrackList(tk.Canvas):
         own = self.own_track(s)
         if own is None or (own["name"], own["ch"], own.get("port", 0)) == (name, ch, port):
             return
-        # (a track Spiderweb added for a shape's colours: changed by hand = yours, kept even when unused)
+        # Changed by hand, it becomes yours (its auto flag goes) and stays even when unused.
         mine = {k: v for k, v in own.items() if k != "auto"}
         self.set_own([with_port(dict(mine, name=name, ch=ch), port) if t is own else t for t in self.app.own_tracks],
                      tr("tracks.properties_step"))
 
     def on_double(self, e):
-        """Double-click a track's name: its Properties (like Domino's). Any other second click = a click (Tk gives a
-        double-click binding the press instead of <ButtonPress-1>)."""
+        """Double-click on a name: Properties. Also runs on_press (Tk sends no single press for it)."""
         self.on_press(e)
         row = self.row_at(e.y)
         if row is not None and row >= 0 and e.x < self.name_w and not self.on_speaker(e.x) and e.x > FOLD_W * self.scale:
-            if self.mixed(row):  # (a folder / its Ch rows: as the menu's greyed item says, hunt C)
+            if self.mixed(row):  # A folder has no Properties.
                 return self.app.status.config(text=tr("tracks.properties_mixed_why"))
             self.ask_properties(int(self.tracks()[row]))
 
     def removable(self, s):
-        """Remove Track works on it (group E: every track but a loaded MIDI's holding the song's tempo / time / key
-        signatures (the Conductor) or a damaged one: those are only ever copied as they are)."""
+        """True if Remove Track works on s: not a loaded MIDI's conductor (tempo, time, key) or a damaged track."""
         if s >= 0:
             return True
         lm, n = self.app.loaded, -1 - s
-        if lm is None:  # (waiting for its MIDI: shapes drawn into it)
+        if lm is None:  # No MIDI loaded yet (shapes drawn into it): removable.
             return True
-        if self.file_part(s)[1] is not None:  # (a part / a track with parts: dragged back first, PLAN #11 D)
+        if self.file_part(s)[1] is not None:  # Parts: dragged back first.
             return False
         return (n < len(lm.mf.tracks) and lm.mf.tracks[n].whole
                 and n not in tempo_tracks(lm, (TEMPO, TIME_SIG, KEY_SIG)))
 
     def remove_tracks(self, ss):
-        """Remove Track: yours alone = remove_own; with Spiderweb's / a loaded MIDI's = every note on them deleted
-        (track_moves: shapes wholly on them go, the rest of others stays as plain notes, a loaded MIDI's = deleted
-        notes) and the tracks with them, one undo step (Spiderweb's go once empty, a loaded MIDI's are left out of
-        the list and the export: app.file_gone)."""
+        """Remove Track: yours via remove_own; else their notes are deleted (shapes wholly on them go). A loaded MIDI's
+        track is left out of the list and export (app.file_gone). One undo step."""
         if all(self.own_track(s) is not None for s in ss):
             return self.remove_own(ss)
         from window.track_moves import box_job
@@ -2782,10 +2692,8 @@ class TrackList(tk.Canvas):
         box_job(self.app, boxes, "remove", extra={"ids": list(ss), "own": own, "files": files})
 
     def remove_own(self, ss):
-        """Remove Track on the tracks ss (own tracks only, for now; several = the selected ones): the shapes drawn
-        into them go with them (like Domino), in the same undo step. A shape with only SOME of its colours on them
-        (hunt 2026-10-26, user's pick: like Domino, only those notes go) becomes plain notes of its other colours,
-        each still on its track; the status line counts both."""
+        """Removes own tracks ss with the shapes drawn into them, in one undo step. A shape with only some colours on
+        them keeps the rest as plain notes (user's pick: only those notes go)."""
         from window.app import placed_on
         owns = [t for t in map(self.own_track, ss) if t is not None]
         if not owns:
@@ -2795,29 +2703,29 @@ class TrackList(tk.Canvas):
         if self.current in ss:
             self.current = None
         self.selected -= set(ss)
-        app.roll.end_typing()  # (first: it refreshes the panel, which must still see the old shapes)
+        app.roll.end_typing()  # First: the panel still needs the old shapes.
         own = app.own_channels()
         laids = [placed_on(sh, own) for sh in app.shapes]
         hit = {i: laid for i, laid in enumerate(laids) if any(v in ids for v in laid)}
         gone = {i for i, laid in hit.items() if all(v in ids for v in laid)}
         part = sorted(set(hit) - gone)
 
-        def drop(rows_of):  # (plain_copies' rows: the 5th column = each note's colour's place in its list)
+        def drop(rows_of):  # 5th column: each note's colour place.
             return {i: rows[~np.isin(np.minimum(rows[:, 4], len(hit[i]) - 1),
                                      [k for k, v in enumerate(hit[i]) if v in ids])] for i, rows in rows_of.items()}
         plain = app.plain_copies(part, together=drop) if part else {}
-        for i, sh in plain.items():  # (its colours left, in order: each on the track it was on)
+        for i, sh in plain.items():  # Its other colours stay on their tracks.
             sh["into"] = [v for v in hit[i] if v not in ids]
         gone |= set(part) - set(plain)
         app.push_undo(name=tr("tracks.remove_step" if len(owns) == 1 else "tracks.remove_many_step"))
-        # (Spiderweb's tracks after them would shift: made yours when they can be)
+        # Spiderweb's tracks after them are made yours first: none shift.
         self.keep_places(min((r for r in map(self.row_of_id, ss) if r is not None), default=None))
         app.put_plain(plain)
         for i in sorted(gone, reverse=True):
             del app.shapes[i]
         rest = [i - sum(j < i for j in gone) for i in sorted(app.sels - gone)]
         app.select_many(rest, max(rest, default=None))
-        # (names stick: the ones after them keep the "Track n" they showed)
+        # Names stick: later tracks keep their "Track n".
         app.own_tracks = [t for t in self.named() if t["id"] not in ids]
         self.own_changed()
         said = []
@@ -2835,11 +2743,12 @@ class TrackList(tk.Canvas):
         return abs(x - self.speaker_x()) <= 9 * self.scale
 
     def pick_pointer(self, e):
-        """The mouse pointer for where e is; its row (row_at)."""
+        """Mouse pointer for event e over the track list; returns its row."""
         row = self.row_at(e.y)
-        cursor = SELECT_CURSOR if row is not None and e.x >= self.name_w else "arrow"  # (the Select tool's, like
-        if self.box_at(e.x, e.y):                                                       # many MIDI programs)
-            # (a ruler band: drag what it holds sideways; a box: moved, the piano roll's)
+        cursor = SELECT_CURSOR if row is not None and e.x >= self.name_w else "arrow"  # Select tool's pointer, as in
+        # many MIDI programs.
+        if self.box_at(e.x, e.y):
+            # Ruler band: drag sideways; a box: moved, as in the piano roll.
             cursor = "sb_h_double_arrow" if e.y < self.ruler_h else "fleur"
         if getattr(self, "_cursor", None) != cursor:
             self._cursor = cursor
@@ -2850,7 +2759,7 @@ class TrackList(tk.Canvas):
         row = self.pick_pointer(e)
         line = self.line_at(e.y) if row is not None and row >= 0 else None
         c = int(self.lines()[1][line]) if line is not None else -1
-        if c >= 0 and e.x < self.name_w:  # (a folder's sub-row)
+        if c >= 0 and e.x < self.name_w:
             slot = int(self.tracks()[row])
             if self.on_speaker(e.x):
                 off = slot in self.muted or (slot, c) in self.muted
@@ -2872,13 +2781,13 @@ class TrackList(tk.Canvas):
         if text != self.tip.text:
             self.tip.hide()
             self.tip.text = text
-            if not e.state & self.tip.BUTTONS:  # (another row / spot: its tip may show again after a click or key;
-                self.tip.used = False            # used stayed on till the mouse left the whole list)
+            if not e.state & self.tip.BUTTONS:  # moving with no button down: the tip may show again here
+                self.tip.used = False
             if text and not self.tip.used and not e.state & self.tip.BUTTONS:
                 self.tip.schedule()
 
     def sub_tip(self, row, ch):
-        """A folder's sub-row: its channel, track name and note count (the loaded MIDI's + Spiderweb's on it)."""
+        """Tip text of a folder's sub-row (row, channel)."""
         slot, n = int(self.tracks()[row]), self.app.rendered
         count = 0
         if len(n):
@@ -2894,19 +2803,18 @@ class TrackList(tk.Canvas):
                 count += int(lm.tracks[k].chn[ch])
         text = tr("tracks.sub_tip", ch=ch + 1, name=self.name_of(row), notes=trn("n.notes", count, n=count))
         cc = self.cc_of(row, ch)
-        if cc:  # (its CC events by name, user 2026-10-29)
+        if cc:  # CC events named by kind (user 2026-10-29)
             from notes.cc_names import kinds_text
             text += "\n" + tr("tracks.cc_line", kinds=kinds_text(cc))
         return text + "\n" + tr("tracks.new_notes_here", ch=ch + 1) if self.aimed_ch(row) == ch else text
 
     def cc_rows(self):
-        """{(row, channel): {kind: how many}} of the CC events Spiderweb sends (App.shown_cc: pasted notes' and Hz
-        basses' lines) and a loaded MIDI's own (its loading read's counts; Track Properties' channel, a part's
-        channels), for the "CC" marks and tips (user 2026-10-29: never silent)."""
+        """Returns {(row, channel): {kind: count}} of the CC events shown (Spiderweb's and the loaded MIDI's), for the
+        CC marks and tips (user 2026-10-29: never silent)."""
         got, lm = self.app.shown_cc(), self.app.loaded
         self.tracks()
         key = (got, self._all, lm)
-        ver = (lm.hide_ver, id(lm.rechannel)) if lm is not None else None  # (Track Properties: hide_ver bumped)
+        ver = (lm.hide_ver, id(lm.rechannel)) if lm is not None else None  # a Track Properties change bumps hide_ver
         memo = getattr(self, "_cc_rows", None)
         if memo is not None and all(a is b for a, b in zip(memo[0], key)) and memo[1] == ver:
             return memo[2]
@@ -2945,7 +2853,7 @@ class TrackList(tk.Canvas):
         return out
 
     def cc_of(self, row, ch=None):
-        """{kind: how many} of row's CC events (ch: that channel's only)."""
+        """Returns {kind: count} of row's CC events (only channel ch if given)."""
         got = {}
         for (r, c), counts in self.cc_rows().items():
             if r == row and (ch is None or c == ch):
@@ -2954,7 +2862,7 @@ class TrackList(tk.Canvas):
         return got
 
     def cc_tip_line(self, row):
-        """[the tip's line naming row's CC events], or [] with none."""
+        """Tip line naming row's CC events, or [] if none."""
         cc = self.cc_of(row)
         if not cc:
             return []
@@ -2962,26 +2870,26 @@ class TrackList(tk.Canvas):
         return [tr("tracks.cc_line", kinds=kinds_text(cc))]
 
     def draw_cc_mark(self, x, mid, font, picked):
-        """The small "CC" word ending at x (right-aligned): CC events ride on this row. Returns its width."""
+        """Draws the "CC" mark ending at x; returns its width."""
         text = tr("cc.mark")
         self.create_text(x, mid, text=text, anchor="e", font=font,
                          fill=look.TRACK_PICK_TEXT if picked else look.CC_MARK)
         return self.measurer(font)(text)
 
     def aimed_ch(self, row):
-        """The channel shapes drawn / pasted now go to in row's folder when its TRACK row is highlighted (its first
-        channel: App.first_ch, user 2026-10-29), else None."""
+        """Channel new shapes go to when row's track row is highlighted, else None (user 2026-10-29: its first
+        channel)."""
         if self.current is None or self.current_ch is not None or row >= len(self._all):
             return None
         chans = self.row_chans()
         return chans[row][0] if int(self._all[row]) == self.current and len(chans[row]) > 1 else None
 
     def row_tip(self, row):
-        """A row's whole name, channel, note count and the shapes whose notes are on it."""
+        """Tip text of a row: name, channel, notes, shapes."""
         if row < 0:
             return tr("tracks.all_tip" if row == ALL_ROW else "tracks.conductor_tip")
         key = (row, self._made and id(self._made[0]), len(self.app.shapes), id(self.app.own_tracks), id(self._all))
-        if self._tip_memo[0] == key:  # (worked out once per row: every mouse move took 60 ms on huge tracks)
+        if self._tip_memo[0] == key:  # cached per row: 60 ms a mouse move on huge tracks
             return self._tip_memo[1]
         text = self.row_tip_text(row)
         self._tip_memo = (key, text)
@@ -2991,11 +2899,11 @@ class TrackList(tk.Canvas):
         slot = int(self.tracks()[row])
         n = self.app.rendered
         mine = n[self.note_rows() == row] if len(n) else n
-        if slot < 0:  # (a loaded MIDI's track; shapes drawn into it, group D)
+        if slot < 0:  # slot < 0: a loaded MIDI's track
             lines = ["  ·  ".join(x for x in (self.name_of(row), self.channel_of(slot, long=True)) if x)]
             lm = self.app.loaded
             if lm is not None:
-                k, chs = self.file_part(slot)  # (a part / a track with parts: its channels' notes, PLAN #11 D)
+                k, chs = self.file_part(slot)  # a part: only its channels' notes
                 t = lm.tracks[k]
                 count = t.notes if chs is None else int(sum(int(t.chn[c]) for c in chs))
                 lines.append(trn("tracks.notes", count, n=f"{count:,}"))
@@ -3004,7 +2912,7 @@ class TrackList(tk.Canvas):
                     lines.append(trn("tracks.channels", used, n=used))
                 lines.append(tr("tracks.from_file"))
                 chans = self.row_chans()[row]
-                if len(chans) > 1:  # (a folder: where its track row's drawing / pasting goes, user 2026-10-29)
+                if len(chans) > 1:  # a folder: where drawing / pasting goes (user 2026-10-29)
                     lines.append(tr("tracks.row_goes_to", ch=chans[0] + 1))
                 lines += self.cc_tip_line(row)
             else:
@@ -3021,17 +2929,17 @@ class TrackList(tk.Canvas):
         lines = [f"{self.name_of(row)}  ·  {self.channel_of(slot, long=True)}",
                  trn("tracks.notes", len(mine), n=f"{len(mine):,}")]
         chans = self.row_chans()[row]
-        if len(chans) > 1:  # (a folder: where its track row's drawing / pasting goes, user 2026-10-29)
+        if len(chans) > 1:  # a folder: where drawing / pasting goes (user 2026-10-29)
             lines.append(tr("tracks.row_goes_to", ch=chans[0] + 1))
         lines += self.cc_tip_line(row)
         if slot >= HAND:
             lines.insert(1, tr("tracks.added_tip" if self.own_track(slot).get("auto") else "tracks.own_tip"))
-        if self.app.channel_mode.get() != "auto":  # (laid shapes' other colours: on this track until Multi channel)
+        if self.app.channel_mode.get() != "auto":  # other colours of laid shapes: waiting here until Multi channel
             from window.app import placed_on
             entry, chans, more = slot - HAND if slot >= HAND else -1 - slot, self.app.own_channels(), set()
             for sh in self.app.shapes:
                 laid = placed_on(sh, chans)
-                if laid and laid[0] == entry and not pasted_notes(sh):  # (a Domino paste: on its own tracks)
+                if laid and laid[0] == entry and not pasted_notes(sh):  # pasted Domino notes stay on their own tracks
                     more |= set(laid[1:]) - {entry}
             if more:
                 lines.append(trn("tracks.waiting", len(more), n=len(more)))
@@ -3046,7 +2954,7 @@ class TrackList(tk.Canvas):
     # ------------------------------------------------------------ drawing
 
     def changed(self):
-        """The notes changed (App.shapes_changed): drawn again while shown."""
+        """Called when notes change: redraws while shown."""
         if self.winfo_ismapped():
             self.request_redraw()
         if self.picker:
@@ -3056,18 +2964,18 @@ class TrackList(tk.Canvas):
         if self._job is None:
             self._job = self.after_idle(self.redraw)
 
-    @stale_ok  # (notes being made in the background: the ones on screen, notes_wait.py)
+    @stale_ok  # may run while notes are still made in the background
     def redraw(self):
         self._job = None
         w, h = self.winfo_width(), self.winfo_height()
         if w < 2 or h < 2 or not self.winfo_ismapped():
             return
-        recheck_pointer(self, self.pick_pointer)  # (what's under a resting mouse may have changed)
+        recheck_pointer(self, self.pick_pointer)  # the mouse may rest over something new
         if self.sx is None:
             self.fit()
         self.tracks()
         self.clamp()
-        # (each part's items kept when they come out the same: redraw 2026-10-31, every click remade all ~300)
+        # layer() keeps items that come out the same (else every click remade ~300)
         self._drawn, self._moved = set(), False
         lines = self.shown_bars(w)
         with self.layer("pic"):
@@ -3078,31 +2986,31 @@ class TrackList(tk.Canvas):
             self.draw_all(w)
         with self.layer("cond"):
             self.draw_conductor(w)
-        with self.layer("boxes"):  # (over the Conductor row too: boxes on it, user 11-05; never above it)
+        with self.layer("boxes"):  # boxes also over the Conductor row (user 2026-11-05: never above it)
             self.draw_boxes(w, h)
         self.draw_names(h)
         m = self._move
         thick = max(2, round(2 * self.scale))
         with self.layer("move"):
-            if m is not None and m["on"] and m["gap"] is not None:  # (where dragged tracks land, Domino's line)
+            if m is not None and m["on"] and m["gap"] is not None:  # drop line: where dragged tracks land
                 y = self.area()[1] + self.row_y(m["gap"]) - self.top
                 self.create_line(0, y, w, y, fill=look.TRACK_TEXT, width=thick)
-            elif m is not None and m["on"] and m["into"] is not None:  # (INTO a track, PLAN #11 C2)
+            elif m is not None and m["on"] and m["into"] is not None:  # dragging INTO a track
                 row, pos = m["into"]
                 y = self.area()[1] + self.row_y(row) - self.top
-                if pos is None:  # (the row rested on: lit all along)
+                if pos is None:  # pos None: the whole row is outlined
                     self.create_rectangle(thick // 2, y + thick // 2, w - thick // 2, y + self.row_h - thick // 2,
                                           outline=look.TRACK_TEXT, width=thick)
-                else:  # (between an open folder's Ch rows: short and indented, like them; decision 7)
+                else:  # between a folder's channel rows: short and indented
                     y += (pos + 1) * self.row_h - round(INTO_UP * self.scale)
                     self.create_line(round(INDENT * 2 * self.scale), y, w, y, fill=look.TRACK_TEXT, width=thick)
-        for name in [n for n in self._layers if n not in self._drawn]:  # (rows scrolled away...)
+        for name in [n for n in self._layers if n not in self._drawn]:  # rows scrolled out of view: their layers go
             self.delete(name)
             del self._layers[name]
-        if self._moved:  # (a part drawn again lands on top: every part back in drawing order)
+        if self._moved:  # redrawn parts go back in drawing order
             for tag in LAYER_ORDER:
                 self.tag_raise(tag)
-            self._grey_key = self._line_key = None  # (the grey and the play line go back on top of them)
+            self._grey_key = self._line_key = None  # grey and play line back on top
         self.draw_playhead()
         for bar in self.bars:
             bar.refresh()
@@ -3115,8 +3023,7 @@ class TrackList(tk.Canvas):
 
     @contextlib.contextmanager
     def layer(self, name, group=None, dy=0):
-        """One part of redraw: the items made inside are only written down; the same as last time = the canvas keeps
-        its items, else they're replaced (tagged name and group: LAYER_ORDER), moved dy down once made."""
+        """One redraw part: items are recorded; unchanged ones stay, others are replaced."""
         self._rec = rec = []
         try:
             yield
@@ -3135,7 +3042,7 @@ class TrackList(tk.Canvas):
         self._moved = True
 
     def measurer(self, font):
-        """font's text width in pixels, each text measured once (asking Tk every redraw was a third of it)."""
+        """Returns measure(text) for font; each text measured once."""
         got = self._fonts.get(font)
         if got is None:
             f, widths = tkfont.Font(font=font), {}
@@ -3149,33 +3056,29 @@ class TrackList(tk.Canvas):
         return got[1]
 
     def shown_bars(self, w):
-        """[(x, bar number from 0)] of the bar lines shown: zoomed out only every 2nd, 4th... bar (Domino's
-        columns of several bars)."""
+        """Returns [(x, bar number from 0)] of the shown bar lines (zoomed out: every 2nd, 4th... bar)."""
         sigs = sigs_of(self.app.tempo)
         lo, hi = max(0.0, self.x2t(self.name_w)), self.x2t(w)
         return [(self.t2x(b), n) for b, n in bar_lines(sigs, lo, hi, COLUMN * self.scale / self.sx)]
 
     def left_px(self):
-        """The view's left edge in whole pixels from the song's start (clamp keeps it whole)."""
+        """View's left edge in whole pixels from the song's start."""
         return int(round(self.view_t * self.sx))
 
     def paint(self, w, h):
-        """The rows (stripes, the highlighted one, bar lines) and every track's notes, in SQUARE x SQUARE squares
-        kept while nothing in them changes: scrolling only paints the squares coming into view (user 2026-10-28:
-        scrolling fast lagged; one picture twice the view's size was painted again at each of its edges)."""
+        """Paints rows and notes in SQUARE-sized squares, kept while unchanged (user 2026-10-28: only the squares coming
+        into view are painted)."""
         x0, y0 = self.area()
         aw, ah = w - x0, h - y0
         if aw < 1 or ah < 1:
             return
         ox, top = self.left_px(), max(0, self.top)
-        # (the highlight and picks aren't in the key: a click only recolours their rows, remark; user 2026-10-31:
-        # every click painted every note again)
-        # (nor the mutes: a speaker click paints again only the squares of the rows it greyed, mute_squares; redraw
-        # hunt 2026-10-31: every square was painted again, ~0.2 s a click)
+        # highlight / picks not in key: remark() recolours them (user 2026-10-31: clicks no longer repaint every note)
+        # mutes not in key either: mute_squares() handles them
         key = (self.sx, self.row_h, id(self._made[0]) if self._made else None, id(self._all),
                frozenset(self.open), json.dumps(sigs_of(self.app.tempo)),
                self.app.ppq, self.app.keys,
-               # (a loaded MIDI's notes hidden / back, read on a thread: shown at once, hunt 2026-10-26)
+               # hide_ver: hidden / shown loaded notes repaint at once
                self.app.loaded.hide_ver if self.app.loaded is not None else None)
         (xs, xw), (ys, yw) = squares(ox, aw), squares(top, ah)
         marks = self.marked_lines()
@@ -3185,8 +3088,7 @@ class TrackList(tk.Canvas):
                 self.mute_squares(st, st.get("muted") or set())
             if st["marks"] != marks:
                 self.remark(st, marks)
-        # (only the squares shown painted now; the ring around them once scrolling rests: a fast scrollbar drag
-        # jumping a screen a step threw the ring away every step, half of each step's painting)
+        # only the shown squares now; the ring around them after scrolling rests
         got = self.tiled("_sheet", key, xs, ys, SQUARE, self.sheet_with_bg)
         self._sheet["marks"] = marks
         self._sheet["muted"] = set(self.muted)
@@ -3204,8 +3106,7 @@ class TrackList(tk.Canvas):
 
     @stale_ok
     def paint_ahead(self, key, ring, shown):
-        """paint's ring of squares around the view (each side on its own: one picture over the ring would paint the
-        middle again), while nothing changed since; the squares shown never pushed out by it."""
+        """Paints the ring of squares around the view, if nothing changed since."""
         self._ahead = None
         if self._sheet is None or self._sheet["key"] != key:
             return
@@ -3213,11 +3114,8 @@ class TrackList(tk.Canvas):
             self.tiled("_sheet", key, cols, rows, SQUARE, self.sheet_with_bg, held=shown)
 
     def tiled(self, name, key, xs, ys, th, paint, held=()):
-        """The kept squares of picture name (self.<name> = {"key", "tiles", "pix", "marks"}; None = all painted
-        again): SQUARE wide, th high, columns xs x rows ys. The missing ones painted together in one go (paint(cx, cy,
-        cw, ch) -> image, or (image, background mask): then each square's pixels kept in "pix" for remark), all of
-        them again when key changes. held: kept squares never pushed out now (on screen: a pushed-out square's
-        picture is deleted, the canvas showed white there, hunt 2026-12-15). Returns {(column, row): Photo}."""
+        """Returns {(column, row): Photo} of all kept squares; xs x ys painted if missing; held ones are never
+        dropped."""
         st = getattr(self, name)
         if st is None or st["key"] != key:
             st = {"key": key, "tiles": OrderedDict(), "pix": {}, "marks": None}
@@ -3241,36 +3139,35 @@ class TrackList(tk.Canvas):
         held = [p for p in held if p in kept]
         for p in held + want:
             kept.move_to_end(p)
-        while len(kept) > max(SQUARES_KEPT, 2 * (len(want) + len(held))):  # (the longest unseen go)
+        while len(kept) > max(SQUARES_KEPT, 2 * (len(want) + len(held))):
             pix.pop(kept.popitem(last=False)[0], None)
         return kept
 
     def marked_lines(self):
-        """{line: kind} of the rows painted apart (paint_sheet's base colours): picked ones 4, the highlighted 2."""
+        """Returns {line: kind} of rows painted apart: picked 4, highlighted 2."""
         out = {}
-        for s in self.selected:  # (Ctrl+clicked along with the highlighted one: fainter)
+        for s in self.selected:
             got = self.line_of(s)
             if got is not None:
                 out[got] = 4
-        for s, c in self.sel_ch:  # (a folder's sub-rows picked with it)
+        for s, c in self.sel_ch:  # folder sub-rows picked too
             got = self.line_of(s, c)
             if got is not None:
                 out[got] = 4
         at = (self.line_of(self.current, self.current_ch) if self.current is not None and not self.conductor_on
-              else None)  # (the Conductor row highlighted: no track is)
+              else None)  # no track row highlighted while Conductor is
         if at is not None:
             out[at] = 2
         return out
 
     @staticmethod
     def row_colours():
-        """paint_sheet's row colours by kind: plain, plain (every other), highlighted, past the rows, picked."""
+        """Colours by row kind: plain, alternate, highlighted, past the rows, picked."""
         return np.array([hex_rgb(look.TRACK_ROW), hex_rgb(look.TRACK_ROW_ALT), hex_rgb(look.TRACK_PICKED),
                          hex_rgb(look.TRACK_EMPTY), hex_rgb(look.TRACK_SELECTED)], np.uint8)
 
     def mute_squares(self, st, old):
-        """The mutes changed from old: the kept squares of the lines whose track's mutes changed forgotten (tiled
-        paints them again, greyed / coloured)."""
+        """Forgets the kept squares of lines whose mutes changed."""
         def of(m, s):
             return {x for x in m if x == s or (isinstance(x, tuple) and x[0] == s)}
         changed = {x if not isinstance(x, tuple) else x[0] for x in old ^ self.muted}
@@ -3281,7 +3178,7 @@ class TrackList(tk.Canvas):
         self.forget_squares(st, lines)
 
     def forget_squares(self, st, lines):
-        """The kept squares (+ their kept pixels) holding any of lines dropped: painted again when shown."""
+        """Drops the kept squares holding any of lines."""
         rh, js = self.row_h, set()
         for line in lines:
             js |= set(range(line * rh // SQUARE, ((line + 1) * rh - 1) // SQUARE + 1))
@@ -3290,8 +3187,7 @@ class TrackList(tk.Canvas):
             st.get("pix", {}).pop(p, None)
 
     def remark(self, st, marks):
-        """The highlight / picks changed, nothing else: the kept squares' background in the rows whose kind changed
-        recoloured (notes, lines and bars stay), only those squares put again."""
+        """Recolours only the backgrounds of squares on rows whose highlight / pick changed."""
         old = st["marks"] or {}
         changed = {line for line in set(old) | set(marks) if old.get(line) != marks.get(line)}
         rh, base, count = self.row_h, self.row_colours(), len(self.lines()[0])
@@ -3311,17 +3207,17 @@ class TrackList(tk.Canvas):
         st["marks"] = marks
 
     def paint_sheet(self, cx, cy, cw, ch):
-        """paint's picture: cw x ch pixels from pixel cx of the song (sideways) and cy of the rows (down)."""
+        """Picture of cw x ch pixels from song pixel cx, row pixel cy."""
         rh = self.row_h
         count = len(self.lines()[0])
-        rows = (np.arange(ch) + cy) // rh  # (each pixel row's line: a track's own or a folder's sub-row)
+        rows = (np.arange(ch) + cy) // rh  # line of each pixel row (track or folder sub-row)
         base = self.row_colours()
         kind = np.where(rows >= count, 3, rows % 2)
         for line, k in self.marked_lines().items():
             kind[rows == line] = k
         img = np.empty((ch, cw, 3), np.uint8)
         img[:] = base[kind][:, None, :]
-        edge = ((np.arange(ch) + cy) % rh == rh - 1) & (rows < count)  # (a faint line under each line)
+        edge = ((np.arange(ch) + cy) % rh == rh - 1) & (rows < count)  # faint line under each row
         img[edge] = hex_rgb(look.TRACK_LINE)
         sigs = sigs_of(self.app.tempo)
         xs = np.array([round(b * self.sx) - cx for b, _ in bar_lines(sigs, cx / self.sx, (cx + cw) / self.sx,
@@ -3335,11 +3231,10 @@ class TrackList(tk.Canvas):
         return img
 
     def sheet_with_bg(self, cx, cy, cw, ch):
-        """paint_sheet's picture + the mask of its pixels showing their row's background (remark recolours those)."""
+        """Returns paint_sheet's picture and the mask of pixels showing the row background."""
         img = self.paint_sheet(cx, cy, cw, ch)
         base, kind, listed = self._kind
-        b = base[kind]  # (each pixel row's background; red, green, blue compared apart: .all(axis=2) was 3x slower
-        # than painting the picture, a fast scroll's biggest part)
+        b = base[kind]  # background mask: channels compared apart (faster than .all)
         bg = img[:, :, 0] == b[:, 0, None]
         bg &= img[:, :, 1] == b[:, 1, None]
         bg &= img[:, :, 2] == b[:, 2, None]
@@ -3347,9 +3242,8 @@ class TrackList(tk.Canvas):
         return img, bg
 
     def paint_notes(self, img, rows, cx, cy):
-        """Each track's notes as lines in its row (the project's whole key range over the row's height, like
-        Domino's, user 2026-10-26: a key sits at the same height in every row), in its channel's colour; a note shorter than a pixel still shows one. img starts at pixel cx of the song, cy of
-        the rows."""
+        """Draws notes as lines in their row, keys at the same height in every row (user 2026-10-26), each in its
+        channel colour."""
         n, ppq = self.app.rendered, self.app.ppq
         ah, aw = img.shape[:2]
         if not len(n):
@@ -3358,8 +3252,7 @@ class TrackList(tk.Canvas):
         lo_t, hi_t = cx / self.sx * ppq, (cx + aw) / self.sx * ppq
         row = self.note_rows()
         _, _, first, keys, sub = self.lines()
-        # (only the notes of the rows these lines show: scrolling a 4,000-track list read every note for each new
-        # strip, user 2026-11-07; the same notes reach the painting below, so the picture is the same)
+        # only the notes of the shown rows (user 2026-11-07: long lists must scroll fast)
         order, by_row = self.notes_by_row(row)
         r_lo = max(0, int(np.searchsorted(first, first_line, "right")) - 1)
         r_hi = int(np.searchsorted(first, last_line, "right")) - 1
@@ -3371,7 +3264,7 @@ class TrackList(tk.Canvas):
         n, row = n[keep], row[keep]
         ch = channels_of(n[:, 4], self.app.picture_use10)
         line = first[row]
-        if len(keys):  # (an open folder: each note on its channel's sub-row too)
+        if len(keys):  # open folder: notes also on their channel's sub-row
             k = row * 16 + ch
             at = np.minimum(np.searchsorted(keys, k), len(keys) - 1)
             there = keys[at] == k
@@ -3392,8 +3285,7 @@ class TrackList(tk.Canvas):
         xa = np.floor(n[:, 0] / ppq * self.sx).astype(np.int64) - cx
         xb = np.ceil(n[:, 1] / ppq * self.sx).astype(np.int64) - 1 - cx
         xa, xb = np.clip(xa, 0, aw - 1), np.clip(np.maximum(xa, xb), 0, aw - 1)
-        # each note in its channel's colour (user 2026-10-28: a mixed track's channels as on the piano roll); a
-        # track muted / one of its channels: grey
+        # colour by channel, as on the piano roll (user 2026-10-28); muted track or channel: grey
         pairs, back = np.unique(row * 16 + ch, return_inverse=True)
         colours, ids = [], {}
         cid = np.empty(len(pairs), np.int64)
@@ -3403,30 +3295,28 @@ class TrackList(tk.Canvas):
             if cid[i] == len(colours):
                 colours.append(c)
         cid = cid[back.ravel()]
-        # each note's top pixel row painted once, in a picture `pad` rows taller on top (a thick line starting above
-        # the picture still reaches into it); thick lines are then grown downwards row by row (hunt 2026-10-23: a
-        # copy of every note per pixel of thickness took seconds and GBs for big one-key tracks)
+        # top row of each note painted once; thick lines grown down row by row (a copy per pixel of thickness was too
+        # slow)
         pad = thick - 1
         hh = ah + pad
         y = y + pad
         on = (y >= 0) & (y < hh)
         y, xa, xb, cid = y[on], xa[on], xb[on], cid[on]
-        if pad:  # covered if a line starts at most its thickness - 1 rows up, within the same line
-            at = np.arange(hh) - pad + cy  # (each picture row's pixel in the rows)
+        if pad:  # a line may start up to thickness-1 rows above the picture
+            at = np.arange(hh) - pad + cy
             track_row = at // self.row_h
             tk = np.ones(hh, np.int64)
             inside = (track_row >= 0) & (track_row < len(self.lines()[0]))
             tk[inside] = thick
-            start = np.maximum(np.arange(hh) - tk + 1, track_row * self.row_h - cy + pad)  # (first row that counts)
-        for c in range(len(colours)):  # (one colour at a time: a later one over an earlier one)
+            start = np.maximum(np.arange(hh) - tk + 1, track_row * self.row_h - cy + pad)  # first row each line counts
+            # from
+        for c in range(len(colours)):  # one colour at a time; later colours on top
             mine = cid == c
             ym = y[mine]
             if not len(ym):
                 continue
-            # (only the pixel rows its lines reach: a colour is mostly one track's, user 2026-10-31: every colour
-            # over the whole picture made each repaint slow)
-            if not pad:  # (thin lines: only the pixel rows it uses, not every row between its top and bottom; a
-                # colour is spread over many tracks in a 4,000-track list, user 2026-11-07)
+            # only the rows this colour's lines reach (user 2026-10-31: whole-picture passes made repaints slow)
+            if not pad:  # thin lines: only the rows they use (user 2026-11-07: a 4,000-track list must stay fast)
                 uy, yi = np.unique(ym, return_inverse=True)
                 size = len(uy) * (aw + 1)
                 cover = np.bincount(yi * (aw + 1) + xa[mine], minlength=size).astype(np.int32)
@@ -3438,49 +3328,41 @@ class TrackList(tk.Canvas):
                 continue
             ya, yb = int(ym.min()), min(hh, int(ym.max()) + 1 + pad)
             size = (yb - ya) * (aw + 1)
-            # (+1 where a line starts, -1 just past its end, added up along each pixel row: covered where > 0)
+            # +1 at each line start, -1 after its end; covered where sum > 0
             cover = np.bincount((ym - ya) * (aw + 1) + xa[mine], minlength=size).astype(np.int32)
             cover -= np.bincount((ym - ya) * (aw + 1) + xb[mine] + 1, minlength=size).astype(np.int32)
             hit = np.cumsum(cover.reshape(yb - ya, aw + 1), axis=1, dtype=np.int32)[:, :aw] > 0
             if pad:
                 ups = np.cumsum(hit, axis=0, dtype=np.int32)
-                back = start[ya:yb] - 1 - ya  # (rows above ya hold none of its lines: counted 0 there)
+                back = start[ya:yb] - 1 - ya  # rows above ya hold none: counted as 0
                 below = np.where(back[:, None] >= 0, ups[np.maximum(back, 0)], 0)
                 hit = (ups - below) > 0
             lo = max(ya, pad)
             img[lo - pad:yb - pad][hit[lo - ya:]] = hex_rgb(colours[c])
 
     def notes_by_row(self, row):
-        """(the notes' order by row, kept in their own order within a row; the rows in that order) for note_rows'
-        array row: worked out once per array (a new one comes with new notes / tracks)."""
+        """note rows -> (order, rows in that order); cached per array"""
         got = getattr(self, "_by_row", None)
         if got is None or got[0] is not row:
-            small = row.astype(np.int16) if len(row) and int(row.max()) < 32767 else row  # (16-bit: radix sort)
+            small = row.astype(np.int16) if len(row) and int(row.max()) < 32767 else row  # 16-bit: faster sort
             order = np.argsort(small, kind="stable")
             got = self._by_row = (row, order, row[order])
         return got[1], got[2]
 
     def chan_colour(self, ch):
-        """Channel ch's notes' colour (colour_of's look)."""
+        """Channel ch's note colour"""
         fill, edge = SLOT_COLORS[COLOURS_16[ch]]
         return fill if look.DARK else edge
 
     def note_colour(self, s, ch):
-        """The colour of track s's notes on channel ch in the list: muted grey, else the channel's (Spiderweb's
-        automatic tracks: colour_of, one channel each)."""
+        """Colour of track s's notes on channel ch; muted = grey"""
         if s in self.muted or (s, ch) in self.muted:
             return look.TRACK_MUTED
         return self.colour_of(s) if 0 <= s < HAND else self.chan_colour(ch)
 
     def paint_loaded_rows(self, img, rows, cx, cy):
-        """A loaded MIDI's tracks' lines, laid out like paint_notes' (the project's whole key range over the row's
-        height), each note in its channel's colour. EXACT (user 2026-10-24: the small pictures looked blocky): each
-        line read from the file like the piano roll's exact pictures (roll_loaded.exact_tab, this track alone; an
-        open folder's sub-row: that channel alone, user 2026-10-28) in TILE-wide blocks along the song, kept while
-        the zoom stays (closing a folder keeps its sub-rows' too): at once while that's quick (ROWS_INLINE_S), the
-        rest on a background thread that then reads the blocks around the picture ahead (the sheet painted again
-        once the shown ones come); meanwhile the loading pass's small picture (keys x up to loaded.PIC_COLS columns;
-        a sub-row: nothing, the small picture holds every channel)."""
+        """Paints a loaded MIDI's track lines in img, read exactly in blocks (user 2026-10-24: not blocky): a whole
+        track shows its small picture until read; a sub-row (one channel, user 2026-10-28) shows nothing until read"""
         lm = self.app.loaded
         if lm is None or not len(self._file_row):
             return
@@ -3489,10 +3371,10 @@ class TrackList(tk.Canvas):
         first = max(0, cy // self.row_h)
         last = min(len(line_row) - 1, (cy + ah) // self.row_h)
 
-        def files_in(a, b):  # (the loaded MIDI's tracks in rows a..b-1 with notes: [(row, track number)])
+        def files_in(a, b):  # rows a..b-1 with notes: [(row, track number)]
             return [(row, self.file_at(row)) for row in range(max(0, a), min(b, len(self._all)))
                     if self.file_at(row) is not None and lm.tracks[self.file_at(row)].notes]
-        # (the lines shown: (line, track number, channel or None = the whole track))
+        # (line, track, channel or None = whole track)
         shown = []
         for line in range(first, last + 1):
             r = self.file_at(int(line_row[line]))
@@ -3500,9 +3382,10 @@ class TrackList(tk.Canvas):
                 shown.append((line, r, int(line_ch[line]) if line_ch[line] >= 0 else self.row_only(int(line_row[line]))))
         pad = round(PAD * self.scale)
         inner = max(1, self.row_h - 2 * pad - 1)
-        ax = self.sx / lm.ppq  # (pixel c of the song = tick t * ax)
-        chain = LS.chain_of(self.app)  # (the file's ticks moved by Change visual time signature: shown here)
-        place = (id(lm), lm.hide_ver, self.sx, LS.map_key(self.app.loaded_map))  # (notes extracted / back: read again)
+        ax = self.sx / lm.ppq  # pixel = tick * ax
+        chain = LS.chain_of(self.app)  # file ticks moved by Change visual time signature
+        place = (id(lm), lm.hide_ver, self.sx, LS.map_key(self.app.loaded_map))  # notes taken out or put back: read
+        # again
         if self._row_place != place:
             self._row_place = place
             self._tiles.clear()
@@ -3510,16 +3393,15 @@ class TrackList(tk.Canvas):
             self.stop_rows()
         self.take_rows()
         j0, j1 = cx // TILE, (cx + aw - 1) // TILE
-        end_j = int(LS.shown_span(chain, lm)[1] * ax) // TILE + 1  # (blocks from here on are past the song: empty,
-        # never read nor kept)
-        # (the picture's own blocks: never pushed out by reading ahead, hunt 2026-10-25)
+        end_j = int(LS.shown_span(chain, lm)[1] * ax) // TILE + 1  # blocks past the song: empty, never read or kept
+        # the picture's own blocks: kept over reading ahead
         self._shown_tiles = {(r, j, c) for _, r, c in shown for j in range(j0, min(j1 + 1, end_j))}
         rate = RL.rate_of(lm)
         until = time.perf_counter() + (ROWS_INLINE_S if RL.speed.loops() else 0)
         waiting = []
-        span = self.app.keys  # (the project's whole key range, like Domino: keys keep their height in every row)
-        channel_of = np.argsort(COLOURS_16)  # (a colour group's channel)
-        for line, r, c in shown:  # (r: the track's number in the file; blocks kept by it + the channel)
+        span = self.app.keys  # whole key range: every row keeps its key height
+        channel_of = np.argsort(COLOURS_16)
+        for line, r, c in shown:  # r: track number in the file; blocks keyed by track + channel
             t = lm.tracks[r]
             parts = []
             for j in range(j0, j1 + 1):
@@ -3538,9 +3420,9 @@ class TrackList(tk.Canvas):
                 parts.append(got)
             if all(isinstance(p, np.ndarray) for p in parts):
                 got = np.concatenate(parts, axis=1)[:, cx - j0 * TILE:cx - j0 * TILE + aw]
-            else:  # (blocks not read yet / unreadable (False): the small picture there, a sub-row nothing)
+            else:  # unread blocks: small picture there; a sub-row: nothing
                 small = small_mask(lm, t, cx, aw, self.sx, chain) if c is None else None
-                if c is not None:  # (a Ch row / part still being read: grey there meanwhile, user 2026-10-28)
+                if c is not None:  # still being read: grey meanwhile (user 2026-10-28)
                     band = img[max(0, line * self.row_h - cy + pad):max(0, line * self.row_h - cy + pad + inner)]
                     for j, p in enumerate(parts, j0):
                         if p is None:
@@ -3563,19 +3445,18 @@ class TrackList(tk.Canvas):
             got = full
             thick = max(1, inner // span)
             used = min(inner, span * thick)
-            y0 = line * self.row_h - cy + pad + (inner - used) // 2  # (the row's top key's first pixel row)
+            y0 = line * self.row_h - cy + pad + (inner - used) // 2  # top key's first pixel row
             ys = np.arange(max(0, y0), min(ah, y0 + used))
             if not len(ys):
                 continue
-            # (each pixel row = the keys it covers, top key first: one of them sounding, its channel's colour)
-            top = got[::-1][:-(-(ys[-1] + 1 - y0) * span // used)]  # (keys up to the last pixel row's, rounded up)
+            # each pixel row: the keys it covers, top first; a sounding one shows its channel colour
+            top = got[::-1][:-(-(ys[-1] + 1 - y0) * span // used)]  # keys up to the last pixel row, rounded up
             k0 = (ys - y0) * span // used
             group = np.maximum.reduceat(top, k0, axis=0) if span > used else top[k0]
             on = group >= 0
             lut = np.array([hex_rgb(self.note_colour(-1 - r, int(channel_of[g]))) for g in range(16)], np.uint8)
             img[ys[0]:ys[-1] + 1][on] = lut[group[on]]
-        # (the All tracks row: a track with notes taken out (moved, deleted, extracted) read exactly too, rows off
-        # screen as well: the loading pass's small picture still has them)
+        # All tracks row: tracks with notes taken out are read exactly too, off-screen rows included
         for r in self.cut_tracks(lm):
             for j in range(j0, min(j1 + 1, end_j)):
                 self._shown_tiles.add((r, j, None))
@@ -3585,11 +3466,9 @@ class TrackList(tk.Canvas):
                     self.keep_tile((r, j, None), row_mask(lm, r, ax, -float(j * TILE), TILE, None, chain))
                 else:
                     waiting.append((r, j, None))
-        if RL.changed(self, lm):  # (the file changed / went: said once, the small pictures stay)
+        if RL.changed(self, lm):  # file changed or closed: stop; small pictures stay
             return
-        # the background reading: the blocks shown blocky first, then the ones around the picture (half its width
-        # each way along the song, half its height up and down) so scrolling finds them read
-        # (a square painted ahead below the last line: no rows of its own)
+        # background reading: shown blocks first, then those around the picture so scrolling finds them
         rows_shown = sorted({int(line_row[line]) for line, _, _ in shown}) or (
             [int(line_row[first])] if first < len(line_row) else [])
         ahead = [(r, j, c) for _, r, c in shown
@@ -3601,23 +3480,21 @@ class TrackList(tk.Canvas):
                       for j in range(j0, min(j1 + 1, end_j))]
         todo = list(dict.fromkeys(waiting + [k for k in ahead if k not in self._tiles]))
         job = self._row_job
-        if todo and (job is None or waiting):  # (blocks shown blocky: read those first, now)
+        if todo and (job is None or waiting):  # blocky blocks first
             self.stop_rows()
             job = self._row_job = RowJob(lm, place, todo, ax, set(waiting), chain)
             threading.Thread(target=job.run, daemon=True, name="track rows").start()
             self.after(RL.POLL_MS, self._poll_rows)
 
     def cut_tracks(self, lm):
-        """The loaded MIDI's listed tracks with notes hidden (an Extract's, deleted ones)."""
+        """Listed tracks with notes hidden: extracted or deleted"""
         fr = self._file_row
         return [r for r in np.unique(lm.h_trk).tolist() if r < len(fr) and fr[r] >= 0 and lm.tracks[r].notes]
 
     def tile_mask(self, r, cx, cw):
-        """Loaded track r's exact keys x cw pixels from pixel cx of the song, from its read blocks; None while one
-        isn't read (or can't be)."""
+        """Track r's exact mask for cw pixels from cx; None until its blocks are read"""
         lm, parts = self.app.loaded, []
-        end_j = int(LS.shown_span(LS.chain_of(self.app), lm)[1] * self.sx / lm.ppq) // TILE + 1  # (paint_loaded_rows':
-        # past the song = empty)
+        end_j = int(LS.shown_span(LS.chain_of(self.app), lm)[1] * self.sx / lm.ppq) // TILE + 1  # past the song: empty
         for j in range(cx // TILE, (cx + cw - 1) // TILE + 1):
             got = self._tiles.get((r, j, None))
             if j >= end_j:
@@ -3628,8 +3505,7 @@ class TrackList(tk.Canvas):
         return np.concatenate(parts, axis=1)[:, cx - cx // TILE * TILE:][:, :cw] >= 0
 
     def keep_tile(self, key, mask):
-        """mask kept as block key; past TILES_BYTES the oldest used go, never the picture's own (_shown_tiles).
-        Returns False when there's no room for it (a block read ahead: not kept), else True."""
+        """Keeps mask as block key, dropping the oldest unshown blocks past TILES_BYTES; False if no room"""
         def size(m):
             return m.nbytes if isinstance(m, np.ndarray) else 0
         old = self._tiles.pop(key, None)
@@ -3643,14 +3519,13 @@ class TrackList(tk.Canvas):
                     break
                 if k != key and k not in shown:
                     self._tile_bytes -= size(self._tiles.pop(k))
-            if self._tile_bytes > TILES_BYTES and key not in shown:  # (only shown ones left: no room for it)
+            if self._tile_bytes > TILES_BYTES and key not in shown:
                 self._tile_bytes -= size(self._tiles.pop(key))
                 return False
         return True
 
     def take_rows(self):
-        """The background reading's blocks read so far, kept (no room left = the reading ahead stops). True when a
-        block shown blocky came."""
+        """Keeps the background reading's blocks; True when a shown blocky block came"""
         job, came = self._row_job, False
         if job is None or job.place != self._row_place:
             return False
@@ -3667,9 +3542,8 @@ class TrackList(tk.Canvas):
             self._row_job = None
 
     def repaint_read(self, done):
-        """Rows just read from the file (done = {(track number, channel / channels / None)}): only the squares of
-        their lines painted again (user 2026-10-28: the whole list repainted at once flashed); the All tracks row
-        too when a whole track came."""
+        """Repaints only the squares of the lines just read (user 2026-10-28: the whole list flashed); the All tracks
+        row too for a whole track. done = {(track, channel or None)}"""
         if any(c is None for _, c in done):
             self._all_sheet = None
         st = self._sheet
@@ -3685,14 +3559,14 @@ class TrackList(tk.Canvas):
             c = int(chs[line]) if chs[line] >= 0 else self.row_only(row)
             if (r, c) in done:
                 lines.append(line)
-        self.forget_squares(st, lines)  # (their kept pixels too, hunt 2026-10-31)
+        self.forget_squares(st, lines)  # and their kept pixels
 
     def _poll_rows(self):
         job = self._row_job
         if job is None:
             return
         self.take_rows()
-        if job.shown:  # (a row's blocky / grey blocks all read: that row painted again, the reading goes on)
+        if job.shown:  # a row's blocky blocks all read: repaint that row, reading goes on
             groups = {}
             for k in job.shown:
                 groups.setdefault((k[0], k[2]), []).append(k)
@@ -3711,15 +3585,15 @@ class TrackList(tk.Canvas):
         s, top = self.scale, self.ruler_h
         self.create_rectangle(0, 0, w, top, fill=look.RULER_BG, outline="")
         bands = self.bands_x()
-        for x0, x1 in bands:  # (black over a ruler band, like the piano roll's ruler)
+        for x0, x1 in bands:  # black over a ruler band, like the piano roll
             self.create_rectangle(max(x0, self.name_w), 0, x1, top, fill=look.RULER_PICK, outline="")
 
-        def ink(x, plain):  # (text starting in a band: white)
+        def ink(x, plain):
             return look.RULER_PICK_TEXT if any(x0 <= x < x1 for x0, x1 in bands) else plain
         font = look.font(8, fit=True)
         measure = self.measurer(font)
         end = -math.inf
-        for x, n in lines:  # bar numbers in the bottom half
+        for x, n in lines:  # bar numbers in the lower half
             if x < self.name_w or x < end:
                 continue
             self.create_line(x, top - 6 * s, x, top, fill=ink(x, look.RULER_TICK))
@@ -3727,7 +3601,7 @@ class TrackList(tk.Canvas):
                              font=font)
             end = x + 3 + measure(str(n + 1)) + 4
         tempo = self.app.tempo
-        marks = {}  # beat -> texts: time / key signatures in the top half
+        marks = {}  # beat -> texts: time and key signatures, top half
         for sg in sigs_of(tempo):
             marks.setdefault(round(sg[0], 6), []).append(sig_text(sg))
         for k in tempo.get("keysigs") or []:
@@ -3745,8 +3619,7 @@ class TrackList(tk.Canvas):
         self.create_rectangle(0, 0, self.name_w, top, fill=look.RULER_BG, outline="")
 
     def heard(self):
-        """(ticks, BPMs) of the tempo as it plays (tempo_file.heard_tempo: catch-ups, Keep timing in place), the
-        song's slowest and fastest; None without a tempo line (the project's BPM all through)."""
+        """The tempo as it plays: (ticks, BPMs, slowest, fastest), from heard_tempo"""
         app = self.app
         pane = getattr(app, "tempo_pane", None)
         base = pane.base() if pane is not None else 120.0
@@ -3756,7 +3629,7 @@ class TrackList(tk.Canvas):
         if self._heard is not None and self._heard[0] == key:
             return self._heard[1]
         got = heard_tempo(app.tempo, base, app.ppq, end)
-        kept = kept_drawn(app.tempo, base, app.ppq, end)  # (Keep timing parts' drawn tempo: purple, user 11-05)
+        kept = kept_drawn(app.tempo, base, app.ppq, end)  # Keep timing parts' drawn tempo: purple (user 2026-11-05)
         k_ticks = np.array([t for t, _ in kept], np.int64)
         k_bpm = 60_000_000 / np.array([u for _, u in kept] or [1], float)[:len(kept)]
         if got:
@@ -3771,16 +3644,13 @@ class TrackList(tk.Canvas):
         return got
 
     def kept_line(self):
-        """(ticks, BPMs) of the Keep timing parts' drawn tempo (tempo_file.kept_drawn), worked out with heard()."""
+        """Keep timing parts' drawn tempo: (ticks, BPMs)"""
         self.heard()
         return self._kept_line
 
     def bpm_heights(self, xs, inner, cx=None, line=None):
-        """The line height (pixels) at each pixel column xs of the notes' part: a line only where the tempo changes
-        (like Domino's Conductor track, user 2026-10-23: no blocks between), the fastest of the changes in that
-        column, scaled from the song's slowest (1 px) to its fastest (inner); on the doubling scale when the fastest
-        is more than 4 x the slowest (a jump to 2000 BPM would flatten the rest). 0 = no change there. xs count from
-        pixel cx of the song (None: the view's left edge). line: other (ticks, BPMs) on the same scale (kept_line)."""
+        """Pixel heights per column xs: 0 = no tempo change, else 1 (slowest) to inner (fastest); log scale past 4x
+        (user 2026-10-23: a line only where the tempo changes). cx: song pixel of xs[0]; line: other (ticks, BPMs)"""
         ticks, bpm, lo, hi = self.heard()
         if line is not None:
             ticks, bpm = line
@@ -3799,13 +3669,12 @@ class TrackList(tk.Canvas):
         return np.where(has, np.maximum(1, np.round(1 + share * (inner - 1))), 0).astype(np.int64)
 
     def draw_all(self, w):
-        """The All tracks row (user 2026-10-26): every track's notes together, each in its track's colour, from the
-        song's lowest to highest key; highlighted like a track while no track is (current None)."""
+        """All tracks row: every track's notes, each in its colour; highlighted when no track is selected (user
+        2026-10-26)"""
         y0, rh = self.ruler_h, self.all_h()
         if self.sx and rh > 4 and w > self.name_w:
             lm = self.app.loaded
-            # (only what it shows: a click / Ctrl+click on a track left it as it was but painted it again, ~0.6 s
-            # with 2788 tracks, Shinki 2026-10-28)
+            # repaint only when what it shows changes (a click alone took 0.6 s with 2788 tracks)
             key = (id(self._made[0]) if self._made else None, id(self._all), self.current is None and not self.conductor_on,
                    frozenset(self.muted), json.dumps(sigs_of(self.app.tempo)), self.sx, self.app.ppq, self.app.keys,
                    rh, lm.hide_ver if lm is not None else None)
@@ -3817,9 +3686,8 @@ class TrackList(tk.Canvas):
         self.create_line(0, y0 + rh - 1, w, y0 + rh - 1, fill=look.ROLL_EDGE)
 
     def paint_all(self, cx, cw, h):
-        """draw_all's picture: cw x h pixels from pixel cx of the song. The tracks painted in order, a later one over
-        an earlier one; Spiderweb's own over a loaded MIDI's (as in the export). A loaded MIDI's tracks come from
-        the loading pass's small pictures (small_mask)."""
+        """Paints cw x h pixels of the All tracks row from pixel cx: tracks in order, a later one over an earlier one,
+        Spiderweb's over a loaded MIDI's"""
         img = np.empty((h, cw, 3), np.uint8)
         img[:] = hex_rgb(look.TRACK_PICKED if self.current is None and not self.conductor_on else look.TRACK_ROW)
         sigs = sigs_of(self.app.tempo)
@@ -3832,16 +3700,16 @@ class TrackList(tk.Canvas):
             row = self.note_rows()
             keep = (row >= 0) & (n[:, 1] > lo_t) & (n[:, 0] < hi_t)
             n, row = n[keep], row[keep]
-        # (the listed ones only: a removed track's notes go with its row, hunt 2026-10-26)
+        # listed tracks only; a removed track's notes go with its row
         loaded = [r for r in range(len(self._file_row)) if self._file_row[r] >= 0 and lm.tracks[r].notes] \
             if lm is not None else []
         if not len(n) and not loaded:
             return img
-        k_lo, span = 0, self.app.keys  # (the whole key range, like the rows)
+        k_lo, span = 0, self.app.keys  # the whole key range
         if len(n):
             keep = (n[:, 2] >= 0) & (n[:, 2] < span)
             n, row = n[keep], row[keep]
-        colours, ids = [], {}  # the colours in painting order; colour -> its number there
+        colours, ids = [], {}  # colours in painting order; colour -> its index
 
         def number(c):
             if c not in ids:
@@ -3851,10 +3719,10 @@ class TrackList(tk.Canvas):
 
         def colour_id(slot):
             return number(look.TRACK_MUTED if slot in self.muted else self.colour_of(slot))
-        if loaded:  # (each key x pixel: the colour painted last there, -1 none)
-            exact = self.all_exact(lm, loaded, cx, cw, span)  # (user 2026-12-15: full resolution, read exactly)
-            if any(codes is None for _, codes in exact):  # (blocks not read yet: the small pictures there)
-                lut = np.full(len(lm.tracks) + 1, -1, np.int64)  # (track -> its colour; the last = none)
+        if loaded:  # colour painted last at each key x pixel; -1 = none
+            exact = self.all_exact(lm, loaded, cx, cw, span)  # full resolution (user 2026-12-15)
+            if any(codes is None for _, codes in exact):  # unread blocks: small pictures there
+                lut = np.full(len(lm.tracks) + 1, -1, np.int64)  # track -> colour; last = none
                 for r in loaded:
                     lut[r] = colour_id(-1 - r)
                 top = lut[self.loaded_tops(lm, loaded, cx, cw, span)]
@@ -3866,7 +3734,7 @@ class TrackList(tk.Canvas):
                 a, b = max(cx, j * SQUARE), min(cx + cw, (j + 1) * SQUARE)
                 part = codes[:, a - j * SQUARE:b - j * SQUARE]
                 found = np.unique(part[part >= 0])
-                lut = np.full(MUTED_CODE + 2, -1, np.int64)  # (code + 1 -> colour number)
+                lut = np.full(MUTED_CODE + 2, -1, np.int64)  # code + 1 -> colour number
                 for g in found.tolist():
                     lut[g + 1] = number(look.TRACK_MUTED if g == MUTED_CODE else self.group_colour(g))
                 top[:, a - cx:b - cx] = lut[part + 1]
@@ -3877,23 +3745,22 @@ class TrackList(tk.Canvas):
             xb = np.clip(np.maximum(xa, np.ceil(n[:, 1] / ppq * self.sx).astype(np.int64) - 1 - cx), 0, cw - 1)
             k = n[:, 2] - k_lo
             slots = self._all[row]
-            order = []  # (each colour once, in the order of the first track using it: later tracks on top)
+            order = []  # each colour once, in first-use order; later tracks on top
             for s in self._all[np.unique(row)].tolist():
                 c = colour_id(int(s))
                 if c not in order:
                     order.append(c)
-            # (each track's colour number once, then looked up for every note at once: a lookup per note was most
-            # of a redraw at 2 M notes, hunt 2026-10-26)
+            # colour per track once, then looked up for all notes at once (a per-note lookup was most of a redraw)
             uniq, back = np.unique(slots, return_inverse=True)
             cid = np.array([colour_id(int(s)) for s in uniq.tolist()], np.int64)[back.ravel()]
-            for c in order:  # (+1 where a line starts, -1 just past its end, added up: covered where > 0)
+            for c in order:  # +1 at a line's start, -1 past its end; covered where the sum > 0
                 on = cid == c
                 cover = np.bincount(k[on] * (cw + 1) + xa[on], minlength=span * (cw + 1)).astype(np.int32)
                 cover -= np.bincount(k[on] * (cw + 1) + xb[on] + 1, minlength=span * (cw + 1)).astype(np.int32)
                 top[np.cumsum(cover.reshape(span, cw + 1), axis=1)[:, :cw] > 0] = c
-        if not colours:  # (nothing in view)
+        if not colours:
             return img
-        # keys -> pixel rows (top key first), like paint_notes': several keys a pixel = the one painted last
+        # keys -> pixel rows, top key first; several keys in a pixel: the last painted wins
         pad = round(PAD * self.scale)
         inner = max(1, h - 2 * pad)
         top = top[::-1]
@@ -3910,32 +3777,30 @@ class TrackList(tk.Canvas):
         return img
 
     def loaded_tops(self, lm, loaded, cx, cw, span):
-        """paint_all's loaded tracks: each key x pixel of cw from pixel cx, the track painted last there (-1 none).
-        Made in SQUARE-wide blocks along the song, kept while what they show stays (Shinki 2026-10-28: a mute or a
-        scroll to the picture's edge painted all 2788 tracks again, ~0.4-0.6 s)."""
-        cut = set(self.cut_tracks(lm))  # (notes taken out: read exactly from the rows' blocks)
-        chain = LS.chain_of(self.app)  # (the file's ticks moved by Change visual time signature: shown here)
+        """Loaded tracks' top track per key x pixel from cx (-1 none); cached in SQUARE-wide blocks while the view's
+        settings stay"""
+        cut = set(self.cut_tracks(lm))  # notes taken out: read exactly from the rows' blocks
+        chain = LS.chain_of(self.app)  # file ticks moved by Change visual time signature
         place = (id(lm), lm.hide_ver, self.sx, span, tuple(loaded), frozenset(cut), LS.map_key(self.app.loaded_map))
         if self._all_place != place:
             self._all_place, self._all_blocks = place, OrderedDict()
         blocks, parts = self._all_blocks, []
-        tpp = lm.ppq / self.sx  # (ticks a pixel)
+        tpp = lm.ppq / self.sx  # ticks per pixel
         for j in range(cx // SQUARE, (cx + cw - 1) // SQUARE + 1):
             got = blocks.get(j)
             if got is None:
                 got, whole = np.full((span, SQUARE), -1, np.int32), True
-                t0, t1 = j * SQUARE * tpp, (j * SQUARE + SQUARE + 2) * tpp  # (+ the one pixel more, rounding room)
-                # (moved ticks, Change visual time signature: the w + 2 pixel edges as FILE ticks, small_mask's own;
-                # the prune below in the file's ticks too)
+                t0, t1 = j * SQUARE * tpp, (j * SQUARE + SQUARE + 2) * tpp  # one pixel more, for rounding
+                # moved ticks: edges in file ticks, as small_mask does
                 edges = (LV.file_edges(chain, (np.arange(SQUARE + 2) + j * SQUARE) * tpp) if chain else
                          np.zeros(0))
                 if chain:
                     t0, t1 = edges[0], edges[-1] + tpp
                 fast, run = RL.speed.loops(), []
-                if fast is not None:  # (compiled: ~0.2 ms a track a block the plain way, user 2026-10-28 fast scrolls)
+                if fast is not None:  # compiled loop: about 0.2 ms per track and block (user 2026-10-28: fast scrolls)
                     pics = self.small_pics(lm)
                 for r in loaded + [None]:
-                    if fast is not None:  # (tracks in a row without notes taken out: one compiled call, in order)
+                    if fast is not None:  # tracks not cut: one compiled call, in order
                         if r is not None and r not in cut:
                             run.append(r)
                             continue
@@ -3950,11 +3815,11 @@ class TrackList(tk.Canvas):
                     m = self.tile_mask(r, j * SQUARE, SQUARE) if r in cut else None
                     if m is None:
                         if r in cut:
-                            whole = False  # (its blocks not read yet: blocky for now, not kept)
+                            whole = False  # blocks not read yet: blocky for now, not kept
                         elif t.pic_cols and not (
                                 t.pic_glo * lm.G < t1 and t0 < (t.pic_glo + t.pic_cols * t.pic_pf) * lm.G + tpp):
-                            continue  # (nothing of it in this block)
-                        # (one pixel more: the block's last pixel reaches as far as in one wide picture)
+                            continue  # nothing of it here
+                        # one pixel more, as in the wide picture
                         m = small_mask(lm, t, j * SQUARE, SQUARE + 1, self.sx, chain)
                     if m is not None:
                         got[t.klo:t.khi + 1][m[:span - t.klo, :SQUARE]] = r
@@ -3968,16 +3833,13 @@ class TrackList(tk.Canvas):
         return np.concatenate(parts, axis=1)[:, cx % SQUARE:cx % SQUARE + cw]
 
     def group_colour(self, g):
-        """Colour group g's colour in the list (colour_of's look)."""
+        """Colour of group g"""
         fill, edge = SLOT_COLORS[g]
         return fill if look.DARK else edge
 
     def all_exact(self, lm, loaded, cx, cw, span):
-        """paint_all's loaded tracks read exactly: [(block j, all_codes of that SQUARE-wide block or None = not read
-        yet)] for the blocks pixels cx .. cx + cw - 1 reach. Read in the frame when guessed quick (RL.INLINE_S), else
-        on a thread (the row painted again when it's done); meanwhile the last exact blocks from before a mute / order
-        change, else the small pictures. Guessed slower than RL.EXACT_MOST_S: the small pictures only, like the
-        piano roll's far zoom."""
+        """Exact blocks for paint_all's loaded tracks over cx..cx+cw-1: [(block, codes or None if not read yet)];
+        stand-ins meanwhile"""
         order = RL.paint_order(self.app, lm)
         listed = set(loaded)
         order = tuple(r for r in (order or reversed(loaded)) if r in listed)
@@ -3987,7 +3849,7 @@ class TrackList(tk.Canvas):
         js = range(cx // SQUARE, (cx + cw - 1) // SQUARE + 1)
         ex = self._all_ex
         if ex is None or ex["place"] != place:
-            # (same file + zoom: the last exact blocks stand in, so a mute never shows the small pictures)
+            # same file and zoom: last exact blocks stand in until new ones are read
             old = (ex["blocks"] or ex["old"]) if ex is not None and ex["place"][:4] == place[:4] else {}
             ex = self._all_ex = {"place": place, "blocks": OrderedDict(), "old": old, "slow": False}
             self.stop_all_job()
@@ -3998,9 +3860,8 @@ class TrackList(tk.Canvas):
                 blocks.move_to_end(j)
         miss = [j for j in js if j not in blocks]
         job = self._all_job
-        # (a running read reaching the view keeps its blocks: only the others are read now; dropping it for one quick
-        # edge square left the rest blurry for good, hunt 2026-12-15. One reading only ahead (nothing shown) is let
-        # go: after a jump the view waited seconds behind it, fix check 2026-12-15)
+        # a running read covering the view is kept (dropping it left the rest blurry for good); a read only ahead is let
+        # go
         if job is not None and (job.place != place or not any(job.j0 <= j <= job.j1 for j in miss)):
             job = None
         need = [j for j in miss if job is None or not job.j0 <= j <= job.j1]
@@ -4009,19 +3870,19 @@ class TrackList(tk.Canvas):
             took = self.all_took(ex, j0, j1)
             if took > RL.EXACT_MOST_S:
                 ex["slow"] = True
-            elif took <= RL.INLINE_S and not any(j in ex["old"] for j in need):  # (stand-ins shown: no wait)
+            elif took <= RL.INLINE_S and not any(j in ex["old"] for j in need):  # no wait when stand-ins are shown
                 self.keep_all(ex, j0, all_codes(lm, self.sx / lm.ppq, -float(j0 * SQUARE), (j1 - j0 + 1) * SQUARE,
                                                 span, order, faint, chain))
             elif job is None:
                 self.start_all(ex, j0, j1)
-            # (else: read once the running one lands, _poll_all)
+            # else read when the running one lands
         if not miss:
             self.all_ahead(ex)
         old = ex["old"]
         return [(j, blocks[j] if j in blocks else old.get(j)) for j in js]
 
     def all_took(self, ex, j0, j1):
-        """About how long reading blocks j0..j1 exactly takes (s)."""
+        """Seconds reading blocks j0..j1 exactly takes."""
         lm, order, _, chain, _ = ex["args"]
         return RL.guess_bytes(lm, order, self.sx / lm.ppq, -float(j0 * SQUARE), (j1 - j0 + 1) * SQUARE,
                               chain) / RL.rate_of(lm)
@@ -4033,8 +3894,7 @@ class TrackList(tk.Canvas):
         self.after(RL.POLL_MS, self._poll_all)
 
     def all_ahead(self, ex):
-        """The view's blocks all read: the ones half a view past each side read in the background next (scrolling
-        finds them read, never in the frame), up to the song's end."""
+        """Reads the blocks half a view past each side in the background, up to the song's end."""
         if self._all_job is not None or ex["slow"]:
             return
         lm, _, _, chain, _ = ex["args"]
@@ -4050,7 +3910,7 @@ class TrackList(tk.Canvas):
                 return
 
     def keep_all(self, ex, j0, codes):
-        """all_codes read from block j0 on, kept block by block (ALL_BLOCKS at most, the oldest used go)."""
+        """Keeps codes read from block j0, block by block; the least recently used go past ALL_BLOCKS."""
         if codes is None:
             return
         blocks = ex["blocks"]
@@ -4061,7 +3921,7 @@ class TrackList(tk.Canvas):
             blocks.popitem(last=False)
 
     def stop_all_job(self):
-        self._all_job = None  # (a job let go finishes on its own; what it read is dropped)
+        self._all_job = None  # a let-go job finishes alone; its result is dropped
 
     def _poll_all(self):
         job = self._all_job
@@ -4074,15 +3934,14 @@ class TrackList(tk.Canvas):
         ex = self._all_ex
         if ex is not None and ex["place"] == job.place and job.out is not None:
             self.keep_all(ex, job.j0, job.out)
-            # (where the view IS now: ex["view"] is only the last squares painted; shown blocks came or some are
-            # still missing (read after this one, all_exact) = the row painted again)
+            # view = where it is now, not the last squares painted; a block still missing = repaint
             ox = self.left_px()
             now = range(ox // SQUARE, (ox + max(1, self.winfo_width() - self.name_w) - 1) // SQUARE + 1)
             ex["view"] = now
             if any(job.j0 <= j <= job.j1 or j not in ex["blocks"] for j in now):
                 self._all_sheet = None
                 self.request_redraw()
-            else:  # (read ahead: the kept squares there painted from the small pictures are dropped)
+            else:  # read-ahead blocks drop the small-picture squares there
                 st = self._all_sheet
                 if st is not None:
                     for p in [p for p in st["tiles"] if job.j0 <= p[0] <= job.j1]:
@@ -4090,9 +3949,7 @@ class TrackList(tk.Canvas):
                 self.all_ahead(ex)
 
     def small_pics(self, lm):
-        """Every track's loading-pass small picture packed end to end for fastloops.all_tops: (data, offsets, rows,
-        bytes a row, first key, first column, columns per picture column, columns, columns with a note, their
-        offsets), kept for this MIDI."""
+        """Tracks' small pictures packed end to end for fastloops.all_tops, cached per MIDI."""
         got = self._pics
         if got is None or got[0] is not lm:
             ts = lm.tracks
@@ -4111,13 +3968,12 @@ class TrackList(tk.Canvas):
         return got[1]
 
     def draw_conductor(self, w):
-        """The Conductor row: a line at each tempo change, as tall as its BPM (the song's own slowest .. fastest,
-        user 2026-10-23: Domino's 1-512 BPM wouldn't fit a MIDI file's range) and a short line at each time / key
-        signature."""
+        """Conductor row: a line per tempo change, as tall as its BPM (song's slowest..fastest, user 2026-10-23); a
+        short tick per time / key signature."""
         s, y0 = self.scale, self.conductor_y()
         y1 = y0 + self.row_h
         x0 = self.name_w
-        if self.sx and self.row_h > 4 and w > x0:  # (in squares like the rows' picture)
+        if self.sx and self.row_h > 4 and w > x0:
             h = self.row_h - 1
             lo_hi = self.heard()[2:]
             picked = self.conductor_on
@@ -4128,7 +3984,7 @@ class TrackList(tk.Canvas):
                 ys = np.arange(ch)[:, None]
                 bottom = ch - round(PAD * s)
                 img = np.empty((ch, cw, 3), np.uint8)
-                # (highlighted like a track; else the colour before Track 1's, so the rows alternate, user 11-05)
+                # highlighted like a track; else the alternate row colour (user 2026-11-05)
                 img[:] = hex_rgb(look.TRACK_PICKED if picked else look.TRACK_ROW_ALT)
                 for line, colour in ((None, look.TRACK_TEMPO), (self.kept_line(), look.TEMPO_KEEP)):
                     if line is not None and not len(line[0]):
@@ -4150,15 +4006,14 @@ class TrackList(tk.Canvas):
         self.create_line(0, y1, w, y1, fill=look.ROLL_EDGE)
 
     def bpm_tip(self, x):
-        """The Conductor row's tip at x: the BPM playing there, the song's slowest and fastest."""
+        """Conductor-row tip at x: the BPM there, plus the song's slowest and fastest."""
         ticks, bpm, lo, hi = self.heard()
         tick = max(0.0, self.x2t(x)) * self.app.ppq
         now = bpm[max(0, int(np.searchsorted(ticks, tick, "right")) - 1)]
         return tr("tracks.bpm_tip", bpm=bpm_text(now), lo=bpm_text(lo), hi=bpm_text(hi))
 
     def draw_names(self, h):
-        """The names' column: Conductor, then each track's name (cut with "…" when too long: the tip has it whole)
-        and channel."""
+        """Names column: Conductor, then each track's name (cut when long) and channel."""
         s, x1 = self.scale, self.name_w
         y0 = self.ruler_h
         font = look.font(9)
@@ -4170,28 +4025,27 @@ class TrackList(tk.Canvas):
         line_row, line_ch = self.lines()[:2]
         chans = self.row_chans()
         ind = round(INDENT * s)
-        # (rows written down where they sit in the whole list, then moved up by the scroll: a scroll keeps every row's
-        # items and moves them all in one go; written on screen, every row was made again each scroll step)
+        # rows drawn at their list place, then moved by the scroll (one move, not every row redrawn)
         off = self.top
         if self._names_off != off:
             self.move("names", 0, self._names_off - off)
             self._names_off = off
-        ctop = top + off  # (the rows' top edge, in the list's places)
+        ctop = top + off
         for line in range(max(0, self.top // self.row_h), len(line_row)):
             ya = top + line * self.row_h
             if ya - off > h:
                 break
             yb = ya + self.row_h
-            with self.layer(f"n{line}", "names", -off):  # (each row kept while it looks the same)
+            with self.layer(f"n{line}", "names", -off):  # keeps each row's items while it looks the same
                 row, c = int(line_row[line]), int(line_ch[line])
                 slot = int(slots[row])
-                if c >= 0:  # (an open folder's sub-row: indented "Ch n" in its colour, its own speaker)
+                if c >= 0:  # an open folder's channel sub-row: indented, own speaker
                     picked = slot == self.current and self.current_ch == c and not self.conductor_on
-                    chosen = (slot, c) in self.sel_ch  # (picked along with it: fainter, as tracks)
+                    chosen = (slot, c) in self.sel_ch  # selected along with its track: fainter
                     if picked or chosen:
                         self.create_rectangle(0, max(ya, ctop), x1, yb, fill=look.TRACK_PICK if picked else look.TRACK_SELECT,
                                               outline="")
-                    elif self.aimed_ch(row) == c:  # (its track row highlighted: new notes go here, user 2026-10-29)
+                    elif self.aimed_ch(row) == c:  # the channel new shapes go to: outlined (user 2026-10-29)
                         w = max(1, round(2 * s))
                         self.create_rectangle(w / 2, max(ya, ctop) + w / 2, x1 - w / 2, yb - w / 2, outline=look.TRACK_PICK,
                                               width=w)
@@ -4200,31 +4054,32 @@ class TrackList(tk.Canvas):
                         self.create_text(18 * s + ind, mid, text=tr("tracks.channel", ch=c + 1), anchor="w", font=font,
                                          fill=look.TRACK_PICK_TEXT if picked else look.TRACK_SELECT_TEXT if chosen
                                          else self.chan_colour(c))
-                        if (row, c) in self.cc_rows():  # (its CC events, user 2026-10-29: never silent)
+                        if (row, c) in self.cc_rows():  # CC mark: never silent (user 2026-10-29)
                             self.draw_cc_mark(x1 - 26 * s, mid, font, picked)
                         self.draw_speaker(self.speaker_x(), mid, slot in self.muted or (slot, c) in self.muted, picked)
                     self.create_line(ind, yb - 1, x1, yb - 1, fill=look.TRACK_LINE)
                     continue
                 folder = len(chans[row]) > 1
                 picked = slot == self.current and self.current_ch is None and not self.conductor_on
-                chosen = not picked and slot in self.selected  # (selected along with it: a fainter blue, like Domino)
+                chosen = not picked and slot in self.selected  # selected, not picked: a fainter blue
                 if picked or chosen:
                     self.create_rectangle(0, max(ya, ctop), x1, yb, fill=look.TRACK_PICK if picked else look.TRACK_SELECT,
                                           outline="")
-                elif (self.own_track(slot) or {}).get("auto"):  # (added by Spiderweb for a shape's colours, user)
+                elif (self.own_track(slot) or {}).get("auto"):  # track made by the program for a shape's colours
+                # (user's choice)
                     self.create_rectangle(0, max(ya, ctop), x1, yb, fill=look.TRACK_ADDED, outline="")
                 if self.row_h >= 12 * s:
                     colour = (look.TRACK_PICK_TEXT if picked else look.TRACK_SELECT_TEXT if chosen else look.TRACK_TEXT)
                     ch = tr("tracks.folder_ch", n=len(chans[row])) if folder else self.channel_of(slot)
-                    left = 18 * s + (ind if folder else 0)  # (a folder: its ▸ / ▾ first)
-                    cc = any(r == row for r, _ in self.cc_rows())  # (CC events ride on it: a "CC" mark)
+                    left = 18 * s + (ind if folder else 0)  # a folder's fold mark comes first
+                    cc = any(r == row for r, _ in self.cc_rows())
                     mark = measure(tr("cc.mark")) + 6 * s if cc else 0
                     room = x1 - 26 * s - left - measure(ch) - 8 * s - mark
                     name = cut_text(self.name_of(row), room, measure)
                     mid = (ya + yb) / 2
                     if mid > ctop:
                         dot = 10 * s + (ind if folder else 0)
-                        if slot in self.behind:  # (shown behind the current track: a dot in its colour)
+                        if slot in self.behind:  # behind the current track: a dot in its colour
                             r = 3.5 * s
                             self.create_oval(dot - r, mid - r, dot + r, mid + r, fill=self.colour_of(slot),
                                              outline=colour)
@@ -4239,17 +4094,17 @@ class TrackList(tk.Canvas):
                         self.draw_speaker(self.speaker_x(), mid, state == 2, picked, part=state == 1)
                 self.create_line(0, yb - 1, x1, yb - 1, fill=look.TRACK_LINE)
         with self.layer("names_top"):
-            self.create_rectangle(0, y0, x1, top, fill=look.TRACK_NAME_BG, outline="")  # (rows scrolled under it)
+            self.create_rectangle(0, y0, x1, top, fill=look.TRACK_NAME_BG, outline="")  # covers rows scrolled under it
             ya = self.conductor_y()
-            picked = self.current is None and not self.conductor_on  # (the All tracks row: highlighted like a track)
+            picked = self.current is None and not self.conductor_on  # All tracks row: highlighted like a track
             if picked:
                 self.create_rectangle(0, y0, x1, ya - 1, fill=look.TRACK_PICK, outline="")
             self.create_text(18 * s, (y0 + ya) / 2, text=tr("tracks.all"), anchor="w",
                              fill=look.TRACK_PICK_TEXT if picked else look.TRACK_TEXT, font=look.font(9, "bold"))
-            if self.cc_rows():  # (some track sends CC events: user 2026-10-29)
+            if self.cc_rows():  # any track has CC events (user 2026-10-29)
                 self.draw_cc_mark(x1 - 26 * s, (y0 + ya) / 2, font, picked)
             self.create_line(0, ya - 1, x1, ya - 1, fill=look.ROLL_EDGE)
-            if self.conductor_on:  # (highlighted like a track, user 11-05)
+            if self.conductor_on:  # Conductor row: highlighted like a track (user 2026-11-05)
                 self.create_rectangle(0, ya, x1, top, fill=look.TRACK_PICK, outline="")
             self.create_text(18 * s, ya + self.row_h / 2, text=tr("tracks.conductor"), anchor="w",
                              fill=look.TRACK_PICK_TEXT if self.conductor_on else look.TRACK_TEXT, font=font)
@@ -4257,7 +4112,7 @@ class TrackList(tk.Canvas):
             self.create_line(x1, 0, x1, h, fill=look.ROLL_EDGE)
 
     def draw_fold(self, cx, cy, opened, colour):
-        """A folder's ▾ (open) / ▸ (shut)."""
+        """Draws a folder's open (▾) or shut (▸) mark in colour."""
         s = self.scale
         if opened:
             pts = (cx - 4 * s, cy - 2 * s, cx + 4 * s, cy - 2 * s, cx, cy + 3 * s)
@@ -4266,12 +4121,11 @@ class TrackList(tk.Canvas):
         self.create_polygon(*pts, fill=colour, outline="")
 
     def on_fold(self, x):
-        """Is x on a folder's ▾ / ▸ (the names' left edge)?"""
+        """True when x is on a folder's fold mark."""
         return x < FOLD_W * self.scale
 
     def draw_speaker(self, cx, cy, muted, picked, part=False):
-        """A small speaker: sound waves beside it while heard, a red cross while muted; part (a folder with some of
-        its channels muted): one wave and a small red cross."""
+        """Draws a speaker: waves when heard, a red cross when muted; part muted = one wave and a cross."""
         s = self.scale
         colour = look.TRACK_PICK_TEXT if picked else look.TRACK_TEXT
         if muted:
@@ -4296,12 +4150,11 @@ class TrackList(tk.Canvas):
                                 outline=colour, width=max(1, round(s)))
 
     def see_now(self):
-        """Tab into the list (user 2026-10-26): the play line out of view = the view goes to the PAGE holding it
-        (pages of the view's width from the song's start, like Domino: on the first page = bar 1 stays), the
-        highlighted track's row out of view = scrolled to the middle."""
+        """Tab into the list: shows the play line's page, and scrolls the highlighted row to the middle if out of view
+        (user 2026-10-26)."""
         if self.sx is None:
             return
-        self.update_idletasks()  # (just packed: its real width, else the first Tab always jumped, user 2026-10-26)
+        self.update_idletasks()  # the list's real width is only known once packed (user 2026-10-26)
         x = self.t2x(self.app.playhead)
         if x < self.name_w or x > self.winfo_width() - 6 * self.scale:
             page = max(1, self.winfo_width() - self.name_w) / self.sx
@@ -4315,9 +4168,8 @@ class TrackList(tk.Canvas):
         self.clamp()
 
     def show_playhead(self, start=False):
-        """The play line moved: while playing, the page turns near the right edge (like the piano roll) or back to
-        a line left of the view, never while the user scrolls / zooms (PlayFollow, user 2026-10-23: it fought the
-        mouse; once they stop it snaps back to the line, like Domino)."""
+        """Play line moved: while playing, turns the page unless the user is scrolling / zooming; once they stop, it
+        snaps back (user 2026-10-23)."""
         if self.sx is None or not self.winfo_ismapped():
             return
         x = self.t2x(self.app.playhead)
@@ -4331,8 +4183,7 @@ class TrackList(tk.Canvas):
         self.draw_playhead()
 
     def draw_playhead(self):
-        """The play line and Rendered ahead's grey; each touched only when it moved by a pixel (the grey made again
-        every play tick repainted the whole list: constant CPU)."""
+        """Draws the play line and Rendered ahead's grey; each only redrawn when its pixels change."""
         if self.sx is None or not self.winfo_ismapped():
             self.delete("playhead")
             self._grey_key = self._line_key = None
@@ -4340,7 +4191,7 @@ class TrackList(tk.Canvas):
         w, h = self.winfo_width(), self.winfo_height()
         ahead = getattr(self.app, "ahead_play", None)
         spans = []
-        if ahead is not None and w > self.name_w:  # (M4: Rendered ahead's faint grey, as on the piano roll)
+        if ahead is not None and w > self.name_w:  # Rendered ahead's grey, as on the piano roll.
             for a, b in ahead.grey_beats(self.x2t(self.name_w), self.x2t(w)):
                 a, b = max(self.name_w, round(self.t2x(a))), min(w, round(self.t2x(b)))
                 if b > a:
@@ -4352,8 +4203,8 @@ class TrackList(tk.Canvas):
             for a, b in spans:
                 self.create_rectangle(a, self.ruler_h, b, h, fill=look.AHEAD_UNMADE, outline="",
                                       stipple="gray12", tags=("playhead", "ahead"))
-            self._line_key = None  # (the play line stays over the grey)
-        x = self.t2x(self.app.playhead)  # (beat 0 on a name_w part way into a pixel: never rounded under the names)
+            self._line_key = None  # the play line goes back over the grey
+        x = self.t2x(self.app.playhead)  # beat 0 can sit mid-pixel: never round the line under the names
         x = max(round(x), math.ceil(self.name_w)) if x >= self.name_w - 1 else round(x)
         key = (x, w, h, self.name_w)
         if key == self._line_key:

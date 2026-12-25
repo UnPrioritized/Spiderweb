@@ -45,9 +45,9 @@ from notes.tempo import clamp_bpm, clean_tempo, empty as empty_tempo, has_tempo,
 from notes.meter import DEFAULT as DEFAULT_SIG, clean_sigs, sigs_of
 from notes.tempo_file import bar_line, bar_ticks, file_plan, finer_parts, rows_where, sorted_union
 from notes.text import TEXT_DEFAULTS, clean_text, rejoin_old, tag_texts
-from notes import engine  # (engine.edo_lanes: 31-EDO "Overlaps keep their pitch")
-from notes import loaded_map  # (a loaded MIDI's ticks as shown after Change visual time signature)
-from window import rebar_edit  # (its editable changes, saved with the project)
+from notes import engine  # 31-EDO: overlaps keep their pitch
+from notes import loaded_map  # loaded MIDI's ticks as shown
+from window import rebar_edit  # editable time signatures
 from files import clipboard, new_project, notes_clip
 from files.domino_clip import (DOMINO_STARTS, GATE_MAX, LONGEST, MOST_NOTES, clip_data, clip_span, cut_gates, dms_data,
                                conductor_clip, dms_path, get_from_clipboard, put_on_clipboard, read_notes,
@@ -73,32 +73,30 @@ from window.tempo_pane import ask_domino
 from roll.roll_draw import GHOST_FADE, STACK_MODES
 
 AUTOSAVE = os.path.join(USER, "autosave.json")
-# The folder version's starter, after "Start without your last session" (native/starter, user 2026-11-27): the
-# autosave was renamed and its new name written here; load_autosave says where it is once, then deletes this.
+# the autosave's new name after a rename by the starter (user 2026-11-27); load_autosave reads it once, then deletes it
 SET_ASIDE = os.path.join(USER, "set-aside.txt")
-AFTER_STOP_S = 4.0  # (the autosave waits this long after Stop: a quick Stop -> Play stays smooth)
+AFTER_STOP_S = 4.0  # quick Stop then Play stays smooth
 OUTPUT_DIR = os.path.join(HERE, "output")
 
 
 def domino_sigs(sigs, first, ppq):
-    """The time signatures a Conductor copy for Domino takes from tick first on (user 2026-11-06: none were left out
-    unexpectedly): every change inside; the one in force at first only when first is on a bar line (put mid-bar,
-    Domino would start a new bar there and shift every bar line after it). Key signatures all go (no bars)."""
+    """Time signatures a Domino conductor copy keeps from tick first on; key signatures dropped (user 2026-11-06: none
+    left out unexpectedly). The one in force at first only when first is on a bar line: mid-bar, Domino would shift
+    every later bar line."""
     if bar_line(sigs, first, ppq) == first:
         return sigs
-    return rows_where(sigs, above=first)  # (a big Rows table stays one: hunt 2026-11-26)
+    return rows_where(sigs, above=first)  # keeps a big Rows table as one piece
 
 
 def backup_path(autosave):
-    """autosave.json -> autosave-backup.json (an ordinary project file, so Open project can open it too)."""
+    """autosave.json -> autosave-backup.json (a normal project file)."""
     return os.path.splitext(autosave)[0] + "-backup.json"
 
 
-PROJECT_EXT = ".spwb"  # (the project's JSON packed with gzip; old projects are plain .json, autosave stays .json)
-PACKED = b"\x1f\x8b"  # (a packed project's first bytes: told by them, whatever the file is called)
-MOST_UNPACKED = 1 << 30  # (a packed file that doesn't start like a project and unpacks to more: refused, never
-#                           fills the memory; a project's own start = no limit: Spiderweb opens all it saves)
-PROJECT_MARKS = {"shapes", "version", "app_version"}  # (a JSON file without any = not a project: shape files...)
+PROJECT_EXT = ".spwb"  # gzip-packed JSON; old projects and the autosave stay plain .json
+PACKED = b"\x1f\x8b"  # a packed file's first bytes (gzip magic), whatever its name
+MOST_UNPACKED = 1 << 30  # size cap on unpacked data of files that don't look like ours; our own projects have no cap
+PROJECT_MARKS = {"shapes", "version", "app_version"}  # a JSON file with none of these keys is not a project
 HEAD = 1 << 16
 
 
@@ -107,13 +105,13 @@ def is_packed_name(path):
 
 
 def as_packed_name(path):
-    """Save as…'s suggestion: an old .json project offered as .spwb (user 2026-10-29: Ctrl+S keeps the .json)."""
+    """Save as suggestion: an old .json project name becomes .spwb (user 2026-10-29: Ctrl+S keeps the .json)."""
     stem, ext = os.path.splitext(path)
     return stem + PROJECT_EXT if ext.lower() == ".json" else path
 
 
 def unpack(raw):
-    """A packed project's bytes -> its text bytes (ValueError when damaged or far too big)."""
+    """Packed bytes -> text bytes; ValueError if damaged or too big."""
     import zlib
     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
     try:
@@ -131,25 +129,24 @@ def unpack(raw):
 
 
 def read_project(path):
-    """A project file's contents and its text's size, packed (.spwb) or plain (a BOM, which some text editors put
-    at the start, is skipped)."""
+    """Project file -> (data, text size); packed or plain, BOM skipped."""
     with open(path, "rb") as f:
         packed = f.read(2) == PACKED
     try:
-        if not packed:  # (plain: read as text, as before .spwb: no extra copy in memory)
+        if not packed:  # plain files: read as text, no extra copy in memory
             with open(path, encoding="utf-8-sig") as f:
                 text = f.read()
         else:
             with open(path, "rb") as f:
                 raw = unpack(f.read())
             text = raw.decode("utf-8-sig")
-            del raw  # (the bytes go before the JSON is read: big projects)
+            del raw  # free the bytes before parsing JSON: big projects
     except UnicodeDecodeError:
         raise ValueError(tr("project.not_a_spiderweb_project")) from None
     size = len(text)
     try:
         data = json.loads(text)
-    except RecursionError:  # (brackets nested past Python's limit: never a project of ours)
+    except RecursionError:  # nesting past Python's limit: not a project
         raise ValueError(tr("project.not_a_spiderweb_project")) from None
     del text
     if not isinstance(data, dict):
@@ -170,8 +167,7 @@ def save_types():
 
 
 def keep_aside(path, name, move=False):
-    """A copy of the file (or the file itself, moved) as <name>-<date>-<time>.json in its folder, never replacing an
-    earlier one. Returns its path."""
+    """Copy (or move) of a file as name-date-time.json beside it, never overwriting; returns the new path."""
     stamp, n = time.strftime(f"{name}-%Y%m%d-%H%M%S"), 1
     kept = os.path.join(os.path.dirname(path), stamp + ".json")
     while os.path.exists(kept):
@@ -185,11 +181,11 @@ def keep_aside(path, name, move=False):
     return kept
 
 
-CLOSE_WAIT_S = 10  # closing waits this long for a file still being written (bg_write), then asks
+CLOSE_WAIT_S = 10  # seconds closing waits for a file still being written
 
 
 def couldnt_save(e):
-    """Why a file couldn't be saved: in plain words when the reason is a common one, then Windows' own message."""
+    """Plain reason when common, then Windows' own message."""
     win = getattr(e, "winerror", None)
     if isinstance(e, PermissionError):
         why = "project.save_locked"
@@ -202,7 +198,7 @@ def couldnt_save(e):
     else:
         return tr("project.couldn_t_save", e=e)
     text = tr("project.couldn_t_save_why", why=tr(why), e=e)
-    # (safefile's direct copy failing keeps the whole .tmp beside the file: said, so its space isn't lost unseen)
+    # a failed direct copy leaves the .tmp beside the file: said, so its space isn't lost unseen
     kept = (e.filename or "") + ".tmp" if isinstance(getattr(e, "filename", None), str) else ""
     if kept and os.path.isfile(kept):
         text += tr("project.save_kept_tmp", name=os.path.basename(kept))
@@ -210,9 +206,8 @@ def couldnt_save(e):
 
 
 def output_path(typed):
-    """The MIDI file the Output file box means, as a full path: empty = spiderweb.mid in Spiderweb's output folder;
-    a name or path without a drive counts from that folder too (not from wherever Windows started Spiderweb); a
-    folder = spiderweb.mid inside it; .mid added when it has no .mid / .midi ending."""
+    """Output box text -> full .mid path; empty or a folder gives spiderweb.mid; relative names count from the output
+    folder."""
     path = typed.strip() or "spiderweb.mid"
     if not os.path.isabs(path):
         path = os.path.join(OUTPUT_DIR, path)
@@ -226,13 +221,13 @@ DEFAULT_OUT_NAMES = ("spiderweb.mid", "spiderweb")
 
 
 def project_stem(project):
-    """A project file's name without .spwb / .json ("" for none)."""
+    """Project file name without .spwb / .json, or ''."""
     return os.path.splitext(os.path.basename(project or ""))[0]
 
 
 def own_out_names(old_project=None):
-    """The Output file names counted as untouched: spiderweb.mid / spiderweb, and the name Spiderweb gave it after
-    the project saved before (old_project: Save as under a new name follows it; hunt 2026-11-30, user took A)."""
+    """Output names counted as untouched: spiderweb.mid, and the old project's export names (user took A,
+    2026-11-30)."""
     names = set(DEFAULT_OUT_NAMES)
     stem = project_stem(old_project).lower()
     if stem:
@@ -240,15 +235,13 @@ def own_out_names(old_project=None):
     return names
 
 
-MIDI_SAME = " (spiderweb).mid"  # (the export named after the project would be the loaded MIDI itself: this added)
+MIDI_SAME = " (spiderweb).mid"  # suffix for an export named like the loaded MIDI
 
 
 def named_output(typed, project, old_project=None, loaded=None):
-    """The Output file box named after the project file (user 2026-11-30): only while the box is untouched (empty,
-    a folder ending in a slash, spiderweb.mid, or the old project's own name: own_out_names); its folder and form
-    kept (empty = the name alone: it counts from the output folder; a full path would carry this PC's folders into
-    a shared project, hunt). The loaded MIDI's own file is never the target: " (Spiderweb)" added (hunt). None =
-    leave it as it is. Never touches the disk (a dropped network folder would hold the window)."""
+    """Output box text named after the project (only while untouched), or None to leave it. Keeps the box's folder and
+    form; never a full path (a shared project would carry this PC's folders). No disk access: a dropped network folder
+    would hang the window (user 2026-11-30)."""
     stem = project_stem(project)
     if not stem or stem.lower() in DEFAULT_OUT_NAMES:
         return None
@@ -267,14 +260,13 @@ def named_output(typed, project, old_project=None, loaded=None):
 
 
 def same_file(typed, path):
-    """The Output file box text means the file path (worked out like output_path, without asking the disk)."""
+    """Whether the Output box text names this file path, without touching the disk."""
     full = typed if os.path.isabs(typed) else os.path.join(OUTPUT_DIR, typed)
     return os.path.normcase(os.path.normpath(full)) == os.path.normcase(os.path.normpath(path))
 
 
 def unnamed_output(typed, project):
-    """The box with an export named after project put back to spiderweb.mid in the same folder (Settings → New
-    projects "Use the open project's settings": new projects get their own names again; hunt 2026-11-30)."""
+    """Output box text back to spiderweb.mid in its folder when named after the project."""
     t = typed.strip()
     name = os.path.basename(t.replace("\\", "/"))
     stem = project_stem(project).lower()
@@ -284,24 +276,20 @@ def unnamed_output(typed, project):
 
 
 def short_num(x):
-    """A float as it is saved: a whole one as an int (4.0 -> 4), any other EXACT (json writes the shortest form that
-    reads back the same). Trimming to 12 digits (as until 2026-11-26) moved a dragged point by ~1e-12 beats, enough
-    to change notes on Save + open (a curve's 84 notes, an arc's 6: the save-then-open safety test); a beat far out
-    (a huge-tick MIDI's Extract at 8.6e9) was already kept exact."""
+    """Float -> int when whole, else unchanged (never rounded: rounding changed notes on reopen)."""
     if not isinstance(x, float):
         return x
     return int(x) if x.is_integer() and abs(x) < 2 ** 53 else x
 
 
 def short_env(env):
-    """Envelope for saving: every number exact (short_num; a jump is two points 1e-9 beats apart, and which side a
-    note lands on matters)."""
+    """Envelope list for saving: numbers via short_num; a jump's two points stay apart."""
     out = []
     for u, v in env:
         su = short_num(u)
         if out and su == out[-1][0] and u != prev:
             su = u
-        out.append([su, short_num(v)])  # (exact: 4 decimals turned a note's 103 into 104 on Save + open, 2026-11-26)
+        out.append([su, short_num(v)])  # exact: 4 decimals moved a note on reopen
         prev = u
     return out
 
@@ -309,7 +297,7 @@ def short_env(env):
 def short_stroke(st):
     if st["kind"] == "ellipse":
         return dict(st, box=[short_num(a) for a in st["box"]])
-    return dict(st, pts=[[short_num(a) for a in p] for p in st["pts"]])  # a curve keeps its corners / symmetry
+    return dict(st, pts=[[short_num(a) for a in p] for p in st["pts"]])  # curves keep their corners / symmetry
 
 
 def short_tumour(tm):
@@ -321,7 +309,7 @@ def short_shape(sh):
     def short(k, v):
         if k == "vel_env":
             return short_env(v)
-        if k in ("cut", "colour_cut"):  # (what a piece remembers of itself, trimmed as it is: the same after loading)
+        if k in ("cut", "colour_cut"):  # a cut piece's memory, shortened as on load
             return {a: {n: short(n, x) for n, x in b.items()} if a in ("was", "vel", "gate") and b else b
                     for a, b in v.items()}
         if k == "pts":
@@ -345,19 +333,19 @@ def short_shape(sh):
         if k == "text":
             return {a: [short_num(x) for x in b] if a == "bbox" else short_num(b) for a, b in v.items()}
         return short_num(v) if k in ("gate", "gate0", "gate1", "k") else v
-    def unnoted(m):  # (merged shapes inside a merge's parts: their notes left out too, made again when loaded; user
-        # 2026-11-18: merging a merged shape again and again saved every earlier one's notes, 18 MB after 10)
+    def unnoted(m):  # merge parts' notes left out too, made again on load (user 2026-11-18: merging again and again
+        # saved every earlier one's notes)
         if not isinstance(m, dict) or not isinstance(m.get("parts"), list):
             return m
         return dict(m, parts=[{k: unnoted(v) if k in ("merge", "unmerge") else v for k, v in p.items()
                                if not (k == "notes" and isinstance(p.get("merge"), dict))} if isinstance(p, dict)
                               else p for p in m["parts"]])
-    # (a Gate sensitive merge's notes are made again from its recipe when loaded: merge.py)
+    # a Gate-sensitive merge's notes come back from its recipe on load
     return json.dumps({k: short(k, v) for k, v in sh.items() if not (k == "notes" and "merge" in sh)})
 
 
 def slot_lanes(notes, use10):
-    """Each note's channel x 256 + key as exported (a slot's track has one channel: slot_track_channel)."""
+    """Notes' channel x 256 + key, as exported."""
     slots = notes[:, 4]
     if not len(slots):
         return slots.copy()
@@ -367,22 +355,21 @@ def slot_lanes(notes, use10):
 
 
 def same_rows(a, b):
-    """Which rows of a (n x 3 whole numbers) are also rows of b."""
+    """Bool per row of a: is it also a row of b (n x 3 integers)."""
     if not len(a) or not len(b):
         return np.zeros(len(a), bool)
     v = lambda x: np.ascontiguousarray(x, np.int64).view(np.dtype((np.void, 24))).ravel()
     return np.isin(v(a), v(b))
 
 
-LAZY_FROM = 1 << 20  # tempo_timed(lazy=) moves notes while writing from this many notes, when the tracks hold
-LAZY_PER_TRACK = 32  # this many each on average: measured (dev/scratch/lazy_rule_time.py, hunt 2026-11-27) 6-24 %
-# quicker there; below either moving them all at once is quicker (100 k notes +1..9 %, 1 M at 16 a track +15 %) and
-# the moved copy is small. 4 M+ notes always pass (65,535 tracks at most = 61+ each).
+LAZY_FROM = 1 << 20  # lazy moves start at this many notes, when the tracks hold enough each
+LAZY_PER_TRACK = 32  # average notes per track that lazy moving needs
+# below these moving all at once is quicker; at 4 M+ notes always lazy
 
 
 def _track_count(slots):
-    """How many different tracks (slots) the notes go on: the automatic ones counted (np.unique hashes: slow on
-    millions), the ones added by hand (engine.OWN0 and past) apart."""
+    """Distinct track count: automatic slots counted with bincount (np.unique is slow on millions), hand-made ones (OWN0
+    and up) with np.unique."""
     slots = np.asarray(slots, np.int64)
     own = slots >= OWN0
     auto = slots[~own]
@@ -391,7 +378,7 @@ def _track_count(slots):
 
 
 def timed_ticks(plan, notes, cc):
-    """(notes, cc) moved to the file's ticks by file_plan's map (Keep timing parts)."""
+    """Notes and CCs moved to the file's ticks by file_plan's map."""
     moved = notes.copy()
     moved[:, 0], moved[:, 1] = plan["map"](notes[:, 0]), plan["map"](notes[:, 1])
     return moved, {s: [(t, *m[1:]) for t, m in zip(plan["map"]([m[0] for m in ms]).tolist(), ms)]
@@ -399,21 +386,20 @@ def timed_ticks(plan, notes, cc):
 
 
 def project_json(data):
-    """The project as JSON with one line per setting and one line per shape (plain json.dump puts every
-    number on its own line)."""
+    """Project as JSON: one line per setting and one per shape."""
     lines = []
     for k, v in data.items():
         if k == "shapes":
-            v, wholes = pack_wholes(v)  # (sliced pieces: one copy of the shape they were cut from)
+            v, wholes = pack_wholes(v)  # sliced pieces share one copy of their shape
             body = ",\n  ".join(short_shape(sh) for sh in v)
             lines.append(f'"shapes": [\n  {body}\n ]' if v else '"shapes": []')
             if wholes:
                 lines.append('"wholes": [\n  ' + ",\n  ".join(short_shape(w) for w in wholes) + "\n ]")
-        elif k == "tempo":  # (its top level holds no floats; a big line's text is kept in pieces: tempo_text)
+        elif k == "tempo":  # tempo's text comes in pieces, not one long line
             lines.append(f"{json.dumps(k)}: {tempo_text(v)}")
         else:
             if isinstance(v, dict):
-                v = {a: short_num(b) for a, b in v.items()}  # (exact like shapes: a long default gate stays exact)
+                v = {a: short_num(b) for a, b in v.items()}  # numbers exact, as for shapes
             lines.append(f"{json.dumps(k)}: {json.dumps(v)}")
     return "{\n " + ",\n ".join(lines) + "\n}\n"
 
@@ -421,19 +407,18 @@ def project_json(data):
 class ProjectFiles:
     """Mixed into App."""
 
-    writes_inline = False  # (the tests set it: bg_write then writes on the calling thread)
+    writes_inline = False  # tests set it: writes then happen on the calling thread
 
     def project_data(self):
         link = self.loaded.link() if self.loaded is not None else self.midi_link
         return {
-            # the file format (3: a loaded MIDI's link; older Spiderwebs say a newer one made it), and the
-            # Spiderweb that saved it
+            # file format 3 with a loaded MIDI's link, else 2; the Spiderweb version that saved it
             "version": 3 if link else 2, "app_version": VERSION, **({"build": BUILD} if BUILD else {}),
             **({"loaded": dict(link)} if link else {}),
             "ppq": self.pvar["ppq"].get(), "bpm": self.pvar["bpm"].get(),
             "output": self.pvar["output"].get(), "channel_mode": self.channel_mode.get(), "channel_split": self.channel_split,
             "use_ch10": bool(self.use_ch10.get()), "ch10_order": bool(self.ch10_order.get()), "new_rounds": bool(self.new_rounds.get()), "keep_colours": bool(self.keep_colours.get()), "pad_rounds": bool(self.pad_rounds.get()),"keys": self.keys, "edo31": bool(self.edo31.get()), "edo31_audio": bool(self.edo31_audio.get()), "edo31_loaded": bool(self.edo31_loaded.get()), "edo31_lanes": bool(self.edo31_lanes.get()),
-            # (overlap fixing, user 2026-11-06: only when on, so files without them stay as they were)
+            # overlap-fixing flags: saved only when on (user 2026-11-06)
             **{k: True for k, v in (("single_split", self.single_split), ("multi_cut", self.multi_cut),
                                     ("multi_later", self.multi_later), ("multi_stretch", self.multi_stretch))
                if v.get()},
@@ -446,40 +431,39 @@ class ProjectFiles:
             "hz_loud": bool(self.hz_loud.get()),
             "funnel_defaults": self.funnel_defaults, "text_defaults": self.text_defaults,
             "polygon_defaults": self.polygon_defaults,
-            "free_smooth": self.free_smooth, "free_pen": self.free_pen,  # (Thickness never: 1 at every start, user)
+            "free_smooth": self.free_smooth, "free_pen": self.free_pen,  # Thickness is never saved: 1 at every start
+            # (user)
             "gliss_defaults": self.gliss_defaults,
-            # (whenever anything in it isn't the default: a 3/4 with no tempo point too, hunt 2026-10-24; a plain
-            # one is left out, so files without a tempo line stay as they were)
+            # tempo saved only when not the default
             **({"tempo": self.tempo} if self.tempo != empty_tempo() else {}),
             **({"own_tracks": self.own_tracks} if self.own_tracks else {}),
             **({"own_next": self.own_next} if self.own_next else {}),
-            **({"start_track": True} if self.start_track else {}),  # (a new project's empty Track 1, not removed)
-            **({"deleted": self.deleted} if self.deleted else {}),  # (Delete loaded notes' boxes)
-            **({"file_order": self.file_order} if self.file_order else {}),  # (the loaded tracks as dragged)
-            **({"file_gone": self.file_gone} if self.file_gone else {}),  # (the loaded tracks removed)
+            **({"start_track": True} if self.start_track else {}),  # keeps a new project's empty Track 1
+            **({"deleted": self.deleted} if self.deleted else {}),  # deleted loaded notes' boxes
+            **({"file_order": self.file_order} if self.file_order else {}),  # loaded tracks' order as dragged
+            **({"file_gone": self.file_gone} if self.file_gone else {}),  # loaded tracks removed
             **({"file_props": {str(n): v for n, v in self.file_props.items()}} if self.file_props else {}),
-            **({"loaded_map": self.loaded_map} if self.loaded_map else {}),  # (its ticks as shown: time signatures)
-            **({"rebar": rebar_edit.saved(self)} if rebar_edit.saved(self) else {}),  # (editable time signatures)
-            # (the loaded MIDI's tracks shapes are drawn into: their name + channel, for opening without it)
+            **({"loaded_map": self.loaded_map} if self.loaded_map else {}),  # loaded MIDI's ticks as shown: time
+            # signatures
+            **({"rebar": rebar_edit.saved(self)} if rebar_edit.saved(self) else {}),  # editable time signatures
+            # loaded tracks shapes go on: their name and channel, for opening without the MIDI
             **({"file_tracks": {str(n): self.file_tracks()[n] for n in self.file_into()}} if self.file_into() else {}),
             "shapes": self.shapes, "view": self.roll.view_state(), "playhead": self.playhead,
         }
 
     def load_file(self, path, quiet=False, text=None, mine=True):
-        """Opens a project. Everything in it is read and checked before anything changes: a file that can't be
-        used leaves the project as it was; a broken setting keeps the one there is now; a shape that can't be read
-        is left out and self.load_notes says so (tell_load_notes). Running out of memory (or any other error) while
-        its notes are made puts the project as it was back (user 2026-10-20: a shape stuck failing at every redraw).
-        text: the project as text instead of the file at path (put_back). mine=False (Open, a dropped file): the
-        tool settings / Snap / Hz view ticks stay the user's (put_working_setup)."""
+        """Opens a project; a bad file changes nothing; the broken pieces are reported. An error while its notes are
+        made puts the old project back (user 2026-10-20: no shape stuck failing at every redraw). text: the project's
+        text, not the file; mine=False keeps the user's tool settings."""
         from notes.recolour import forget_kept
-        forget_kept()  # (quick Stir changes' kept work, hunt 11-07)
+        forget_kept()  # quick Stir changes' kept work
         from notes.hzbass import forget_grids
         forget_grids()
         self.load_notes = []
         try:
             data, size = read_project(path) if text is None else (json.loads(text), len(text))
-            if not isinstance(data.get("shapes", []), list) or not PROJECT_MARKS & data.keys():  # (a shape file, palette...)
+            if not isinstance(data.get("shapes", []), list) or not PROJECT_MARKS & data.keys():  # shape files,
+            # palettes...
                 raise ValueError(tr("project.not_a_spiderweb_project"))
         except (OSError, ValueError) as e:
             if not quiet:
@@ -491,23 +475,23 @@ class ProjectFiles:
             return False
         wholes = data["wholes"] if isinstance(data.get("wholes"), list) else []
 
-        cc_lost = [0]  # (pasted notes kept whose CCs couldn't be read: said, hunt 2026-10-22)
+        cc_lost = [0]  # pasted notes whose CCs couldn't be read: counted and reported
 
         def read():
             out = []
             cc_lost[0] = 0
-            with allowance(size):  # (pasted notes made to unpack far bigger than the file: left out)
+            with allowance(size):  # pasted notes that unpack far bigger than the file are left out
                 for raw in data.get("shapes", []):
                     try:
                         sh = clean_shape(unpack_wholes(raw, wholes)) if isinstance(raw, dict) else None
-                    except Exception:  # (damaged, or written in a way this Spiderweb doesn't know)
+                    except Exception:  # damaged or unknown-format shape: left out
                         sh = None
                     if sh:
                         out.append(sh)
                         cc_lost[0] += isinstance(raw.get("cc"), str) and "cc" not in sh
             return out
         try:
-            with merges_unmade():  # (merged shapes' notes made only once the count is OK'd: they can be millions)
+            with merges_unmade():  # merged shapes' notes wait until the count is OK'd
                 shapes = read()
             if not quiet and not self.fits_memory(shapes, data.get("ppq")):
                 return False
@@ -518,10 +502,10 @@ class ProjectFiles:
                 messagebox.showerror(tr("project.spiderweb"), tr("big_ask.out_of_memory"))
             return False
         folder = os.path.dirname(os.path.abspath(path)) if path else HERE
-        shapes = paths_for_file(shapes, folder, False)  # (pictures' files)
+        shapes = paths_for_file(shapes, folder, False)  # picture files, from the project's folder
         made = version_tuple(data.get("app_version")) if isinstance(data.get("app_version"), str) else None
         newer = made and made > version_tuple(VERSION) or type(data.get("version")) is int and data["version"] > 3
-        if newer:  # (what that version added is left out)
+        if newer:  # what that newer version added is left out
             self.load_notes.append(tr("project.made_by_a_newer_spiderweb", made=data.get("app_version") or "?",
                                       VERSION=VERSION))
         lost = len(data.get("shapes", [])) - len(shapes)
@@ -529,15 +513,15 @@ class ProjectFiles:
             self.load_notes.append(trn("project.shapes_left_out", lost, n=lost))
         if cc_lost[0]:
             self.load_notes.append(trn("project.cc_lost", cc_lost[0], n=cc_lost[0]))
-        self.load_lost = bool(newer or lost or cc_lost[0])  # (the autosave as it was is worth keeping aside)
+        self.load_lost = bool(newer or lost or cc_lost[0])  # the autosave is kept aside when something was lost
 
-        def get(fn):  # one setting read from the file: None if it's broken
+        def get(fn):  # one setting: None if broken
             try:
                 return fn()
             except Exception:
                 return None
 
-        def text(key):  # (a setting that's always text: anything else counts as missing)
+        def text(key):  # text setting; other types count as missing
             return data[key] if isinstance(data.get(key), str) else None
 
         def table(key):
@@ -545,20 +529,20 @@ class ProjectFiles:
 
         boxes = {key: str(data[key]) for key in ("ppq",) if isinstance(data.get(key), (int, float, str))
                  and not isinstance(data[key], bool)}
-        boxes["bpm"] = "120"  # (no BPM box, user 2026-10-23: before the tempo line's first point = MIDI's 120)
+        boxes["bpm"] = "120"  # no BPM box (user 2026-10-23): before the first tempo point it is 120
         old_bpm = get(lambda: calc(str(data["bpm"]))) if isinstance(data.get("bpm"), (int, float, str)) else None
         out = text("output")
         if out is not None and out.strip():
-            folder = os.path.dirname(output_path(out))  # (as Export reads it: not from wherever Spiderweb started)
+            folder = os.path.dirname(output_path(out))  # folder as Export reads it (not Spiderweb's start folder)
             if not os.path.isdir(folder) and os.path.normcase(folder) != os.path.normcase(os.path.abspath(OUTPUT_DIR)):
-                # (made on another PC, or the folder is gone): Spiderweb's own output folder, same file name
+                # folder gone (made on another PC): the output folder, same name
                 out = os.path.join(OUTPUT_DIR, os.path.basename(out) or "spiderweb.mid")
                 self.load_notes.append(tr("project.output_folder_missing", folder=folder, path=out))
         if out is not None:
             boxes["output"] = out
         defaults = clean_basics(table("defaults"))
         cycle = get(lambda: clean_cycle(table("defaults").get("cycle")))
-        if cycle:  # "Colours" for new shapes (custom.py)
+        if cycle:  # Colours for new shapes (custom.py)
             defaults["cycle"] = cycle
         mode = text("channel_mode") or ("auto" if data.get("auto_channels") else "single")
         split = text("channel_split")
@@ -575,18 +559,18 @@ class ProjectFiles:
         pg = get(lambda: clean_polygon(data.get("polygon_defaults")))
         playhead = get(lambda: float(data.get("playhead", 0)))
         tempo = clean_tempo(data.get("tempo"))
-        if not isinstance(table("tempo").get("sigs"), list):  # (saved before time signatures: its Beats per bar)
+        if not isinstance(table("tempo").get("sigs"), list):  # older files: beats per bar becomes the time signature
             tempo["sigs"] = clean_sigs(None, beats=get(lambda: int(float(data.get("beats", 4)))))
         if (isinstance(old_bpm, (int, float)) and 4 <= old_bpm <= 100000 and old_bpm != 120
                 and not (tempo["points"] and tempo["points"][0][0] <= 1e-9)):
-            # (saved with the BPM box: its BPM a point on beat 0, so it plays as it did, user 2026-10-23)
+            # an old BPM value becomes a tempo point on beat 0 (user 2026-10-23: it plays as it did)
             tempo["points"].insert(0, [0.0, clamp_bpm(float(old_bpm)), "hold", "", "lin", False, [0.5, 0.5]])
-        link = clean_link(data.get("loaded"))  # (its MIDI: loaded again by find_loaded, after this)
+        link = clean_link(data.get("loaded"))  # the loaded MIDI's link; find_loaded loads it after this
         own = clean_own_tracks(data.get("own_tracks"))
 
         was = project_json(self.project_data()), self.undo_stack[:], self.redo_stack[:], self._redo_kept
         was_loaded = self.loaded
-        self._opening = True  # (each box set would make the notes again: once, below)
+        self._opening = True  # box sets would remake the notes: done once, at the end
         try:
             for key, value in boxes.items():
                 self.pvar[key].set(value)
@@ -596,7 +580,7 @@ class ProjectFiles:
         self.use_ch10.set(data.get("use_ch10") is True)
         self.ch10_order.set(data.get("ch10_order") is True)
         self.new_rounds.set(data.get("new_rounds") is True)
-        keep = data.get("keep_colours")  # (none: saved by 1.8.3 or older, one tick for every project)
+        keep = data.get("keep_colours")  # missing (1.8.3 or older): old_keep_colours()
         self.keep_colours.set(keep if isinstance(keep, bool) else old_keep_colours())
         self.pad_rounds.set(data.get("pad_rounds") is not False)
         for k in ("single_split", "multi_cut", "multi_later", "multi_stretch"):
@@ -605,27 +589,27 @@ class ProjectFiles:
         self.edo31.set(data.get("edo31") is True)
         self.edo31_audio.set(data.get("edo31_audio") is True)
         self.edo31_loaded.set(data.get("edo31_loaded") is True)
-        self.edo31_lanes.set(data.get("edo31_lanes") is not False)  # (default on: files saved without it too)
+        self.edo31_lanes.set(data.get("edo31_lanes") is not False)  # default on when missing
         self.split_box.current(SPLITS.index(split) if split in SPLITS else 0)
         self.sync_channels_fold()
         if start in starts:
             self.domino_box.current(starts.index(start))
-        if mine:  # (the user's own working setup: a project file from anywhere keeps it, user 2026-11-18)
+        if mine:  # the file's working setup (tools, Snap, Hz view) is applied; Open skips it (user 2026-11-18)
             self.put_working_setup(data, defaults, hz_keys, custom, funnel, tx, pg, get)
         self.roll.cancel_draft()
-        self.roll.drop_lasso()  # (a waiting loop would cut the opened project, hunt 2026-10-23)
+        self.roll.drop_lasso()  # a waiting lasso would cut the new project
         self.shapes = shapes
-        self.stop_loaded()  # (still playing: its MIDI stops, the shapes play on)
-        self.drop_read_ahead()  # (its read-ahead stopped and let go: hunt 2026-10-28, read on for a minute)
-        self.loaded = None  # (another project: its loaded MIDI goes; attach_midi puts a new one in after this)
-        self.ahead_play.mark_dirty()  # (Rendered ahead: that MIDI's made sound let go too)
+        self.stop_loaded()  # a playing MIDI stops; shapes play on
+        self.drop_read_ahead()  # stop and release the read-ahead
+        self.loaded = None  # attach_midi sets a new one after this
+        self.ahead_play.mark_dirty()  # rendered-ahead sound of the old MIDI goes too
         self.midi_link = link
-        self.midi_missing = False  # (looked for now: "not found" only once that fails, load_midi.said_without)
+        self.midi_missing = False  # reset: "not found" shows only after a new try fails
         self.drop_finding()
         self.roll.forget_loaded()
         self.tempo = tempo
         self.own_tracks = own
-        self.start_track = data.get("start_track") is True  # (projects from before: their tracks as they were)
+        self.start_track = data.get("start_track") is True  # older projects: tracks as they were
         self.file_saved = clean_file_tracks(data.get("file_tracks"))
         self.deleted = extract_groups(data.get("deleted"))
         self.file_order = clean_file_order(data.get("file_order"))
@@ -633,50 +617,50 @@ class ProjectFiles:
         self.file_props = clean_file_props(data.get("file_props"))
         self.loaded_map = loaded_map.clean(data.get("loaded_map"))
         self.rebar = rebar_edit.loaded(data.get("rebar"), self.shapes)
-        # (saved only when not empty: read back empty = damaged, dropped: said + the file kept aside like lost shapes)
+        # rebar / loaded map saved only when not empty; empty on read = damaged: reported
         for raw, kept, key in ((data.get("rebar"), self.rebar.changes, "project.rebar_lost"),
                                (data.get("loaded_map"), self.loaded_map, "project.loaded_map_lost")):
             if raw and not kept:
                 self.load_notes.append(tr(key))
                 self.load_lost = True
-        nxt =data.get("own_next")  # (ids never used twice in a project: own_tracks.new_id)
+        nxt =data.get("own_next")  # ids never reused in a project (new_id)
         self.own_next = new_id(own, nxt if type(nxt) is int and 0 <= nxt < ID_MOST else 0)
-        if not quiet:  # (another project: copies from the one before aren't laid on these tracks)
+        if not quiet:  # new project token: old copies aren't pasted onto these tracks
             self.project_token = os.urandom(8).hex()
-        # (only an autosave has them: the project file it belonged to, and whether it had unsaved changes)
+        # autosave only: its project file and unsaved flag
         self._file_extra = (data.get("project_file"), data.get("unsaved"))
-        if hasattr(self, "tempo_pane"):  # (the old project's Select box / picks / catch-up being added go)
+        if hasattr(self, "tempo_pane"):  # old Select box and picks go
             self.tempo_pane.forget()
         self.tempo_changed()
         self.stop_play()
         self.playhead = max(0.0, playhead) if playhead is not None and math.isfinite(playhead) else 0.0
         self.sel = None
         self.sels = set()
-        if getattr(self, "colour_edit", None) is not None:  # (a colour step edited in the project before: forgotten)
+        if getattr(self, "colour_edit", None) is not None:  # a colour step being edited is dropped
             self.colour_edit = None
             self.props_edit_ended()
             self.after_idle(self.sync_edit_lines)
-        self.roll.box_kept = None  # (an empty Select box / ruler band too)
+        self.roll.box_kept = None  # also an empty Select box and ruler band
         self.parts = set()
         self.stroke = self.ripple_pick = None
         self.undo_stack.clear()
         self.redo_stack.clear()
         self._redo_kept = None
         self.forget_pool()
-        if hasattr(self, "roll"):  # (another project: no Warp point picked)
+        if hasattr(self, "roll"):  # no Warp point stays picked
             self.roll.warp_drop_pick()
-        if not quiet and hasattr(self, "track_list"):  # (another song: every track heard and shown, hunt 2026-10-23)
+        if not quiet and hasattr(self, "track_list"):  # a new song: every track heard and shown
             self.track_list.forget()
-        # (texts saved before joined letters: Arabic / Hindi ... laid out joined now, user 2026-11-12)
+        # old texts: Arabic / Hindi letters joined (user 2026-11-12)
         rejoin_old(self.shapes, self.notes_of, self.ppq)
-        tag_texts(self.shapes)  # (their strokes' fingerprints: keys cheap from the first edit)
+        tag_texts(self.shapes)  # stroke fingerprints: keys fast from the first edit
         try:
             self.on_project_change()
-        except Exception as e:  # (its notes couldn't be made: the project as it was, its undo steps too)
+        except Exception as e:  # notes failed: the old project comes back, undo too
             notes = self.load_notes
             self.load_file(path, quiet=True, text=was[0])
             self.undo_stack[:], self.redo_stack[:], self._redo_kept = was[1:]
-            self.loaded = was_loaded  # (its MIDI too, as it was)
+            self.loaded = was_loaded  # old MIDI back too
             self.load_notes = notes
             self.sync_history()
             if not isinstance(e, MemoryError):
@@ -684,15 +668,14 @@ class ProjectFiles:
             if not quiet:
                 messagebox.showerror(tr("project.spiderweb"), tr("big_ask.out_of_memory"))
             return False
-        self.roll.set_view(data.get("view"))  # (after on_project_change: kept on THIS project's keys, not the last one's)
-        self.show_colour_limit()  # (its "Use channel 10" in the open drawer / Image window)
-        if hasattr(self, "free_closed_project"):  # (the old project's memory given back: Merlin's devices, its MIDI)
+        self.roll.set_view(data.get("view"))  # after on_project_change: view kept on this project's keys
+        self.show_colour_limit()  # updates "Use channel 10" in the drawer and Image window
+        if hasattr(self, "free_closed_project"):  # old project's devices and MIDI memory freed
             self.free_closed_project(was_loaded is not None)
         return True
 
     def put_working_setup(self, data, defaults, hz_keys, custom, funnel, tx, pg, get):
-        """load_file's tool settings for new shapes, Snap and the Hz window's view ticks (read and checked there).
-        Only from the autosave (and put_back / Load MIDI's own text): an opened project file keeps the user's."""
+        """data: the saved tool settings (autosave, put_back, Load MIDI only; an opened project keeps its own)."""
         if "snap" in data:
             self.snap.set(clean_snap(data["snap"]))
         if "hz_snap" in data:
@@ -719,8 +702,7 @@ class ProjectFiles:
             self.polygon_defaults = {k: pg[k] for k in POLYGON_DEFAULTS}
 
     def read_custom_defaults(self, custom):
-        """custom_defaults from a file -> (new custom_defaults, custom shape name); a broken one keeps what's
-        there now."""
+        """custom: saved custom defaults -> (new custom_defaults, shape name); a broken value keeps what is there."""
         out, name = dict(self.custom_defaults), self.custom_shape
         if custom.get("fill") in FILLS:
             out["fill"] = custom["fill"]
@@ -737,7 +719,7 @@ class ProjectFiles:
         except (TypeError, ValueError):
             pass
         out.pop("edge", None)
-        try:  # the smallest outline gate (custom.grow_inward)
+        try:  # edge: the smallest outline gate (custom.grow_inward)
             edge = float(custom.get("edge") or 0)
             if math.isfinite(edge) and edge > 0:
                 out["edge"] = edge
@@ -748,22 +730,22 @@ class ProjectFiles:
             out["edge_mode"] = "sideways"
         out.pop("nested", None)
         nested = clean_nested(custom.get("nested"))
-        if nested and out["fill"] in ("fill", "spam"):  # (Inside fill Nested)
+        if nested and out["fill"] in ("fill", "spam"):
             nested.pop("at", None)
             out["nested"] = nested
         out.pop("tiles", None)
         tiles = clean_tiles(custom.get("tiles"))
-        if tiles and not nested and out["fill"] in ("fill", "spam"):  # (Inside fill Tiles)
+        if tiles and not nested and out["fill"] in ("fill", "spam"):
             tiles.pop("at", None)
             out["tiles"] = tiles
         out.pop("ripples", None)
         ripples = clean_ripples(custom.get("ripples"))
-        if ripples and not nested and not tiles and out["fill"] in ("fill", "spam"):  # (Inside fill Ripples)
+        if ripples and not nested and not tiles and out["fill"] in ("fill", "spam"):
             ripples.pop("at", None)
             ripples.pop("turns", None)
             out["ripples"] = ripples
         out.pop("patterns_kept", None)
-        kept = clean_kept_patterns(custom.get("patterns_kept"))  # (the patterns switched off: settings kept)
+        kept = clean_kept_patterns(custom.get("patterns_kept"))  # patterns switched off: their settings kept
         kept.get("ripples", {}).pop("turns", None)
         if kept:
             out["patterns_kept"] = kept
@@ -771,7 +753,7 @@ class ProjectFiles:
         if clean_hz(custom.get("hz")):
             out["hz"] = clean_hz(custom["hz"])
         out.pop("before_hz", None)
-        was = custom.get("before_hz")  # (older versions gave new spam shapes the Hz bass tool's gate: theirs back)
+        was = custom.get("before_hz")  # older versions: Hz bass took the gate; this gives it back
         try:
             gate = float(was["gate"]) if isinstance(was, dict) and out.get("hz") else math.nan
             if math.isfinite(gate):
@@ -783,20 +765,20 @@ class ProjectFiles:
         return out, name
 
     def tell_load_notes(self, intro="", outro=""):
-        """What load_file had to leave out or change, in a message (nothing when all went well)."""
+        """Warning box with load_file's notes (none when there are none)."""
         if self.load_notes:
             messagebox.showwarning(tr("project.spiderweb"), intro + "\n\n".join(self.load_notes) + outro,
                                    parent=self)
 
     def write_json(self, path, window=False, midi=None, data=None):
-        """data: the project as project_data() gave it earlier (Save a Copy for Sharing: as it was when picked)."""
+        """data: project_data() taken earlier (Save a Copy for Sharing); else taken now."""
         write_bytes(path, self.make_json(path, window, midi, data))
 
     def make_json(self, path, window=False, midi=None, data=None):
-        """write_json's file as bytes (on the window's thread: it reads the window); the writing is another step so
-        it can run on a helper thread (bg_write)."""
+        """Returns the file's bytes; runs on the window's thread (it reads the window), so the write can go to a
+        helper."""
         data = self.project_data() if data is None else data
-        if window:  # only the autosave remembers the window
+        if window:  # only the autosave keeps the window state
             data["window"] = {"geometry": self._normal_geometry or self.wm_geometry(),
                               "maximized": self.wm_state() == "zoomed",
                               "velocity": self.show_velocity.get(), "history": self.show_history.get(),
@@ -836,8 +818,8 @@ class ProjectFiles:
                               "wrap_offrange": self.wrap_offrange.get(),
                               "show_wrapped": self.show_wrapped.get(),
                               "live": (getattr(getattr(self, "stir_window", None), "drawing", None)
-                                       or {"live": self.live.get()})["live"],  # (a Stir area being drawn turned
-                              # Live shape off for a while: the user's own tick is saved, hunt 11-04 4)
+                                       or {"live": self.live.get()})["live"],  # the user's own Live tick, not the value
+                              # while a Stir area is drawn
                               "mask": self.mask.get(), "mask_defaults": self.mask_defaults,
                               "mask_preview": self.mask_preview.get(), "mask_fade": GHOST_FADE[0],
                               "tracks": self.track_list.state(),
@@ -847,31 +829,32 @@ class ProjectFiles:
                               "history_window": self.history_pos, "history_undocked": self.history_undocked,
                               "places": getattr(self, "window_places", {}),
                               **self.tips.state(), **self.updates.state(), **self.tool_picker.state()}
-            save_app_settings(data["window"])  # (sound / updates / tips go to user/settings.ini instead)
-            data["project_file"], data["unsaved"] = self.project_file, self.is_dirty()  # (put back at start)
-        # pictures in the project's folder (or one inside it) are saved relative to it: they move together
+            save_app_settings(data["window"])  # sound, updates and tips go to user/settings.ini instead
+            data["project_file"], data["unsaved"] = self.project_file, self.is_dirty()  # project file and unsaved flag:
+            # put back at start
+        # pictures in the project's folder or below are saved relative, so they move together
         folder = os.path.dirname(os.path.abspath(path))
         data["shapes"] = paths_for_file(data["shapes"], folder, True)
-        if midi is not None:  # (Save a copy for sharing: the MIDI's copy beside it)
+        if midi is not None:  # Save a Copy for Sharing: the MIDI's copy goes beside it
             data["loaded"]["path"] = midi
-        if "loaded" in data:  # (the MIDI beside / under the project is found there if both are moved)
+        if "loaded" in data:  # relative MIDI path, so the MIDI is found if both move
             data["loaded"].pop("rel", None)
             if not window:
                 try:
                     rel = os.path.relpath(data["loaded"]["path"], folder)
                     if not rel.startswith(".."):
                         data["loaded"]["rel"] = rel
-                except ValueError:  # (another drive)
+                except ValueError:  # relpath fails across drives
                     pass
         text = project_json(data)
         if is_packed_name(path):
             import gzip
             return gzip.compress(text.encode("utf-8"), compresslevel=1, mtime=0)
-        return text.encode("utf-8")  # (what write_text writes)
+        return text.encode("utf-8")  # as write_text writes them
 
     def fits_memory(self, shapes, ppq):
-        """Open project: asked only when its notes won't fit in the free memory (user 2026-10-20: never just for
-        many notes, the user's own big projects open as before). ppq = the file's. True = go ahead."""
+        """shapes, ppq -> True to go on. Asks only if the notes won't fit free memory (user 2026-10-20: never just for
+        many notes)."""
         try:
             ppq = int(ppq) if 1 <= int(ppq) <= 65535 else None
         except (TypeError, ValueError):
@@ -879,10 +862,8 @@ class ProjectFiles:
         return ask_big(self, "open", sum(self.notes_about(sh, ppq) for sh in shapes))
 
     def tell_set_aside(self):
-        """(at start) The starter set the last session aside ("Start without your last session"): where it is, said
-        once: the note (line 1 = the session, line 2 = its older copy, the backup) is deleted only once the message
-        was closed, so a crash before that says it at the next start. Only for the real autosave (tests' own
-        autosaves never read the user's note)."""
+        """At start: says where the set-aside session is, once; the note goes only after the message closes, so a crash
+        repeats it. Real autosave only."""
         if os.path.normcase(os.path.abspath(self.autosave_path)) != os.path.normcase(os.path.abspath(AUTOSAVE)):
             return
         try:
@@ -910,15 +891,14 @@ class ProjectFiles:
             pass
 
     def load_autosave(self):
-        """At start: the autosave. If it won't open it's kept aside (renamed, never overwritten) and the backup
-        (the autosave as it was the last time the program started) opens instead; either way the user is told.
-        True = a project opened (start_new_defaults: else the New projects settings)."""
+        """At start: the autosave, else the backup; a broken one is renamed aside, never overwritten. True = a project
+        opened."""
         path, backup = self.autosave_path, backup_path(self.autosave_path)
         self.tell_set_aside()
         def opens(p):
             try:
                 return self.load_file(p, quiet=True)
-            except Exception:  # anything odd inside counts as damaged too, rather than not starting at all
+            except Exception:  # any error counts as damaged, so Spiderweb still starts
                 return False
 
         if not os.path.exists(path):
@@ -929,17 +909,18 @@ class ProjectFiles:
             try:
                 with open(path, "rb") as f:
                     raw = f.read()
-                if self.load_lost:  # something was left out: the file as it was is kept aside, never overwritten
+                if self.load_lost:  # load left something out: keep the file aside as it was
                     kept = keep_aside(path, "autosave-kept")
                     kept = tr("project.the_autosave_as_it_was_is_kept", kept=kept)
-                write_bytes(backup, raw)  # this start's autosave becomes the backup
+                write_bytes(backup, raw)
             except OSError:
                 pass
             if self.load_notes:
                 self.after(300, lambda: self.tell_load_notes(tr("project.opening_your_last_session"), kept))
             return True
         kept = ""
-        for move in (True, False):  # (held by another program: a copy, else the next autosave writes over it)
+        for move in (True, False):  # file held by another program: copy it instead, else the next autosave overwrites
+        # it
             try:
                 kept = tr("project.it_was_kept_as", broken=keep_aside(path, "autosave-broken", move=move))
                 break
@@ -962,20 +943,21 @@ class ProjectFiles:
         try:
             try:
                 data = read_json(self.autosave_path)
-            except (OSError, ValueError):  # damaged: load_autosave opens the backup, so take its window
-                if not os.path.exists(self.autosave_path):  # (none at all, e.g. "Start without your last
-                    raise                                    # session": load_autosave opens nothing, fresh window)
+            except (OSError, ValueError):  # damaged: the window comes from the backup that load_autosave opens
+                if not os.path.exists(self.autosave_path):  # no autosave at all: fresh window
+                    raise
                 data = read_json(backup_path(self.autosave_path))
             win = data.get("window") or {}
         except (OSError, ValueError, AttributeError):
             data, win = {}, {}
-        win = with_app_settings(win)  # (user/settings.ini's sound / updates / tips)
+        win = with_app_settings(win)  # sound, updates and tips from user/settings.ini
         if win and not win.get("seen_version") and isinstance(data.get("app_version"), str):
-            win["seen_version"] = data["app_version"]  # (settings.ini deleted: no What's new for the same version)
+            win["seen_version"] = data["app_version"]  # settings.ini deleted: take the version from the file, so no
+            # What's new
         seen = win.get("seen_version")
-        if win and seen and str(seen) != VERSION:  # (an update's first start: the old settings copied first)
-            of, mark, build = str(win.get("seen_build") or "").partition("|")  # ("1.7.3|2b8a0dc, 2026-11-09")
-            if not mark or of != str(seen):  # (another version's build: an older Spiderweb started in between)
+        if win and seen and str(seen) != VERSION:  # first start of an update: copy the old settings first
+            of, mark, build = str(win.get("seen_build") or "").partition("|")  # seen_build format: version|build, date
+            if not mark or of != str(seen):  # build from another version (an older Spiderweb ran in between): no build
                 build = ""
             build = build or (data.get("build") if data.get("app_version") == seen else "")
             try:
@@ -983,11 +965,11 @@ class ProjectFiles:
                 made = settings_backup.make(seen, build or "")
                 if made:
                     self.updates.backup = (made, settings_backup.label(seen, build or ""))
-            except Exception:  # (only a safety copy: never stops Spiderweb from starting)
+            except Exception:  # a safety copy only: failures never stop the start
                 write_log(*sys.exc_info(), "(backing up the older version's settings)")
 
         def kept(group):
-            """One group put back; a broken one is skipped and logged, the rest still come back."""
+            """Runs one part of the restore; a broken one is logged and skipped."""
             try:
                 group()
             except (OSError, ValueError, AttributeError, TypeError, tk.TclError):
@@ -996,9 +978,9 @@ class ProjectFiles:
         kept(lambda: self.tips.restore(win))
         kept(lambda: self.updates.restore(win))
         kept(lambda: self.tool_picker.restore(win))
-        if isinstance(win.get("hz_tools"), dict):  # (the Hz bass window's tools button: window/hz_draw.py)
+        if isinstance(win.get("hz_tools"), dict):  # Hz bass window's tools button (window/hz_draw.py)
             self.hz_tools = win["hz_tools"]
-        if isinstance(win.get("hz_view"), dict):  # (its zoom + scroll: checked when the window opens)
+        if isinstance(win.get("hz_view"), dict):  # Hz bass zoom and scroll (checked when the window opens)
             self.hz_view = win["hz_view"]
 
         def size():
@@ -1006,7 +988,7 @@ class ProjectFiles:
             geo = placed(self, win.get("geometry", "") if isinstance(win.get("geometry"), str) else "")
             if geo:
                 self.geometry(geo)
-            fit_screen(self)  # (saved on a bigger screen / at a smaller scaling; the first size grows with it too)
+            fit_screen(self)  # saved on a bigger screen or other scaling: fit to the screen
             if win.get("maximized"):
                 self.update_idletasks()
                 self.state("zoomed")
@@ -1021,9 +1003,9 @@ class ProjectFiles:
             if "tempo_height" in win:
                 self._tempo_height = max(int(60 * self.scale), int(float(win["tempo_height"]) * self.scale))
             pane = self.tempo_pane
-            pane.log = win.get("tempo_log") is True  # (linear unless exponential was picked)
-            pane.rebar_dense = win.get("rebar_dense") is not False  # (Short BPM changes for exact timing: on at first)
-            pane.rebar_between = win.get("rebar_between") is True  # (the same for notes between ticks: off at first)
+            pane.log = win.get("tempo_log") is True  # exponential when picked, else linear
+            pane.rebar_dense = win.get("rebar_dense") is not False  # short BPM changes for exact timing; on at first
+            pane.rebar_between = win.get("rebar_between") is True  # same for notes between ticks; off at first
             pane.box.graph.current(1 if pane.log else 0)
             view = win.get("tempo_view")
             if (isinstance(view, list) and len(view) == 2 and all(isinstance(v, (int, float)) for v in view)
@@ -1062,7 +1044,7 @@ class ProjectFiles:
                 pos = win.get(key)
                 if isinstance(pos, str) and re.fullmatch(r"\+-?\d+\+-?\d+", pos):
                     setattr(self, attr, pos)
-            from window.widgets import PLACE  # (every other window's place: widgets.remember_place)
+            from window.widgets import PLACE  # other windows' places: widgets.remember_place
             saved = win.get("places") if isinstance(win.get("places"), dict) else {}
             self.window_places = {k: v for k, v in list(saved.items())[:100] if isinstance(k, str) and len(k) <= 40
                                   and isinstance(v, str) and re.fullmatch(PLACE, v)}
@@ -1080,19 +1062,19 @@ class ProjectFiles:
         def sound():
             from window.hz_preview import VOICES, clean_settings
             self.hz_preview = clean_settings(win.get("hz_preview"))
-            self.ring_check(quiet=True)  # (Auto's CC run-on remembered for its soundfont)
+            self.ring_check(quiet=True)  # Auto's CC run-on, remembered per soundfont
             v = win.get("play_voices")
             if isinstance(v, int) and not isinstance(v, bool) and VOICES[0] <= v <= VOICES[1]:
                 self.play_voices = v
                 self.voices_var.set(str(v))
             self.play_guard.set(win.get("play_voice_guard") is True)
-            # (user 2026-11-30: a Limiter list; the old OmniMIDI-style tick keeps its sound: on = OmniMIDI, off = Off)
+            # Limiter list (user 2026-11-30): old on = OmniMIDI, off = Off, so old files keep their sound.
             from files.kestrel import DECIMALS
             from files.synth import LIMIT_OFF, LIMIT_OMNI, LIMITER_ORDER
             v = win.get("play_limiter_mode")
             if not (isinstance(v, int) and not isinstance(v, bool) and v in LIMITER_ORDER):
                 old = win.get("play_limiter")
-                v = LIMIT_OFF if old is False else LIMIT_OMNI  # (missing: OmniMIDI to start)
+                v = LIMIT_OFF if old is False else LIMIT_OMNI  # missing: OmniMIDI
             self.play_limiter.set(v)
             v = win.get("play_ceiling_db")
             lo, hi = DECIMALS["ceiling_db"]
@@ -1105,7 +1087,7 @@ class ProjectFiles:
             from window.app_playback import STOP_MODES
             if win.get("stop_mode") in STOP_MODES:
                 self.stop_mode.set(win["stop_mode"])
-            lo, hi, _ = recent.BACKUP_COUNT  # (Settings → General backups, QoL E)
+            lo, hi, _ = recent.BACKUP_COUNT  # Settings, General: backups
             if type(win.get("backup_count")) is int and lo <= win["backup_count"] <= hi:
                 self.backup_count.set(win["backup_count"])
             lo, hi, _ = recent.BACKUP_GB
@@ -1126,7 +1108,7 @@ class ProjectFiles:
             self.slow_kestrel.set(win.get("kestrel_slow_down") is True)
             self.slow_builtin.set(win.get("play_slow_down") is True)
             from files.render_ahead import ENGINES, SECONDS
-            if win.get("ahead_engine") in ENGINES:  # (kept as saved even when it can't play here: engine_used)
+            if win.get("ahead_engine") in ENGINES:  # kept as saved even if it can't play here (engine_used)
                 self.ahead_engine.set(win["ahead_engine"])
             v = win.get("ahead_seconds")
             if isinstance(v, int) and not isinstance(v, bool) and SECONDS[0] <= v <= SECONDS[1]:
@@ -1140,7 +1122,7 @@ class ProjectFiles:
             self.copy_domino.set(win.get("copy_domino") is True)
             self.copy_notes.set(win.get("copy_notes") is True)
             self.default_pins.set(win.get("default_pins") is not False)
-            stack = win.get("stacked_notes")  # (none yet: the old "Louder notes on top" tick's)
+            stack = win.get("stacked_notes")  # none yet: from the old 'Louder notes on top' tick
             self.stack_order.set(stack if stack in STACK_MODES else "loud" if win.get("loud_on_top") is True
                                  else STACK_MODES[0])
             self.hidden_shade.set(win.get("hidden_shade") is True)
@@ -1150,8 +1132,8 @@ class ProjectFiles:
             self.keep_offrange.set(win.get("keep_offrange") is True)
             if self.even_rows.get() != (win.get("even_rows") is True):
                 self.even_rows.set(win.get("even_rows") is True)
-                from roll.roll_shared import own_roll  # (not Draw on Domino's overlay: hunt 2026-11-26)
-                roll = own_roll(self) if getattr(self, "roll", None) is not None else None  # (none yet at the start)
+                from roll.roll_shared import own_roll  # own roll only, not Draw on Domino's overlay
+                roll = own_roll(self) if getattr(self, "roll", None) is not None else None
                 if roll is not None:
                     roll.rows_changed()
             if self.even_cols.get() != (win.get("even_cols") is True):
@@ -1169,7 +1151,7 @@ class ProjectFiles:
             lo, hi, default = OFFRANGE_OPACITY
             OFF_FADE[0] = v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else default
             self.offrange_opacity.set(OFF_FADE[0])
-            from notes import engine  # (shapes over the top key: made whole only with the room on, engine.SPACE_KEYS)
+            from notes import engine  # shapes over the top key are made whole only with the room on (engine.SPACE_KEYS)
             if engine.SPACE_KEYS[0] != (self.space_keys.get() > 0):
                 engine.SPACE_KEYS[0] = self.space_keys.get() > 0
                 self._notes_cache.clear()
@@ -1181,19 +1163,19 @@ class ProjectFiles:
             if isinstance(pos, str) and re.fullmatch(r"(\d+x\d+)?\+-?\d+\+-?\d+", pos):
                 self.history_pos = pos
             self.history_undocked = win.get("history_undocked") is True
-            if win.get("history") is True:  # it starts off; on again if it was on last time
+            if win.get("history") is True:  # off at first; on again if it was on last time
                 self.show_history.set(True)
                 self.toggle_history(tip=False)
         kept(history)
 
         def velocity():
-            if win.get("velocity") is True:  # it starts off; on again if it was on last time
+            if win.get("velocity") is True:  # off at first; on again if it was on last time
                 self.show_velocity.set(True)
                 self.toggle_velocity(tip=False)
         kept(velocity)
 
         def tempo():
-            if win.get("tempo") is True:  # (after the velocity pane: it goes under it)
+            if win.get("tempo") is True:  # after the velocity pane: it goes under it
                 self.show_tempo.set(True)
                 self.toggle_tempo(tip=False)
         kept(tempo)
@@ -1205,8 +1187,7 @@ class ProjectFiles:
         self._autosave_job = self.after(1500, self.autosave_timed)
 
     def autosave_timed(self):
-        """The timer's autosave: never while playing, nor right after Stop (a save there could make the sound hitch).
-        A direct autosave() call saves at once."""
+        """Timer autosave: waits while playing or right after Stop (a save there could hitch the sound)."""
         self._autosave_job = None
         wait = self.autosave_wait()
         if wait:
@@ -1215,15 +1196,15 @@ class ProjectFiles:
         self.autosave(later=True)
 
     def autosave(self, later=False):
-        """later: the timer's way, the file written by a helper thread (a slow drive never holds the window)."""
+        """later=True: written on a helper thread, so a slow drive never holds the window"""
         self._autosave_job = None
-        if getattr(self, "companion", None) is not None:  # (drawing on Domino: the project's PPQ is Domino's for now;
-            return                                         # saved once back, window/domino_companion.py, hunt 11-06)
-        if getattr(self, "fold_window", None):  # (Fold tracks' preview isn't the project yet: saved once it closes)
-            # (the timer's way again, so it still waits for playback once Fold closes without a change)
+        if getattr(self, "companion", None) is not None:  # drawing on Domino: project PPQ is Domino's for now
+            return  # saved once back (window/domino_companion.py)
+        if getattr(self, "fold_window", None):  # Fold tracks' preview isn't the project yet: saved when it closes
+            # timer's way again: still waits for playback after Fold closes
             self._autosave_job = self.after(1500, self.autosave_timed if later else self.autosave)
             return
-        if later and self.writing("autosave"):  # (the last one is still being written: asked again a bit later)
+        if later and self.writing("autosave"):  # previous write still running: ask again later
             self._autosave_job = self.after(1500, self.autosave_timed)
             return
         if later:
@@ -1238,7 +1219,7 @@ class ProjectFiles:
         try:
             self.write_json(self.autosave_path, window=True)
             self._autosave_failed = False
-        except Exception as e:  # (not only the disk: any failure is told the same way)
+        except Exception as e:  # any failure, not only a disk one, is reported the same way
             self.autosave_failed(e)
 
     def autosave_done(self, e):
@@ -1250,17 +1231,16 @@ class ProjectFiles:
     def autosave_failed(self, e, tb=None):
         if not isinstance(e, OSError):
             write_log(type(e), e, tb or e.__traceback__, "(autosave)")
-        if not self._autosave_failed:  # (told once, again only if it worked in between)
+        if not self._autosave_failed:  # reported once; again only after a working save in between
             self._autosave_failed = True
             self.after_idle(lambda e=e: self.tell_autosave_failed(e))
 
     # ---- files written by a helper thread (a dropped network drive can hold a write for 20+ seconds) ----
     def bg_write(self, job, done, text=None, kind="save", path=None):
-        """job() writes the file on a helper thread; done(error) runs on the window's thread after (error = what
-        job raised, or None). text = the status line while it runs. Only job may touch a file: it must not touch
-        the window. path = the file it writes (its half-written temp file goes when closing doesn't wait)."""
+        """job() writes the file on a helper thread; done(error) runs after on the window's thread. text = status line
+        while it runs; path = the file written. Only job may touch the file: never the window."""
         rec = {"error": None, "finished": False, "kind": kind, "path": path}
-        if getattr(self, "writes_inline", False):  # (the tests: written at once, the result there after the call)
+        if getattr(self, "writes_inline", False):  # tests: written at once, no thread
             try:
                 job()
                 error = None
@@ -1276,14 +1256,14 @@ class ProjectFiles:
         def run():
             try:
                 job()
-            except BaseException as e:  # (said by done, on the window's thread)
+            except BaseException as e:  # done gets it on the window's thread
                 rec["error"] = e
             rec["finished"] = True
 
         def poll():
             if not rec["finished"]:
                 rec["n"] = rec.get("n", 0) + 1
-                if text and rec["n"] % 50 == 0:  # (a message fades after 3 s: said again while it goes on)
+                if text and rec["n"] % 50 == 0:  # status fades after 3 s: said again
                     self.status.config(text=text)
                 self.after(40, poll)
                 return
@@ -1297,11 +1277,11 @@ class ProjectFiles:
         return rec
 
     def writing(self, kind=None):
-        """A file is being written by bg_write (of that kind)."""
+        """True while a bg_write of that kind (any kind if None) runs."""
         return any(kind is None or r["kind"] == kind for r in getattr(self, "_bg_jobs", ()))
 
     def wait_writes(self, seconds=10, kind=None):
-        """Waits (the window still answering) for the files being written; False = still writing after seconds."""
+        """Waits for the writes (window still answering); False = still writing after seconds."""
         until = time.perf_counter() + seconds
         while self.writing(kind) and time.perf_counter() < until:
             self.update()
@@ -1309,8 +1289,8 @@ class ProjectFiles:
         return not self.writing(kind)
 
     def autosave_wait(self):
-        """ms the autosave should wait yet: 0 = save now. Waits while the main playback, Rendered ahead or the Hz
-        preview plays, then AFTER_STOP_S after the last Stop (a quick Stop -> Play stays smooth). Closing never waits."""
+        """ms to wait before autosaving (0 = now): waits while anything plays, then AFTER_STOP_S after the last Stop.
+        Closing never waits."""
         player = getattr(self, "player", None)
         ahead = getattr(self, "ahead_play", None)
         hz = getattr(self, "hz_window", None)
@@ -1322,31 +1302,30 @@ class ProjectFiles:
         return max(1, int(left * 1000) + 1) if left > 0 else 0
 
     def tell_autosave_failed(self, e):
-        if self.roll.drag:  # (not in the middle of a drag)
+        if self.roll.drag:  # not during a drag
             self.after(500, lambda: self.tell_autosave_failed(e))
             return
         messagebox.showwarning(tr("project.spiderweb"), tr("project.autosave_failed", path=self.autosave_path, e=e),
                                parent=self)
 
     def close_autosave(self):
-        """The last autosave, as the window closes. False = don't close: it couldn't be saved and the user chose to
-        stay (or to save it as a project file, then cancelled that)."""
+        """Saves the autosave as the window closes. False = stay open."""
         if self._autosave_job:
             self.after_cancel(self._autosave_job)
             self._autosave_job = None
         if self.writing():
             self.status.config(text=tr("project.closing_saving"))
-        if not self.wait_writes(CLOSE_WAIT_S):  # (a slow drive: asked, never closing in the middle of a write blind)
+        if not self.wait_writes(CLOSE_WAIT_S):  # a slow drive: asked first, never closes blind mid-write
             if not messagebox.askyesno(tr("project.spiderweb"), tr("project.close_still_saving"), icon="warning",
                                        default="no", parent=self):
                 return False
-            for rec in list(getattr(self, "_bg_jobs", ())):  # (closing anyway: no half-written temp file left)
+            for rec in list(getattr(self, "_bg_jobs", ())):  # closing anyway: removes the half-written temp file
                 if rec.get("path") and not rec["finished"]:
                     try:
                         os.remove(rec["path"] + ".tmp")
                     except OSError:
                         pass
-            if self.writing("autosave"):  # (its temp file is in use: a second write to it would clash)
+            if self.writing("autosave"):  # its temp file is in use: no second write
                 return True
         try:
             self.write_json(self.autosave_path, window=True)
@@ -1360,13 +1339,12 @@ class ProjectFiles:
         return answer is False or answer is True and self.save_project()
 
     def use_new_defaults(self, ppq=True):
-        """Settings → New projects' song settings put in (New, a start without an autosave; Load MIDI uses
-        new_defaults_into instead). Nothing saved / the master tick off = the open project's stay (as before).
-        ppq=False: PPQ left."""
+        """Puts Settings → New projects' song settings in (not Load MIDI). Nothing saved = no change. ppq=False: PPQ
+        kept."""
         saved = new_project.used()
         if not saved:
             return
-        self._opening = True  # (each box set would make the notes again: on_project_change does it once)
+        self._opening = True  # each box set would redo the notes: on_project_change does it once
         try:
             if ppq and "ppq" in saved:
                 self.pvar["ppq"].set(saved["ppq"])
@@ -1388,11 +1366,11 @@ class ProjectFiles:
         if saved.get("domino_start") in starts:
             self.domino_box.current(starts.index(saved["domino_start"]))
         self.sync_channels_fold()
-        self.on_project_change()  # (the whole refresh: 31-EDO ticks + tuning too, even when PPQ / keys stay)
+        self.on_project_change()  # the whole refresh, 31-EDO ticks and tuning too
 
     def new_output(self, saved):
-        """The saved New projects output as the Output file box gets it: empty = spiderweb.mid in Spiderweb's output
-        folder, a name alone counts from there; a folder that's gone = the same name there + said (like Open)."""
+        """Saved output name as the Output box gets it: empty = spiderweb.mid there; a missing folder = same name there,
+        said."""
         out = output_path(saved)
         folder = os.path.dirname(out)
         if not os.path.isdir(folder) and os.path.normcase(folder) != os.path.normcase(os.path.normpath(OUTPUT_DIR)):
@@ -1402,8 +1380,7 @@ class ProjectFiles:
         return out
 
     def new_defaults_into(self, data):
-        """Load MIDI's new project (attach_midi's data, project_data's keys): the saved song settings in, PPQ and
-        keys left for the MIDI to set."""
+        """Load MIDI's new project: saved song settings in; PPQ and keys left for the MIDI."""
         saved = new_project.used() or {}
         data.update({k: v for k, v in saved.items() if k not in ("ppq", "keys")})
         if saved.get("keys") in KEYS:
@@ -1412,17 +1389,16 @@ class ProjectFiles:
             data["output"] = self.new_output(saved["output"])
 
     def project_for_new(self):
-        """The open project's song settings for Settings → New projects (its button, the first start): PPQ as the
-        project runs it (the box may hold "960*2")."""
+        """The open project's song settings for Settings → New projects; PPQ as it runs."""
         data = self.project_data()
         data["ppq"] = str(self.ppq)
-        # (an export named after this project goes back to spiderweb.mid: new projects get their own names; hunt)
+        # an export named after this project goes back to spiderweb.mid: new projects get their own names
         data["output"] = unnamed_output(data.get("output", ""), self.project_file)
         return data
 
     def start_new_defaults(self, opened):
-        """At start: the first time (nothing saved yet) the project opened now becomes the New projects settings
-        (the user's setup as it was before this setting); a start where no autosave opened begins with them."""
+        """At start: the open project becomes the New projects settings if none are saved; no autosave = they are
+        used."""
         if new_project.read() is None:
             try:
                 new_project.save(self.project_for_new())
@@ -1432,8 +1408,7 @@ class ProjectFiles:
             self.use_new_defaults()
 
     def open_backup(self):
-        """File → Open a Backup… (QoL E): a picker in user\\backups\\project; the backup opens as a project with no
-        file of its own (Save asks where, so the backups folder stays only backups)."""
+        """File → Open a Backup…: picks from the backups folder; opens with no file of its own (Save asks where)."""
         os.makedirs(recent.BACKUPS, exist_ok=True)
         path = filedialog.askopenfilename(title=tr("project.open_backup"), initialdir=recent.BACKUPS,
                                           filetypes=open_types())
@@ -1441,7 +1416,7 @@ class ProjectFiles:
             self.open_project(path, backup=True)
 
     def open_recent(self, kind, path):
-        """File → Open recent ▸ (QoL E): a file gone = said + taken off the list."""
+        """File → Open recent: a file that's gone is said and taken off the list."""
         if not os.path.isfile(path):
             recent.remove(kind, path)
             messagebox.showerror(tr("project.spiderweb"), tr("project.recent_gone", path=path), parent=self)
@@ -1453,56 +1428,56 @@ class ProjectFiles:
             self.open_project(path)
 
     def open_project(self, path=None, backup=False):
-        """path = a file dropped / opened with Spiderweb (window/open_files.py); None = asks."""
+        """path = file dropped or opened (window/open_files.py); None = asks."""
         if path is None:
             path = filedialog.askopenfilename(title=tr("project.open_project"),
                                               initialdir=recent.folder("projects", OUTPUT_DIR),
                                               filetypes=open_types())
         from window.drawer import offer_shape_file
-        if path and offer_shape_file(self, path):  # (a library shape's file: offered into the library instead)
+        if path and offer_shape_file(self, path):  # a library shape's file goes to the library instead
             return
         if not path or not self.may_replace(os.path.basename(path)):
             return
         if self.load_file(path, mine=False):
             self._saved_shapes = self.saved_key()
-            # (something left out: Save asks for a name, the file as it was is never written over by Ctrl+S)
+            # something left out: Save asks for a name; Ctrl+S never writes over the file
             lost = self.load_lost and not backup and not self.own_file(path)
             self.project_file = None if self.own_file(path) or backup or lost else os.path.normpath(path)
-            stem = recent.backed_up_name(path) if backup else None  # (Save then suggests the original name: hunt
-            self.save_name = stem + PROJECT_EXT if stem else None  # 2026-11-23, user took my pick)
+            stem = recent.backed_up_name(path) if backup else None  # Save then suggests the original name.
+            self.save_name = stem + PROJECT_EXT if stem else None  # user 2026-11-23 took the pick made here
             if lost:
                 recent.add("projects", path)
                 self.save_name = os.path.basename(path)
                 self.load_notes.append(tr("project.save_asks_name"))
-            self.written_files.clear()  # (another project: exporting over a file the last one wrote asks again)
-            self._project_gen = getattr(self, "_project_gen", 0) + 1  # (a save still being written leaves it be)
+            self.written_files.clear()  # another project: exporting over a file the last one wrote asks again
+            self._project_gen = getattr(self, "_project_gen", 0) + 1  # a save still being written leaves it be
             if self.project_file:
                 recent.add("projects", path)
-                self.name_output_after(self.project_file)  # (an older project: counted as saved, no *)
+                self.name_output_after(self.project_file)  # an older project: counted as saved, no *
             self.mark_saved()
             if backup:
-                self._saved_shapes = None  # (no file of its own yet: Open / New ask to save it first)
+                self._saved_shapes = None  # no file of its own: Open / New ask to save it first
                 self.status.config(text=tr("project.backup_opened", name=os.path.basename(path)))
             self.sync_panel()
             self.tell_load_notes()
             self.find_loaded_later()
 
     def attach_midi(self, lm):
-        """Load MIDI's end: a NEW project (user 2026-10-23: always one) with the file's PPQ (and 256 keys for a 256
-        keys MIDI), its notes drawn under the shapes. Not an undo step: like Open, the old project was asked about
-        first (may_replace). The view keeps its zoom and goes to the song's start (user 2026-10-24: not Fit view)."""
-        recent.add("midi", lm.path)  # (File → Open recent, QoL E)
-        self._project_gen = getattr(self, "_project_gen", 0) + 1  # (a save / export still writing isn't this project's)
+        """Load MIDI's end: a NEW project (user 2026-10-23: always one) with the file's PPQ and keys, notes under the
+        shapes. Not an undo step (may_replace asked first). Keeps the zoom; the view goes to the song's start (user
+        2026-10-24: not Fit view)."""
+        recent.add("midi", lm.path)  # File → Open recent
+        self._project_gen = getattr(self, "_project_gen", 0) + 1  # a save or export still writing isn't this project's
         r = self.roll
         zoom = r.sx, r.sy, r.view_top
         data = self.project_data()
-        self.new_defaults_into(data)  # (Settings → New projects: a new project; the MIDI's PPQ + keys win below)
+        self.new_defaults_into(data)  # Settings → New projects; the MIDI's PPQ and keys win below.
         data.update(shapes=[], view=None, playhead=0.0, ppq=str(lm.ppq), bpm="120")
-        data["tempo"] = conductor_line(lm)  # (the file's tempos + signatures, group C step 8)
+        data["tempo"] = conductor_line(lm)  # the file's tempos and signatures
         data.pop("loaded", None)
         data.pop("own_tracks", None)
         data.pop("own_next", None)
-        data.pop("start_track", None)  # (the file's tracks instead of an empty Track 1)
+        data.pop("start_track", None)  # the file's tracks, not an empty Track 1
         data.pop("file_tracks", None)
         data.pop("deleted", None)
         data.pop("file_order", None)
@@ -1513,9 +1488,9 @@ class ProjectFiles:
         if lm.keys > 128:
             data["keys"] = KEYS[1]
         self.load_file(None, quiet=True, text=json.dumps(data))
-        self.project_token = os.urandom(8).hex()  # (a new project: copies from before aren't laid on its tracks)
+        self.project_token = os.urandom(8).hex()  # a new project: copies from before aren't laid on its tracks
         self.loaded, self.midi_link = lm, lm.link()
-        self.ahead_play.mark_dirty()  # (Rendered ahead: the old MIDI's made sound let go, the new one made)
+        self.ahead_play.mark_dirty()  # Rendered ahead: the old MIDI's sound let go, the new one made
         self.roll.forget_loaded()
         self.project_file = None
         self._saved_shapes = None
@@ -1528,7 +1503,7 @@ class ProjectFiles:
         self.sync_panel()
         if zoom[0] is not None:
             r.sx, r.sy, r.view_top = zoom
-            r.sx = r.even_sx(r.sx)  # ("Even tick columns": the kept zoom at the file's PPQ; hunt 2026-11-28)
+            r.sx = r.even_sx(r.sx)  # Even tick columns: the kept zoom at the file's PPQ
             r.view_t = 0.0
             r.clamp_view()
         else:
@@ -1538,11 +1513,10 @@ class ProjectFiles:
         self.read_ahead()
 
     def reattach_midi(self, lm, retempo=False):
-        """An opened project's MIDI loaded again (window/load_midi.find_loaded): drawn under its shapes as when it was
-        saved. A file of another PPQ (the changed file was picked) gives the project its PPQ (shapes are in beats);
-        retempo (the changed file picked): its tempos + signatures replace the Conductor line."""
+        """Reloaded MIDI drawn under its shapes; another PPQ sets the project's PPQ; retempo: its tempos replace the
+        Conductor line."""
         self.loaded, self.midi_link = lm, lm.link()
-        # (Rendered ahead, hunt 2026-11-03: made while stopped before the MIDI came in = without it; built again)
+        # Rendered ahead: made before the MIDI came in = without it; built again.
         self.ahead_play.mark_dirty()
         self.kick_ahead()
         self.map_dropped = None
@@ -1550,13 +1524,14 @@ class ProjectFiles:
             old_ppq = int(self.pvar["ppq"].get())
         except (ValueError, TypeError):
             old_ppq = lm.ppq
-        if self.loaded_map and lm.ppq != old_ppq:  # (a file saved at another PPQ: the moves follow it when they can
-            scaled = loaded_map.scaled(self.loaded_map, old_ppq, lm.ppq)  # land on whole ticks, else dropped + said,
-            if scaled is None:                                             # hunt 2026-11-14)
+        if self.loaded_map and lm.ppq != old_ppq:  # a file at another PPQ: the moves follow it when they can
+            scaled = loaded_map.scaled(self.loaded_map, old_ppq, lm.ppq)  # moves that land on whole ticks; the rest
+            # dropped and said
+            if scaled is None:
                 self.map_dropped = (old_ppq, lm.ppq)
             self.loaded_map = scaled or []
-        # (bars changed over it: kept on the same bars, user 2026-11-14: the file's tempos outside them, the
-        # project's own inside)
+        # Bars changed: kept on the same bars (user 2026-11-14: the file's tempos outside them, the project's own
+        # inside).
         line = (moved_conductor(lm, self.loaded_map, self.tempo, self.tempo_pane.base()) if self.loaded_map
                 else conductor_line(lm)) if retempo else None
         if retempo and not same_conductor(self.tempo, line):
@@ -1565,7 +1540,7 @@ class ProjectFiles:
             self.tempo_changed()
         self.roll.forget_loaded()
         from window.load_extract import sync_extract
-        sync_extract(self)  # (the project's extracted shapes: their notes hidden again)
+        sync_extract(self)  # the project's extracted shapes: their notes hidden again
         if str(lm.ppq) != self.pvar["ppq"].get():
             self.pvar["ppq"].set(str(lm.ppq))
         if lm.keys > 128 and self.keys == KEYS[0]:
@@ -1579,33 +1554,32 @@ class ProjectFiles:
         self.read_ahead()
 
     def drop_finding(self):
-        """Another project / New: a MIDI still being loaded again for the one before stops (hunt 2026-10-24)."""
+        """Another project / New: stops a MIDI still being loaded again for the old one."""
         running = getattr(self, "_finding", None)
         if running is not None and running.link is not self.midi_link:
             running.drop()
         from window.load_extract import stop_extract
-        stop_extract(self)  # (an Extract still reading the MIDI before: stopped)
+        stop_extract(self)  # an Extract still reading the MIDI is stopped
         job = getattr(self, "_box_reading", None)
         if job:
             job["cancel"] = True
 
     def find_loaded_later(self):
-        """After a project with a MIDI link opened: the MIDI is loaded again (asked about when it's missing)."""
+        """After a project with a MIDI link opens: the MIDI is loaded again (asks if it's missing)."""
         if self.midi_link is not None and self.loaded is None:
             from window import open_files
-            if open_files.hold_reload(self):  # (started with a file: the last session's MIDI waits, hunt 2026-10-29)
+            if open_files.hold_reload(self):  # started with a file: the last session's MIDI waits
                 return
             from window.load_midi import find_loaded
             self.after(300, lambda: find_loaded(self))
 
     def own_file(self, path):
-        """The autosave (or its backup): never Save's file, Save asks for a name instead (user)."""
+        """True for the autosave or its backup: Save asks for a name instead (user)."""
         same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
         return same(path, self.autosave_path) or same(path, backup_path(self.autosave_path))
 
     def reattach_file(self):
-        """At start: the project file the autosave's work belonged to comes back (user 2026-10-22), unsaved or not
-        as it was."""
+        """At start: the project file the autosave belonged to comes back, unsaved or not (user 2026-10-22)."""
         name, unsaved = getattr(self, "_file_extra", (None, None))
         self.project_file = name if isinstance(name, str) and name and not self.own_file(name) else None
         self._saved_shapes = None if unsaved is not False or not self.project_file else self.saved_key()
@@ -1616,27 +1590,24 @@ class ProjectFiles:
         self.sync_window_title()
 
     def file_key(self):
-        """What a save keeps besides the shapes and the tempo line that changes the notes (the * in the title;
-        zoom, scrolling and the play line don't count, user)."""
+        """Settings that count as changes (the * in the title); zoom, scrolling and the play line don't (user)."""
         return (tuple(v.get() for k, v in sorted(self.pvar.items())), self.keys_var.get(), self.edo31.get(),
                 self.channel_mode.get(), str(self.channel_split), self.use_ch10.get(), self.ch10_order.get(),
                 self.new_rounds.get(), self.keep_colours.get(), self.pad_rounds.get(), self.single_split.get(),
                 self.multi_cut.get(), self.multi_later.get(), self.multi_stretch.get())
 
     def is_dirty(self):
-        """Changed since the last save / open: another newest undo step (undo back to it = saved again) or other
-        Project boxes."""
+        """True if changed since the last save / open: a newer undo step or other Project settings."""
         mark = self._saved_mark
         top = self.undo_stack[-1] if getattr(self, "undo_stack", None) else None
         return mark is None or mark[0] is not top or mark[1] != self.file_key()
 
     def changed_in_step(self):
-        """A change put into the newest undo step (a live line's end square dragged, its Loops changed): when that
-        step is the saved one, the project is unsaved now (hunt 10-27: no * came back)."""
+        """A change in the newest undo step: if that step is the saved one, the project is unsaved now."""
         mark = self._saved_mark
         if mark is not None and self.undo_stack and mark[0] is self.undo_stack[-1]:
             self._saved_mark = None
-        rec = self.__dict__.get("_saving")  # (a save still writing: its file lacks this change, no saved mark)
+        rec = self.__dict__.get("_saving")  # a save still writing lacks this change: no saved mark
         if rec is not None and rec["mark"][0] is (self.undo_stack[-1] if self.undo_stack else None):
             rec["spoiled"] = True
         self.sync_window_title()
@@ -1647,8 +1618,8 @@ class ProjectFiles:
         self.sync_window_title()
 
     def sync_window_title(self):
-        """The window's title: "song.json - Spiderweb 1.6.2", a * while unsaved, "Unsaved project" with no file; the
-        project's MIDI after it in brackets (user 2026-10-26), "not found" while it's missing."""
+        """Window title: "song.json - Spiderweb 1.6.2", * when unsaved, "Unsaved project" with no file; the MIDI in
+        brackets (user 2026-10-26), "not found" if missing."""
         if not hasattr(self, "pvar"):
             return
         link = getattr(self, "midi_link", None)
@@ -1667,7 +1638,7 @@ class ProjectFiles:
             self.title(title)
 
     def saved_key(self):
-        """What Open project compares with the last save / open: the shapes and the tempo line."""
+        """What Open project compares with the last save / open: shapes and tempo line."""
         rest = (([self.own_tracks] if self.own_tracks else []) + ([self.deleted] if self.deleted else [])
                 + ([{"start_track": True}] if self.start_track else [])
                 + ([{"file_order": self.file_order}] if self.file_order else [])
@@ -1675,13 +1646,12 @@ class ProjectFiles:
                 + ([{"file_props": {str(n): v for n, v in self.file_props.items()}}] if self.file_props else [])
                 + ([{"loaded_map": self.loaded_map}] if self.loaded_map else [])
                 + ([{"rebar": rebar_edit.saved(self)}] if rebar_edit.saved(self) else []))
-        # (= json.dumps of the whole list; the tempo line's text kept in pieces: tempo_text)
+        # same as json.dumps of the list; the tempo line built by tempo_text
         return "[" + ", ".join([json.dumps(self.shapes), tempo_text(self.tempo) if self.tempo != empty_tempo()
                                 else "null"] + [json.dumps(x) for x in rest]) + "]"
 
     def may_replace(self, name):
-        """Before Open project replaces the shapes (Undo can't bring them back): if they (or the tempo line, the own
-        tracks) aren't saved in a project file as they are, asks to save them first. False = don't open."""
+        """Asks to save unsaved shapes, tempo or own tracks before Open replaces them. False = don't open."""
         if (not self.shapes and self.tempo == empty_tempo() and not self.own_tracks
                 or self.saved_key() == self._saved_shapes):
             return True
@@ -1690,12 +1660,12 @@ class ProjectFiles:
         return answer is False or answer is True and self.save_project()
 
     def save_project(self, ask=False, later=False):
-        """Into the project file opened / saved last; none yet (or ask: Save as…) = asks where. True if saved."""
+        """Saves to the last project file; none (or ask: Save as…) = asks where. True if saved."""
         c = getattr(self, "companion", None)
-        if c is not None:  # (drawing on Domino: the project's PPQ is Domino's for now, like autosave; hunt 11-18)
+        if c is not None:  # drawing on Domino: the PPQ is Domino's for now, like autosave
             c.say(tr("companion.no_save"), warn=True)
             return False
-        self.colour_edit_leave()  # (a colour step being edited: its later steps shown again, PLAN.md stage C)
+        self.colour_edit_leave()  # a colour step being edited: its later steps shown again
         path = self.project_file
         if ask or not path:
             os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -1708,20 +1678,20 @@ class ProjectFiles:
         if not path:
             return False
         if self.writing("save"):
-            if later:  # (one at a time: this one, the newest, is written right after the running one)
-                if ask or not getattr(self, "_save_next", None):  # (a Ctrl+S after a queued Save as keeps its file)
+            if later:  # one at a time: this newest one is written right after the running one
+                if ask or not getattr(self, "_save_next", None):  # a Ctrl+S after a queued Save as keeps its file
                     self._save_next = path
                 self._save_next_gen = getattr(self, "_project_gen", 0)
                 return False
-            if not self.wait_writes(30, "save"):  # (a save from before still going: this one needs its answer)
+            if not self.wait_writes(30, "save"):  # a save from before still going after 30 s: refused
                 self.status.config(text=tr("project.still_saving"))
                 return False
         if later:
             return self.save_in_background(path)
         backed = None
-        if not self.own_file(path):  # (the old file kept in user\backups\project first, QoL E)
+        if not self.own_file(path):  # the old file kept in the backups folder first
             backed = recent.back_up(path, self.backup_count.get(), self.backup_gb.get())
-        renamed = self.name_output_after(path, self.project_file)  # (before the bytes: the file holds the new name)
+        renamed = self.name_output_after(path, self.project_file)  # before the bytes: the file holds the new name
         try:
             self.write_json(path)
         except OSError as e:
@@ -1734,9 +1704,8 @@ class ProjectFiles:
         return True
 
     def name_output_after(self, path, old=None):
-        """An untouched Output file box takes the project file's name (named_output; never for the autosave). old:
-        the project file before (Save as: its name counts as untouched too). Returns (text before, text now) when
-        it changed (a failed save puts it back: output_back; hunt 2026-11-30), else None."""
+        """An untouched Output file box takes the project file's name; never for the autosave. old: the file before
+        (Save as: its name counts as untouched too). Returns (text before, text now) if changed, else None."""
         if not path or self.own_file(path):
             return None
         lm = getattr(self, "loaded", None)
@@ -1748,8 +1717,7 @@ class ProjectFiles:
         return before, new
 
     def output_back(self, renamed):
-        """A save that failed: the Output file box as it was before it (name_output_after's answer), unless it was
-        changed since."""
+        """After a failed save: puts the Output file box back, unless changed since."""
         if renamed is not None and self.pvar["output"].get() == renamed[1]:
             self.pvar["output"].set(renamed[0])
 
@@ -1758,40 +1726,38 @@ class ProjectFiles:
         return (self.undo_stack[-1] if self.undo_stack else None, self.file_key())
 
     def saved_as(self, path, key, mark):
-        """The project counts as saved in path: as it was (key, mark) when it was put together."""
+        """The project counts as saved in path, as it was (key, mark) when put together."""
         self._saved_shapes = key
         self.project_file = None if self.own_file(path) else os.path.normpath(path)
         if self.project_file:
             recent.add("projects", path)
         self._saved_mark = mark
         self.sync_window_title()
-        self.schedule_autosave()  # (it remembers the file and that it's saved)
+        self.schedule_autosave()  # remembers the file and that it's saved
 
     def save_in_background(self, path):
-        """Save's way from Ctrl+S / the File menu: the file is put together here, exactly as the window shows it now,
-        and written by a helper thread (a dropped network drive holds a write for 20+ seconds). It counts as saved
-        only once written. True = started."""
+        """Save's background way: builds the file now, writes it on a helper thread. It counts as saved only once
+        written. True = started."""
         own, keep, gb = self.own_file(path), self.backup_count.get(), self.backup_gb.get()
-        renamed = self.name_output_after(path, self.project_file)  # (before the bytes: the file holds the new name)
+        renamed = self.name_output_after(path, self.project_file)  # before the bytes: the file holds the new name
         data = self.make_json(path)
         key, mark, gen = self.saved_key(), self.saved_mark_now(), getattr(self, "_project_gen", 0)
-        # (while it writes, this path counts as the project's file: a Ctrl+S / "save first? Yes" then goes to it, never
-        # to the file from before; a failed write puts the old one back)
+        # while it writes, this path is the project's file; a failed write puts the old one back
         before = self.project_file
         mine = None if own else os.path.normpath(path)
         if mine:
             self.project_file = mine
-        rec = self._saving = {"mark": mark, "spoiled": False}  # (spoiled: changed meanwhile, never marked saved)
+        rec = self._saving = {"mark": mark, "spoiled": False}  # spoiled: changed meanwhile, never marked saved
 
         def job():
-            if not own:  # (the old file kept in user\backups\project first, QoL E)
+            if not own:  # the old file kept in the backups folder first
                 rec["backed"] = recent.back_up(path, keep, gb)
             write_bytes(path, data)
 
         def done(e):
             if self.__dict__.get("_saving") is rec:
                 self._saving = None
-            same = gen == getattr(self, "_project_gen", 0)  # (not when another project came in meanwhile)
+            same = gen == getattr(self, "_project_gen", 0)  # not when another project came in meanwhile
             if e is not None:
                 if not isinstance(e, OSError):
                     raise e
@@ -1799,16 +1765,16 @@ class ProjectFiles:
                     self.project_file = before
                     self.sync_window_title()
                 if same:
-                    self.output_back(renamed)  # (the Output file box as before the failed save: hunt 2026-11-30)
+                    self.output_back(renamed)  # the Output file box as before the failed save
                 messagebox.showerror(tr("project.spiderweb"), couldnt_save(e))
             elif same:
                 self.saved_as(path, key, None if rec["spoiled"] else rec["mark"])
-            if e is None and rec.get("backed") is False:  # (saved, but its backup copy failed: logged, said here)
+            if e is None and rec.get("backed") is False:  # saved, but its backup copy failed: said here
                 self.status.config(text=tr("project.no_backup", name=os.path.basename(path)))
             nxt, self._save_next = getattr(self, "_save_next", None), None
             if nxt and getattr(self, "_save_next_gen", gen) == getattr(self, "_project_gen", 0):
                 c = getattr(self, "companion", None)
-                if c is not None:  # (the same guards as a Save: drawing on Domino = no save)
+                if c is not None:  # the same guards as a Save: no save while drawing on Domino
                     c.say(tr("companion.no_save"), warn=True)
                 else:
                     self.colour_edit_leave()
@@ -1836,13 +1802,12 @@ class ProjectFiles:
             self.pvar["output"].set(os.path.normpath(path))
 
     def copy_props(self):
-        """midi_copy's props: Track Properties' (app.file_props) + each PART (PLAN #11 D) as its own entry (its
-        channels alone, no meta events, its track's name) and its track without those channels."""
+        """Props for midi_copy: Track Properties (file_props), each part as its own entry (its channels only)."""
         props, names = {}, self.file_tracks()
         for n, p in self.file_props.items():
             parts = p.get("parts") or ()
             if p.get("name") is None and p.get("ch") is None and p.get("port") is None and not parts:
-                continue  # (only its Ch rows' order: the track copied as it is)
+                continue  # track copied as it is
             props[n] = {"name": p.get("name"), "ch": p.get("ch"), "port": p.get("port")}
             if parts:
                 props[n]["keep"] = 0xFFFF & ~sum(1 << c for q in parts for c in q["chs"])
@@ -1850,48 +1815,43 @@ class ProjectFiles:
                 props[part_key(n, q["id"])] = {"name": names.get(n, {}).get("name") or "", "ch": None,
                                                "keep": sum(1 << c for c in q["chs"]), "meta": 0}
         lm = self.loaded
-        if lm is not None:  # (once any track is on another port, the file's tracks without a port event say port A:
-            from notes.loaded import PORT, track_port  # some players carry a port over from the track before, hunt
+        if lm is not None:  # tracks without a port event are port A, once any track is on another port
+            from notes.loaded import PORT, track_port  # some players carry a port over from the track before
             if any(t.get("port") for t in self.own_tracks) or any(p.get("port") for p in props.values()) \
-                    or any(track_port(t) for t in lm.tracks):  # 2026-10-30; midi_out's rule for your own tracks)
+                    or any(track_port(t) for t in lm.tracks):  # midi_out's rule for your own tracks (2026-10-30)
                 for n, t in enumerate(lm.tracks):
                     if t.notes and not t.metas(PORT) and props.get(n, {}).get("port") is None:
                         props.setdefault(n, {"name": None, "ch": None, "port": None, "said": True})["port"] = 0
         return props
 
     def export_loaded(self):
-        """Export MIDI with a loaded MIDI: the file written out from itself (midi_copy: every byte copied and
-        checked). The Conductor line still the file's own = exactly as it was loaded; changed (group C step 8) =
-        the file's tempo events left out and the new list put into the track that had the first one (or each track
-        that had a list: asked when there were several), Keep timing moving every event by the file's own note
-        ticks. Spiderweb's own shapes = their own new tracks after the file's last one (plan step 10), moved by
-        Keep timing like the file's notes; the message counts those sounding on a loaded note's channel + key. In
-        the background (a 17 GB file takes a minute), the status line says how far."""
+        """Writes the loaded MIDI out with Spiderweb's changes, in the background (its bytes copied, Keep timing moves
+        the rest)."""
         lm = self.loaded
         if getattr(self, "_exporting", None):
             return
-        if getattr(self, "_box_reading", None):  # (extracted notes not hidden yet: they'd be written twice, hunt)
+        if getattr(self, "_box_reading", None):  # extracted notes not hidden yet: they'd be written twice
             self.status.config(text=tr("load.export_reading"))
             return
-        try:  # (Keep in memory too: the copy is made from the file, hunt 2026-10-24)
+        try:  # the copy is made from the file, so it must not have changed
             lm.mf.same()
         except MidiError:
             messagebox.showerror(tr("project.spiderweb"), tr("load.export_gone", path=lm.path), parent=self)
             return
-        moved = list(self.loaded_map)  # (Change visual time signature over it: every event moved like the screen)
+        moved = list(self.loaded_map)  # bar moves (Change visual time signature): every event moved like the screen
         retimed = not same_conductor(self.tempo, conductor_line(lm)) or bool(moved)
-        if retimed and lm.mf.damaged():  # (its tempo events can't all be read: written as they are or not at all)
+        if retimed and lm.mf.damaged():  # unreadable tempo events: nothing written
             messagebox.showerror(tr("project.spiderweb"), tr("load.tempo_damaged", tracks=", ".join(
                 str(t.number + 1) for t in lm.mf.damaged()[:10])), parent=self)
             return
-        out = self.outgoing()  # (+ wrapped kept notes)
+        out = self.outgoing()  # + wrapped kept notes
         notes, cc, why, own = out[:0], {}, None, []
-        written = len(self.file_rows())  # (the file's tracks written: a part = one more, removed ones fewer)
+        written = len(self.file_rows())  # the file's tracks written: a part counts one more, a removed track one fewer
         if written > MAX_TRACKS + 1:
             messagebox.showerror(tr("project.spiderweb"), tr("project.too_many_tracks", tracks=written,
                                                               most=MAX_TRACKS + 1), parent=self)
             return
-        if len(out) or self.own_written():  # (own tracks without notes are written too)
+        if len(out) or self.own_written():  # own tracks without notes are written too
             why = ("load.shapes_damaged" if lm.mf.damaged() or M_CUT in lm.mf.marks else
                    "load.shapes_format" if lm.mf.format > 1 or M_RMID in lm.mf.marks else None)
             tracks = len(track_slots(out, self.pad_tracks())) + len(self.own_written())
@@ -1913,11 +1873,11 @@ class ProjectFiles:
                 notes, cc = out.copy(), self.cc_messages(lm.ppq, self.read_project()[1])
                 own = [dict(t) for t in self.own_written()]
         targets = []
-        # (signatures changed alone: the tempo stays as it is, no question; moved bars: always written anew)
+        # signatures alone: tempo kept, no question; moved bars: always written anew
         if retimed and (tempo_new(lm, self.tempo) or moved):
             lists = tempo_tracks(lm)
-            targets = lists[:1] or [0]  # (no tempo in the file: the first track gets it)
-            if len(lists) > 1:  # (a list copied into several tracks, user 2026-10-23: warned + picked)
+            targets = lists[:1] or [0]  # no tempo in the file: the first track gets it
+            if len(lists) > 1:  # a list copied into several tracks: warn, then pick (user 2026-10-23)
                 from window.load_midi import ask_choice
                 got = ask_choice(self, tr("project.spiderweb"), tr("load.tempo_lists", n=len(lists), tracks=", ".join(
                     str(n + 1) for n in lists[:10]) + (", …" if len(lists) > 10 else ""), first=lists[0] + 1),
@@ -1932,34 +1892,33 @@ class ProjectFiles:
         from files.midi_copy import copy_through
         job = self._exporting = {"done": 0, "total": lm.mf.size, "error": None, "finished": False, "cancel": False,
                                  "plan": None, "step": "load.exporting", "hits": 0, "tracks": 0,
-                                 # (the track list's order: Remove overlaps' emptied tracks still counted)
+                                 # the track list's order; Remove overlaps' emptied tracks still counted
                                  "filled": self.filled_slots(out), "least": self.least_tracks()}
         use10, pad = self.picture_use10, self.pad_tracks()
-        # (the extracted notes as they are NOW: an undo / Extract while it runs changes nothing in it, hunt
-        # 2026-10-25; the shapes left out = nothing hidden either, the file as it was)
-        # (an Extract left as it was: its notes stay in the file as they are, byte for byte; user 2026-10-26)
+        # notes as they are now (a later undo or Extract doesn't change this run); shapes left out hide nothing
+        # an Extract left alone: its notes stay in the file byte for byte (user 2026-10-26)
         from window.load_extract import untouched
         spare, kept = untouched(self.shapes, notes) if why is None and len(notes) else ([], [])
         if kept:
             notes = notes[~np.isin(notes[:, 5], kept)]
         hid = lm.frozen(hide=why is None, spare=spare)
-        left = lm.notes - len(hid.h_s)  # (the file's notes written: extracted ones left out)
-        # (extracted notes keep their port: only their tracks on another port get one, the rest stay as ever)
+        left = lm.notes - len(hid.h_s)  # the file's notes written: extracted ones left out
+        # extracted notes keep their port: only their tracks on another port get one
         took = [i for i, sh in enumerate(self.shapes) if extract_ports([sh])]
         ports = {s for s in np.unique(notes[np.isin(notes[:, 5], took), 4]).tolist()
                  if slot_port(s, use10)} if took else None
         lanes = slot_lanes(notes, use10)
-        # (own notes exactly where the file had them, extracted and left alone: an overlap the file already had)
-        # (Change visual time signature: the hidden file notes as SHOWN, like the extracted shape's notes are)
+        # own notes exactly where the file had them; an overlap the file already had stays
+        # bar moves: the hidden file notes as shown, like the extracted shape's notes
         h_s, h_e = (loaded_map.map_ticks(loaded_map.links(moved), a) if moved else a for a in (hid.h_s, hid.h_e))
         mine = ~same_rows(np.column_stack([notes[:, 0], notes[:, 1], lanes]),
                           np.column_stack([h_s, h_e, hid.h_lane]))
         before = notes
-        order = self.file_rows()  # (the file's tracks as the track list shows them: dragged, D4)
-        props = self.copy_props()  # (Track Properties' new names / channels: those tracks written again; parts)
-        mixed = self.track_list.mixed_note()  # (tracks holding several channels by your doing, PLAN #11 E1)
+        order = self.file_rows()  # the file's tracks as the track list shows them (dragged ones too)
+        props = self.copy_props()  # new names / channels from Track Properties: those tracks written again
+        mixed = self.track_list.mixed_note()  # tracks holding several channels by your doing
         tempo, ppq, beats = copy.deepcopy(self.tempo), lm.ppq, self.beats
-        # (Keep timing: the notes keep the time they have in the file, user 2026-10-24; as SHOWN when moved)
+        # Keep timing: notes keep their file time (user 2026-10-24); as shown when moved
         heard = loaded_map.heard(moved, file_tempos(lm))
         keeps = any(len(p) > 5 and p[5] is True for p in tempo["points"])
 
@@ -1969,21 +1928,21 @@ class ProjectFiles:
                 retime = own_bp = None
                 if retimed:
                     ticks = loose = np.zeros(0, np.int64)
-                    fticks = floose = None  # (the file's own ticks, for a map made of several moves)
-                    if keeps or len(moved) > 1:  # (Keep timing: every note start / end of the file keeps its
-                        job["step"] = "load.reading_ticks"  # time, one read first)
+                    fticks = floose = None  # the file's own ticks, for a map of several moves
+                    if keeps or len(moved) > 1:  # Keep timing: every note start and end keeps its time,
+                        job["step"] = "load.reading_ticks"  # read once first.
                         fticks, floose = lm.anchors(cancel=lambda: job["cancel"],
                                                     progress=lambda d, n: job.update(done=d, total=n))
                     if keeps:
                         chain = loaded_map.links(moved)
-                        # (the shapes' notes keep their time too: anchors of their own)
+                        # the shapes' notes keep their time too: anchors of their own
                         ticks = np.union1d(loaded_map.map_ticks(chain, fticks),
                                            np.concatenate([notes[:, 0], notes[:, 1]]))
                         loose = np.union1d(loaded_map.map_ticks(chain, floose),
                                            np.array([m[0] for ms in cc.values() for m in ms], np.int64))
-                    if moved:  # (the overlap count compares own notes with the loaded ones as SHOWN, before Keep timing)
+                    if moved:  # the overlap count compares own and loaded notes as shown, before Keep timing
                         own_bp = loaded_map.export_bp(moved, None, fticks, floose)
-                    job.update(step="project.tempo_working", done=0, total=0)  # (no progress inside: a busy bar)
+                    job.update(step="project.tempo_working", done=0, total=0)  # no progress inside: a busy bar
                     plan = job["plan"] = file_plan(tempo, 120, ppq, beats, ticks, ticks, None, loose, heard)
                     retime = retime_for(lm, tempo, plan, targets,
                                         loaded_map.export_bp(moved, plan["bp"], fticks, floose))
@@ -1992,38 +1951,36 @@ class ProjectFiles:
                 added = None
                 if len(notes) or own:
                     job["step"] = "load.checking_own"
-                    # (the ticks before Keep timing: the loaded notes are read as they are in the file, and both
-                    # move alike, so the same notes overlap; hunt 2026-10-25)
+                    # ticks before Keep timing: both move alike, so the same notes overlap
                     if len(notes):
                         job["hits"] = own_hits(hid, before[mine, 0], before[mine, 1], lanes[mine],
                                                cancel=lambda: job["cancel"],
                                                progress=lambda d, n: job.update(done=d, total=n), bp=own_bp)
-                    # (shapes drawn into the file's own tracks, group D: their notes go INTO those tracks, only those
-                    # written again)
+                    # shapes drawn into the file's own tracks: notes go into those tracks, only those written again
                     tid = track_ids(notes[:, 4])
                     inside = tid < 0
                     if inside.any():
                         part, tid = notes[inside], tid[inside]
                         retime = (retime or Retime(None, (), {}, ())).add(
-                            {-1 - k: note_inserts(part[tid == k], *own_events(cc, FILE0 + k))  # (+ CCs laid there)
+                            {-1 - k: note_inserts(part[tid == k], *own_events(cc, FILE0 + k))  # + CCs laid there
                              for k in np.unique(tid).tolist()})
                         job["inside"] = len(part)
                         notes = notes[~inside]
                     if len(notes) or own:
                         pieces, job["tracks"], between = note_tracks(notes, use10, pad, cc, ports, own,
-                                                                     len(order),  # (removed tracks: not written)
+                                                                     len(order),  # removed tracks: not written
                                                                      filled=job["filled"], least=job["least"])
                         added = Added(pieces, job["tracks"], 16 * len(notes), between)
                 job["step"] = "load.exporting"
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 copy_through(lm.mf, path, progress=lambda d, n: job.update(done=d, total=n),
                              cancel=lambda: job["cancel"], retime=retime, added=added,
-                             hidden=hid.skip_of, order=order, props=props)  # (closing Spiderweb: its temp file goes)
-            except BaseException as e:  # (said below)
+                             hidden=hid.skip_of, order=order, props=props)  # closing Spiderweb: its temp file goes
+            except BaseException as e:
                 job["error"] = e
             job["finished"] = True
 
-        def own_note():  # (the message's lines about the shapes added)
+        def own_note():
             inside = job.get("inside", 0)
             if not len(notes) and not own and not inside:
                 return ""
@@ -2039,14 +1996,14 @@ class ProjectFiles:
 
         def poll():
             if not job["finished"]:
-                win.refresh()  # (its own window now, not the status line: user 2026-10-29)
+                win.refresh()  # its own window, not the status line (user 2026-10-29)
                 self.after(win_poll, poll)
                 return
             self._exporting = None
-            self.after_idle(self.lanes_after_export)  # (31-EDO lanes changed while it ran: taken now)
+            self.after_idle(self.lanes_after_export)  # 31-EDO lanes changed while it ran: taken now
             if win.winfo_exists():
                 win.destroy()
-            # (tracks dragged, renamed, re-channelled, split or removed: not "exactly as loaded", 10-29 measure)
+            # tracks dragged, renamed, re-channelled, split or removed: not "exactly as loaded" (10-29 measure)
             listed = order != list(range(len(lm.mf.tracks))) or any(not p.get("said") for p in props.values())
             e = job["error"]
             if isinstance(e, Cancelled):
@@ -2079,13 +2036,12 @@ class ProjectFiles:
         from window.export_window import POLL_MS as win_poll, ExportWindow
         steps = (["load.reading_ticks"] if retimed and keeps else []) + (["project.tempo_working"] if retimed else []) \
             + (["load.checking_own"] if len(notes) or own else []) + ["load.exporting"]
-        win = ExportWindow(self, job, path, steps)  # (steps, bar, Cancel; user 2026-10-29)
+        win = ExportWindow(self, job, path, steps)  # steps, bar, Cancel (user 2026-10-29)
         threading.Thread(target=run, daemon=True, name="export loaded midi").start()
         poll()
 
     def save_sharing_copy(self):
-        """File → Save a copy for sharing…: the project saved where picked, its MIDI copied beside it (asked first,
-        with the size), so the two travel together; the project in use keeps its own file and MIDI."""
+        """File → Save a copy for sharing: the project and its MIDI, copied together; the open one keeps its own"""
         lm = self.loaded
         if lm is None or getattr(self, "_exporting", None):
             return
@@ -2097,11 +2053,11 @@ class ProjectFiles:
             return
         midi = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.basename(lm.path))
         from files.midi_copy import same_file
-        if same_file(path, lm.path) or same_file(path, midi):  # (the project would be written over the MIDI)
+        if same_file(path, lm.path) or same_file(path, midi):  # the project would be written over the MIDI
             messagebox.showerror(tr("project.spiderweb"), tr("load.share_same", name=os.path.basename(path)),
                                  parent=self)
             return
-        there = same_file(lm.path, midi)  # (the project goes beside its MIDI: nothing to copy)
+        there = same_file(lm.path, midi)  # the project sits beside its MIDI already: nothing to copy
         if not there:
             text = tr("load.share_ask", size=f"{lm.mf.size / 1e6:,.1f}", name=os.path.basename(midi),
                       folder=os.path.dirname(midi))
@@ -2114,7 +2070,7 @@ class ProjectFiles:
             except MidiError:
                 messagebox.showerror(tr("project.spiderweb"), tr("load.export_gone", path=lm.path), parent=self)
                 return
-        # (the project as it is NOW: New / Open while the copy runs must not change what's shared, hunt 2026-10-24)
+        # the project as it is now: New / Open while the copy runs changes nothing shared
         data = json.loads(json.dumps(self.project_data()))
         job = self._exporting = {"done": 0, "total": lm.mf.size, "error": None, "finished": there, "cancel": False}
 
@@ -2130,11 +2086,11 @@ class ProjectFiles:
                             break
                         dst.write(piece)
                         job["done"] += len(piece)
-                lm.mf.same()  # (changed while it was copied: the copy isn't kept)
+                lm.mf.same()  # changed while it was copied: the copy isn't kept
                 if job["done"] != lm.mf.size:
                     raise FileChanged()
                 os.replace(tmp, midi)
-            except BaseException as e:  # (said below)
+            except BaseException as e:
                 job["error"] = e
                 try:
                     os.remove(tmp)
@@ -2173,10 +2129,10 @@ class ProjectFiles:
         poll()
 
     def generate(self):
-        self.colour_edit_leave()  # (a colour step being edited: the whole result written, PLAN.md stage C)
+        self.colour_edit_leave()  # a colour step being edited: the whole result is written
         if self.loaded is not None:
             return self.export_loaded()
-        if self.midi_link is not None:  # (its MIDI isn't loaded: the file holds the notes, nothing to export without it)
+        if self.midi_link is not None:  # its MIDI isn't loaded: the file holds the notes, nothing to export without it
             if messagebox.askyesno(tr("project.spiderweb"), tr("load.export_missing", path=self.midi_link["path"]),
                                    parent=self):
                 from window.load_midi import find_loaded
@@ -2187,7 +2143,7 @@ class ProjectFiles:
         except ValueError as e:
             messagebox.showerror(tr("project.spiderweb"), str(e))
             return
-        out = self.outgoing()  # (+ wrapped kept notes)
+        out = self.outgoing()  # + wrapped kept notes
         if not len(out):
             messagebox.showerror(tr("project.spiderweb"),
                                  tr("project.no_notes_yet_draw_something_inside", keys=self.keys - 1))
@@ -2199,11 +2155,11 @@ class ProjectFiles:
         if not ask_big(self, "midi", len(out)):
             return
         path = output_path(self.pvar["output"].get())
-        quiet = self.may_overwrite(path)  # (asked like the Output file dialog does; not for our own last file)
+        quiet = self.may_overwrite(path)  # asked like the Output file dialog does; not for our own last file
         if not quiet:
             return
         cc = self.cc_messages(ppq, bpm)
-        try:  # (the tempo worked out before writing: its own plain message, never a crash; hunt 2026-11-26)
+        try:  # the tempo worked out before writing: its own message, never a crash
             notes, cc, plan = self.tempo_timed(ppq, bpm, beats, cc, lazy=True)
         except MemoryError:
             messagebox.showerror(tr("project.spiderweb"), tr("big_ask.out_of_memory"), parent=self)
@@ -2211,41 +2167,41 @@ class ProjectFiles:
         except MidiError as e:
             messagebox.showerror(tr("project.spiderweb"), tr(e.key, **e.info), parent=self)
             return
-        # (asked on the file's own waits, after Keep timing moved the notes: a part drawn far faster than heard
-        # stretches them; hunt 2026-11-27)
+        # asked on the file's own waits, after Keep timing moved the notes: a part drawn far faster than heard stretches
+        # them
         if long_silences(notes, plan["tick_map"]) and not messagebox.askokcancel(
                 tr("project.spiderweb"), tr("project.long_silences", ppq=ppq, beats=MAX_DELTA // ppq), icon="warning"):
             return
-        # (everything read from the window now; the file itself is written by a helper thread)
+        # everything read from the window now; a helper thread writes the file
         use10, pad, own = self.picture_use10, self.pad_tracks(), self.with_file_tracks()
         least, filled = self.least_tracks(), self.filled_slots(notes)
         gen = getattr(self, "_project_gen", 0)
-        # (the message's lines too, worked out from what is written: not from the window as it is later)
-        channels = tracks  # (the tracks written, in every mode: pastes / your tracks make several in Single too)
+        # the message's lines, worked out from what is written now, not later
+        channels = tracks  # tracks written in every mode: pastes / your tracks make several in Single too
         note = (tr("project.ppq_many_midi_programs_can_t", ppq=ppq, PPQ_WARN=PPQ_WARN)
                 if ppq >= PPQ_WARN else "")
         if (out[:, 2] > 127).any():
             note += tr("project.it_has_keys_above_127_256")
-        if slot_ports(auto_count(out[:, 4]), cc, use10):  # (as write_midi decides)
+        if slot_ports(auto_count(out[:, 4]), cc, use10):  # as write_midi decides
             note += tr("project.ports_midi_edo" if engine.edo_lanes else "project.ports_midi")
-        mixed = self.track_list.mixed_note()  # (tracks holding several channels: no longer one each, PLAN #11 E1)
+        mixed = self.track_list.mixed_note()  # tracks holding several channels: no longer one each
         note += mixed + self.tempo_notes(plan) + self.cc_note(cc, True)
 
         def finish():
-            if gen == getattr(self, "_project_gen", 0):  # (another project came in meanwhile: not remembered)
+            if gen == getattr(self, "_project_gen", 0):  # another project came in meanwhile: not remembered
                 self.wrote_file(path)
             self.say_saved(quiet, path, tr("project.saved_notes_mixed" if mixed
                                            else "project.saved_notes_on_track_s_one",
-                                           notes=trn("n.notes", len(notes), n=len(notes)),  # (as written)
+                                           notes=trn("n.notes", len(notes), n=len(notes)),
                                            tracks=trn("n.tracks", channels, n=channels), path=path, note=note),
                            warn=bool(note))
-        self.write_out_later(path, "project.saving_midi",  # (millions of notes take a few seconds)
+        self.write_out_later(path, "project.saving_midi",  # millions of notes take a few seconds
                              lambda: write_midi(path, ppq, bpm, beats, notes, use10, pad, cc, plan["events"],
                                                 plan["sigs"], plan["keys"], own=own, least=least, filled=filled,
                                                 tick_map=plan["tick_map"]), finish)
 
     def tempo_notes(self, plan):
-        """The export message's lines about the Tempo pane (file_plan's warnings)."""
+        """Warning lines about the Tempo pane for the export message, from file_plan."""
         note = ""
         if plan["bad"]:
             note += tr("project.tempo_catch_failed", where=", ".join(self.bar_text(b) for b in plan["bad"]))
@@ -2257,52 +2213,49 @@ class ProjectFiles:
             note += tr("project.tempo_dense", where=self.bar_text(plan["dense"][0]))
         if plan.get("unfit"):
             note += tr("project.tempo_unfit", where=self.bar_text(plan["unfit"][0]))
-        if plan.get("coarse"):  # (a long curved catch-up stepped longer than its Interval: tempo._catch_long)
+        if plan.get("coarse"):  # a long curved catch-up stepped longer than its Interval (tempo._catch_long)
             note += tr("project.tempo_catch_coarse", where=self.bar_text(plan["coarse"][0]))
-        if plan.get("coarse_keep"):  # (a long Keep timing part's curve stepped longer: tempo_file._long_gaps)
+        if plan.get("coarse_keep"):  # a long Keep timing part's curve stepped longer (tempo_file._long_gaps)
             note += tr("project.tempo_keep_coarse", where=self.bar_text(plan["coarse_keep"][0]))
-        if plan.get("moved"):  # (bar carry-over, user 2026-10-24: no surprises in the export)
+        if plan.get("moved"):  # bar carry-over (user 2026-10-24): no surprises in the export
             note += tr("project.tempo_moved", where=self.bar_text(plan["moved"][0]))
-        if plan.get("bars_cut") is not None:  # (Fit bar lines stops at bar tempo_file.BARS_MOST: fit bar lines E)
+        if plan.get("bars_cut") is not None:  # Fit bar lines stops at tempo_file.BARS_MOST bars
             from notes.tempo_file import BARS_MOST
             note += tr("project.tempo_bars_cut", bars=f"{BARS_MOST:,}", where=self.bar_text(plan["bars_cut"]))
-        if plan.get("gave"):  # (a heads-up only, user 2026-10-23)
+        if plan.get("gave"):  # a heads-up only (user 2026-10-23)
             n = plan.get("gave_n") or len(plan["gave"])
             note += trn("project.tempo_cc_gave", n, n=n, where=self.bar_text(plan["gave"][0]))
         return note
 
     def tempo_timed(self, ppq, bpm, beats, cc, notes=None, upto=None, lazy=False):
-        """(notes, cc, file_plan) for the MIDI file: the Tempo pane's changes, notes and CC messages in Keep timing
-        parts moved to the ticks that keep their time (notes/tempo_file.py). notes: the ones going out (default:
-        every note); upto: only the ticks up to there count (Copy to Domino: the song up to the copy's end).
-        lazy: the notes come back NOT moved and plan["tick_map"] = what moves them (write_midi's tick_map: a track
-        at a time, no moved copy of every note; PLAN export in pieces); None = nothing to move."""
-        notes = self.outgoing() if notes is None else notes  # (+ wrapped kept notes: App.outgoing)
-        # (Hz basses with finer gates: inside Keep timing parts drawn faster, made again on the file's ticks after
-        # the other notes lay them out, hz_fine.py)
+        """(notes, cc, plan) for the MIDI file: the notes and CC moved by Keep timing. notes: the ones going out
+        (default every note). upto: ticks up to here (Copy to Domino). lazy: notes come back unmoved; plan tick_map
+        moves them."""
+        notes = self.outgoing() if notes is None else notes  # + wrapped kept notes (App.outgoing)
+        # Hz basses with finer gates inside Keep timing parts: made again on the file's ticks, after the other notes
+        # (hz_fine.py)
         fine = fine_owners(self.shapes) if len(notes) else []
         parts = finer_parts(self.tempo, bpm, ppq, int(notes[:, 1].max())) if fine else []
         anchors = notes[~swapped(notes, fine, parts)] if parts else notes
-        if has_tempo(self.tempo):  # (each column's own ticks first: every start + end joined and sorted took
-            # 2 x 16 bytes a note; the plan reads them as a set, PLAN export in pieces)
-            ticks = sorted_union([sorted_union([anchors[:, 0]]), sorted_union([anchors[:, 1]])])  # (np.unique
-            # hashes: ~4 s a column at 16 M notes)
+        if has_tempo(self.tempo):  # each column sorted on its own: joined, it took 2 x 16 bytes a note
+            ticks = sorted_union([sorted_union([anchors[:, 0]]), sorted_union([anchors[:, 1]])])  # np.unique hashes
+            # took ~4 s a column at 16 M notes
             loose = np.concatenate([np.zeros(0, np.int64)] + [np.array([m[0] for m in ms], np.int64)
-                                                             for ms in cc.values()])  # (CC: give way, user)
+                                                             for ms in cc.values()])  # CC: give way (user)
             if upto is not None:
                 ticks, loose = ticks[ticks <= upto], loose[loose <= upto]
-        else:  # (no tempo line: file_plan reads none of them; 32 M notes' ticks cost 0.1 s for nothing)
+        else:  # no tempo line: file_plan reads none of them
             ticks = loose = np.zeros(0, np.int64)
-        if has_tempo(self.tempo):  # (a long Keep timing part of many notes takes a moment)
+        if has_tempo(self.tempo):  # a long Keep timing part of many notes takes a moment
             self.busy(tr("project.tempo_working"))
         try:
             plan = file_plan(self.tempo, bpm, ppq, beats, ticks, anchors[:, 0], None, loose)
         finally:
             if has_tempo(self.tempo):
                 self.busy(None)
-        # (a Hz bass follows the tempo it was made for, user 2026-10-23: the warning = one made for another tempo
-        # than it's under now, from its first note going out)
-        if plan["gave"]:  # (messages, not ticks: 15 tracks' CC on one tick are 15, hunt 2026-10-24)
+        # a Hz bass follows the tempo it was made for (user 2026-10-23): warn when made for another tempo than now, from
+        # its first note
+        if plan["gave"]:  # counted as messages, not ticks: 15 tracks' CC on one tick are 15
             plan["gave_n"] = int(np.isin(loose, np.rint(np.array(plan["gave"]) * ppq).astype(np.int64)).sum())
         stale = [i for i, sh in enumerate(self.shapes) if sh.get("hz") and self.hz_out_of_tune(sh)]
         on = notes[np.isin(notes[:, 5], stale), 0] if stale else ()
@@ -2310,16 +2263,16 @@ class ProjectFiles:
         plan["tick_map"] = None
         if self.tempo.get("points") and any(len(p) > 5 and p[5] is True for p in self.tempo["points"]):
             if lazy and not parts and len(notes) >= LAZY_FROM and (
-                    len(notes) >= LAZY_PER_TRACK * (MAX_TRACKS + 1) or  # (that many notes always pass)
-                    len(notes) >= LAZY_PER_TRACK * _track_count(notes[:, 4])):  # (the writer moves them a job of
-                # tracks at a time)
+                    len(notes) >= LAZY_PER_TRACK * (MAX_TRACKS + 1) or  # that many notes always pass
+                    len(notes) >= LAZY_PER_TRACK * _track_count(notes[:, 4])):  # the writer moves them a job of tracks
+                # at a time
                 plan["tick_map"] = plan["map"]
                 return notes, timed_ticks(plan, notes[:0], cc)[1], plan
             moved, cc = timed_ticks(plan, notes, cc)
             if parts:
                 mode = self.channel_mode.get()
 
-                def made(i, p):  # (shape i's notes + tracks as the piano roll makes them, all_notes: at PPQ p)
+                def made(i, p):  # shape i's notes and tracks as the piano roll makes them, at PPQ p
                     sh = self.shapes[i] if mode == "auto" else one_voice(self.shapes[i])
                     if self.rounds_apart() and has_colours(sh):
                         sh = dict(sh, _rounds=True)
@@ -2329,29 +2282,26 @@ class ProjectFiles:
         return notes, cc, plan
 
     def cc_messages(self, ppq, bpm, only=None, plain=False):
-        """The Hz basses' CC lines as MIDI messages on the slots (tracks) their notes are on: {slot: [(tick, status,
-        data 1, data 2)]} (hz_cc.slot_events; only = the shapes' numbers to take, None: all). Pasted notes' passengers
-        too (Multi channel only: each track's on the slot its notes got), each as its MIDI messages with a 5th part:
-        (tag, body) = Domino's event to write back as it was (on the last of its messages; status None when it has
-        no MIDI message), False = a MIDI-only message (passengers.midi_messages)."""
-        # (the export's own layout: wrapped kept notes can move channels, App.outgoing_layout; plain = the piano
-        # roll's, for copies of the notes as shown: the track list's boxes)
+        """Hz CC lines as MIDI messages on each note's slot: {slot: [(tick, status, data 1, data 2)]}. only: shapes to
+        take (None: all); pasted passengers too. 5th part: (tag, body) = Domino's event (last message only); False =
+        MIDI-only."""
+        # the export's layout (App.outgoing_layout); plain: the piano roll's, as shown
         laid, voice_slots = (self.rendered, self.voice_slots) if plain else self.outgoing_layout()
         out = slot_events(self.shapes, laid, ppq, bpm, only, voice_slots)
         added = set()
         auto = self.channel_mode.get() == "auto"
-        groups = {}  # (a paste (or a shape alone) -> ([its shapes], latest values: cc_put_back))
+        groups = {}  # a paste or a lone shape -> (its shapes, latest values)
         for i, sh in enumerate(self.shapes):
             slots = voice_slots.get(i) if "cc" in sh and (only is None or i in only) else None
             if slots is None and auto and "cc" in sh and sh.get("own_slots") and (only is None or i in only):
-                # (a copy whose tracks ARE its slots, made with the channel rule of then: moved like its notes, hunt)
+                # a copy whose tracks are its slots, made with the channel rule of its time: moved like its notes
                 ks = sorted({e[1] for e in unpack_cc(sh["cc"])})
                 slots = dict(zip(ks, np.asarray(as_used(np.asarray(ks, np.int64), slot_rule(sh),
                                                         self.picture_use10)).tolist()))
             if not slots:
                 continue
             paste = sh.get("paste")
-            if (paste or ("one", i)) not in groups:  # (every piece of one paste counts as it, CCs or not: hunt)
+            if (paste or ("one", i)) not in groups:  # every piece of one paste counts, CCs or not
                 groups[paste or ("one", i)] = ([j for j, s in enumerate(self.shapes) if s.get("paste") == paste]
                                                if paste else [i], {})
             group = groups[paste or ("one", i)]
@@ -2361,7 +2311,7 @@ class ProjectFiles:
                 out.setdefault(int(slot), []).extend(
                     (t, s, a, b, (tag, body) if k == len(msgs) - 1 else False) for k, (s, a, b) in enumerate(msgs))
                 added.add(int(slot))
-                for s, a, b in msgs:  # (each CC's / the bend's latest value on the slot: (tick, value))
+                for s, a, b in msgs:  # each CC's or the bend's latest value on the slot: (tick, value)
                     k = a if s == 0xB0 else "bend" if s == 0xE0 else None
                     if k is not None and t >= group[1].get((int(slot), k), (-1,))[0]:
                         group[1][int(slot), k] = (t, b if s == 0xB0 else a | b << 7)
@@ -2369,18 +2319,18 @@ class ProjectFiles:
             events = placed(sh, unpack_notes(sh["notes"]), ppq)
             for t, track, tag, body in events:
                 slot = slots.get(track)
-                if slot is not None:  # (a track without notes here: no channel to go on)
+                if slot is not None:  # a track without notes here has no channel to go on
                     add(slot, t, tag, body)
             strips = voice_slots.get(("strips", i))
-            if strips:  # (Channel per strip: each later strip's channel gets its track's values in effect at its
-                # start, then its events while it sounds, hunt 2026-10-23)
-                by_track = {}  # (each track's events in their order: one pass, not one per track)
+            if strips:  # Channel per strip: each later strip's channel gets its track's values at its start, then its
+                # events while it sounds
+                by_track = {}  # each track's events in order, in one pass
                 for e in events:
                     by_track.setdefault(e[1], []).append(e)
                 for track, slot in slots.items():
                     mine = by_track.get(track, [])
                     for s, s0, s1, before, during in strip_parts(mine, (strips.get(int(slot)) or ())[1:]):
-                        for e in before:  # (the latest of each kind before the strip starts, kept in their order)
+                        for e in before:  # the latest of each kind before the strip starts, in their order
                             add(s, s0, e[2], e[3])
                         for e in during:
                             add(s, e[0], e[2], e[3])
@@ -2391,8 +2341,8 @@ class ProjectFiles:
         return out
 
     def shown_cc(self):
-        """cc_messages for showing them (the track list's CC marks, the ruler's CC row; user 2026-10-29: CC events
-        never silent), worked out once per notes change; {} with no shape sending any."""
+        """The CC messages to show on the track list and ruler, cached per notes change; {} when no shape sends any
+        (user 2026-10-29: CC events never silent)."""
         key = (id(self.rendered), self.ppq, self.channel_mode.get())
         got = getattr(self, "_shown_cc", None)
         if got is None or got[0] != key:
@@ -2402,12 +2352,11 @@ class ProjectFiles:
         return got[1]
 
     def cc_put_back(self, us, last, out, only=None):
-        """At the end of pasted shapes us (one paste, its pieces) on each of their slots, every CC they left changed
-        set back to its usual value (the pitch bend to its middle), only when other notes going out (only: these
-        shapes' numbers, None: all) use that channel after it (user 2026-10-22: the channel is reused later; alone, a
-        round trip stays exactly as it was). last = {(slot, CC number / "bend"): (tick, value)}."""
+        """Puts back the CCs that pasted shapes us left changed, at each one's end, when later notes on that channel use
+        it (user 2026-10-22: alone, a round trip stays exactly as it was). last: {(slot, CC or "bend"): (tick, value)};
+        only: these shapes' numbers, None = all."""
         r = self.rendered
-        if only is not None:  # (a copy of some shapes: only what's in it counts, hunt)
+        if only is not None:
             r = r[np.isin(r[:, 5], sorted(set(only) | set(us)))]
         for (slot, k), (_, v) in sorted(last.items(), key=lambda e: str(e[0])):
             on = r[r[:, 4] == slot]
@@ -2424,21 +2373,21 @@ class ProjectFiles:
                 out[slot].append((end, 0xB0, k, USUAL[k]))
 
     def cc_note(self, cc, midi=False, shapes=None):
-        """The export message's line about pasted notes' CCs (passengers.py): not written outside Multi channel;
-        midi: Domino's own events (no MIDI message) left out of the MIDI file. shapes: the ones going out."""
+        """Export message line on pasted CCs (outside Multi channel only). midi: skip Domino's own events. shapes: those
+        going out."""
         mine = [sh for sh in (self.shapes if shapes is None else shapes) if "cc" in sh]
         if not mine:
             return ""
         laid = {id(self.shapes[i]) for i in self.voice_slots if isinstance(i, int) and i < len(self.shapes)}
-        if self.channel_mode.get() != "auto" and any(id(sh) not in laid for sh in mine):  # (laid on tracks: written)
+        if self.channel_mode.get() != "auto" and any(id(sh) not in laid for sh in mine):  # (shapes on tracks: their CCs
+        # are written anyway)
             return tr("project.cc_single_channel")
         own = sum(1 for ms in cc.values() for e in ms if e[1] is None) if midi else 0
         return trn("project.cc_left_out_midi", own, n=own) if own else ""
 
     def may_overwrite(self, path):
-        """Export's "replace it?" question (QoL E, user 2026-11-23): skipped when the file is EXACTLY as Spiderweb
-        wrote it this session (same size + modified time). False = don't write; "quiet" = ours, no question asked;
-        True = a new file or the user said yes."""
+        """Export's replace question: True = new or the user said yes (user 2026-11-23); "quiet" = Spiderweb's own file,
+        unchanged since it wrote it, no question; False = don't write."""
         if not os.path.exists(path):
             return True
         if self.written_files.get(os.path.normcase(os.path.normpath(path))) == file_stamp(path):
@@ -2448,23 +2397,21 @@ class ProjectFiles:
                                    icon="warning", default="no", parent=self)
 
     def wrote_file(self, path):
-        """Remembers a file Spiderweb just wrote (may_overwrite)."""
         stamp = file_stamp(path)
         if stamp is not None:
             self.written_files[os.path.normcase(os.path.normpath(path))] = stamp
 
     def say_saved(self, quiet, path, text, warn=False, show=None):
-        """The export's done message: a quiet re-export with nothing to warn about = the status line only."""
+        """Shows the done message; a quiet re-export with no warnings only updates the status line."""
         if quiet == "quiet" and not warn:
             self.status.config(text=tr("project.saved_again", name=os.path.basename(path)))
         else:
             (show or messagebox.showinfo)(tr("project.spiderweb"), text, parent=self)
 
     def write_out_later(self, path, busy, write, done):
-        """write() makes the file at path on a helper thread: it must only put the file together and write it (no
-        window reading; say what it needs first). The busy text shows on the status line, the window stays usable.
-        done() runs on the window's thread once it worked; a failure is said in plain words."""
-        if self.writing("export"):  # (an export right after another: its turn comes when that one is written)
+        """Writes path on a helper thread (write() reads no window); done() runs on the window's thread; failures are
+        shown plainly."""
+        if self.writing("export"):
             self.__dict__.setdefault("_export_queue", []).append((path, busy, write, done))
             self.status.config(text=tr("project.export_queued"))
             return
@@ -2490,25 +2437,25 @@ class ProjectFiles:
         self.bg_write(job, finished, tr(busy), "export", path)
 
     def export_dms(self):
-        """Export to Domino: every note in a .dms file (Domino's own song file, PPQ up to 65535) next to the MIDI
-        file the Output file box names, with the same name. Asked before replacing, like Export MIDI."""
-        self.colour_edit_leave()  # (a colour step being edited: the whole result written, PLAN.md stage C)
+        """Writes a .dms (Domino's song file, PPQ up to 65535) beside the MIDI file; asks before replacing, like Export
+        MIDI."""
+        self.colour_edit_leave()  # Ends a colour edit in progress: the whole result is written.
         try:
             ppq, bpm, beats = self.read_project()
         except ValueError as e:
             messagebox.showerror(tr("project.spiderweb"), str(e))
             return
         self.catch_up_notes(late=False)
-        notes = self.outgoing()  # (+ wrapped kept notes)
-        high = int((notes[:, 2] > 127).sum()) if self.keys > 128 else 0  # (256 keys: Domino only has 128)
-        mod = high and self.domino256.get()  # (kept: only Domino's 256 keys mod opens them)
+        notes = self.outgoing()  # Includes wrapped kept notes.
+        high = int((notes[:, 2] > 127).sum()) if self.keys > 128 else 0  # Notes above key 127 (Domino has 128 keys).
+        mod = high and self.domino256.get()  # Kept only when Domino's 256-key mod is on.
         if not len(notes) or high == len(notes) and not mod:
             messagebox.showerror(tr("project.spiderweb"),
                                  tr("project.no_notes_yet_draw_something_inside", keys=min(self.keys, 128) - 1)
                                  + self.loaded_left_out())
             return
-        # (worked out with every note, as Export MIDI does, so the files line up tick for tick; then the keys
-        # Domino can't hold left out)
+        # Worked out with every note, as Export MIDI does (files line up tick for tick); keys Domino lacks are dropped
+        # after.
         notes, cc, plan = self.tempo_timed(ppq, bpm, beats, self.cc_messages(ppq, bpm))
         if high and not mod:
             notes = notes[notes[:, 2] <= 127]
@@ -2525,19 +2472,18 @@ class ProjectFiles:
         quiet = self.may_overwrite(path)
         if not quiet:
             return
-        # (changes past the song's end make no sound: left out, Domino's ticks stop; signatures too without a tempo
-        # line: one far past the song failed the export, hunt 2026-10-23)
+        # Changes past the song's end are left out (Domino's ticks would stop); signatures too, without a tempo line.
         last = min(max([int(notes[:, 1].max())] + [ms[-1][0] for ms in cc.values() if ms]) + beats * ppq, LONGEST)
-        tempo = rows_where(plan["events"], upto=last) if has_tempo(self.tempo) else None  # (tables stay tables:
-        sigs = rows_where(plan["sigs"], upto=last)  # tempo_items thins them as arrays, hunt 2026-11-26)
+        tempo = rows_where(plan["events"], upto=last) if has_tempo(self.tempo) else None
+        sigs = rows_where(plan["sigs"], upto=last)  # Rows, not arrays: tempo_items thins arrays.
         keys = [k for k in plan["keys"] if k[0] <= last]
-        # (everything read from the window now; the file itself is written by a helper thread)
+        # Everything is read from the window here; the helper thread only writes.
         use10, pad, own, drums = self.picture_use10, self.pad_tracks(), self.with_file_tracks(), not self.all16()
         least, filled = self.least_tracks(), self.filled_slots(notes)
         gen = getattr(self, "_project_gen", 0)
-        # (the message too, worked out from what is written: not from the window as it is when the write ends)
+        # The message is worked out from what is written, not the window at the end.
         tracks = len(track_slots(notes, pad, least)) + len(own)
-        ports = slot_ports(auto_count(notes[:, 4]), cc, use10)  # (as dms_data decides)
+        ports = slot_ports(auto_count(notes[:, 4]), cc, use10)  # As dms_data decides.
         mixed, left_out = self.track_list.mixed_note(domino=True), self.loaded_left_out()
         text = (tr("project.saved_dms", notes=trn("n.notes", len(notes), n=len(notes)),
                    tracks=trn("n.tracks", tracks, n=tracks), path=path)
@@ -2553,7 +2499,7 @@ class ProjectFiles:
         loaded_now = self.loaded is not None
 
         def finish():
-            if gen == getattr(self, "_project_gen", 0):  # (another project came in meanwhile: not remembered)
+            if gen == getattr(self, "_project_gen", 0):  # Not remembered if another project came in meanwhile.
                 self.wrote_file(path)
             self.say_saved(quiet, path, text + warn, warn=bad or high or mod or loaded_now or bool(mixed),
                            show=messagebox.showwarning if bad else None)
@@ -2562,15 +2508,14 @@ class ProjectFiles:
                            keys=keys, own=own, least=least, typed=plan.get("typed"), filled=filled)), finish)
 
     def loaded_left_out(self, short=False):
-        """The Domino messages' line when a MIDI is loaded: its notes never go into a Domino copy / .dms (plan step
-        10), only the shapes."""
+        """The Domino messages' line when a MIDI is loaded: only its shapes go to Domino, never its notes."""
         if self.loaded is None and self.midi_link is None:
             return ""
         return tr("load.domino_short" if short else "load.domino_left_out")
 
     def list_boxed(self):
-        """The track list showing with Select boxes kept: which of rendered's notes start inside them (Copy to
-        Domino copies only those, user 2026-10-26: "copy only the selected area"); else None."""
+        """Which of rendered's notes start inside the track list's kept Select boxes, else None; Copy to Domino copies
+        only those (user 2026-10-26: "copy only the selected area")."""
         from window.track_tempo import note_boxes
         if not self.tracks_shown() or not note_boxes(self.track_list.boxes):
             return None
@@ -2578,9 +2523,8 @@ class ProjectFiles:
         return boxed(self, note_boxes(self.track_list.boxes))
 
     def copied_whole(self):
-        """True when a copy for Domino takes the tempo along: what's copied was picked by Ctrl+A (every shape) and
-        nothing since (user 2026-11-01), or the track list's boxes hold the Conductor (a box from its row, a ruler
-        band: user 2026-11-05, like Domino's)."""
+        """True when a Domino copy takes the tempo along: all shapes picked by Ctrl+A and nothing since (user
+        2026-11-01), or a Select box on the Conductor row or a ruler band (user 2026-11-05)."""
         tl = getattr(self, "track_list", None)
         if self.tracks_shown() and tl is not None and tl.boxes:
             from window.track_tempo import tempo_spans
@@ -2588,9 +2532,8 @@ class ProjectFiles:
         return bool(self.sels) and getattr(self, "picked_all", None) == frozenset(self.sels)
 
     def tempo_for_domino(self, lo, hi):
-        """The Conductor pane's copied stretch (beats lo..hi) as Domino's clipboard bytes: a Conductor track alone
-        (user 2026-11-01), times as Export MIDI writes them -> (raw, status text); time / key signatures only when
-        the copy starts on a bar line (off it, Domino would put one mid-bar)."""
+        """The Conductor stretch lo..hi (beats) as Domino clipboard bytes, a Conductor track alone (user 2026-11-01) ->
+        (raw, status text). Time / key signatures only from a bar line."""
         ppq, bpm, beats = self.read_project()
         top = round(max(hi, lo) * ppq)
         plan = self.tempo_timed(ppq, bpm, beats, {}, upto=top)[2]
@@ -2601,8 +2544,8 @@ class ProjectFiles:
         return conductor_clip(ppq, items, end - first), slow, thin
 
     def tempo_to_domino(self, clip, quiet):
-        """The Conductor pane's copy (clip = app.tempo_clip) on the clipboard for Domino: Ctrl+C there with "Ctrl+C
-        also copies for Domino" (quiet: said in the status line only) or Copy to Domino after clicking the pane."""
+        """Puts the Conductor pane's copy (clip) on the clipboard for Domino; quiet: status line only, no message
+        boxes."""
         if not clipboard.RAW:
             if not quiet:
                 messagebox.showinfo(tr("project.spiderweb"), tr("project.notes_clipboard_windows_only"))
@@ -2620,7 +2563,7 @@ class ProjectFiles:
             else:
                 messagebox.showerror(tr("project.spiderweb"), why)
             return
-        self.remember_clip()  # (the piano roll's Ctrl+V doesn't take it for Domino's notes)
+        self.remember_clip()  # So the piano roll's Ctrl+V doesn't paste Domino's notes.
         if quiet:
             self.status.config(text=self.status.cget("text") + tr("app.copied_for_domino_too"))
             return
@@ -2631,17 +2574,15 @@ class ProjectFiles:
                                    + (tr("project.dms_tempo_thinned") if thin else ""))
 
     def copy_to_domino(self):
-        """Ctrl+Shift+C: the selected shapes' notes (all notes when nothing is selected; the track list's Select
-        boxes kept: the notes starting in them) on the clipboard, for
-        Ctrl+V in Domino. One track per channel that has notes; the copy starts on the first note or at the bar
-        line before it (domino_start). The tempo goes along only after Ctrl+A (copied_whole). The Conductor pane
-        clicked last: its copy, the tempo alone (tempo_to_domino)."""
+        """Copies the selected shapes' notes (all when none; kept Select boxes: their notes) to the clipboard for
+        Domino; a Conductor pane clicked last copies only its tempo."""
         if getattr(self, "key_pane", None) is self.tempo_pane:
             self.tempo_pane.copy(domino=True)
             return
-        self.colour_edit_leave()  # (a colour step being edited: the whole result copied, PLAN.md stage C)
+        self.colour_edit_leave()  # Ends a colour edit in progress: the whole result is copied.
         tl = self.track_list
-        if self.tracks_shown() and tl.boxes:  # (boxes on the Conductor row alone: its stretch alone, user 11-05)
+        if self.tracks_shown() and tl.boxes:  # A Select box on the Conductor row alone copies only its stretch (user
+        # 2026-11-05).
             from window.track_tempo import note_boxes, tempo_spans
             spans = tempo_spans(tl.boxes)
             if spans and not note_boxes(tl.boxes):
@@ -2659,24 +2600,22 @@ class ProjectFiles:
         if not copied:
             messagebox.showerror(tr("project.spiderweb"), tr("project.couldn_t_use_the_clipboard_another"))
             return
-        self.own_domino_copy = clipboard.copy_count()  # (pasted straight back: its tempo isn't asked about)
+        self.own_domino_copy = clipboard.copy_count()  # Not asked about its tempo when pasted straight back.
         self.status.config(text=text)
         if warn:
             messagebox.showwarning(tr("project.spiderweb"), text + warn)
         self.tips.show("domino", wait=True)
 
     def copied_music(self, ppq, bpm, beats):
-        """What a copy out (Copy to Domino, Spiderweb Notes) holds, as Export MIDI would write it: {"notes" (rows,
-        file ticks), "cc" {slot: messages}, "plan" (file_plan, None without a tempo line / signatures), "sels" (the
-        shapes copied, [] = all), "heard" (first start, last end in beats), "time" (the time selection's (start,
-        end) in file ticks, or None), "box" (the earliest kept Select box's / track list box's start in file ticks, or
-        None)}; None when the track list's boxes hold none of Spiderweb's notes."""
-        self.catch_up_notes(late=False)  # (a shape dragged in a big project: its notes wait for the mouse to rest)
+        """As Export MIDI writes it: "notes" rows; "cc" {slot: messages}; "plan" file_plan or None; "sels" shapes copied
+        ([] = all); "heard" first, last note (beats); "time" selection or None; "box" earliest box start or None; None:
+        no notes in boxes."""
+        self.catch_up_notes(late=False)  # Catches up notes of a big shape being dragged; they wait for the mouse to
+        # rest.
         boxed = self.list_boxed()
         if boxed is not None and not boxed.any():
             return None
-        # (+ wrapped kept notes, App.outgoing: the track list's boxes too, worked out on the notes as they go out,
-        # user 2026-11-08: every way out wraps)
+        # Includes wrapped kept notes; every way out wraps (user 2026-11-08).
         notes = base = self.outgoing()
         if boxed is not None and notes is not self.rendered:
             from window.track_moves import boxed as boxed_in
@@ -2692,23 +2631,22 @@ class ProjectFiles:
             boxes = note_boxes(self.track_list.boxes)
             time = min(b["t0"] for b in boxes), max(b["t1"] for b in boxes)
         elif by_time and self.roll.box_kept:
-            areas = self.roll.box_kept[0]  # (ruler bands: (beat, top, beat, bottom))
+            areas = self.roll.box_kept[0]  # Ruler bands: (beat, top, beat, bottom).
             time = min(min(a[0], a[2]) for a in areas), max(max(a[0], a[2]) for a in areas)
-        if sels and not by_time:  # (shapes picked by clicking / a Select box: the pasted CC
-            # events stay behind, Domino's way, user 2026-10-29; your Hz bass CC lines go along, user 2026-10-21)
+        if sels and not by_time:  # Shapes picked by click or Select box leave their pasted CC events behind (user
+            # 2026-10-29); Hz bass CC lines go along (user 2026-10-21).
             laid, voice_slots = self.outgoing_layout() if boxed is None else (self.rendered, self.voice_slots)
             cc = slot_events(self.shapes, laid, ppq, bpm, only, voice_slots)
         else:
-            cc = self.cc_messages(ppq, bpm, only)  # (the export's layout: the notes copied are App.outgoing's)
+            cc = self.cc_messages(ppq, bpm, only)  # Export's layout; the notes are outgoing()'s.
         if time is not None:
             time = edge_tick(time[0], ppq), edge_tick(time[1], ppq)
-        # (the earliest Select box / ruler band / track list box's left side: Domino start "From the select box")
+        # Left side of the earliest Select box, ruler band or track list box: Domino's "From the select box" start.
         kept = getattr(self.roll, "kept_box", lambda: None)() if sels and boxed is None else None
         box = (min(b["t0"] for b in boxes) if boxed is not None else
                min(min(a[0], a[2]) for a in kept) if kept else None)
         box = None if box is None else round(max(box, 0) * ppq)
-        if boxed is not None:  # (their CC lines: only on a box's rows inside its time, hunt 2026-10-29: a box
-            # over one track took the shape's other tracks' controllers too)
+        if boxed is not None:  # CC lines only on the box's rows and time, not other tracks' controllers.
             spans = [(edge_tick(b["t0"], ppq), edge_tick(b["t1"], ppq), b["rows"]) for b in boxes]
             slots = sorted(cc)
             rows = dict(zip(slots, self.track_list.rows_of(slots).tolist())) if slots else {}
@@ -2723,19 +2661,18 @@ class ProjectFiles:
         heard = (int(notes[:, 0].min()) / ppq, int(notes[:, 1].max()) / ppq) if len(notes) else (0, 0)
         if (has_tempo(self.tempo) or sigs_of(self.tempo) != [DEFAULT_SIG] or self.tempo.get("keysigs")) \
                 and len(notes):
-            # (the tempo line + time signatures come too: Keep timing worked out on the whole song up to the copy's
-            # last note, so it lines up with Export MIDI)
+            # Tempo and time signatures come too, worked out up to the copy's last note so they line up with Export
+            # MIDI.
             upto = max([int(notes[:, 1].max())] + [ms[-1][0] for ms in cc.values() if ms])
-            # (... to the end of that bar: bar fitting spreads ticks over the whole bar, the copy's last bar came out
-            # a few ticks off from Export MIDI, hunt 2026-10-24)
-            lines = bar_ticks(self.tempo, ppq, upto, start=upto)  # (only the bars near it: every bar from 0 of a
-            # huge-tick song took gigabytes)
+            # Up to the end of that bar: bar fitting spreads ticks over the whole bar.
+            lines = bar_ticks(self.tempo, ppq, upto, start=upto)  # Only the bars near it: all bars from 0 would take
+            # gigabytes on a huge song.
             upto = int(lines[np.searchsorted(lines, upto)]) if upto < lines[-1] else upto
             timed, _, plan = self.tempo_timed(ppq, bpm, beats, self.cc_messages(ppq, bpm), notes=base, upto=upto)
-            cc = timed_ticks(plan, notes[:0], cc)[1]  # (the notes as the file has them: finer Hz basses too)
+            cc = timed_ticks(plan, notes[:0], cc)[1]  # Notes as the file has them, finer Hz basses too.
             if boxed is not None and len(timed) == len(boxed):
                 notes = timed[boxed]
-            else:  # (Hz basses made again with finer gates: whole shapes)
+            else:  # Else whole shapes; their Hz basses are made again with finer gates.
                 notes = timed[np.isin(timed[:, 5], sels)] if sels else timed
             if time is not None:
                 time = tuple(int(t) for t in plan["map"](np.array(time, np.int64)).tolist())
@@ -2744,13 +2681,11 @@ class ProjectFiles:
         return {"notes": notes, "cc": cc, "plan": plan, "sels": sels, "heard": heard, "time": time, "box": box}
 
     def domino_copy(self, quiet=False, got=False):
-        """Copy to Domino's clipboard bytes of what it copies -> (raw, status text, warning text), or None when
-        there's nothing to put on (said why: message boxes / questions). quiet (Ctrl+C with "Ctrl+C also copies for
-        Domino", App.put_clipboard): never a message box nor a question; a copy that would ask (big_ask) or can't be
-        made gives "skipped" in place of None ("" = nothing worth saying, e.g. no notes). got: copied_music's
-        answer worked out already (Ctrl+C with Spiderweb Notes too: worked out once, hunt 2026-10-29)."""
+        """Domino clipboard bytes -> (raw, status text, warning text), or None (said why). quiet: no boxes or questions;
+        a copy that would ask or fails gives "skipped" ("" = nothing to say). got: copied_music's answer, if worked
+        out."""
         if not got:
-            self.colour_edit_leave()  # (a colour step being edited: the whole result copied, PLAN.md stage C)
+            self.colour_edit_leave()  # Ends a colour edit in progress: the whole result is copied.
 
         def fail(text, box=messagebox.showerror):
             if quiet:
@@ -2763,14 +2698,14 @@ class ProjectFiles:
         except ValueError as e:
             return fail(str(e))
         got = self.copied_music(ppq, bpm, beats) if got is False else got
-        if got is None:  # (a loaded MIDI's notes in the track list's boxes: never copied, said why)
+        if got is None:  # A loaded MIDI's notes in the boxes are never copied (status line says why).
             if quiet:
                 return ""
             self.status.config(text=tr("tracks.box_empty") + self.loaded_left_out(short=True))
             return
         notes, cc, plan, sels, heard = got["notes"], got["cc"], got["plan"], got["sels"], got["heard"]
-        high = int((notes[:, 2] > 127).sum())  # (256 keys: Domino only has 128)
-        mod = high and self.domino256.get()  # (kept: only Domino's 256 keys mod opens them)
+        high = int((notes[:, 2] > 127).sum())  # Notes above key 127 (Domino has 128 keys).
+        mod = high and self.domino256.get()  # Kept only when Domino's 256-key mod is on.
         if not mod:
             notes = notes[notes[:, 2] <= 127]
         if not len(notes):
@@ -2781,26 +2716,26 @@ class ProjectFiles:
                                  + self.loaded_left_out())
             return
         span = conductor = None
-        thin = False  # (the copied tempo thinned for Domino: domino_clip.domino_thin)
-        # (CCs before the first note: the copy starts at the earliest, so a lead-in keeps its timing, hunt 2026-10-22)
+        thin = False  # Thinned tempo for Domino (domino_clip.domino_thin).
+        # CCs before the first note: the copy starts at the earliest, so a lead-in keeps its timing.
         early = min([int(notes[:, 0].min())] + [ms[0][0] for ms in cc.values() if ms])
         start = self.domino_start()
         box = got.get("box") if start == "box" else None
-        if start == "box" and box is None:  # (no Select box: as "First note at tick 0", user 2026-11-20)
+        if start == "box" and box is None:  # No Select box: starts like "First note at tick 0" (user 2026-11-20).
             start = "note"
-        if box is not None:  # (from the earliest box's left side, like Domino's copy; never after a note / CC
-            first = min(box, early)  # sticking out past it)
+        if box is not None:  # From the earliest box's left side, or earlier if a note or CC sticks out past it.
+            first = min(box, early)
             span = first, max(int(notes[:, 1].max()) - first, 1)
             if plan and self.copied_whole():
                 conductor, _, thin = tempo_items(plan["events"], domino_sigs(plan["sigs"], first, ppq), first,
                                                  first + span[1], plan["keys"], plan.get("typed"))
-        elif plan:  # (bar lines from the file's time signatures; only "from the bar line" takes them along)
+        elif plan:  # Bar lines from the file's time signatures; only a "from the bar line" start uses them.
             bar = start == "bar"
             lo, hi = early, int(notes[:, 1].max())
             first = bar_line(plan["sigs"], lo, ppq) if bar else lo
             span = first, max((bar_line(plan["sigs"], hi, ppq, True) if bar else hi) - first, 1)
-            # (the tempo goes along only with everything picked by Ctrl+A, user 2026-11-01: a Conductor track
-            # first pushed the notes one track down in Domino)
+            # Tempo goes along only with everything picked by Ctrl+A (user 2026-11-01: a Conductor track would shift
+            # notes a track down in Domino).
             if self.copied_whole():
                 conductor, _, thin = tempo_items(plan["events"], domino_sigs(plan["sigs"], first, ppq), first,
                                                  first + span[1], plan["keys"], plan.get("typed"))
@@ -2809,24 +2744,24 @@ class ProjectFiles:
             lead = early if start == "note" else early // (beats * ppq) * beats * ppq
             span = lead, length + first - lead
         first = span[0] if span else clip_span(notes, beats * ppq, start)[0]
-        if int(notes[:, 1].max()) - first > LONGEST:  # (pasting it back would say "damaged")
+        if int(notes[:, 1].max()) - first > LONGEST:  # Longer than this, Domino would call the paste "damaged".
             return fail(tr("project.too_long_to_copy_for_domino", longest=LONGEST))
         if len(notes) > MOST_NOTES:
             return fail(tr("project.too_many_to_copy_for_domino", notes=len(notes), most=MOST_NOTES))
         tracks = len(np.unique(notes[:, 4]))
         pad_from = None
-        auto = notes[:, 4][notes[:, 4] < OWN0]  # (not the tracks added by hand: their own tracks, never padded)
-        if self.rows_apart() and len(auto):  # (shapes moved a row of channels on: the empty tracks between keep them)
+        auto = notes[:, 4][notes[:, 4] < OWN0]  # Tracks added by hand are never padded.
+        if self.rows_apart() and len(auto):  # Shapes on rows apart keep the empty tracks between them.
             step = 16 if self.picture_use10 else 15
             pad_from = int(auto.min()) // step * step
             tracks = int(auto.max()) + 1 - pad_from + tracks - len(np.unique(auto))
-        if quiet:  # (a question would be asked: left to Copy to Domino; no drums question, the hint says it)
+        if quiet:  # Quiet copy: a question would be asked, so Copy to Domino handles it (no drums question).
             if big_trouble(self, "domino", len(notes))[0]:
                 return fail(None)
-        # (no channel 10 question when the project uses it on purpose: "Use channel 10")
+        # No channel 10 question when "Use channel 10" is on.
         elif not ask_big(self, "domino", len(notes)) or not (self.all16() or ask_drums(self, tracks)):
             return
-        self.busy(tr("project.copying_for_domino"))  # (millions of notes take a few seconds)
+        self.busy(tr("project.copying_for_domino"))  # Millions of notes take a few seconds.
         notes, long = cut_gates(notes)
         try:
             raw = clip_data(notes, ppq, beats * ppq, start, pad_from, cc, span, conductor,
@@ -2849,8 +2784,8 @@ class ProjectFiles:
                                                                  if sels else None) else "")
                 + self.loaded_left_out(short=True))
         warn = ""
-        if plan and conductor is not None:  # (the tempo warnings as Export to Domino gives them; places only
-            # inside what was copied)
+        if plan and conductor is not None:  # Tempo warnings as Export to Domino gives them, only for places inside the
+            # copy.
             lo, hi = heard
             inside = {k: [b for b in plan[k] if lo <= b <= hi] for k in ("jumps", "hz", "dense", "gave")}
             warn = self.tempo_notes(dict(plan, **inside))
@@ -2861,12 +2796,9 @@ class ProjectFiles:
         return raw, text, warn
 
     def notes_copy(self, got=False):
-        """What's copied as Spiderweb Notes (files/notes_clip.py; Settings → General "Ctrl+C also copies as
-        Spiderweb Notes") -> (bytes or None, why: "" nothing to copy / "windows" off Windows / "long" spread too far
-        (notes_clip.LONGEST) / "memory" out of memory; hunt 2026-10-29: said in the status line). Never asks
-        anything. As Export MIDI writes it (copied_music; got = its answer worked out already); tick 0 = the time
-        selection's start, else the first note; tracks numbered from the copy's top track list row down, the rows
-        between kept (empty). Mid-drag with the notes left for later: none (making them now froze big projects)."""
+        """(bytes or None, why): "" nothing, "windows", "long" (spread too far), "memory". Tick 0 = time selection start
+        or first note; tracks from the top list row, empty rows kept. None mid-drag (building them froze big projects).
+        Never asks."""
         if not clipboard.RAW:
             return None, "windows"
         if self.roll.drag and (self.notes_late or self._late_notes):
@@ -2892,9 +2824,8 @@ class ProjectFiles:
         return raw, "" if raw is not None else "long"
 
     def copy_music(self):
-        """copied_music for App.put_clipboard (both Ctrl+C extras share it); False when the project's numbers can't be
-        read (each copy then says so its own way)."""
-        self.colour_edit_leave()  # (a colour step being edited: the whole result copied, PLAN.md stage C)
+        """copied_music for put_clipboard; False when the project's numbers can't be read."""
+        self.colour_edit_leave()  # Ends a colour edit in progress: the whole result is copied.
         try:
             ppq, bpm, beats = self.read_project()
         except ValueError:
@@ -2902,7 +2833,7 @@ class ProjectFiles:
         return self.copied_music(ppq, bpm, beats)
 
     def _notes_parts(self, notes, cc, plan, first, end, ppq):
-        """notes_copy's pack() arguments."""
+        """Notes, cc, plan, first, end, ppq in; notes_clip.pack() arguments out."""
         use10, tl = self.picture_use10, self.track_list
         ev = [(int(m[0]), int(s), m[1], m[2], m[3]) for s, ms in cc.items() for m in ms if m[1] is not None]
         slots = np.unique(np.concatenate([notes[:, 4], np.array([e[1] for e in ev], np.int64)]))
@@ -2910,23 +2841,23 @@ class ProjectFiles:
         known = rows[rows >= 0]
         top = int(known.min()) if len(known) else 0
         spare = int(known.max()) + 1 if len(known) else 0
-        for k in np.flatnonzero(rows < 0).tolist():  # (not listed: after the others, a track each)
+        for k in np.flatnonzero(rows < 0).tolist():  # Tracks not listed go after the others, one each.
             rows[k], spare = spare, spare + 1
-        # (per slot, then looked up for every note at once: per-track loops over every slot froze Ctrl+C on
-        # thousands of tracks, hunt 2026-10-29)
+        # Per slot, then looked up for all notes at once: fast with thousands of tracks.
         slot_track, slot_ch = rows - top, channels_of(slots, use10)
         count = int(rows.max()) - top + 1
         listed, ids, files = tl.row_chans(), tl.tracks(), self.file_tracks()
         first_ch = np.full(count, -1, np.int64)
-        lead = np.unique(slot_track, return_index=True)  # (each track's lowest slot)
+        lead = np.unique(slot_track, return_index=True)  # Each track's lowest slot and its channel.
         first_ch[lead[0]] = slot_ch[lead[1]]
         chans, names, row_ports = [], {}, [0] * count
-        for t in range(count):  # (each track's usual channel: the list's first, else its first note's, else (an
-            row = top + t        # empty row between) the track's own)
+        for t in range(count):  # Usual channel: the list's first, else its first note's, else the track's own (an empty
+        # row between).
+            row = top + t
             shown = listed[row] if row < len(listed) else ()
             s = int(ids[row]) if row < len(ids) else None
             own = tl.own_track(s)
-            row_ports[t] = tl.port_of(s) if s is not None else 0  # (Track Properties' port)
+            row_ports[t] = tl.port_of(s) if s is not None else 0  # Port from Track Properties.
             if len(shown) or first_ch[t] >= 0:
                 chans.append(int(shown[0]) if len(shown) else int(first_ch[t]))
             else:
@@ -2945,7 +2876,7 @@ class ProjectFiles:
         track_of = dict(zip(slots.tolist(), slot_track.tolist()))
         ch_of = dict(zip(slots.tolist(), slot_ch.tolist()))
         pal, colours = self.slots_pal(), {}
-        if pal:  # (Image to notes: each picture track's colour)
+        if pal:  # Image to notes: each picture track's colour.
             pics = [i for i in shapes.tolist() if picture_like(self.shapes[i])]
             for s in np.unique(notes[np.isin(notes[:, 5], pics), 4]).tolist():
                 if s < len(pal):
@@ -2953,12 +2884,12 @@ class ProjectFiles:
         from roll.roll_shared import COLOURS_16, SLOT_COLORS
         channel_colours = [SLOT_COLORS[int(COLOURS_16[c])][0] for c in range(16)]
         sigs = plan["sigs"] if plan else [(0, 4, 2)]
-        tempo = plan["events"] if plan else [(0, round(60_000_000 / 120))]  # (no tempo line: MIDI's 120 BPM)
+        tempo = plan["events"] if plan else [(0, round(60_000_000 / 120))]  # No tempo line: 120 BPM.
 
-        def stretch(rows_in):  # (the one in force at first on tick 0, then the changes inside the copy)
+        def stretch(rows_in):  # the value in force at the start goes to tick 0, then the changes inside the copy
             table = getattr(rows_in, "arr", None)
-            if table is not None:  # (a Rows table: the same rows picked as arrays, never every row as a tuple;
-                a = table[np.lexsort(table.T[::-1])]  # hunt 2026-11-26)
+            if table is not None:  # Rows table: the same rows picked as arrays, not a tuple per row
+                a = table[np.lexsort(table.T[::-1])]
                 t = a[:, 0]
                 i = int(np.searchsorted(t, first, "right"))
                 inside = a[(t > first) & (t < end)]
@@ -2968,14 +2899,15 @@ class ProjectFiles:
             now = [r for r in rows_in if r[0] <= first][-1:]
             return [(0,) + tuple(r[1:]) for r in now] + [(r[0] - first,) + tuple(r[1:]) for r in rows_in
                                                          if first < r[0] < end]
-        ev.sort(key=lambda e: max(e[0] - first, 0))  # (stable: each track's own order kept on a tick)
+        ev.sort(key=lambda e: max(e[0] - first, 0))  # stable sort: each track keeps its own order on a tick
         events = (np.array([max(e[0] - first, 0) for e in ev], np.int64),
                   np.array([track_of[e[1]] for e in ev], np.int64),
                   [bytes([e[2] & 0xF0 | ch_of[e[1]], e[3] & 127]) if e[2] & 0xE0 == 0xC0 else
                    bytes([e[2] & 0xF0 | ch_of[e[1]], e[3] & 127, e[4] & 127]) for e in ev]) if ev else None
         ports = None
-        if slot_ports(auto_count(notes[:, 4]), cc, use10):  # (as the MIDI export / Copy to Domino decide: CC lines
-            ports = [0] * count                            # past one round of channels, hunt 2026-10-29)
+        if slot_ports(auto_count(notes[:, 4]), cc, use10):  # ports set like the MIDI export and Copy to Domino (CC
+        # lines past one round of channels)
+            ports = [0] * count
             for s, t in zip(slots.tolist(), slot_track.tolist()):
                 ports[t] = ports[t] or slot_port(s, use10)
         if any(row_ports):
@@ -2985,74 +2917,66 @@ class ProjectFiles:
                 stretch(plan["keys"]) if plan else [], events, ports)
 
     def busy(self, text):
-        """text: the status line says it and the busy cursor shows until busy(None) (the status line back)."""
+        """Status text and busy pointer until busy(None), which restores both."""
         if text is None:
             self.config(cursor="")
             self.update_status()
-            self.status.release()  # (the busy text isn't a message to keep up)
+            self.status.release()  # the busy text is not a message to keep
             return
         self.status.config(text=text)
         self.config(cursor="watch")
         self.update_idletasks()
 
     def ramp_wait(self, on, what="ramp"):
-        """tempo_ramp.slow_hook: a giant tempo ramp / long catch-up (what = "catch") being worked out (seconds, once
-        per line): "Working out the tempo ramp…" / "…catch-up…" + the busy pointer while it is, on the window's
-        thread only (pieces made on other threads say nothing)."""
+        """Busy text and pointer while a tempo ramp or catch-up (what = "catch") is worked out; main thread only."""
         if threading.current_thread() is not threading.main_thread():
             return
         saved = self.__dict__.setdefault("_ramp_saved", [])
-        if on:  # (what showed before: an export's own busy text + pointer come back after, hunt 2026-11-26)
+        if on:  # saves what shows now; restored on off
             saved.append((self.status.cget("text"), str(self.cget("cursor"))))
             self.busy(tr("app.working_catch" if what == "catch" else "app.working_ramp"))
             return
         text, cursor = saved.pop() if saved else ("", "")
-        if cursor == "watch":  # (inside another busy step: its text and pointer back)
+        if cursor == "watch":  # still inside another busy step: only its text comes back
             self.status.config(text=text)
             self.update_idletasks()
         else:
             self.busy(None)
 
     def domino_start(self):
-        """The start dropdown above the Domino buttons: "box" (from the select box: the earliest kept box's left
-        side; no box = as "note"), "note" (first note at tick 0) or "bar" (from the bar line). Paste from Domino:
-        "box" and "bar" take Domino's copy as it is (it starts at Domino's own selection)."""
+        """Start mode of the Domino paste: "box", "note" or "bar" (see DOMINO_STARTS)."""
         return DOMINO_STARTS[max(self.domino_box.current(), 0)][0]
 
     def paste_from_domino(self, at=None):
-        """Ctrl+V (app.paste, when they were copied last): the notes copied in Domino as one shape (custom.py's pasted notes), placed like Domino
-        pastes: the start of what was copied (or its first note, see domino_start) on the play line (snapped to the
-        grid), or at beat `at` (a Select double-click: the mouse, snapped already). Every track's notes go into
-        the one shape; controllers and other events are left out. Ticks are taken as they are (same PPQ).
-        A copy holding Domino's Conductor track brings its tempo changes into the Tempo pane too, from the same
-        place (each held to the next, as in Domino; user 2026-10-22): an empty pane takes them as they are; else
-        asked (ask_domino): replace that stretch / add among the points / notes only. Not when it's Spiderweb's
-        own Copy to Domino coming back (its tempo is the pane's already)."""
+        """Ctrl+V after a Domino copy: the notes become one shape at the play line or beat `at`; tempo changes join the
+        Tempo pane, each held to the next (user 2026-10-22)."""
         if not clipboard.RAW:
             messagebox.showinfo(tr("project.spiderweb"), tr("project.notes_clipboard_windows_only"))
             return
-        self.busy(tr("project.pasting_from_domino"))  # (millions of notes take a few seconds)
+        self.busy(tr("project.pasting_from_domino"))  # big pastes take seconds
         cond, shift, sh, from_bar, rides = {}, 0, None, False, []
         try:
             raw = get_from_clipboard()
             notes, their_ppq = read_notes(raw, 255, cond, rides) if raw else (None, None)
             tempos = [] if clipboard.copy_count() == self.own_domino_copy else cond.get("tempo", [])
             high = 0
-            if notes is not None and not (self.domino256.get() and self.keys > 128):  # (the mod's keys above 127)
+            if notes is not None and not (self.domino256.get() and self.keys > 128):  # notes above key 127 only with
+            # the 256-key mod
                 high = int((notes[:, 2] > 127).sum())
                 notes = notes[notes[:, 2] <= 127]
             if notes is not None and (len(notes) or tempos):
-                if self.domino_start() == "note":  # the first note on the play line, without the copy's empty lead
+                if self.domino_start() == "note":  # note: the first note goes on the play line, without the copy's
+                # empty lead
                     shift = int(notes[:, 0].min()) if len(notes) else tempos[0][0]
-                    if (tempos and tempos[0][0] < shift  # (tempo changes / CCs before it: from the copy's start,
-                            or rides and min(r[0] for r in rides) < shift):  # as with "From the bar line", none
-                        shift, from_bar = 0, True                            # lost; user 2026-10-22)
+                    if (tempos and tempos[0][0] < shift  # tempo / CC before the first note: start at the copy's start,
+                            or rides and min(r[0] for r in rides) < shift):  # as the bar line does:
+                        shift, from_bar = 0, True  # none lost (user 2026-10-22)
                     notes[:, 0] -= shift
             if notes is not None and len(notes):
                 made = notes_shape(notes, self.ppq, tr("project.pasted_notes"))
-                tracks = np.unique(notes[:, 4])  # (its tracks' columns, gaps kept: laid from a highlighted track)
+                tracks = np.unique(notes[:, 4])  # its tracks' columns, gaps kept: laid from the highlighted track
                 made["cols"] = (tracks - tracks.min()).tolist()
-                if rides:  # (the tracks' CCs and other events ride along: passengers.py; ticks from the first note)
+                if rides:  # CCs and other events ride along (passengers.py), ticks from the first note
                     t0 = int(notes[:, 0].min()) + shift
                     made["cc"] = pack_cc([(t - t0, k, tag, body) for t, k, tag, body in rides])
                 sh = clean_shape({**SHAPE_DEFAULTS, **self.defaults, **made})
@@ -3075,19 +2999,18 @@ class ProjectFiles:
         if sh is not None and not self.confirm_big([sh]):
             return
         how = None
-        if tempos:  # (from the paste's start, beats; one before it = what's in effect there, on its start)
+        if tempos:  # beats from the paste start; the point in effect there goes to 0
             before = [(t, v) for t, v in tempos if t <= shift][-1:]
             tempos = [(0, v) for _, v in before] + [(t - shift, v) for t, v in tempos if t > shift]
             tempos = [(t / self.ppq, clamp_bpm(float(f"{v:.7g}"))) for k, (t, v) in enumerate(tempos)
-                      if k == 0 or v != tempos[k - 1][1]]  # (Domino's 32-bit BPM: 133.33, not 133.330002)
-        own = clipboard.copy_count() == self.own_domino_copy  # (Spiderweb's own copy: its signatures are ours)
-        sigs, keys = ([], []) if own else [  # (beats from the paste's start; the one in effect there on it)
+                      if k == 0 or v != tempos[k - 1][1]]  # Domino's 32-bit BPM: 133.33, not 133.330002
+        own = clipboard.copy_count() == self.own_domino_copy  # own copy: its signatures are ours, none taken
+        sigs, keys = ([], []) if own else [  # beats from the paste start; the point in effect there goes to 0
             [(max(0, t - shift) / self.ppq, *rest) for k, (t, *rest) in enumerate(rows)
              if t > shift or k + 1 == len(rows) or rows[k + 1][0] > shift] for rows in (cond.get("sigs", []),
                                                                                        cond.get("keys", []))]
         if tempos or sigs or keys:
-            # asked when the pane has its own points OR signatures (hunt 2026-10-23: a paste replaced the user's
-            # signatures without a word)
+            # asked when the pane already has points or signatures
             marks = sigs_of(self.tempo) != [list(DEFAULT_SIG)] or bool(self.tempo.get("keysigs"))
             if self.tempo["points"] or marks:
                 how = ask_domino(self, len(tempos), sh is not None, marks=not (tempos and self.tempo["points"]))
@@ -3101,7 +3024,7 @@ class ProjectFiles:
                 tempos = []
         ends = [int((notes[:, 0] + notes[:, 1]).max())] if len(notes) else []
         length = max([(cond.get("length", 0) - shift) / self.ppq, 1 / self.ppq] + [e / self.ppq for e in ends]
-                     + [b for b, _ in tempos])  # (the stretch Replace takes: the copy's, past its notes / tempo)
+                     + [b for b, _ in tempos])  # length Replace takes: the copy's, or past its last note / tempo
         if at is None:
             at, sb = self.playhead, self.snap_beats()
             if sb:
@@ -3109,11 +3032,11 @@ class ProjectFiles:
         self.roll.cancel_draft()
         self.busy(tr("project.pasting_from_domino"))
         try:
-            if sh is not None:  # (into the highlighted track added by hand: several tracks fill down, like Domino)
+            if sh is not None:  # into the highlighted track; several tracks fill down, as in Domino
                 self.add_copies([sh], at, tr("project.paste_from_domino"))
-            if tempos:  # (no points of its own: straight in, whatever was picked for the signatures)
+            if tempos:  # pane has no points: tempo goes in as Replace
                 self.tempo_pane.put_domino(tempos, at, length, how if self.tempo["points"] else "replace", sh is None)
-            if how != "notes" and (sigs or keys):  # (time / key signatures along, in the same undo step)
+            if how != "notes" and (sigs or keys):  # signatures in the same undo step
                 self.tempo_pane.put_domino_sigs(sigs, keys, at, length, how or "replace")
         finally:
             self.busy(None)

@@ -43,7 +43,8 @@ from notes.custom import ROUND
 
 
 def _numpy_atan2_exact():
-    """True if NumPy's arctan2 gives the same floats as math.atan2 on this system."""
+    """True if NumPy's arctan2 gives the same floats as math.atan2 here. With AVX-512 on Linux it can be a last digit
+    off, and the Stir's spots then differ from the own loops'."""
     q = np.linspace(-7.3, 7.9, 4001)
     p = q[::-1] * 1.37 + 0.11
     return all(float(a) == math.atan2(y, x) for a, y, x in zip(np.arctan2(q, p), q, p))
@@ -130,7 +131,9 @@ STIR_DEFAULTS = {
     "shape_edge": "escape",  # SHAPE_EDGES; its own key: "edge" must not cut a tab switched to Shape (user 2026-11-24)
     "fit_way": "keep",  # FIT_WAYS
 }
-# (bends as SEEN: Turn / Twist, polar, wring, ripple, kaleido, bulge; each round the Centre point, or the area's middle)
+# shape_edge, notes past the box: left / cut at its sides / shrunk inside / mirrored back / the same, edge rows twice /
+# in again from the other side.
+# Bends as SEEN: Turn / Twist, polar, wring, ripple, kaleido, bulge; each round the Centre point, or the area's middle.
 SHAPE_EDGES = ("escape", "cut", "fit", "bounce", "bounce2", "wrap")  # (user: Bounce / Wrap too; after each tab's own bend)
 FIT_WAYS = ("keep", "stretch")
 STIR_MOVES = ("colours", "shape")
@@ -1419,7 +1422,8 @@ def bend_tail(rest):
 
 
 def liquify_last(rc, kind="liquify"):
-    """rc, kind -> True when kind (liquify or warp) is the last colour step before a Reverse."""
+    """True when kind (liquify or warp) is rc's last colour step, or only a Reverse follows it: the brush's Live work
+    needs that."""
     _, rest = split_order(steps_of(rc))
     body = rest[:-1] if rest and rest[-1] == "turned" else rest
     return bool(body) and body[-1] == kind

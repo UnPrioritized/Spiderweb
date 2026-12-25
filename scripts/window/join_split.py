@@ -49,27 +49,24 @@ from window.extend_window import carry_extend
 from window.sustain_window import carry_stops
 from window.widgets import Tooltip
 
-TOUCH_PX = 8  # ends closer than this on screen (times the display scaling) count as touching, like Live shape snaps
-ON_PX = 1e-6  # Slice / Lasso cuts a line where their line crosses it: onto a corner only when right on it
+TOUCH_PX = 8  # ends this close on screen (scaled) count as touching
+ON_PX = 1e-6  # cuts at a line crossing; a corner counts only when this close
 
 
 def shown_code(a):
-    """Start and key as one number (keys inside the project, < 1024)."""
+    """Note rows -> start and key as one number (keys < 1024)."""
     return a[:, 0] * 1024 + (a[:, 2] & 1023)
 
 
 def shown_slots(rows, notes, colour):
-    """Each of a shape's notes' slot as shown (rows = its rendered rows): each colour (colour = per note) on the slot
-    its first note shown where it starts has; None when a colour has no note shown where it starts."""
+    """Rendered rows + notes + colour per note -> each note's shown slot, or None if a colour has no note shown at its
+    start."""
     if not len(rows):
         return None
-    # (start, key and velocity first: two colours' notes starting together on one key showed both on the first one's
-    # slot, so a Slice fixed them as one channel and the quieter note was lost, sweep 69812067; else start + key)
+    # match by start, key and velocity first, then start and key
     found = np.zeros(len(notes), bool)
     row_slot = np.zeros(len(notes), np.int64)
-    # (and its LENGTH before those: two colours' notes starting together with the same velocity, only their lengths
-    # differ, were told apart by nothing and the shorter one was lost in the Single fix, sweep 419209946; lengths
-    # capped at 2^16 so the code stays inside int64 on long songs at a high PPQ)
+    # length first, capped at 2^16 to fit int64 on long songs
     def code(a, level):
         c = shown_code(a)
         if level:
@@ -98,11 +95,8 @@ def shown_slots(rows, notes, colour):
 
 
 def per_note_slots(rows, notes, slots):
-    """shown_slots' slot per COLOUR, made per NOTE where the rows show it: a recoloured shape's colours take turns
-    on several channels (stacked notes of one colour on channels apart), so a colour has no single slot. Notes with
-    the same start, key, velocity and length as rows (same count of each) take those rows' slots, in slot order;
-    others keep their colour's slot. Without this a Lasso of a Colours / scatter line put its stacked notes on one
-    channel (sweep case 472319663)."""
+    """Slot per note: the rows' slot where start, key, velocity and length match (same counts), else the colour's
+    slot."""
     def code(a):
         c = (shown_code(a) * 128 + np.clip(a[:, 3], 0, 127)) * (1 << 16)
         return (c + np.clip(a[:, 1] - a[:, 0], 0, (1 << 16) - 1)).astype(np.int64)
@@ -123,27 +117,26 @@ def per_note_slots(rows, notes, slots):
 
 
 def multi_slots(rows, multi):
-    """A shape's rendered rows with each note's slot from its rows in Multi channel (multi; Turn into plain notes in
-    Single channel / As drawn: Multi channel later shows its colours, hunt): the note starting there on its key, else
-    the slot most of its notes have."""
+    """Rendered rows + Multi channel rows -> copy with each note's slot (the note on its start and key, else the most
+    common slot)."""
     rows = rows.copy()
     if not len(multi):
         return rows
-    vals, counts = np.unique(multi[:, 4], return_counts=True)  # (any slot numbers: own tracks' are past 2 ** 32,
-    most = int(vals[counts.argmax()])                          # a count per possible slot ran out of memory)
-    # (start and key as one number; keys -4096 .. 4095: notes kept past the keys reach a few keyboards out)
+    vals, counts = np.unique(multi[:, 4], return_counts=True)  # slot numbers can be huge: count only the ones present
+    most = int(vals[counts.argmax()])
+    # start and key as one number; keys -4096..4095: notes past a keyboard's reach
     have = multi[:, 0].astype(np.int64) * 8192 + (multi[:, 2] + 4096)
     o = np.argsort(have, kind="stable")
     have, slot = have[o], multi[o, 4]
     want = rows[:, 0].astype(np.int64) * 8192 + (rows[:, 2] + 4096)
-    at = np.searchsorted(have, want, side="right") - 1  # (two notes starting on one spot: the later one, as before)
+    at = np.searchsorted(have, want, side="right") - 1  # two notes on one spot: the later one wins
     found = (at >= 0) & (have[np.maximum(at, 0)] == want)
     rows[:, 4] = np.where(found, slot[np.maximum(at, 0)], most)
     return rows
 
 
 def by_owner(rows):
-    """rows (rendered's columns) -> shape number -> its rows, in their order (sorted once, sliced out)."""
+    """Rendered rows -> function giving a shape number's rows, in order (sorted once)."""
     o = np.argsort(rows[:, 5], kind="stable")
     rows = rows[o]
     owners = rows[:, 5]
@@ -151,14 +144,13 @@ def by_owner(rows):
 
 
 def line_tracks(owner, slot):
-    """The line tools' track per note: a shape's own colour (lines never cross shapes or colours). Slots stay under
-    2 ** 40 (own tracks' OWN0 = 2 ** 32 + id x 16)."""
+    """Owner shape and slot -> one track number (owner << 40 | slot; slots stay under 2 ** 40)."""
     return np.asarray(owner, np.int64) << 40 | np.asarray(slot, np.int64)
 
 
 def without10(sh, use10):
-    """A Turn into plain notes shape keeps channel 10 in use only if one of its notes is on it (hunt): else its tracks
-    are made as with channel 10 skipped (the same channels), so unticking Use channel 10 drops it."""
+    """Turn into plain notes: channel 10 stays in use only if a note is on it; else tracks are remade with it
+    skipped."""
     rows = unpack_notes(sh["notes"])
     on10 = bool(use10 and len(rows) and (rows[:, 4] % 16 == 9).any())
     if use10 and len(rows) and not on10:
@@ -167,17 +159,16 @@ def without10(sh, use10):
         back = lambda t: t // 16 * 15 + np.array([SKIP10.index(c) if c != 9 else 0 for c in range(16)])[t % 16]
         rows[:, 4] = back(t)
         sh["notes"] = pack_notes(rows)
-        if "cc" in sh:  # (its CCs' tracks the same way, hunt 2026-10-22)
+        if "cc" in sh:  # its CCs' tracks too
             ev = unpack_cc(sh["cc"])
             ks = back(np.array([e[1] for e in ev], np.int64)).tolist()
             sh["cc"] = pack_cc([(e[0], k, e[2], e[3]) for e, k in zip(ev, ks)])
-    sh["slots10"] = on10  # (asked before renumbering: channel 11 becomes slot 9 there, user 2026-10-20)
+    sh["slots10"] = on10  # asked before renumbering: channel 11 becomes slot 9 there (user 2026-10-20)
     return sh
 
 
 def span(sh):
-    # (a wide pen's velocity line runs over its whole band, engine.line_span: a piece's line is cut over that same
-    # time, or its notes read another velocity than they had; band_reach at 1 tick a beat gives beats)
+    # wide pen's velocity line spans the whole band; cut pieces over the same times; band_reach's 1 = ticks per beat
     got = band_reach(sh, 1)
     if got:
         return got
@@ -186,14 +177,13 @@ def span(sh):
 
 
 def last_note(olds, new):
-    """"Last note: starts on it" for new (olds joined) and whether every old last note stays (joined.py)."""
+    """Last-note dot for new from olds, and whether each old last note stays."""
     return joined_end_dot([(sh.get("end_dot"), cached_arrays(sh)) for sh in olds], cached_arrays(new),
                           olds[0].get("end_dot"))
 
 
 def carry_recolour(app, whole, parts):
-    """Pieces of a recoloured drawn shape: each one's Recolour remembers the whole's box (recolour.carried), so it
-    keeps the colours it had in the whole however it's moved, flipped or changed later. Changes parts."""
+    """Gives each piece of a recoloured whole the whole's colour box, so its colours hold when moved. Changes parts."""
     if not is_recoloured(whole):
         return
 
@@ -209,14 +199,14 @@ def carry_recolour(app, whole, parts):
 
 
 def part_glue(part, whole):
-    """A piece cut from whole keeps the glue boxes where they were in the song (only what's inside it). (A sliced
-    piece of a whole shape: none, the whole's glue is done before the cut, sliced.py.)"""
+    """Keeps the glue boxes inside a piece cut from whole, at their song places. A sliced piece gets none: the whole's
+    glue is already done before the cut (sliced.py)"""
     if part.get("cut") and not whole.get("cut"):
         return
     if isinstance(whole.get("glue"), list):
         from notes.fx import glue_groups, regrouped, tidy_glue
         a, b = glue_box(np.concatenate(cached_arrays(whole))), glue_box(np.concatenate(cached_arrays(part)))
-        # (each glue place keeps its own boxes: their numbers change when some aren't in this part, hunt 2026-11-07)
+        # each glue place keeps its own boxes; numbers shift when some are not in this part
         got, fx = regrouped([glue_for_part(g, a, b) or [] for g in glue_groups(whole["glue"], part.get("fx"))],
                             part.get("fx"))
         if fx:
@@ -238,18 +228,18 @@ class JoinSplit:
     """Mixed into App."""
 
     def _build_line_fill(self):
-        """A greyed-out Inside row for lines: says how to fill them."""
+        """Greyed Inside row for lines, with the tip on why they can't be filled."""
         row = self.line_fill_row = ttk.Frame(self.settings)
         lb = ttk.Label(row, text=tr("join_split.inside"), foreground=look.FAINT_TEXT)
         lb.pack(side="left")
-        Tooltip(lb, LINE_FILL_TIP)  # (one on each part: one on the row too showed twice over the box)
-        # one greyed dropdown showing Empty, like a custom shape's Inside (user 2026-10-28: the old radios)
+        Tooltip(lb, LINE_FILL_TIP)  # one tip per part: a tip on the row too showed twice
+        # one greyed dropdown showing Empty, like a custom shape's Inside (user 2026-10-28)
         box = ttk.Combobox(row, state="disabled", width=12,
                            values=(tr("join_split.empty"), tr("join_split.fill"), tr("join_split.spam"),
                                    tr("join_split.outline_spam")))
         box.current(0)
         box.pack(side="left", padx=(5, 0))
-        Tooltip(box, LINE_FILL_TIP).why = LINE_FILL_TIP  # (always greyed: the tip is the reason; QoL H)
+        Tooltip(box, LINE_FILL_TIP).why = LINE_FILL_TIP  # always greyed: the tip gives the reason
 
     def sync_line_fill(self):
         self._rows["line_fill"] = bool(self.sels) and all(
@@ -257,14 +247,13 @@ class JoinSplit:
         self.layout_rows()
 
     def kind_word(self, sh):
-        """What a shape is, for "(... selected)" reasons: plain notes made from a shape = pasted notes (hunt: said
-        "custom", from its name "Custom: Circle (notes)")."""
+        """Kind word for messages; plain notes made from a shape read as pasted notes."""
         if sh.get("made") == "plain" and not sh.get("merge") and not sh.get("unmerge"):
             return tr("app.pasted_notes")
         return self.plain_label(sh).split(":")[0]
 
     def live_problem(self):
-        """Why the selection can't be turned into a live shape (None = it can)."""
+        """Reason the selection can't become a live shape, or None."""
         sels = [i for i in self.sels if i < len(self.shapes)]
         if not sels:
             return tr("join_split.select_the_shapes_to_turn_into", JOIN_KINDS=JOIN_KINDS)
@@ -279,8 +268,7 @@ class JoinSplit:
         return None
 
     def shared_into(self, olds):
-        """(the tracks every one of olds was laid on (Draw into a track), or [] when not all on the same ones; True if
-        any of them was laid on tracks but they differ: the new shape goes automatic, the warning says so)."""
+        """Tracks all of olds were laid on (or []), and True when some were on tracks but not the same ones."""
         from window.app import placed_on
         own = self.own_channels()
         laid = [placed_on(sh, own) for sh in olds]
@@ -289,8 +277,7 @@ class JoinSplit:
         return [], any(laid)
 
     def keep_into(self, news, laid, first):
-        """Join / Turn into live shape / Gate sensitive merge keep the tracks their shapes shared (hunt 2026-10-26:
-        they went automatic): news laid on laid (shared_into; [] = automatic), first's channel-10 rule kept."""
+        """Gives the new shapes the tracks olds shared ([] = automatic) and first's channel-10 setting."""
         from window.app import can_go_in
         for sh in news:
             for key in ("into", "cols", "into_gap", "into_rest", "slots10", "into_new"):
@@ -301,11 +288,11 @@ class JoinSplit:
                     sh["slots10"] = first["slots10"]
 
     def turn_into_live(self):
-        """The selected shapes -> one live shape (notes/convert.py), where the first of them was."""
-        self.commit_typing()  # (a typed number: to the shapes before they're replaced)
-        self.colour_edit_leave()  # (a colour step being edited: whole first)
+        """Selected shapes -> one live shape, at the first one's place."""
+        self.commit_typing()  # a typed number goes into the shapes first
+        self.colour_edit_leave()  # finish a colour step being edited first
         problem = self.live_problem()
-        if problem:  # (the shortcut: say why)
+        if problem:
             self.status.config(text=problem)
             return
         order = sorted(self.sels)
@@ -322,10 +309,11 @@ class JoinSplit:
                       self.roll.sy / self.roll.sx if self.roll.sx else None)
         regridded = even_joined(new, olds, self.ppq)
         self.keep_into([new], laid, olds[0])
-        carry_stops(self, olds, [new])  # (Sustain's stops put by hand: on the same ticks)
+        carry_stops(self, olds, [new])  # Sustain stops keep their ticks
         self.roll.cancel_draft()
         self.push_undo(name=tr("join_split.turn_into_live_shape"))
-        self.unlink_groups(order)  # (an Add between group: plain shapes first, user)
+        self.unlink_groups(order)  # unlink groups before the shapes move (an Add between group: plain shapes first;
+        # user)
         at = order[0]
         for i in reversed(order):
             del self.shapes[i]
@@ -340,7 +328,7 @@ class JoinSplit:
         self.tips.show("turn_live", wait=True)
 
     def join_problem(self):
-        """Why the selection can't be joined (None = it can)."""
+        """Reason the selection can't be joined, or None."""
         sels = [i for i in self.sels if i < len(self.shapes)]
         if len(sels) < 2:
             return tr("join_split.select_two_or_more_to_join", JOIN_KINDS=JOIN_KINDS.replace(' and ', ' or '))
@@ -352,7 +340,7 @@ class JoinSplit:
         return None
 
     def split_problem(self):
-        """Why the selection can't be split into separate shapes (None = it can)."""
+        """Reason the selection can't be split into separate shapes, or None."""
         if len(self.sels) != 1 or self.sel is None or self.sel >= len(self.shapes):
             return tr("join_split.select_one_shape_to_split_it")
         sh = self.selected()
@@ -364,10 +352,10 @@ class JoinSplit:
         return None
 
     def split_selected(self):
-        self.commit_typing()  # (a typed number: to the shape before it's replaced)
-        self.colour_edit_leave()  # (a colour step being edited: whole first)
+        self.commit_typing()  # a typed number goes into the shape first
+        self.colour_edit_leave()  # finish a colour step being edited first
         problem = self.split_problem()
-        if problem:  # (the shortcut: say why)
+        if problem:
             self.status.config(text=problem)
         else:
             self.split_pieces(self.sel)
@@ -376,7 +364,7 @@ class JoinSplit:
         return self.join_problem() is None
 
     def join_fn(self):
-        """Join's way of making one shape of several: joined(shapes) -> the new shape or None."""
+        """joined(shapes) -> the joined shape, or None."""
         roll = self.roll
 
         def touch(p, q):
@@ -385,14 +373,14 @@ class JoinSplit:
         def joined(shapes):
             new = join_shapes(shapes, roll.sy / roll.sx, touch)
             if new is not None:
-                new.update(shared_settings(shapes)[0])  # (glue / chop / claw / strum / Colours: kept when all alike)
-                join_velocity(new, shapes, [span(sh) for sh in shapes], span(new))  # (each keeps its velocities)
+                new.update(shared_settings(shapes)[0])  # glue, chop, claw, strum, Colours: kept when all alike
+                join_velocity(new, shapes, [span(sh) for sh in shapes], span(new))
                 new["end_dot"] = last_note(shapes, new)[0]
             return new
         return joined
 
     def joined_shape(self, olds):
-        """Pieces of one shape that meet joined back into one piece (as Join does), or None when they can't be."""
+        """Joins pieces of one shape back into one piece, or None."""
         joined = self.join_fn()
         new = joined(olds)
         if new is None:
@@ -401,10 +389,10 @@ class JoinSplit:
         return None if again == CANT or not again else again
 
     def join_selected(self):
-        self.commit_typing()  # (a typed number: to the shapes before they're replaced)
-        self.colour_edit_leave()  # (a colour step being edited: whole first)
+        self.commit_typing()  # a typed number goes into the shapes first
+        self.colour_edit_leave()  # finish a colour step being edited first
         problem = self.join_problem()
-        if problem:  # (the shortcut: say why)
+        if problem:
             self.status.config(text=problem)
             return
         if self.roll.sx is None:
@@ -415,14 +403,14 @@ class JoinSplit:
         new = joined(olds)
         if new is None:
             return
-        again = rejoined(olds, new, joined)  # (pieces of one shape: it again, or a bigger piece of it)
+        again = rejoined(olds, new, joined)  # rejoin pieces of one shape again, or a bigger piece of them
         if again == CANT:
             self.status.config(text=tr("join_split.cant_rejoin"))
             return
         lost = shared_settings(olds)[1]
         if not again and not last_note(olds, new)[1]:
             lost.append(tr("join_split.last_note_moves"))
-        if not again and any(thick_of(sh) for sh in olds):  # (the joined curve is a plain line: pen.py)
+        if not again and any(thick_of(sh) for sh in olds):  # a joined curve is a plain line: thick pen lines lose it
             lost.append(tr("join_split.thick_dropped"))
         laid, mixed = self.shared_into(olds)
         if mixed:
@@ -450,14 +438,14 @@ class JoinSplit:
         self.tips.show("join", wait=True)
 
     def pieces(self):
-        """The selected shapes that are pieces cut from another shape, keeping their notes (sliced.py)."""
+        """Indexes of the selected pieces cut from another shape that still have a cut line."""
         return [i for i in sorted(self.sels) if i < len(self.shapes) and self.shapes[i].get("cut")
-                and not self.shapes[i]["cut"].get("mould")  # (cut with a shape: its own line would be the whole's)
+                and not self.shapes[i]["cut"].get("mould")  # a cut with a shape: its line would be the whole's
                 and moved_by(as_made(self.shapes[i])) is not None]
 
     def make_complete(self):
-        """Right-click → Turn into a complete shape (user): the selected pieces forget the shape they were cut from,
-        their notes follow their own lines from now on (Ctrl+Z: pieces again)."""
+        """Turn into a complete shape (user): selected pieces forget their cut shape; their notes follow their own
+        lines."""
         got = self.pieces()
         if not got:
             return
@@ -469,17 +457,16 @@ class JoinSplit:
                            tr("join_split.made_complete_n", n=len(got)))
 
     def plain_targets(self):
-        """The selected shapes Turn into plain notes works on: not pasted notes already, pictures or masks (merged
-        shapes yes: user, so they can be sliced)."""
+        """Selected shapes that can become plain notes: not pasted notes, pictures or masks; merged shapes yes
+        (user)."""
         return [i for i in sorted(self.sels) if i < len(self.shapes) and (sh := self.shapes[i])
                 and ("notes" not in sh or sh.get("merge")) and "picture" not in sh and not is_mask(sh)]
 
     def turn_into_plain_notes(self):
-        """Right-click → Turn into plain notes (user, 2026-10-17: people sent shapes to Domino and back to freeze them,
-        which moved their channels): each selected shape is replaced by a shape of its notes exactly as they sound
-        now, each note on the channel it has now (like Apply mask, App.copied). One step."""
+        """Replaces each selected shape by a shape of its notes as they sound now, each on its current channel; one undo
+        step (user 2026-10-17)."""
         self.commit_typing()
-        self.colour_edit_leave()  # (a colour step being edited: whole first)
+        self.colour_edit_leave()  # finish a colour step being edited first
         got = self.plain_targets()
         if not got:
             return
@@ -496,13 +483,12 @@ class JoinSplit:
         self.status.config(text=trn("join_split.plain_done", len(new), n=len(new)))
 
     def fill_targets(self):
-        """The selected shapes Fill gaps works on: not Hz bass, images or masks (their notes are a preview)."""
+        """Selected shapes Fill gaps works on: not Hz bass, pictures or masks."""
         return [i for i in sorted(self.sels) if i < len(self.shapes) and (sh := self.shapes[i])
                 and not sh.get("hz") and "picture" not in sh and not is_mask(sh)]
 
     def fill_problem(self, way, same):
-        """Why Fill gaps would do nothing for the selection (the window's hint, Fill greyed), or None: the notes as
-        Fill gaps takes them (each shape's own, laid as in Multi channel, hunt 10-25)."""
+        """Reason Fill gaps would do nothing for the selection, or None (notes laid as in Multi channel)."""
         got = self.fill_targets()
         multi = self.multi_kept()[1]
         rows = multi[np.isin(multi[:, 5], got)] if got else multi[:0]
@@ -511,14 +497,11 @@ class JoinSplit:
         return None if needs_fill(rows, way, same) else tr("fill_gaps.no_gaps")
 
     def fill_gaps(self, way, same):
-        """Fill gaps (notes/fillgaps.py; window/fill_window.py): the selected shapes' notes, each shape's own as laid
-        in Multi channel (Single channel merges same-start notes before the choice could count, hunt 10-25), every
-        key row across all of them together, the gaps closed (way right / left / middle; same: which of the notes
-        starting on one tick stays). Each shape becomes its own plain-notes shape, colours kept (fixed channels /
-        image colours too); one that had notes and lost them all to another's same-start notes goes, its Extract
-        handed to a shape that stays. One undo step."""
+        """Closes gaps across the selected shapes' notes (way: right / left / middle; same: which same-start note
+        stays), each shape's notes as laid in Multi channel (Single merges same-start notes before the choice counts);
+        one undo step"""
         self.commit_typing()
-        self.colour_edit_leave()  # (a colour step being edited: whole first)
+        self.colour_edit_leave()  # finish a colour step being edited first
         got = self.fill_targets()
         if not got:
             self.status.config(text=tr("fill_gaps.nothing"))
@@ -533,7 +516,7 @@ class JoinSplit:
             out, at = filled(both, way, same)
             changed.append(len(at) != len(both) or not np.array_equal(out, both[at]))
             owner = owner[at]
-            o = np.argsort(owner, kind="stable")  # (each shape's part in one go: thousands of shapes, hunt)
+            o = np.argsort(owner, kind="stable")  # one pass for all shapes: a loop per shape was slow with thousands
             out, owner = out[o], owner[o]
             ends = np.searchsorted(owner, order + [order[-1] + 1])
             return {i: out[ends[j]:ends[j + 1]] for j, i in enumerate(order)}
@@ -542,7 +525,7 @@ class JoinSplit:
             new = self.plain_copies(got, together=together, whole=True)
         finally:
             self.busy(None)
-        if not changed:  # (no notes at all)
+        if not changed:  # no shape had notes
             self.status.config(text=tr("fill_gaps.nothing"))
             return
         if not changed[0]:
@@ -550,9 +533,9 @@ class JoinSplit:
             return
         self.plain_kept(new, same == "both")
         self.made_by(new, "fill_gaps")
-        gone = [i for i in sorted(had) if i not in new]  # (shapes that never had notes stay as they are, hunt)
+        gone = [i for i in sorted(had) if i not in new]  # shapes that never had notes stay as they are
         lost = clean_extract([g for i in gone for g in extract_groups(held_extract(self.shapes[i]))])
-        if lost and new:  # (its loaded notes stay out of the file while the filled notes are there, hunt)
+        if lost and new:  # taken over by the first new shape: loaded notes stay out of the file
             heir = new[min(new)]
             heir["extract"] = clean_extract(extract_groups(heir.get("extract")) + extract_groups(lost))
         self.roll.cancel_draft()
@@ -571,35 +554,31 @@ class JoinSplit:
         self.status.config(text=trn("fill_gaps.done", len(kept), n=len(kept)))
 
     def made_by(self, new, command):
-        """Each new plain shape remembers the one-time command that made it and the shape it came from (shown in
-        the Properties window's basics: "Made by", PLAN.md "Properties"). Called while self.shapes still holds
-        the old ones."""
+        """Stamp each new shape with its command and the old shape's label (call before self.shapes changes)."""
         for i, sh in new.items():
             if i < len(self.shapes):
                 sh["made_by"] = [command, self.shape_label(self.shapes[i])]
 
     def plain_kept(self, new, held=False):
-        """Fill gaps / the line tools: what each new plain shape keeps of the shape it replaces (pasted / plain
-        notes: their name; fixed channels, an image's colours, overlaps kept). held: overlaps kept for all."""
+        """Copy what each new shape keeps from the shape it replaces (name, channels, colours, overlaps); held: keep
+        overlaps for all."""
         for i, sh in new.items():
             old = self.shapes[i]
-            if "notes" in old and not old.get("merge"):  # (pasted / plain notes already: keep their name)
+            if "notes" in old and not old.get("merge"):  # Plain notes keep their name and made flag.
                 sh["name"] = old.get("name", sh["name"])
                 if old.get("made"):
                     sh["made"] = old["made"]
-            if old.get("own_slots") is True:  # (Extract / an image's masked notes: channels fixed in every mode,
-                sh["own_slots"] = True       # hunt 10-25; without10 left its tracks + slots10 by that rule)
+            if old.get("own_slots") is True:  # Extract / masked image notes keep fixed channels in every mode.
+                sh["own_slots"] = True
             if "picture_notes" in old:
                 sh["picture_notes"] = copy.deepcopy(old["picture_notes"])
-            if held or old.get("held"):  # (overlaps kept: not cut again by the overlap rule)
+            if held or old.get("held"):  # Overlaps kept: not cut again by the overlap rule.
                 sh["held"] = True
 
     def own_heard(self, i, rows):
-        """Shape i's shown rows (rendered) -> its OWN notes as they sound: its own overlaps fixed the way the Channels
-        mode fixes them (heard_overlaps), but never cut by OTHER shapes' notes on the same channel (Single channel,
-        Multi's shared slots), each colour on the slot it shows on. A plain copy made from the shown notes kept those
-        cuts for good, so the other shape's note lost the stretch over them (sweep 2026-11-08, user took A: nothing
-        outside the cut changes). Rows unchanged when nothing else cuts it, or when its notes can't all be placed."""
+        """Shape i's shown rows -> its own notes as they sound, cut only by its own overlaps, never by other shapes on
+        its channel (user took A 2026-11-08: nothing outside the cut changes). Rows as shown if its notes can't all be
+        placed."""
         if self.channel_mode.get() == "raw" or not len(rows):
             return rows
         sh = self.shapes[i]
@@ -611,13 +590,11 @@ class JoinSplit:
         code = shown_code
         slots = shown_slots(rows, notes, colour)
         if slots is None and self.channel_mode.get() == "single" and len(np.unique(rows[:, 4])) == 1:
-            # (Single channel: every colour shows on the one channel, so a colour hidden under another shape's
-            # notes (never shown where it starts) has that slot too; else its notes were thrown away and the other
-            # shape's shorter note showed alone, sweep 319203923)
+            # Single channel: a hidden colour (no shown start) gets the one channel too.
             slots = np.full(len(notes), int(rows[0, 4]), np.int64)
         if slots is None:
-            return rows  # (a colour with no note shown where it starts: can't tell its slot)
-        slots = per_note_slots(rows, notes, slots)  # (colours that take turns on several channels)
+            return rows  # No shown note where the colour starts: its slot is unknown.
+        slots = per_note_slots(rows, notes, slots)  # Colours taking turns on several channels get a slot per note.
         got, got_slots = self.heard_overlaps(sh, notes, slots)
         got = np.asarray(got, np.int64)
         got_slots = np.asarray(got_slots, np.int64)
@@ -626,17 +603,16 @@ class JoinSplit:
         out = np.zeros((len(got), rows.shape[1]), np.int64)
         out[:, :4], out[:, 4], out[:, 5:] = got, got_slots, rows[0, 5:]
         if not np.isin(code(rows), code(out)).all():
-            return rows  # (something else shapes what's shown (a mask, a Hz bass...): as shown, as before)
+            return rows  # Something else shapes what's shown (a mask, a Hz bass): keep rows as shown.
         out = self.held_cut(i, rows, out, code)
         o = np.lexsort((out[:, 2], out[:, 0]))
         return out[o]
 
     def held_cut(self, i, rows, out, code):
-        """own_heard's notes that a HELD note of another shape (Sustain / Keep both) cuts as shown end where it cuts
-        them: a held note is never stretched over them, so nothing hangs on their hidden tail, and a cut inside it
-        made a piece starting with the held note that Single keeps (same start = no cut; sweep 2026-11-08)."""
+        """Cut own_heard's notes where another shape's held note (Sustain / Keep both) cuts them as shown; a held note
+        is never stretched over them."""
         from notes.sustain import sustain_on
-        held = [j for j, s in enumerate(self.shapes)  # ("sustain" looked up first: asked per shape per shape)
+        held = [j for j, s in enumerate(self.shapes)
                 if j != i and (s.get("held") is True or "sustain" in s and sustain_on(s))]
         if not held or not len(out):
             return out
@@ -644,9 +620,8 @@ class JoinSplit:
         walls = r[np.isin(r[:, 5], held)]
         if not len(walls):
             return out
-        # (the shown note it is: by start, key AND velocity first. Held notes stack on one start and key (a Sustain
-        # on a spam), and the first shown one stood for all: every tail of the stack was cut where the shortest was,
-        # sweep 219210229. Else by start + key as before)
+        # Match by start, key, velocity first (stacked held notes: one match cut all tails at the shortest), then start
+        # and key.
         shown = rows[np.zeros(len(out), np.int64)]
         found = np.zeros(len(out), bool)
         for level in (1, 0):
@@ -662,11 +637,9 @@ class JoinSplit:
         short = found & (shown[:, 1] < out[:, 1]) & (shown[:, 4] == out[:, 4])
         if not short.any():
             return out
-        # (a held note of another shape starting on the key, slot and tick where the shown note ends)
+        # Held notes of other shapes starting where the shown note ends.
         wall = {(int(s), int(k), int(sl)) for s, k, sl in walls[:, [0, 2, 4]].tolist()}
-        # (a note of another shape that is NOT held, starting right there and shown stretched over the whole hidden
-        # tail, stands on it: cutting this note there took that stretch away for good, sweep 111188092, an Add
-        # between group with held and not held steps: the stretched copy came back short after a Lasso)
+        # Non-held notes of other shapes stretched over the hidden tail stand on it: no cut there.
         over = r[~np.isin(r[:, 5], held + [i])]
         reach = {}
         for s, e, key, sl in over[:, [0, 1, 2, 4]].tolist():
@@ -680,11 +653,9 @@ class JoinSplit:
         return out
 
     def hidden_slots(self, sh, notes, rows, use10, painted=True):
-        """with_hidden's slots for notes of sh (past the edges, colours it has no heard note of): its channels in
-        Multi channel worked out ALONE on a taller keyboard (app_offrange.alone_slots), lined up with rows (its notes
-        as copied, use10 = their slot numbering; None = as worked out); -1 = not found, None = can't. painted (Keep
-        notes made there): the colours shown past the edges first, what you see is what you get."""
-        from window.app import all_notes  # (app.py imports this file)
+        """Channels for sh's notes past the edges, lined up with rows: -1 = not found, None = can't work it out.
+        painted: colours shown past the edges win."""
+        from window.app import all_notes  # app.py imports this file, so import here.
         from window.app_offrange import alone_slots, lined_up
         all16 = self.use_ch10.get()
         off = getattr(self, "off_all", None)
@@ -704,14 +675,9 @@ class JoinSplit:
         return alone_slots(sh, notes, alone, self.keys, self.ppq, use10, rows)
 
     def with_hidden(self, sh, rows, use10=None, alone=False, off=None):
-        """rows (start, end, key, velocity, slot, owner: sh's notes as they sound) + the part of sh past the edges
-        that isn't heard (Space past the edges: past the keys / before beat 0), each on the slot its colour has in
-        rows (Flip each line / Fill gaps, hunt 2026-11-07: that part was thrown away; the normal Flip keeps it). A
-        note across beat 0 gets its real start back. Inside the edges: rows as they are. use10: rows' slot numbering
-        (None: the shown notes'). alone (Gate sensitive merge's own notes): every note, heard or not, on the
-        shape's own channels worked out alone on a taller keyboard. off: sh's kept rows laid out WITH rows
-        (layout_off; alone: own_slots' own pass): the hidden notes take the channels they got there (PLAN
-        2026-11-18: real channels); the old look-ups only for what that doesn't cover."""
+        """rows + sh's hidden notes past the edges, each on its colour's slot in rows; inside the edges rows stay. A
+        note across beat 0 gets its real start back. use10: rows' slot numbering (None: shown notes'). alone: own
+        channels worked out alone; off: kept channels first."""
         use10 = self.picture_use10 if use10 is None else use10
         if alone:
             got = getattr(self, "_own_off", None)
@@ -728,10 +694,10 @@ class JoinSplit:
         notes = np.array(notes[:, :4], np.int64, copy=True)
         notes[:, 2] -= up
         notes[:, :2] -= round(later * self.ppq)
-        # (one colour: no tracks, all on track 0; "Keep notes made there" turns lines into plain notes too)
+        # No tracks: one colour, all on track 0.
         tracks = np.zeros(len(notes), np.int64) if tracks is None else np.asarray(tracks, np.int64)
         heard = (notes[:, 2] >= 0) & (notes[:, 2] < self.keys) & (notes[:, 1] > 0)
-        # each colour's slot: from its heard notes (start clipped at 0, key) found among rows
+        # Colour slots come from the heard notes found in rows.
         spot = {(max(int(s), 0), int(k)): int(sl) for s, k, sl in zip(rows[:, 0], rows[:, 2], rows[:, 4])}
         slot_of = {}
         for (s, k), t in zip(notes[heard][:, [0, 2]].tolist(), tracks[heard].tolist()):
@@ -739,19 +705,18 @@ class JoinSplit:
                 slot_of[t] = spot[(max(s, 0), k)]
         first = int(rows[0, 4])
         rows = np.array(rows, np.int64, copy=True)
-        across = heard & (notes[:, 0] < 0)  # (cut to start on beat 0 when heard: its real start back)
+        across = heard & (notes[:, 0] < 0)  # Heard notes across beat 0 get their real start back.
         if across.any():
-            # (several notes across beat 0 on one key ending together (stacked colours): each its own real start, by
-            # its colour's slot first; one dict entry gave them all the same, and Fold merged them, sweep 177537430)
-            # (a colour that takes turns on several channels (a recoloured line): each note's own slot and velocity,
-            # as shown, tell the stacked notes apart; sweep case 472319663)
+            # Stacked notes across beat 0 are matched one by one, each by its colour's slot.
+            # Each note's own slot and velocity tell stacked notes apart (colours taking turns on channels).
             mine = np.flatnonzero(heard)
             clipped = notes[mine].copy()
             clipped[:, 0] = np.maximum(clipped[:, 0], 0)
             colour_slot = np.array([slot_of.get(t, -1) for t in tracks[mine].tolist()], np.int64)
             note_slot = np.full(len(notes), -1, np.int64)
             note_slot[mine] = per_note_slots(rows, clipped, colour_slot)
-            at, by_slot, by_vel, spot_of = {}, {}, {}, {}  # (lists of note numbers: one note leaves all three)
+            at, by_slot, by_vel, spot_of = {}, {}, {}, {}  # Lists of note numbers: taking one removes it from all
+            # three.
             for n, (s, e, k, v), t, sl in zip(np.flatnonzero(across).tolist(), notes[across][:, :4].tolist(),
                                               tracks[across].tolist(), note_slot[across].tolist()):
                 sl = sl if sl >= 0 else slot_of.get(t)
@@ -772,14 +737,13 @@ class JoinSplit:
                             other.remove(n)
                 else:
                     unmatched.append(j)
-            on_key = {}  # (key -> the notes across beat 0 on it, made once: no search of them all per row)
+            on_key = {}  # Key -> notes across beat 0 on it, built once.
             for n, (k, *_r) in spot_of.items():
                 on_key.setdefault(k, []).append(n)
             left = {n for ns in at.values() for n in ns}
             for j in unmatched:
-                # (a heard note SHORTENED by the mode's overlap fix, a later note on its key starting inside it: its
-                # end no longer matches the made note's. The note across beat 0 on its key, on its colour's slot,
-                # running at least as far, is it; else its kept part was lost; sweep 470590256)
+                # Heard row shortened by the overlap fix: its match is the note across beat 0 on its key and slot that
+                # runs at least as far.
                 k, e, sl = int(rows[j, 2]), int(rows[j, 1]), int(rows[j, 4])
                 cand = [n for n in on_key.get(k, ()) if n in left and spot_of[n][1] > e and spot_of[n][2] in (sl, -1)]
                 if cand:
@@ -789,9 +753,8 @@ class JoinSplit:
                     for other in (at.get(spot_of[n][:2]), by_slot.get(spot_of[n][:3]), by_vel.get(spot_of[n])):
                         if other is not None and n in other:
                             other.remove(n)
-            # (a note across beat 0 with NO heard row left, covered by a later note stacked over it (the overlap fix
-            # took its heard part away): only its kept part is left, ending where the next such note on its key
-            # starts, or on beat 0; it was lost before, case 272320050)
+            # Notes across beat 0 with no heard row left keep only the part before the next such note on their key (or
+            # beat 0).
             for n in {x for ns in at.values() for x in ns}:
                 later = [notes[x, 0] for x in on_key[spot_of[n][0]] if notes[x, 0] > notes[n, 0]]
                 notes[n, 1] = min([0] + later)
@@ -803,27 +766,28 @@ class JoinSplit:
         extra[:, :4] = notes[hid]
         extra[:, 4] = [slot_of.get(t, -1) for t in tracks[hid].tolist()]
         real = False
-        if off is not None and len(off):  # (where they were laid with the rest: exact)
+        if off is not None and len(off):  # Channels from where they were laid out: exact.
             from window.app_offrange import lined_up
             got = lined_up(off, use10, extra, use10, None)
             real = bool((got >= 0).all())
             extra[:, 4] = np.where(got >= 0, got, extra[:, 4])
-        lost = extra[:, 4] < 0  # (colours with no heard note to copy from: the shape's channels worked out alone,
-        if lost.any():           # lined up with the heard ones; user 2026-11-18: a paste mostly before beat 0 merged
-            got = self.hidden_slots(sh, extra[lost], rows, use10)  # into one channel, every colour lost)
+        lost = extra[:, 4] < 0  # Colours with no heard note to copy from: the shape's channels worked out alone,
+        if lost.any():  # lined up with the heard ones (user 2026-11-18: a paste mostly before beat 0 merged into one
+        # channel).
+            got = self.hidden_slots(sh, extra[lost], rows, use10)  # None: the first channel.
             extra[lost, 4] = got if got is not None else first
             extra[lost & (extra[:, 4] < 0), 4] = first
         extra[:, 5:] = rows[0, 5:]
         both = np.concatenate([rows, extra])
-        if alone and not real:  # (its own colours, heard and kept from ONE pass: chain merges came out a colour off)
+        if alone and not real:  # Its own colours, heard and kept from one pass.
             got = self.hidden_slots(sh, both, None, use10, painted=False)
             if got is not None and (got >= 0).all():
                 both[:, 4] = got
         return both[np.lexsort((both[:, 2], both[:, 0]))]
 
     def multi_kept(self):
-        """multi_rendered, remembered until the notes / shapes / Channels change (outside Multi channel it's the
-        whole project's notes again: the Fill gaps hint and Fill itself share one)."""
+        """multi_rendered, cached until the notes, shapes or channel mode change; the Fill gaps hint and Fill share
+        it."""
         key = (id(self.rendered), self.shapes_gen, self.channel_mode.get())
         kept = getattr(self, "_fill_multi", None)
         if not (kept and kept[0] == key):
@@ -831,12 +795,12 @@ class JoinSplit:
         return kept[1]
 
     def multi_rendered(self):
-        """(slot numbering: channel 10 used, every note as in Multi channel): the shown notes in Multi channel, else
-        worked out as if it were (each note's Multi channel slot kept too, for Multi channel later)."""
+        """Returns (use10, notes) numbered as in Multi channel: the shown notes, else worked out as if in Multi
+        channel."""
         if self.channel_mode.get() == "auto":
             return self.picture_use10, self.rendered
-        from window.app import all_notes  # (app.py imports this file)
-        # (the project's ticks as they are: all16 / in_order / rounds_apart are off outside Multi channel, hunt)
+        from window.app import all_notes  # app.py imports this file, so import here.
+        # Project ticks as they are: those options are off outside Multi channel.
         all16 = self.use_ch10.get()
         stash = {}
         _, use10, multi, _, _, _, _ = all_notes(self.shapes, self.ppq, self.keys, "auto", self.channel_split, all16,
@@ -844,23 +808,21 @@ class JoinSplit:
                                        order=all16 and self.ch10_order.get(), keep=self.keep_colours.get(),
                                        busy=self.cc_busy("auto"), own=self.own_channels(), stash=stash,
                                        kept=self.keeps_offrange())
-        # (its kept notes, laid with it: layout_off; the last two, as multi_kept may hand out an older one)
-        # (only with kept notes; forgotten with the notes: shapes_changed, hunt 2026-11-18)
+        # Its kept notes, laid with it; the last two stay, as multi_kept may hand out an older one.
+        # Only with kept notes; cleared by shapes_changed.
         if stash.get("off") is not None:
             self._multi_off = [(multi, stash["off"])] + list(getattr(self, "_multi_off", ()))[:1]
         return use10, multi
 
     def layout_off(self, layout, i):
-        """Shape i's kept notes (past the keys / before beat 0, "Keep notes made there") laid out WITH layout (the
-        shown notes or multi_rendered's), so with_hidden gives them the very channels they got there (PLAN
-        2026-11-18: real channels, nothing guessed). None: not known for that layout."""
+        """Shape i's kept notes laid out with layout, so they keep their channels; None if that layout is unknown."""
         if layout is self.rendered:
             off = self.off_all
         else:
             off = next((o for m, o in getattr(self, "_multi_off", ()) if m is layout), None)
         if off is None:
             return None
-        # (sorted by shape once per kept array, then sliced: a search per shape grew 14x for 4x, hunt 2026-11-18)
+        # Sorted by shape once per array, then sliced.
         got = getattr(self, "_off_by_owner", None)
         if got is None or got[0] is not off:
             o = np.argsort(off[:, 5], kind="stable")
@@ -869,11 +831,10 @@ class JoinSplit:
         return s[np.searchsorted(owners, i):np.searchsorted(owners, i, "right")]
 
     def own_slots(self, i, use10):
-        """Shape i's rendered rows in Multi channel as if alone (with its Add between group: its colour turn): its
-        own colours, not moved off them by shapes overlapping it where it was (Gate sensitive merge slides it away
-        from them; user 2026-10-19: a clash before the merge pinned it on the next round of channels). use10: the
-        project's slot numbering (slot k = channel k)."""
-        from window.app import all_notes  # (app.py imports this file)
+        """Shape i's rows in Multi channel as if alone (its group's colour turn), not moved off their colours by
+        overlapping shapes (user 2026-10-19: a clash pinned it on the next round of channels). use10: the project's slot
+        numbering."""
+        from window.app import all_notes  # app.py imports this file, so import here.
         sh = self.shapes[i]
         gid = group_of(sh)
         alone = [s for s in self.shapes if s is sh or gid is not None and group_of(s) == gid]
@@ -890,16 +851,16 @@ class JoinSplit:
             if r is None:
                 continue
             r[:, 5] = i
-            if use10 and not used10 and not self.in_own_track(sh):  # (made with channel 10 skipped: the same channels in the project's numbering)
+            if use10 and not used10 and not self.in_own_track(sh):  # Channel 10 skipped here: same channels in the
+            # project's numbering.
                 t = r[:, 4]
                 r[:, 4] = t // 15 * 16 + np.asarray(SKIP10)[t % 15]
-        # (its kept notes from the same alone pass: with_hidden's alone, PLAN 2026-11-18)
+        # Its kept notes from the same alone pass.
         self._own_off = (i, parts[1])
         return parts[0]
 
     def mark_cut_of(self, new):
-        """plain_copies' shapes of sliced pieces stay one shape with the pieces left (sh["cut_of"]), for "Overlapping
-        shapes keep their colours" (sweep 2026-11-06: the piece left went back to its first channels)."""
+        """Mark new pieces of a sliced shape with cut_of, so the piece left keeps its channels."""
         kept = {cut_group(sh) for k, sh in enumerate(self.shapes) if k not in new} - {None}
         for i in new:
             key = cut_group(self.shapes[i])
@@ -907,16 +868,13 @@ class JoinSplit:
                 new[i]["cut_of"] = key
 
     def keep_turns(self, made, lap=True):
-        """Shapes about to be unlinked from their Add between group keep the group's colour turn + repeat (sh["team"]),
-        so they stay on the group's channels: made = shape number -> the shapes taking its place (plain copies:
-        lap=False, a plain-notes shape keeps only its turn, hunt; Slice / Lasso pieces: the turn + repeat, user
-        2026-11-12: unlinked in-between shapes keep their group's channels, like plain notes)."""
-        laps = []  # (an Add between group: unlinked, user; each shape keeps its colour turn and its repeat, so with
-        turns = between_turns(self.shapes, laps)  # "Repeated colours get new channels" it stays on its channels, hunt)
+        """Shapes unlinked from their group keep its colour turn (and repeat unless lap=False) in sh's team; made: shape
+        number -> its new shapes. user 2026-11-12: unlinked in-between shapes keep their group's channels."""
+        laps = []  # Laps: each unlinked shape keeps its colour turn and repeat (user).
+        turns = between_turns(self.shapes, laps)  # Between shapes keep their channels, even with "Repeated colours get
+        # new channels" on.
         gids = {group_of(self.shapes[i]) for i in made} - {None}
-        # (no group any more but the shapes already hold their turn: an earlier step of this same cut unlinked it, e.g.
-        # an end turned plain first; their pieces still take it, else they went back to a colour of their own;
-        # cases 419149320 / 219135606)
+        # No group left, but the shapes hold their turn from an earlier step of this cut: their pieces still take it.
         for i, sh in enumerate(self.shapes):
             if group_of(sh) in gids and turns[i] is not None:
                 sh["team"] = list(turns[i]) + ([laps[i]] if laps[i] is not None else [])
@@ -927,9 +885,8 @@ class JoinSplit:
                         p["team"] = list(turns[i]) + ([laps[i]] if lap and laps[i] is not None else [])
 
     def put_plain(self, new, in_place=False):
-        """plain_copies' shapes in place of the ones they were made of (no undo step: the caller's). in_place: each
-        old shape's dict takes the new one's contents (the same shapes, so a big project's notes can be made in the
-        background: App.late_ok)."""
+        """Put plain copies in place of their shapes (no undo step); in_place: fill the old dicts, so background work
+        can keep them."""
         self.keep_turns({i: [sh] for i, sh in new.items()}, lap=False)
         self.mark_cut_of(new)
         self.unlink_groups(sorted(new))
@@ -942,8 +899,8 @@ class JoinSplit:
                 self.shapes[i] = sh
 
     def can_split_pieces(self, sh):
-        """A joined curve with more than one piece / shape in it, a live shape that can go back to the shapes it was
-        made of, a Gate sensitive merge (either way), or a custom drawing with separate parts."""
+        """True if sh can be split: a curve with several pieces, a live shape made of shapes, a Gate sensitive merge, or
+        a drawing with separate parts."""
         if sh["kind"] == "custom" and (originals(sh) or merge_parts(sh)):
             return True
         if sh["kind"] == "curve":
@@ -952,28 +909,27 @@ class JoinSplit:
                 len(custom_groups(sh)) > 1)
 
     def replace_shape(self, i, parts, velocity=True, name=tr("join_split.split")):
-        """Shape i replaced by parts (selected), velocities kept where they were (velocity=False: the parts have
-        their own)."""
+        """Replace shape i with parts (selected); velocity=False: the parts keep their own velocities."""
         old = self.shapes[i]
         self.roll.cancel_draft()
         self.push_undo(name=name)
-        if velocity:  # (pieces of it: one key, their own, keyed_pieces)
+        if velocity:  # Pieces keep their own key (keyed_pieces).
             self.keep_turns({i: parts})
             keyed_pieces(old, parts)
         self.unlink_groups([i])
         for p in parts:
             p.pop("between", None)
         whole = span(old)
-        for p in parts if velocity else ():  # (pieces of it, not the shapes it was made of back)
+        for p in parts if velocity else ():  # Pieces of it, not the shapes it was made of.
             piece_velocity(p, old, span(p), whole, lead="cut" in p)
             part_glue(p, old)
             keep_velocity(p)
             keep_was(p, old, span(p), whole)
-            carry_drawn([old], p)  # (a velocity line drawn on it stays where it was drawn)
-        if velocity:  # (like Slice, hunt: Sustain's stops put by hand kept per piece, Gate subtract's graph cut)
+            carry_drawn([old], p)  # A drawn velocity line stays where it was drawn.
+        if velocity:  # Like Slice: hand-set Sustain stops and Gate subtract's graph go to each piece.
             carry_stops(self, [old], parts)
             carry_subtract(self, old, parts)
-            carry_extend(self, old, parts)  # (Gate extend's graph too)
+            carry_extend(self, old, parts)
             carry_recolour(self, old, parts)
         self.shapes[i:i + 1] = parts
         self.select_many(range(i, i + len(parts)), i)
@@ -983,35 +939,35 @@ class JoinSplit:
         sh = self.shapes[i]
         if not self.can_split_pieces(sh):
             return
-        if sh.get("merge"):  # Gate sensitive merge: the two shapes as they were before it, moved along with it
+        if sh.get("merge"):  # Gate sensitive merge: its two shapes as they were before it.
             m = sh["merge"]
             got = reshaped_parts(sh, split=True)
-            if got:  # (turned / slanted / stretched: the parts that way, the sliding one where it slid)
+            if got:  # Turned / slanted / stretched: the parts that way; the sliding one where it slid.
                 back = got[0]
-            else:  # (moved, or a part that can't follow a flip / turn: as far as the box's lowest, earliest corner, hunt)
+            else:  # Moved, or a part can't follow a flip / turn: from the box's lowest, earliest corner.
                 db, dp = ((low_corner(sh["pts"]) - low_corner(m["box"])).tolist() if m.get("box") else
                           (sh["pts"][0][0] - m["at"][0], sh["pts"][0][1] - m["at"][1]) if m.get("at") else (0, 0))
                 back = copy.deepcopy(m["parts"])
                 for p in back:
                     p["pts"] = [[b + db, q + dp] for b, q in p["pts"]]
-            if not sh.get("own_vel"):  # (its velocity was changed: each shape takes the line where its notes sat)
+            if not sh.get("own_vel"):  # Velocity changed: each shape takes the line where its notes sat.
                 moves = [(0.0, 0.0)] * 2 if got else edge_moves(m)
                 line = sh
-                if sh.get("gate_flip"):  # (its line as before its gate aware flip)
+                if sh.get("gate_flip"):  # Line as before the gate aware flip.
                     line = copy.deepcopy(sh)
                     turn_velocities(line)
                 for p, (d0, d1) in zip(back, moves):
                     lo, hi = span(p)
                     piece_velocity(p, line, (lo + d0, hi + d1), span(sh))
                     p.pop("own_vel", None)
-            put_back(back, m.get("flips"))  # (gate flipped when merged: again, user: as before merging)
+            put_back(back, m.get("flips"))  # Gate flips restored (user: as before merging).
             self.replace_shape(i, back, velocity=False, name=tr("join_split.split_back_into_the_old_shapes"))
             self.status.config(text=tr("join_split.back_to_the_shapes_it_was", n=2))
             return
-        if sh.get("unmerge"):  # merged keeping shapes separate: the shape its notes were, moved along with them
+        if sh.get("unmerge"):  # Merged keeping shapes separate: the shape its notes were.
             self.replace_shape(i, unmerged(sh), velocity=False, name=tr("join_split.split_back_into_the_old_shapes"))
             mid = sh["unmerge"].get("id")
-            # (its "Merge leftovers" while still there, every merge's: back in it too, user 2026-10-19, hunt)
+            # Merge leftovers still there go back in too (user 2026-10-19).
             lone = [j for j, s in enumerate(self.shapes) if mid and s.get("leftover_of") == mid]
             if lone:
                 self.unlink_groups(lone)
@@ -1022,8 +978,8 @@ class JoinSplit:
             self.status.config(text=tr("join_split.back_to_the_shape_it_was"))
             return
         back = originals(sh) if sh["kind"] == "custom" else None
-        if back:  # the shapes it was made of (Turn into live shape), as they were
-            if velocity_changed(sh):  # (with the velocities it was given since, each over its own time)
+        if back:  # Shapes it was made of (Turn into live shape), as they were.
+            if velocity_changed(sh):  # Velocities given since, each over its own time.
                 whole = span(sh)
                 for p in back:
                     piece_velocity(p, sh, span(p), whole)
@@ -1034,7 +990,7 @@ class JoinSplit:
             self.tips.show("turn_live", wait=True)
             return
         parts = split_pieces(sh) if sh["kind"] == "curve" else split_custom(sh)
-        if len(parts) > 1 and has_edge_strum(sh):  # (each piece would cut / wrap at its own edges: dropped, user)
+        if len(parts) > 1 and has_edge_strum(sh):  # Pieces would each cut / wrap at their own edges: dropped (user).
             if not messagebox.askokcancel(
                     tr("join_split.spiderweb"), tr("join_split.splitting_changes") + tr("convert.strum_edges_dropped") +
                     tr("join_split.ctrl_z_gives_it_back"), icon="warning", parent=self):
@@ -1045,8 +1001,7 @@ class JoinSplit:
         self.tips.show("join", wait=True)
 
     def split_here(self, i, at):
-        """Cut a line kind in two where it was right-clicked (at: x, y on screen; near an anchor or
-        polyline point: there)."""
+        """Cut a line shape in two where right-clicked (at: screen x, y)."""
         if not split_here_ok(self.shapes[i]):
             self.status.config(text=tr("join_split.split_here_use_slice"))
             return
@@ -1060,12 +1015,9 @@ class JoinSplit:
         self.tips.show("join", wait=True)
 
     def cut_at(self, sh, at, mark=None, exact=False, spot=None, u=None):
-        """A line kind cut in two at the spot at (x, y on screen) -> its two halves, or None (too near an end).
-        They're pieces that keep their notes (sliced.py); mark: the cut's mark ({"kind": "slice", "dir": ...}; default
-        Split here's scissors). exact (Slice / Lasso: where their line crosses it): never moved onto a corner near it
-        (a right-click is). spot: that crossing (beat, key): the notes are cut there, not where the curve's drawing
-        was split (found to the nearest of 64 points a part: a Slice cut a curve's note 2 ticks off, sweep 53101035).
-        u: that crossing's spot on the whole's path (sliced.line_crossings)."""
+        """Cut a line shape at screen (x, y) into two halves, or None if too near an end. mark: the cut's kind (default
+        Split here); exact: no snapping to a near corner; spot: (beat, key) where the notes are cut; u: that spot on the
+        path."""
         got = self._cut_at(sh, at, exact)
         if got:
             roll = self.roll
@@ -1075,20 +1027,20 @@ class JoinSplit:
 
     def _cut_at(self, sh, at, exact=False):
         roll = self.roll
-        if has_formula(sh):  # (each half would lay the whole formula again: made into a plain curve first, as Split
-            sh = copy.deepcopy(sh)  # does; the halves still make the whole's notes)
+        if has_formula(sh):  # Each half would lay the whole formula again: bake a plain copy first, as Split does.
+            sh = copy.deepcopy(sh)  # The halves still make the whole's notes.
             bake_shape(sh)
         if sh["kind"] == "curve":
             c = copy.deepcopy(sh)
             seg, t, _ = (nearest_exact if exact else nearest)(sh["pts"], roll.to_xy, at.x, at.y, gaps=sh.get("gaps", ()))
             a = self.anchor_near(sh["pts"], seg, at, exact)
-            if a is None:  # a new anchor there first
+            if a is None:  # No anchor there: add one first.
                 c["pts"] = split(sh["pts"], seg, t)
                 for key in ("sharp", "gaps", "splits"):
                     if c.get(key):
                         c[key] = [x + 1 if x > seg else x for x in c[key]]
                 c["sharp"] = sorted(set(c.get("sharp",
-                                              [])) | {seg + 1})  # (a corner there, so each half keeps its shape)
+                                              [])) | {seg + 1})  # A corner there, so each half keeps its shape.
                 a = seg + 1
             got = split_at(c, a)
         elif sh["kind"] == "arc":
@@ -1098,10 +1050,8 @@ class JoinSplit:
         return list(got) if got else None
 
     def slice_along(self, a, b):
-        """The Slice tool's line from a to b (beat, key) let go: every line kind it crosses cut there, every custom
-        shape it goes all the way across cut in two (slice.py); a shape with note tool pages / glue: its notes, where
-        it goes all the way across them (sliced.knife_in_two). With Select boxes kept: only the shapes they
-        selected, and only inside the boxes. One undo step; the pieces end up selected."""
+        """Cut every shape the Slice line a -> b crosses (beat, key); with Select boxes kept, only the selected shapes,
+        inside the boxes. One undo step."""
         roll = self.roll
         boxes = roll.kept_box()
         cuts = [(a, b, None)] if not boxes else [(*s, box) for s, box in ((clip_segment(a, b, box), box)
@@ -1112,13 +1062,14 @@ class JoinSplit:
         for i in targets:
             sh = self.shapes[i]
             if self.lasso_pasted(sh):
-                # pasted notes (not masks: never cut, hunt 10-23): by time, each row the line crosses (slice.slice_notes); pieces = new pasted notes
+                # Pasted notes (masks are never cut): cut by time, per row the line crosses.
                 pieces, crossed = [sh], False
                 for sa, sb, box in cuts:
                     nxt = []
                     for p in pieces:
                         got, hit = slice_notes(p, *self.all_rows(p), sa, sb, self.ppq, box,
-                                               None if self.keeps_offrange() else self.keys)  # (kept: all seen)
+                                               None if self.keeps_offrange() else self.keys)  # Kept notes: all rows
+                                               # count.
                         crossed |= hit
                         nxt += got or [p]
                     pieces = nxt
@@ -1128,11 +1079,11 @@ class JoinSplit:
                     flat |= any(abs(sb[1] - sa[1]) < EPS for sa, sb in segs)
             elif sh["kind"] in ("custom", "funnel") and ("notes" in sh or sh.get("text") or sh.get("hz")):
                 if sh.get("merge") and any(any(notes_across(self.notes_of(sh), sa, sb, self.ppq)) for sa, sb in segs):
-                    merges += 1  # (touched: say how to cut it, user 2026-10-17)
+                    merges += 1  # Touched: say how to cut it (user 2026-10-17).
                 continue
             elif (sh["kind"] == "custom" or sh["kind"] in LINE_KINDS) and tooled(sh) or sh["kind"] == "funnel":
-                # (pages / glue: its notes are cut, wherever they are; both pieces keep the drawing, user. A funnel:
-                # always its notes, each piece drawn only on its side: sliced.piece_knives)
+                # Pages / glue: notes cut wherever, both pieces keep the drawing (user). Funnel: notes always, each
+                # piece drawn on its side.
                 pieces, crossed = [sh], False
                 for sa, sb in segs:
                     nxt = []
@@ -1154,12 +1105,12 @@ class JoinSplit:
                     nxt = []
                     for p in pieces:
                         got = slice_custom(p, sa, sb, self.ppq)
-                        if got:  # (pieces keeping the notes on their side, sliced.py)
+                        if got:  # Pieces keep the notes on their side.
                             slice_in_two(p, got, sa, sb)
                         nxt += got if got else [p]
                     pieces = nxt
                 if len(pieces) == 1 and any(crossings(np.concatenate(cached_arrays(sh)), sa, sb) for sa, sb in segs):
-                    skipped += 1  # (crossed, but not all the way across)
+                    skipped += 1  # Crossed, but not all the way across.
             elif sh["kind"] in LINE_KINDS:
                 pieces = [sh]
                 for sa, sb in segs:
@@ -1193,20 +1144,15 @@ class JoinSplit:
                            (trn("join_split.slice_merged_too", merges, n=merges) if merges else ""))
 
     def lasso_cut(self, loop):
-        """The Lasso tool's closed loop (beat, key points) cut: every pasted-notes shape it takes notes in is cut in
-        two along it (notes/lasso.py), each note across it cut there; the inside pieces end up selected, one undo
-        step. With Select boxes kept: only the shapes they selected, only inside the boxes. Any other shape it
-        takes notes in (drawn shapes, text, merged, Hz bass; not pictures / masks): asked once, then turned into
-        plain notes and cut in the same undo step (user 2026-10-23: a lasso doing nothing surprised more). A shape
-        wholly inside: not cut, selected. -> True when done, False when there was nothing to cut, None when the
-        question was answered No (the loop stays)."""
+        """The Lasso's loop (beat, key points) cuts the notes it takes in; drawn shapes are asked once, then made plain
+        (user 2026-10-23). -> True when cut, False when nothing to cut, None when asked and answered No."""
         self.commit_typing()
-        self.colour_edit_leave()  # (a colour step being edited: whole first)
-        if self.notes_late:  # (notes still catching up with a drag: made now)
+        self.colour_edit_leave()
+        if self.notes_late:  # notes still catching up with a drag: made now
             self.shapes_changed(now=True)
         boxes = self.roll.kept_box() or None
         targets = sorted(self.sels) if boxes else self.shown_shapes()
-        drawn, whole = [], []  # (a drawn shape wholly inside: just selected, not asked about; hunt 10-23)
+        drawn, whole = [], []  # drawn shape wholly inside: selected, not asked about
         for i in targets:
             if self.lasso_drawn(self.shapes[i]):
                 got = takes(self.notes_of(self.shapes[i]), loop, self.ppq, boxes)
@@ -1217,11 +1163,11 @@ class JoinSplit:
                                                                      n=len(drawn)), icon="question", parent=self):
                 return None
             new = self.plain_copies(drawn)
-            self.mark_cut_of(new)  # (before they're cut: their pieces keep it)
+            self.mark_cut_of(new)  # before the cut, so the pieces keep it
         done = {}
         for i in targets:
             sh = new[i] if drawn and i in new else self.shapes[i]
-            if self.lasso_line(sh):  # (lines: cut where it crosses them, staying lines, like Slice; E2)
+            if self.lasso_line(sh):  # lines: cut where the loop crosses them, staying lines
                 got = self.lasso_line_pieces(sh, loop, boxes)
                 if got is True:
                     whole.append(i)
@@ -1236,7 +1182,7 @@ class JoinSplit:
                 got[1]["_inside"] = True
                 done[i] = got
             elif len(notes) and touches(notes, loop, self.ppq, boxes):
-                whole.append(i)  # (all of it inside)
+                whole.append(i)  # all of it inside: selected, not cut
         if not done and not drawn:
             if whole:
                 self.select_many(whole, whole[0])
@@ -1249,11 +1195,13 @@ class JoinSplit:
         if drawn:
             self.put_plain(new)
         inside = [self.shapes[i] for i in whole]
-        pasted = {i for i in done if not self.lasso_line(self.shapes[i])}  # (lines' pieces get their velocities)
+        pasted = {i for i in done if not self.lasso_line(self.shapes[i])}  # line pieces get their velocities; pasted
+        # notes keep theirs
         picked = self.put_pieces(done, pasted, None, pick=lambda p: p.pop("_inside", False)) if done else []
         for p in (p for parts in done.values() for p in parts):
             p.pop("_inside", None)
-        picked += [k for k, s in enumerate(self.shapes) if any(s is w for w in inside)]  # (wholly inside ones too)
+        picked += [k for k, s in enumerate(self.shapes) if any(s is w for w in inside)]  # wholly-inside shapes are
+        # selected too
         self.select_many(picked, picked[0] if picked else None)
         self.shapes_changed()
         n = len(done)
@@ -1262,15 +1210,14 @@ class JoinSplit:
         return True
 
     def can_knife(self, sh):
-        """A shape Slice with shape cuts with (user 2026-10-24): custom shapes, pasted notes, text; not lines,
-        pictures, masks, merged shapes, Hz bass."""
+        """sh -> True when Slice with shape can cut it: custom shapes, pasted notes, text (user 2026-10-24); not lines,
+        pictures, masks, merged shapes or Hz bass."""
         return sh["kind"] == "custom" and "picture" not in sh and "merge" not in sh and not sh.get("hz") \
             and not is_mask(sh)
 
     def knife_menu(self):
-        """Right-click Slice with shape (user 2026-10-26): the front-most selected shape is the knife; one selected =
-        it cuts the shapes behind it, several = the other selected ones (unselected stay whole). -> (knife, targets)
-        when its notes are over one of them, else None (no item)."""
+        """Right-click Slice with shape (user 2026-10-26): the front-most selected shape cuts the shapes behind it (one
+        selected) or the other selected ones (several). -> (knife, targets), None when its notes reach none of them."""
         sels = sorted(self.sels)
         if not sels or sels[-1] in self.hidden_shapes or not self.can_knife(self.shapes[sels[-1]]):
             return None
@@ -1285,11 +1232,11 @@ class JoinSplit:
         spans = None
         for i in among:
             sh = self.shapes[i]
-            if "merge" in sh or sh.get("hz"):  # (can't be cut: no item for them alone, hunt 10-26)
+            if "merge" in sh or sh.get("hz"):  # merged and Hz bass shapes can't be cut
                 continue
             ns = np.asarray(self.notes_of(sh))
             if not len(ns) or ns[:, 0].min() >= t1 or ns[:, 1].max() <= t0 or ns[:, 2].min() > k1 \
-                    or ns[:, 2].max() < k0:  # (quick: nowhere near the knife)
+                    or ns[:, 2].max() < k0:  # quick check: nowhere near the knife
                 continue
             spans = knife_spans(knife) if spans is None else spans
             if takes(ns, spans, self.ppq):
@@ -1297,8 +1244,7 @@ class JoinSplit:
         return None
 
     def knife_notes(self, k):
-        """Shape k's notes that cut: with a track highlighted in the track list only those on the shown tracks
-        (hunt 10-26: hidden ones cut out of sight)."""
+        """Shape k's notes that cut: only the shown tracks' ones when a track is highlighted in the track list."""
         notes = self.notes_of(self.shapes[k])
         if self.track_list.current is None or getattr(self, "drawn_all", None) is None:
             return notes
@@ -1306,16 +1252,12 @@ class JoinSplit:
         return d[(d[:, 5] == k) & np.isin(self.drawn_slots, list(self.track_list.shown_slots()))][:, :4]
 
     def knife_cut(self, k, only=None):
-        """Slice with shape: shape k's own notes cut every shown shape under them (notes/lasso.knife_spans: on each
-        key row the stretches its notes cover, touching ones joined; no notes = no cut, even inside a ring). The
-        part under the knife is the inside piece, every note across an edge cut in two there; the knife stays.
-        Drawn shapes, lines and text under it: asked once, then turned into plain notes and cut in the same undo
-        step (user 2026-10-26, like the Lasso); merged shapes / Hz bass stay whole (Slice's message). Pieces keep
-        their colours; the inside pieces (and shapes wholly under it) end up selected. only: cut just these (the
-        right-click's, knife_menu). -> True when cut."""
+        """Slice with shape (user 2026-10-26): knife k's notes cut the shown shapes under them; no notes, no cut. Drawn
+        shapes, lines and text under it: asked once, then made plain and cut (user 2026-10-26); merged and Hz bass stay
+        whole. Inside pieces and wholly-inside shapes end up selected. only: cut just these. -> True when cut."""
         self.commit_typing()
-        self.colour_edit_leave()  # (a colour step being edited: whole first)
-        if self.notes_late:  # (notes still catching up with a drag: made now)
+        self.colour_edit_leave()
+        if self.notes_late:  # notes still catching up with a drag: made now
             self.shapes_changed(now=True)
         knife = self.shapes[k]
         name = self.shape_label(knife)
@@ -1345,7 +1287,7 @@ class JoinSplit:
                                           icon="question", parent=self):
                 return False
             new = self.plain_copies(drawn)
-            self.mark_cut_of(new)  # (before they're cut: their pieces keep it)
+            self.mark_cut_of(new)  # before the cut, so the pieces keep it
         done = {}
         for i in targets:
             sh = new[i] if drawn and i in new else self.shapes[i]
@@ -1384,15 +1326,14 @@ class JoinSplit:
         return True
 
     def new_colour_targets(self):
-        """The selected plain notes shapes New colours ▸ works on (pasted / plain notes, pieces; not pictures,
-        masks, merged shapes; not shapes laid in a track: the track's channel wins, hunt 10-26)."""
+        """Selected shapes New colours works on: pasted notes not laid in a track (the track's channel wins). -> shape
+        numbers."""
         return [i for i in sorted(self.sels) if self.lasso_pasted(self.shapes[i]) and not self.shapes[i].get("into")]
 
     def free_slots(self, i, n, given=(), apart=()):
-        """n slots (render's) no other shape's note uses while shape i sounds (first start .. last end), lowest
-        first, within the first 15 / 16 (more = colours sounding already: None); channel 10 only with Use channel
-        10 (app.all16), and last (hunt 10-26). given: (t0, t1, slots) handed out already this go; apart: shapes
-        getting new colours too (their old slots count as free)."""
+        """n free slots (render's) that no other shape's note uses while shape i sounds; lowest first, channel 10 last.
+        given: (t0, t1, slots) already handed out; apart: shapes also getting colours. -> the slots, or None when too
+        few."""
         r = self.rendered
         mine = r[r[:, 5] == i]
         if not len(mine):
@@ -1400,7 +1341,7 @@ class JoinSplit:
         t0, t1 = int(mine[:, 0].min()), int(mine[:, 1].max())
         near = r[~np.isin(r[:, 5], [i, *apart]) & (r[:, 0] < t1) & (r[:, 1] > t0)]
         block = 16 if self.picture_use10 else 15
-        used = set((near[:, 4] % block).tolist())  # (by channel: a later block's slot sounds on the same one)
+        used = set((near[:, 4] % block).tolist())  # by channel: a slot in a later block sounds on the same channel
         for a, b, slots in given:
             if a < t1 and b > t0:
                 used.update(slots)
@@ -1411,16 +1352,13 @@ class JoinSplit:
         return out if len(out) == n else None
 
     def new_colours(self, ch):
-        """New colours ▸ (user 2026-10-24, Slice with shape pieces keep their colours until this): ch None = Next
-        free colours = channels no other shape uses while it sounds (my pick 10-26: by the usual overlap rules
-        pieces cut side by side never clash on a key, so nothing changed), each of its colours one, pinned; ch 1-16
-        = every note on that channel, pinned. Pinned = own_slots True (any Channels mode, like a picture's). One
-        undo step."""
+        """New colours (user 2026-10-24): ch None = each shape's colours get the next free channels; ch 1-16 = all their
+        notes on that channel. Pinned (own_slots). One undo step."""
         got = self.new_colour_targets()
         if not got:
             return
         self.commit_typing()
-        self.colour_edit_leave()  # (a colour step being edited: whole first)
+        self.colour_edit_leave()
         if self.notes_late:
             self.shapes_changed(now=True)
         use10 = bool(self.picture_use10)
@@ -1428,8 +1366,7 @@ class JoinSplit:
         for i in got:
             rows = unpack_notes(self.shapes[i]["notes"])
             olds = np.unique(rows[:, 4])
-            if ch is None:  # (rendered slots: slots10 = the slot rule they were made under; one shape after another,
-                # so shapes picked together get colours apart too, hunt 10-26)
+            if ch is None:  # one shape after another, so shapes picked together get colours apart too
                 free = self.free_slots(i, len(olds), given, got)
                 if free is None:
                     self.status.config(text=tr("join_split.new_none"))
@@ -1438,12 +1375,12 @@ class JoinSplit:
                 if len(mine):
                     given.append((int(mine[:, 0].min()), int(mine[:, 1].max()), free))
                 plans[i] = (dict(zip(olds.tolist(), free)), use10)
-            else:  # (slots10 True: slot k = channel k; else channel 10 skipped)
+            else:  # slots10 True: slot k = channel k; else channel 10 is skipped
                 plans[i] = ({t: 9 if ch == 10 else SKIP10.index(ch - 1) for t in olds.tolist()}, ch == 10)
         self.push_undo(name=tr("join_split.new_colours"))
         for i, (to, rule) in plans.items():
             sh = self.shapes[i]
-            sh["paste"] = uuid.uuid4().hex[:12]  # (no longer shares channels with the other pieces of its paste)
+            sh["paste"] = uuid.uuid4().hex[:12]  # new paste id: no longer shares channels with the other pieces
             rows = unpack_notes(sh["notes"]).copy()
             rows[:, 4] = [to[t] for t in rows[:, 4].tolist()]
             sh["notes"] = pack_notes(rows)
@@ -1451,28 +1388,27 @@ class JoinSplit:
                 sh["cc"] = pack_cc([(e[0], to.get(e[1], e[1]), e[2], e[3]) for e in unpack_cc(sh["cc"])])
             sh["own_slots"], sh["slots10"] = True, rule
             if ch is not None:
-                sh.pop("strips", None)  # (one channel: Channel per strip has nothing left to do)
+                sh.pop("strips", None)  # one channel: Channel per strip has nothing to do
         self.shapes_changed()
         self.status.config(text=trn("join_split.new_free_done", len(got), n=len(got)) if ch is None else
                            trn("join_split.new_channel_done", len(got), n=len(got), ch=ch))
 
     def reverse_targets(self):
-        """The New colours ▸ shapes Reverse track order can turn round: 2+ colours, no Channel per strip (its
-        strips pick the channels, the colours wouldn't count) and colours that play apart in this Channels mode
-        (app.colours_apart: else nothing changes until Multi channel, hunt 11-06). With Colours Shuffle / Scattered
-        / Clumps on it turns round the colours they show (a colour step in the order, PLAN.md stage B)."""
+        """Selected shapes Reverse track order can turn round: 2+ colours playing apart in this Channels mode, no
+        Channel per strip. With Colours Shuffle / Scattered / Clumps on, it turns the colours shown round. -> shape
+        numbers."""
         plain = set(self.new_colour_targets())
         return [i for i in sorted(self.sels) if (i in plain or self.reverse_drawn(i)) and self.reverse_why(i) is None]
 
     def reverse_drawn(self, i):
-        """Shape i is a drawn shape Reverse track order keeps as a colour step of its own (PLAN.md stage E, user
-        2026-11-10: no Turn into plain notes needed): not plain notes, a Hz bass, a mask or a picture."""
+        """Shape i is a drawn shape Reverse keeps as its own colour step (user 2026-11-10: no Turn into plain notes
+        needed): not plain notes, Hz bass, mask or picture."""
         sh = self.shapes[i]
         return "notes" not in sh and can_recolour(sh) and not is_mask(sh) and "picture" not in sh \
             and not sh.get("into")
 
     def reverse_colours(self, i):
-        """Shape i's colours before Recolour (its stored ones; a drawn shape's as it makes them), any rounds."""
+        """Shape i's colours before Recolour, all rounds: stored ones, or a drawn shape's as it makes them."""
         sh = self.shapes[i]
         if "notes" in sh:
             return unpack_notes(sh["notes"])[:, 4]
@@ -1480,7 +1416,7 @@ class JoinSplit:
         return np.zeros(0, np.int64) if tracks is None else np.asarray(tracks, np.int64)
 
     def reverse_why(self, i):
-        """Why shape i can't be reversed: None (it can) or "no" (one colour, Channel per strip, colours playing
+        """Why shape i can't be reversed: None when it can, else "no" (one colour, Channel per strip, or colours playing
         together in this mode)."""
         from window.app import colours_apart
         sh = self.shapes[i]
@@ -1491,10 +1427,8 @@ class JoinSplit:
         return None
 
     def reverse_tracks(self):
-        """Reverse track order (tester 11-04 + user 11-05 picked A: the cut piece's right-click, beside New
-        colours ▸; any plain notes): each selected shape's colours turned round, its first <-> its last (like the
-        Stir area's "reverse", on the whole shape). Same colours, same paste (it stays on the tracks it had, in
-        the other order); CC passengers stay with their tracks. One undo step."""
+        """Reverse track order (tester 11-04, user 2026-11-05): each selected shape's colours turned round, first and
+        last swapped. Same paste, CC stays with its tracks. One undo step."""
         got = self.reverse_targets()
         if not got:
             return
@@ -1504,7 +1438,7 @@ class JoinSplit:
         self.push_undo(name=tr("join_split.reverse_tracks"))
         for i in got:
             sh = self.shapes[i]
-            if "notes" not in sh:  # (a drawn shape: only a Reverse step in its Recolour, nothing stored swaps)
+            if "notes" not in sh:  # drawn shape: only a Reverse step in its Recolour; nothing stored swaps
                 t = self.reverse_colours(i)
                 rc = reversed_rc(sh.get("recolour"), t, {}, self.all16())
                 if rc:
@@ -1514,13 +1448,12 @@ class JoinSplit:
                 continue
             rows = unpack_notes(sh["notes"]).copy()
             low = rows[:, 4] % ROUND
-            lap = rows[:, 4] - low  # (each note's round stays)
+            lap = rows[:, 4] - low  # each note keeps its round
             olds = np.unique(low)
-            new = olds[::-1][np.searchsorted(olds, low)]  # (the WHOLE list turned round, colour sets too: user 11-09
-            # expected the track list flipped top to bottom; per set was only needed before "turned" below)
-            if is_recoloured(sh):  # (the Stir told: it stirs from the colours before and swaps its result the same
-                # way, so the pattern stays exactly, tracks turned round; stirring the swapped colours made another
-                # one, sweep 11-06: even an extra track. A Reverse step at the end of the order: recolour.reversed_rc)
+            new = olds[::-1][np.searchsorted(olds, low)]  # the whole colour list turned round, colour sets too (user
+            # 2026-11-09: the track list flips top to bottom)
+            if is_recoloured(sh):  # Stir works from the colours before and swaps its result the same way: pattern stays
+                # (recolour.reversed_rc).
                 swap = {int(a): int(b) for a, b in zip(olds.tolist(), olds[::-1].tolist())}
                 rc = reversed_rc(sh["recolour"], rows[:, 4], swap, self.all16())
                 if rc:
@@ -1530,12 +1463,12 @@ class JoinSplit:
             rows[:, 4] = lap + new
             sh["notes"] = pack_notes(rows)
         self.shapes_changed()
-        self.sync_recolour()  # (the Colour effects window lists the new Reverse step)
+        self.sync_recolour()  # so the Colour effects window lists the new Reverse step
         self.status.config(text=trn("join_split.reverse_done", len(got), n=len(got)))
 
     def lasso_magnet_notes(self):
-        """The notes a Magnetic lasso clings to: those it can cut as they are (pasted notes, lines; with Select boxes
-        kept: only what they selected), (start, end, key) ticks."""
+        """The notes a Magnetic lasso clings to, as (start, end, key) rows; with Select boxes kept, only what they
+        selected."""
         targets = sorted(self.sels) if self.roll.kept_box() else self.shown_shapes()
         got = [np.asarray(self.notes_of(self.shapes[i]))[:, :3] for i in targets
                if self.lasso_pasted(self.shapes[i]) or self.lasso_line(self.shapes[i])]
@@ -1543,38 +1476,38 @@ class JoinSplit:
         return np.concatenate(got).astype(np.int64) if got else np.zeros((0, 3), np.int64)
 
     def lasso_pasted(self, sh):
-        """Pasted notes the lasso (and Slice) cut as they are: not masks (never cut, hunt 10-23)."""
+        """Pasted notes the lasso and Slice cut as they are; not masks."""
         return (sh["kind"] == "custom" and "notes" in sh and "picture" not in sh and "merge" not in sh
                 and not sh.get("text") and not sh.get("hz") and not is_mask(sh))
 
     def lasso_line(self, sh):
-        """A line the lasso cuts as a line (Slice's way): line kinds without note tool pages / glue; not masks."""
+        """A line the lasso cuts as a line: line kinds without note tool pages or glue; not masks."""
         return sh["kind"] in LINE_KINDS and not tooled(sh) and not is_mask(sh)
 
     def lasso_drawn(self, sh):
-        """A shape the lasso turns into plain notes before cutting it (Turn into plain notes' kinds)."""
+        """A shape the lasso turns into plain notes before cutting it."""
         return not self.lasso_pasted(sh) and not self.lasso_line(sh) and ("notes" not in sh or sh.get("merge")) \
             and "picture" not in sh and not is_mask(sh)
 
     def lasso_line_pieces(self, sh, loop, boxes):
-        """A line cut where the loop crosses it (inside the kept boxes): its pieces, those inside the loop marked
-        "_inside"; True = wholly inside (not cut); None = the loop doesn't take it in."""
+        """A line cut where the loop crosses it: its pieces, inside ones marked "_inside". True = wholly inside, not
+        cut; None = the loop doesn't take it."""
         roll = self.roll
         path = np.asarray(cached_path(sh), float).reshape(-1, 2)
 
         def boxed(pt):
             return boxes is None or any(min(b[0], b[2]) <= pt[0] <= max(b[0], b[2])
                                         and min(b[1], b[3]) <= pt[1] <= max(b[1], b[3]) for b in boxes)
-        knife = isinstance(loop, dict)  # (a knife's spans: lines are made plain notes first, never here)
+        knife = isinstance(loop, dict)  # a knife's spans: lines were made plain notes first
         if knife:
             hits = [(None, pt, way) for pt, way in loop_crossings(path, loop) if boxed(pt)]
-        else:  # (each crossing's spot on the whole's path itself, sliced.line_crossings: by the nearest point a
-            # spiral passing close to itself was cut at another loop's crossing, case 872320488)
+        else:  # each crossing's spot on the whole's own path, so a spiral passing close to itself isn't cut at another
+            # loop's crossing
             got = source(sh)
             src = got[0] if got else sh
             hits = [(k * BIG + u, pt, way) for k, p in enumerate(paths_of(src))
                     for u, pt, way in loop_crossings(p, loop, spots=True) if boxed(pt)]
-        for b in boxes or ():  # (the kept boxes' edges inside the loop cut it too, like the notes; hunt 10-23)
+        for b in boxes or ():  # the kept boxes' edges inside the loop cut it too
             b0, b1, p0, p1 = min(b[0], b[2]), max(b[0], b[2]), min(b[1], b[3]), max(b[1], b[3])
             for a, c in (([b0, p0], [b1, p0]), ([b1, p0], [b1, p1]), ([b1, p1], [b0, p1]), ([b0, p1], [b0, p0])):
                 way = [c[0] - a[0], c[1] - a[1]]
@@ -1589,19 +1522,19 @@ class JoinSplit:
         for u, pt, way in hits:
             at = SimpleNamespace(x=roll.t2x(pt[0]), y=roll.p2y(pt[1]), state=0)
             if u is None:
-                k = min(range(len(pieces)), key=lambda j: self.path_dist(pieces[j], at))  # (the piece it's on)
-            else:  # (the piece holding that spot; none = on a cut already)
+                k = min(range(len(pieces)), key=lambda j: self.path_dist(pieces[j], at))  # the piece it's on
+            else:  # the piece holding that spot; none = already on a cut
                 k = next((j for j, p in enumerate(pieces) if spot_inside(p, u)), None)
                 if k is None:
                     continue
-            mark = {"kind": "slice", "dir": way}  # (its mark along the loop)
-            if not knife:  # (the rows the loop + kept boxes take in there: held notes are cut only on those,
-                # user 2026-11-19, engine.held_cuts)
+            mark = {"kind": "slice", "dir": way}  # the cut's mark along the loop
+            if not knife:  # rows the loop and kept boxes take here: held notes are cut only on those (user 2026-11-19,
+                # engine.held_cuts)
                 mark["rows"] = rows_taken(loop, boxes, float(pt[0]), self.ppq)
             got = self.cut_at(pieces[k], at, mark, exact=True, spot=(float(pt[0]), float(pt[1])), u=u)
             if got:
                 pieces[k:k + 1] = got
-        if len(pieces) == 1:  # (only too near an end to cut)
+        if len(pieces) == 1:  # nothing cut: too near an end
             mid = path_middle(path)
             return True if inside_point(loop, mid) and boxed(mid) else None
         for p in pieces:
@@ -1610,13 +1543,13 @@ class JoinSplit:
                 p["_inside"] = True
         closed = len(path) > 2 and np.hypot(*(path[0] - path[-1])) < 1e-9
         if closed and len(pieces) >= 3 and bool(pieces[0].get("_inside")) == bool(pieces[-1].get("_inside")):
-            # (a closed line's last and first pieces meet at its start: one piece, hunt 10-23)
+            # a closed line's last and first pieces are one piece
             side = bool(pieces[0].get("_inside"))
             got = self.joined_shape([{k: v for k, v in q.items() if k != "_inside"} for q in (pieces[-1], pieces[0])])
             if got is not None and isinstance(got.get("cut"), dict) and not any(
                     q["cut"].get("own_vel") for q in (pieces[-1], pieces[0])):
-                # (fresh pieces of this cut, no velocities given yet (put_pieces gives them): the joined one is fresh
-                # too, not one with its own line; it read that line over its stretch and changed notes' velocities)
+                # fresh pieces with no velocities yet: the joined one stays fresh, else it would read its own line and
+                # change notes' velocities
                 got["cut"].pop("own_vel", None)
             if got is not None:
                 if side:
@@ -1625,13 +1558,12 @@ class JoinSplit:
         return pieces if any(p.get("_inside") for p in pieces) else None
 
     def put_pieces(self, done, plain, name, pick=None):
-        """Cut shapes replaced by their pieces (done: shape number -> pieces; plain: pasted notes, kept as they
-        are), one undo step (name None: the caller's step) -> the pieces' new numbers (pick(piece): only those it says
-        yes to)."""
+        """Replace cut shapes with their pieces, one undo step (name None: the caller's). done: shape number -> pieces;
+        plain: pasted notes kept as they are; pick: keep only pieces it says yes to. -> their new numbers."""
         self.roll.cancel_draft()
         if name is not None:
             self.push_undo(name=name)
-        self.keep_turns(done)  # (user 2026-11-12: cut in-between shapes keep their group's channels)
+        self.keep_turns(done)  # cut in-between shapes keep their group's channels (user 2026-11-12)
         for i, parts in done.items():
             if i not in plain:
                 keyed_pieces(self.shapes[i], parts)
@@ -1643,34 +1575,33 @@ class JoinSplit:
         for i, sh in enumerate(self.shapes):
             parts = done.get(i, [sh])
             whole = span(sh)
-            for p in parts if i in done and i not in plain else ():  # (pasted notes: their notes kept as they were)
+            for p in parts if i in done and i not in plain else ():  # plain pasted notes skip this: their notes stay as
+            # they were
                 piece_velocity(p, sh, span(p), whole, lead="cut" in p)
                 part_glue(p, sh)
                 keep_velocity(p)
                 keep_was(p, sh, span(p), whole)
             if i in done:
-                carry_stops(self, [sh], parts)  # (Sustain's stops put by hand: each piece keeps the ones inside it)
-                carry_subtract(self, sh, parts)  # (Gate subtract's graph across the shape: cut per piece)
-                carry_extend(self, sh, parts)  # (Gate extend's graph too)
+                carry_stops(self, [sh], parts)  # hand-put Sustain stops: each piece keeps those inside it
+                carry_subtract(self, sh, parts)  # Gate subtract's graph: cut per piece
+                carry_extend(self, sh, parts)  # Gate extend's graph: cut per piece too
                 if i not in plain:
-                    carry_recolour(self, sh, parts)  # (each piece keeps the colours it had in the whole)
+                    carry_recolour(self, sh, parts)  # each piece keeps the colours it had in the whole
                 picked += [len(new) + k for k, p in enumerate(parts) if pick is None or pick(p)]
             new += parts
         self.shapes[:] = new
         return picked
 
     def all_rows(self, sh):
-        """A pasted-notes shape's notes and tracks for the Slice / Lasso tools, rows moved past the top key too (they're
-        hidden but kept: a slice mustn't lose them). As they sound, Sustain / Gate subtract done: the pieces sound
-        exactly as before and don't keep those settings (user 2026-10-23: a cut turns them into plain notes;
-        slice._halves). Its own overlaps on a track fixed first when the Channels mode fixes them for it (user
-        2026-11-08: a long quiet note under a loud one shows loud to the long note's end in Single channel; cut there,
-        the right piece went quiet): heard_overlaps."""
-        # ("Keep notes made there": under key 0 / before beat 0 too, cut like the rest)
-        # (made as shown: its own overlaps fixed at the base, before Gate aware flip / pages, as App.notes_tracks
-        # does; fixed only afterwards, a gate flipped paste's runs came out mirrored from other notes, sweep 11-08)
-        # (as App.notes_tracks makes it: outside Multi channel without its Recolour, as shown; sweep 76216109: As
-        # drawn, a cut gave the pieces the Recolour's notes, stacked twins merged + overlaps cut)
+        """A pasted-notes shape's notes and tracks for Slice / Lasso, as they sound: rows past the top key too (hidden
+        but kept: a slice mustn't lose them), Sustain and Gate subtract done (pieces don't keep those settings, user
+        2026-10-23). Its own overlaps are fixed first when the Channels mode does (user 2026-11-08), or a piece goes
+        quiet."""
+        # rows under key 0 or before beat 0 are cut like the rest
+        # made as shown: overlaps fixed before the Gate-aware flip and pages, else a flipped paste's runs came out
+        # mirrored
+        # as App.notes_tracks makes them, without the Recolour outside Multi channel; else a cut gave the pieces the
+        # Recolour's notes
         made = self.notes_cache_key(sh)[0]
         if self.keeps_offrange() and past_edges(sh, self.keys, self.ppq) is not None:
             got = whole_notes_tracks(made, self.ppq, self.keys)
@@ -1683,10 +1614,8 @@ class JoinSplit:
         return self.heard_overlaps(sh, *got, groups=self.single_groups(sh, *got))
 
     def single_groups(self, sh, notes, tracks):
-        """Single channel: each note's slot as shown, so its overlaps are fixed between its tracks sharing a channel
-        too (a plain notes shape with several colours, e.g. Merge leftovers, shows them all on one channel: a cut
-        left the quieter track's note under a cut-off loud one, which then sounded loud; sweep 2026-11-09). None:
-        other modes, one track, a shape not shown (a piece being cut again), or a colour not found as shown."""
+        """Single channel: each note's slot as shown, so overlaps are fixed across tracks sharing a channel. None: other
+        modes, one track, a shape not shown, or a colour not found as shown."""
         if self.channel_mode.get() != "single" or tracks is None or not len(notes):
             return None
         i = next((j for j, s in enumerate(self.shapes) if s is sh), None)
@@ -1698,10 +1627,8 @@ class JoinSplit:
         return shown_slots(rows, np.asarray(notes, np.int64), np.asarray(tracks, np.int64))
 
     def heard_overlaps(self, sh, notes, tracks, groups=None):
-        """A pasted-notes shape's notes and tracks with its own overlaps on each track fixed as the Channels mode fixes
-        them (Single channel; Multi channel only for notes Spiderweb made, or with Remove overlaps; never As drawn,
-        Sustain or held notes), so cut pieces sound as before; else as they are. groups (Single channel: each note's
-        slot as shown, single_groups): fixed per slot instead, tracks kept."""
+        """A pasted-notes shape's notes and tracks with its own overlaps fixed as the Channels mode fixes them (not As
+        drawn, Sustain or held notes), so cut pieces sound as before. groups: fix per slot instead, tracks kept."""
         from notes.engine import keeps_laps
         from notes.sustain import sustain_on
         from window.app import fix_rows
@@ -1717,19 +1644,17 @@ class JoinSplit:
         o = np.lexsort((notes[:, 0], notes[:, 2], grp))
         same = (notes[o[1:], 2] == notes[o[:-1], 2]) & (grp[o[1:]] == grp[o[:-1]])
         if not across and not (same & (notes[o[1:], 0] < notes[o[:-1], 1])).any():
-            return notes, tracks  # (no overlaps: as they are)
-        # (rows kept past the keys ("Keep notes made there") are never fixed when shown: left as they are)
+            return notes, tracks  # no overlaps: as they are
+        # rows past the keys are left as they are
         inside = (notes[:, 2] >= 0) & (notes[:, 2] < self.keys)
         rows = np.column_stack([notes[inside, :4], grp[inside],
                                 who[inside] if groups is not None else np.zeros(int(inside.sum()), np.int64)])
         fixed = fix_rows(rows, rule.get("way", "stretch"))
-        if groups is not None:  # (fixed per slot shown; each note keeps its own track)
+        if groups is not None:  # fixed per slot; each note keeps its own track
             fixed = fixed.copy()
             fixed[:, 4] = fixed[:, 5]
         if across and len(fixed):
-            # (Multi's Remove overlaps: then between its tracks too, in the track list's order = its tracks' order;
-            # Later tracks win turns it round: hunt 2026-11-08, a cut through a quiet note under another track's
-            # stretched loud one went quiet)
+            # Multi's Remove overlaps also between tracks, in track-list order (later tracks win when the rule says so)
             from notes.engine import across_tracks
             rank = -fixed[:, 4] if rule.get("later") else fixed[:, 4]
             fixed = across_tracks(fixed, rank, rule.get("way", "stretch") == "stretch")
@@ -1737,7 +1662,7 @@ class JoinSplit:
         return out, None if tracks is None else np.concatenate([fixed[:, 4], who[~inside]])
 
     def path_dist(self, sh, at):
-        """How far (on screen) the shape's line passes from at."""
+        """Screen distance from at to the shape's line."""
         p = np.asarray(cached_path(sh), float).reshape(-1, 2)
         x, y = self.roll.t2x(p[:, 0]), self.roll.p2y(p[:, 1])
         if len(p) < 2:
@@ -1748,14 +1673,13 @@ class JoinSplit:
         return float(np.hypot(ax + bx * u - at.x, ay + by * u - at.y).min())
 
     def anchor_near(self, pts, seg, at, exact=False):
-        """The segment's anchor the right-click was on (near; exact: right on it), or None."""
+        """The segment's anchor near at (exact: right on it), else None."""
         d, a = min((math.hypot(self.roll.to_xy(pts[3 * a])[0] - at.x, self.roll.to_xy(pts[3 * a])[1] - at.y), a)
                    for a in (seg, seg + 1))
         return a if d <= (ON_PX if exact else TOUCH_PX * self.scale) else None
 
     def nearest_on(self, pts, at):
-        """The spot on the polyline pts (beat, pitch) nearest the click on screen: (segment, 0..1 along it, its
-        length on screen)."""
+        """Polyline (beat, pitch) points and a click: returns (segment, 0..1 along it, segment length on screen)."""
         roll = self.roll
         p = np.array([[roll.t2x(b), roll.p2y(q)] for b, q in pts], float)
         a, ab = p[:-1], p[1:] - p[:-1]
@@ -1766,9 +1690,8 @@ class JoinSplit:
         return j, float(u[j]), float(np.sqrt(L[j]))
 
     def split_line(self, sh, at, exact=False):
-        """A line / polyline / freehand stroke cut in two: at the point right-clicked on, or on the nearest part of
-        it (a freehand stroke: at its nearest drawn point; a straightened one is cut from the straightened line, so
-        the halves look the same, and they're no longer straightened)."""
+        """Two halves of a line / polyline / freehand stroke cut at the click (None at an end); a smoothed stroke loses
+        its smoothing."""
         pts = sh["pts"]
         if sh["kind"] == "free" and sh.get("smooth"):
             pts = [list(p) for p in smooth_path([tuple(p) for p in pts], sh["smooth"], sh.get("k", 1.0))]
@@ -1793,15 +1716,16 @@ class JoinSplit:
         return self.halves(sh, (left, right), kinds)
 
     def split_arc(self, sh, at):
-        """An arc cut in two where it was right-clicked: two arcs on the same circle."""
+        """Two arcs on the same circle, cut at the click; None at an end."""
         k = sh.get("k", 1.0)
         path = arc_points(sh["pts"], k)
         j, u, _ = self.nearest_on(path, at)
-        f = (j + u) / (len(path) - 1)  # (arc_points: evenly round the circle)
+        f = (j + u) / (len(path) - 1)  # share of the way round the arc (arc_points steps evenly, so index share = angle
+        # share)
         got = arc_circle(sh["pts"], k)
 
         def point(f):
-            if got is None:  # (in a straight line)
+            if got is None:  # points in a straight line: no circle
                 (a, _, c) = sh["pts"]
                 return [a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f]
             centre, r, t0, turn = got
@@ -1819,8 +1743,7 @@ class JoinSplit:
         return math.hypot(roll.t2x(p[0]) - roll.t2x(q[0]), roll.p2y(p[1]) - roll.p2y(q[1]))
 
     def halves(self, sh, parts, kinds):
-        """The two halves of a cut shape (their points and kinds), with its other settings; the tumours stay where
-        they were (tumour.split_tumour)."""
+        """Cut shape sh into the given point lists and kinds; other settings copied, tumours split."""
         out = []
         for half, kind in zip(parts, kinds):
             new = copy.deepcopy({key: v for key, v in sh.items() if key not in ("pts", "tumour")})
