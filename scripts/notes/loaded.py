@@ -22,35 +22,32 @@ from files.midi_index import (CC_KINDS, CC_MOST, GO, GRID_MOST, MORE_CC, MORE_CP
 from files.midi_read import HASH_KIND, PIECE, Cancelled, MidiError, MidiFile
 from notes import loaded_map
 
-PIC_COLS = 1024  # a track's own picture: this many columns at most across its notes (+ its key range)
-PLAIN_MOST = 16 << 20  # bytes a file may have to load without the speed-ups (plain Python: ~1-2 MB a second)
-MARK_MOST = 1 << 26  # Keep timing's note ticks are marked this many ticks at a time (a byte each)
-MARK_WINDOWS = 64  # ... in at most this many windows; a longer song: LoadedMidi._sparse_anchors
-SPARE = 2 << 30  # "Keep in memory" only with this much memory left over (user 2026-10-23)
+PIC_COLS = 1024  # columns at most across a track's picture
+PLAIN_MOST = 16 << 20  # max file bytes for plain Python loading (~1-2 MB a second)
+MARK_MOST = 1 << 26  # ticks marked per window (a byte each)
+MARK_WINDOWS = 64  # windows at most; a longer song: LoadedMidi._sparse_anchors
+SPARE = 2 << 30  # "Keep in memory" only with this much memory free (user 2026-10-23)
 TEMPO, NAME, PORT, TIME_SIG, KEY_SIG = 0x51, 0x03, 0x21, 0x58, 0x59
-PAIRING = "fifo"  # how note-ons and note-offs are paired (first on, first off: Domino, user 2026-10-23); saved
+PAIRING = "fifo"  # first on, first off, as Domino (user 2026-10-23); saved in project files
 NO_LANES = (np.zeros(0, np.int64), np.zeros(0, np.int64))
-EXTRACT_ASK, EXTRACT_MOST = 1_000_000, 10_000_000  # Extract: asked past this many notes, refused past that many
-NO_SKIP = np.zeros(0, np.int64)  # (gather_box every=True: no notes left out)
-TAKEN_SPARE = 512 << 20  # bytes of Extract reads kept for boxes no shape holds now (undo / redo: no read again)
-# A small file's overview is narrower (2026-11-28: a 2-note MIDI ending near beat 16,000 took 1.3 GB, a damaged
-# 9 KB one 2.6 GB): buckets across at most file bytes / BYTES_PER_COL, SMALL_COLS at least (GRID_MOST from 16 MB on).
-# Its exact pictures are always quick, so the overview rarely shows. Such a file is walked once first for its
-# length (a moment: it's small), so its buckets are wide enough before the real read.
+EXTRACT_ASK, EXTRACT_MOST = 1_000_000, 10_000_000  # Extract: asks past the first count, refuses past the second
+NO_SKIP = np.zeros(0, np.int64)
+TAKEN_SPARE = 512 << 20  # bytes of Extract reads kept for undo / redo
+# buckets across at most file bytes / BYTES_PER_COL, at least SMALL_COLS (else a tiny file could take GBs); a small file
+# is walked once first for its length.
 SMALL_COLS, BYTES_PER_COL = 4096, 64
 
 
 class TrackInfo:
-    """What the pass found in one track."""
+    """What the loading pass found in one track."""
     __slots__ = ("number", "notes", "zero", "hang", "orphan", "long", "klo", "khi", "first", "end", "last_tick",
                  "chn", "channel", "cp_off", "cp_tick", "cp_run", "cp_ent", "e_q", "e_cnt", "e_end", "e_vel", "m_tick",
                  "m_type", "m_len", "m_data", "name", "pic", "pic_klo", "pic_glo", "pic_pf", "pic_cols", "data",
                  "limit", "stopped", "c_tick", "c_code", "c_kinds", "cc_over")
-    # c_tick / c_code: its CC-type events (midi_index: code = status | data 1 << 8 | data 2 << 16), empty when
-    # cc_over (more in the MIDI than CC_MOST: none kept); c_kinds = [[channel * CC_KINDS + kind, how many]] always
+    # c_tick / c_code: CC events, none if cc_over; c_kinds: [[channel * CC_KINDS + kind, n]], always filled.
 
     def metas(self, kind):
-        """[(tick, data bytes)] of this track's kept meta events of one kind (first META_KEEP bytes)."""
+        """Kept meta events of one kind: [(tick, data bytes)]."""
         at = np.flatnonzero(self.m_type == kind)
         return [(int(self.m_tick[i]), bytes(self.m_data[i, :min(int(self.m_len[i]), META_KEEP)])) for i in at]
 
@@ -59,33 +56,32 @@ class LoadedMidi:
     def __init__(self, mf, mode, G, infos, levels, seconds, edges=None):
         self.mf, self.path, self.mode = mf, mf.path, mode
         self.ppq, self.G = mf.ppq, G
-        self.tracks = infos  # [TrackInfo] in file order
-        self.levels = levels  # [(cnt, top)]: the overview, level n = buckets of G << n ticks
-        # [uint8 like each level's top]: 2 = the top track has a note starting / ending there, 1 = only a track
-        # under it does (edge_levels; the far-zoom picture's edges + shade)
+        self.tracks = infos  # in file order
+        self.levels = levels  # [(cnt, top)] per level; level n = buckets of G << n ticks
+        # uint8 per bucket: 2 = top track has a note start/end there, 1 = a track under it does
         self.edges = edges if edges is not None else [np.zeros(t.shape, np.uint8) for c, t in levels]
-        self.keys = levels[0][0].shape[0]  # 128, or 256 (a 256 keys MIDI)
+        self.keys = levels[0][0].shape[0]  # 128 or 256
         self.seconds = seconds
-        self.from_index = False  # (opened from its saved index, files/midi_saved.py)
+        self.from_index = False  # opened from its saved index (files/midi_saved.py)
         self.notes = sum(t.notes for t in infos)
-        self.end = max((t.end for t in infos if t.notes), default=0)  # the last note's end (ticks)
+        self.end = max((t.end for t in infos if t.notes), default=0)  # last note's end, in ticks
         self.last_tick = max((t.last_tick for t in infos), default=0)
         self.first = min((t.first for t in infos if t.notes), default=0)
-        self._anchors = None  # (anchors(): the note ticks, read once when first needed)
-        # (Extract: notes hidden, set_hidden. skip_all[skip_at[n]:skip_at[n + 1]] = track n's events left out
-        # (sorted byte places); h_* = every hidden note by track, then note-on place; hide_ver = changes count)
+        self._anchors = None  # cache of anchors(), read once
+        # Hidden notes (Extract): h_* by track; skip_all[skip_at[n]:skip_at[n+1]] = track n's events left out; hide_ver
+        # = changes
         self.boxes, self._taken = (), {}
         self.hide_ver = 0
-        self.rechannel = None  # (Track Properties' new channels: per track, -1 = its own; load_extract.sync_channels)
-        self.port_moved = None  # (... new ports, the same way)
-        self.gone = frozenset()  # (tracks removed in the track list: never drawn nor played; the same)
-        self.dense = None  # (Kestrel (GPU)'s read-ahead of the parts too dense to read live: files/play_dense.py)
-        self.cc_over = any(t.cc_over for t in infos)  # (more CC events than CC_MOST: none kept, only counted)
+        self.rechannel = None  # Track Properties' new channels per track; -1 = its own
+        self.port_moved = None  # Track Properties' new ports, same way
+        self.gone = frozenset()  # tracks removed in the track list: never drawn or played
+        self.dense = None  # Kestrel (GPU)'s read-ahead of dense parts (files/play_dense.py)
+        self.cc_over = any(t.cc_over for t in infos)  # more CC events than CC_MOST: none kept, only counted
         self._set_hidden(np.zeros(0, np.int64), *(np.zeros(0, np.int64) for _ in range(6)))
         self._level0 = None
 
     def counts(self):
-        """What the summary says."""
+        """Summary counts as a dict."""
         c = self.mf.counts()
         from files import midi_scan as S
         tempos = int(c[S.C_TEMPO])
@@ -98,7 +94,7 @@ class LoadedMidi:
                 "keys_256": self.keys > 128, "seconds": self.seconds}
 
     def index_bytes(self):
-        """Memory the index + overview take (the tracks' bytes not counted)."""
+        """Bytes the index + overview take (track data not counted)."""
         n = sum(a.nbytes for c, t in self.levels for a in (c, t)) + sum(e.nbytes for e in self.edges)
         for t in self.tracks:
             n += sum(getattr(t, k).nbytes for k in ("cp_off", "cp_tick", "cp_run", "cp_ent", "e_q", "e_cnt", "e_end",
@@ -110,20 +106,16 @@ class LoadedMidi:
         return sum(len(t.data) for t in self.tracks if t.data is not None)
 
     def anchors(self, cancel=None, progress=None):
-        """(note ticks, other ticks): every tick a note starts / ends on, and the ticks of other channel events (CC,
-        bend...) with no note there; sorted int64 arrays (Keep timing's anchors / loose ticks, tempo_file.keep_gaps).
-        One read of every track (from memory when kept), remembered; a song longer than MARK_MOST ticks is read a
-        window of ticks at a time (memory by the window, never by the song's length: hunt 2026-10-24, a song
-        ending 537 M ticks on took 1.1 GB). cancel() True = Cancelled; progress(done, total) in bytes."""
+        """Note ticks and other ticks as sorted arrays; cancel() True stops it; progress(done, total) in bytes."""
         if self._anchors is not None:
             return self._anchors
         loops = speed.loops()
         marks = loops.midi_note_ticks if loops else midi_scan.note_ticks
         mf, done = self.mf, 0
-        span = self.end + 1  # (past the last note's end nothing is an anchor: events there move along with it)
+        span = self.end + 1  # past the last note end nothing is an anchor
         size = min(span, MARK_MOST)
         windows = range(0, span, size)
-        if len(windows) > MARK_WINDOWS:  # (a huge-tick MIDI: millions of windows, each a read of every track)
+        if len(windows) > MARK_WINDOWS:  # a huge-tick song: too many windows, so _sparse_anchors
             self._anchors = self._sparse_anchors(cancel, progress)
             return self._anchors
         total = sum(t.size for t in mf.tracks if t.whole) * len(windows)
@@ -135,7 +127,7 @@ class LoadedMidi:
             for base in windows:
                 mark.fill(0)
                 for t, info in zip(mf.tracks, self.tracks):
-                    if not t.whole:  # (damaged: tempo work is locked for the file)
+                    if not t.whole:  # damaged: tempo work locked for the file
                         continue
                     st = np.zeros(midi_scan.NT_SIZE, np.int64)
                     if info.data is not None:
@@ -165,11 +157,8 @@ class LoadedMidi:
         return self._anchors
 
     def _sparse_anchors(self, cancel=None, progress=None):
-        """anchors() for a song of very many ticks (huge-tick MIDIs: 60 M BPM at PPQ 32767 = 2^48 ticks; the
-        windows of marks never ended): the events read in order by the playback reader (play_loaded.LoadedPlayer's
-        _read, every playable track, hidden notes too: they are in the file), a window of ticks at a time, empty
-        stretches stepped over to the next event, each window's ticks kept once. Memory by the window and the
-        anchors found, time by the events. The same answers as the marks on every whole track."""
+        """anchors() for a song of very many ticks: reads events in order, window by window, skipping empty stretches;
+        same answers."""
         from files.play_loaded import WANT, LoadedPlayer, _Scratch
         lp = LoadedPlayer(self, None, None)
         lp._sc = _Scratch(self.path if self.mode != "memory" else None)
@@ -178,11 +167,11 @@ class LoadedMidi:
         try:
             lp._table()
             whole = np.array([self.mf.tracks[int(n)].whole for n in lp.num], bool)
-            lp.sk = np.zeros(0, np.int64)  # (no event left out: hidden notes are in the file)
+            lp.sk = np.zeros(0, np.int64)  # no event left out: hidden notes are in the file
             lp.sk_end = np.zeros(len(lp.num), np.int64)
-            lp.off = ~whole  # (a damaged track: none, as the marks)
+            lp.off = ~whole  # damaged tracks: none, as the marks
             lp._placed(0)
-            lp.sk_i[:] = 0  # (places in the empty skip list)
+            lp.sk_i[:] = 0
             total = int(lp.limit.sum()) or 1
             w0, span, end = 0, max(1, self.ppq), self.end
             while w0 <= end:
@@ -193,7 +182,7 @@ class LoadedMidi:
                     break
                 w1 = min(w0 + span, end + 1)
                 todo = np.flatnonzero(live & (lp.nxt < w1))
-                if not len(todo):  # (nothing until the next event: straight there)
+                if not len(todo):  # nothing until the next event: jump there
                     nx = lp.nxt[live]
                     nx = nx[nx >= 0]
                     if not len(nx):
@@ -202,7 +191,7 @@ class LoadedMidi:
                     continue
                 kept = [a.copy() for a in (lp.pos, lp.tick, lp.run, lp.nxt, lp.want, lp.done, lp.sk_i)]
                 got = lp._read(todo, w1, None if w1 - w0 <= 1 else 4 * WANT)
-                if got is None:  # (too many events: a shorter window from the same place)
+                if got is None:  # too many events: retry a shorter window from the same place
                     lp.pos, lp.tick, lp.run, lp.nxt, lp.want, lp.done, lp.sk_i = kept
                     span = max(1, (w1 - w0) // 4)
                     continue
@@ -223,12 +212,12 @@ class LoadedMidi:
         return n.astype(np.int64), np.setdiff1d(o, n).astype(np.int64)
 
     def link(self):
-        """What a project file keeps to find this MIDI again and know it's the same (never its notes)."""
+        """What a project keeps to find this MIDI again (never its notes)."""
         return {"path": self.path, "size": self.mf.size, "mtime": self.mf.mtime, "hash": file_hash(self.mf),
                 "mode": self.mode, "ppq": self.ppq, "pairing": PAIRING}
 
     def _set_hidden(self, trk, s, e, lane, vel, on, off):
-        """The hidden notes (Extract) as the readers want them: sorted by track then note-on place."""
+        """Sort the hidden notes by track, then note-on place."""
         o = np.lexsort((on, trk))
         self.h_trk, self.h_s, self.h_e, self.h_lane, self.h_vel, self.h_on, self.h_off = (
             a[o] for a in (trk, s, e, lane, vel, on, off))
@@ -241,23 +230,21 @@ class LoadedMidi:
         self.skip_at = np.searchsorted(ev_t[o], np.arange(n + 1)).astype(np.int64)
 
     def frozen(self, hide=True, spare=()):
-        """This MIDI with the notes hidden now kept as they are (an export in the background: undo / Extract while
-        it runs change nothing in it); hide False = nothing hidden (exported as loaded). spare: box keys (box_key)
-        whose notes are NOT hidden (an Extract left as it was: its notes stay in the file as they are, group D)."""
+        """Copy with the hidden notes frozen (undo / Extract during a background export change nothing in it); hide
+        False = none hidden; spare: box keys whose notes stay visible."""
         return Frozen(self, hide, spare)
 
     def skip_of(self, n):
-        """Track n's hidden events (sorted byte places in the track)."""
+        """Track n's hidden events: sorted byte places."""
         return self.skip_all[self.skip_at[n]:self.skip_at[n + 1]]
 
     def hidden_open(self, n, at):
-        """(lanes, counts) of track n's hidden notes sounding at byte place at (note-on before it, note-off at or
-        after it / never): a read starting there takes them off its checkpoint's counts."""
+        """(lanes, counts) of track n's hidden notes sounding at byte place at."""
         a, z = self.h_at[n], self.h_at[n + 1]
         if a == z:
             return NO_LANES
         on, off = self.h_on[a:z], self.h_off[a:z]
-        k = int(np.searchsorted(on, at))  # (note-ons before it)
+        k = int(np.searchsorted(on, at))
         open_ = (off[:k] >= at) | (off[:k] < 0)
         if not open_.any():
             return NO_LANES
@@ -268,7 +255,7 @@ class LoadedMidi:
 
 
 class Frozen:
-    """LoadedMidi.frozen's: everything as lm's, the hidden notes as they were when made."""
+    """A frozen view of lm with its hidden notes as they were when made."""
     skip_of, hidden_open = LoadedMidi.skip_of, LoadedMidi.hidden_open
 
     def __init__(self, lm, hide, spare=()):
@@ -279,7 +266,7 @@ class Frozen:
             src.tracks = lm.tracks
             z = np.zeros(0, np.int64)
             LoadedMidi._set_hidden(src, z, z, z, z, z, z, z)
-        elif got:  # (every hidden note but the spared boxes')
+        elif got:  # every hidden note but the spared boxes'
             src.tracks = lm.tracks
             code = lm.h_trk * (1 << 40) + lm.h_on
             spared = np.concatenate([g["trk"] * (1 << 40) + g["on"] for g in got])
@@ -294,20 +281,18 @@ class Frozen:
 
 
 def track_port(t):
-    """A loaded track's port number (its first FF 21; none = 0)."""
+    """Port of a track (its first FF 21 event; 0 if none)."""
     got = t.metas(PORT)
     return got[0][1][0] if got and got[0][1] else 0
 
 
 def port_numbers(lm):
-    """Each track's port number (track_port)."""
+    """Port of every track, as an array."""
     return np.array([track_port(t) for t in lm.tracks], np.int64)
 
 
 def file_tempos(lm):
-    """The file's own tempo as players read it: [(tick, us)], each a change (the same as the one before = none);
-    several on one tick (a list copied into several tracks): the last in the file wins. Remembered (the pane asks
-    at every redraw)."""
+    """The file's tempo changes as [(tick, us)]; on one tick the last in the file wins. Cached on lm."""
     if getattr(lm, "_file_tempos", None) is not None:
         return lm._file_tempos
     got = {}
@@ -324,24 +309,20 @@ def file_tempos(lm):
 
 
 def conductor_line(lm):
-    """The file's tempos, time and key signatures as a Conductor pane line (notes/tempo.py; group C step 8): each
-    tempo change a held point at its tick, its BPM exactly the file's (60,000,000 / us); a tempo the same as the one
-    before it is no new point; several on one tick (a list copied into several tracks): the last in the file wins,
-    as players read them. Before the first one: MIDI's 120."""
+    """Conductor line from the file's tempos, time and key signatures."""
     from notes.meter import clean_keysigs, clean_sigs
     from notes.tempo import clean_tempo, empty
     ppq = lm.ppq or 480
 
     def every(kind):
         got = {}
-        for t in lm.tracks:  # (file order: a later track's on the same tick wins)
+        for t in lm.tracks:  # later tracks win on one tick
             for tick, data in t.metas(kind):
                 got[tick] = data
         return sorted(got.items())
     line = empty()
     for tick, us in file_tempos(lm):
-        # (the exact beat, never rounded: the file's tick is the first one at or after it, tempo.beat_tick; rounded,
-        # a tick off a round beat came out a tick late, hunt 2026-10-24)
+        # exact beat, never rounded (rounding put ticks a tick late)
         line["points"].append([tick / ppq, 60_000_000 / us, "hold", "", "lin", False, [0.5, 0.5]])
     line["sigs"] = clean_sigs([[round(tick / ppq, 9), d[0], 2 ** d[1]] for tick, d in every(TIME_SIG)
                                if len(d) >= 2 and d[1] <= 7])
@@ -351,12 +332,8 @@ def conductor_line(lm):
 
 
 def moved_conductor(lm, saved, tempo, base=120.0):
-    """conductor_line for a MIDI whose bars were changed (saved = app.loaded_map; "Use it as it is now" keeps those
-    changes on the same bars, user 2026-11-14): OUTSIDE the changed bars the file's tempos at their shown ticks
-    (the moves only shift there); INSIDE them the project's own Conductor line kept (what the change made: tempo x
-    factor, short BPM changes, catch-ups), the file's tempo back on each changed stretch's end (hunt 2026-11-14,
-    user picked A: scaling the file's tempos there lost the factor and carried a scaled one on past the bars). The
-    time / key signatures the project has now (they ARE the changes)."""
+    """conductor_line for a MIDI with changed bars (saved = app.loaded_map): outside them the file's tempos at shown
+    ticks, inside the project's own line (user 2026-11-14)."""
     from notes import tempo as T
     from notes.tempo import clean_tempo
     line = conductor_line(lm)
@@ -367,7 +344,7 @@ def moved_conductor(lm, saved, tempo, base=120.0):
     if chain and ft:
         at = loaded_map.map_ticks(chain, np.array([x for x, _ in ft], np.int64)).tolist()
         got = {}
-        for x, (_, us) in zip(at, ft):  # (two on one shown tick: the later one, as players read them)
+        for x, (_, us) in zip(at, ft):  # two on one shown tick: the later wins
             got[x] = us
         line["points"] = [[x / ppq, 60_000_000 / us, "hold", "", "lin", False, [0.5, 0.5]]
                           for x, us in sorted(got.items())]
@@ -379,7 +356,7 @@ def moved_conductor(lm, saved, tempo, base=120.0):
             keep_catch += [c for c in catch if a / ppq - 1e-9 <= c[0] < b / ppq - 1e-9]
         line["catch"] = sorted(keep_catch, key=lambda c: c[0])
         T.drop_loose(line["points"])
-        if "every" in tempo:  # (the kept ramps' Interval)
+        if "every" in tempo:  # Interval of the kept ramps
             line["every"] = tempo["every"]
     line["sigs"] = json.loads(json.dumps(tempo.get("sigs") or line["sigs"]))
     line["keysigs"] = json.loads(json.dumps(tempo.get("keysigs") or line["keysigs"]))
@@ -387,8 +364,7 @@ def moved_conductor(lm, saved, tempo, base=120.0):
 
 
 def _spliced(pts, own, a, b, base):
-    """pts with beats a .. b taken from own (both lines cut there looking the same: tempo.split_at): pts before a,
-    own's last point on a and everything to b, own's first point on b (a glide arriving), then pts from b on."""
+    """pts with beats a..b taken from own; pts from b on after that"""
     from notes import tempo as T
     pts, own = json.loads(json.dumps(pts)), json.loads(json.dumps(own))
     for x in (a, b):
@@ -401,43 +377,40 @@ def _spliced(pts, own, a, b, base):
 
 
 def _from(pts, b):
-    """pts' points from beat b on (on b: the last one, the tempo leaving b)."""
+    """pts from beat b on; on b only the last point"""
     on = [p for p in pts if abs(p[0] - b) < 1e-9]
     return on[-1:] + [p for p in pts if p[0] > b + 1e-9]
 
 
-CONDUCTOR_KEYS = ("points", "catch", "sigs", "keysigs")  # (what a Conductor line changes in the file)
+CONDUCTOR_KEYS = ("points", "catch", "sigs", "keysigs")  # what a Conductor line can change in the file
 
 
 def same_conductor(tempo, line, keys=CONDUCTOR_KEYS):
-    """The Conductor pane's line is still the file's own (conductor_line): its export copies the file as it is."""
+    """True if the Conductor line is still the file's own."""
     return all(json.dumps((tempo or {}).get(k) or []) == json.dumps(line.get(k) or []) for k in keys)
 
 
 def tempo_tracks(lm, kinds=(TEMPO,)):
-    """The numbers of the tracks holding meta events of these kinds (the file's tempo list: often copied into
-    several tracks)."""
+    """Numbers of the tracks holding meta events of these kinds."""
     return [t.number for t in lm.tracks if np.isin(t.m_type, kinds).any()]
 
 
 def tempo_new(lm, tempo):
-    """The Conductor's TEMPO (points / catch-ups, Keep timing too) isn't the file's own: its tempo events are
-    written again (a signature changed alone leaves them as they are, hunt 2026-10-24)."""
+    """True if the Conductor's tempo differs from the file's; its tempo events are then written again."""
     return not same_conductor(tempo, conductor_line(lm), ("points", "catch"))
 
 
-RETIME_ARRAYS_FROM = 4096  # a plan with this many tempo events + time signatures or more: retime_for's arrays
+RETIME_ARRAYS_FROM = 4096  # events + signatures from which retime_for uses arrays
 
 
 def _meta_table(rows, w):
-    a = getattr(rows, "arr", None)  # (tempo_file.Rows' own table)
+    a = getattr(rows, "arr", None)  # tempo_file.Rows keeps its table in .arr
     return np.asarray(a if a is not None else list(rows), np.int64).reshape(-1, w)
 
 
 def _meta_inserts(plan, tempo_on, sigs_on, targets, lm):
-    """retime_for's inserts for many events as (ticks, starts, bytes) arrays, the same events in the same order as
-    its lists: tempo, then time, then key signatures, sorted by tick keeping that order (fit bar lines D2)."""
-    parts = {}  # (track -> [(ticks, rows of bytes (n, 7), sizes)] in the order the lists added them)
+    """retime_for's inserts as (ticks, starts, bytes) arrays, same order as its lists; sorted by tick."""
+    parts = {}  # track -> [(ticks, bytes (n, 7), sizes)]
 
     def rows(t, cols):
         b = np.zeros((len(t), 7), np.uint8)
@@ -469,20 +442,16 @@ def _meta_inserts(plan, tempo_on, sigs_on, targets, lm):
 
 
 def retime_for(lm, tempo, plan, targets, bp=False):
-    """midi_copy.Retime for exporting lm with a changed Conductor line (plan = tempo_file.file_plan's). A changed
-    tempo: the file's tempo events left out, the new list put into each of targets (track numbers). Changed time /
-    key signatures (or Keep timing moving the bars): the file's left out, the new ones put into the first track
-    that had any (else targets' first). With Keep timing every event moved by the plan's map; bp (given): the map
-    to use instead (loaded_map.export_bp: Change visual time signature's moves + Keep timing's; None = none). What
-    didn't change stays exactly as the file has it."""
+    """midi_copy.Retime for exporting lm with a changed Conductor line; targets = track numbers for new tempo events; bp
+    = time map (default: the plan's). Unchanged events stay as in the file."""
     from files.midi_copy import Retime
     if bp is False:
         bp = plan["bp"]
     keep_map = bp is not None
-    tempo_on = tempo_new(lm, tempo) or keep_map  # (events moved: the file's tempos would land wrong)
+    tempo_on = tempo_new(lm, tempo) or keep_map  # a moved map: the file's tempos would land wrong
     sigs_on = not same_conductor(tempo, conductor_line(lm), ("sigs", "keysigs")) or keep_map
     drop = ([TEMPO] if tempo_on else []) + ([TIME_SIG, KEY_SIG] if sigs_on else [])
-    if len(plan["events"]) + len(plan["sigs"]) >= RETIME_ARRAYS_FROM:  # (millions of fitted bars: arrays, D2)
+    if len(plan["events"]) + len(plan["sigs"]) >= RETIME_ARRAYS_FROM:  # millions of bars: arrays, not lists
         inserts = _meta_inserts(plan, tempo_on, sigs_on, targets, lm)
         return Retime(bp if keep_map else None, drop, inserts, tempo_tracks(lm, tuple(drop)) if drop else [])
     inserts = {}
@@ -497,14 +466,13 @@ def retime_for(lm, tempo, plan, targets, bp=False):
         inserts[n] += [(t, b"\xff\x59\x02" + int(sf).to_bytes(1, "big", signed=True) + bytes([1 if mi else 0]))
                        for t, sf, mi in plan["keys"]]
     for events in inserts.values():
-        events.sort(key=lambda e: e[0])  # (stable: on one tick the tempo first)
+        events.sort(key=lambda e: e[0])  # stable: on one tick the tempo goes first
     return Retime(bp if keep_map else None, drop, inserts, tempo_tracks(lm, tuple(drop)) if drop else [])
 
 
 def _lane_tops(e, lane):
-    """Each lane's latest end so far (e, lane: int64, sorted by lane): ends counted from the earliest + lane x 2^50
-    in one go when they span under 2^50 ticks (lanes < 4096: inside 64 bits), else lane by lane (huge-tick songs:
-    ticks up to 2^52)."""
+    """Each lane's latest end so far (e sorted by lane). One pass when ticks span under 2^50 (lanes < 4096 fit 64 bits),
+    else lane by lane."""
     if not len(e):
         return e.copy()
     lo = int(e.min())
@@ -519,15 +487,9 @@ def _lane_tops(e, lane):
 
 
 def own_hits(lm, s, e, lane, cancel=None, progress=None, bp=None):
-    """How many of Spiderweb's own notes (starts s, ends e, lanes = channel x 256 + key; the file's ticks) sound at
-    the same time as a loaded note on the same channel + key (the export's heads-up: players can cut those, plan
-    step 10). Each track is read only over the own notes' time, from its checkpoint before. A track given a new
-    channel in Track Properties (lm.rechannel) counts on it, removed ones (lm.gone) not at all. cancel() True =
-    Cancelled; progress(done, total) in bytes.
-    bp = (anchors, where they go) when Change visual time signature moved the loaded MIDI (loaded_map.export_bp with
-    no Keep timing: one link, or anchors at every note tick of the file): s / e are then SHOWN ticks, and the track's
-    ticks are compared through bp (busy_hits maps each event, rewrite's rule), so the count is the one the exported
-    file gives loaded again. None = the file's own ticks, the old path untouched."""
+    """How many of Spiderweb's own notes (s, e, lane = channel x 256 + key) sound with a loaded note on the same channel
+    + key. cancel() True = Cancelled; progress(done, total) in bytes; bp = (anchors, where they go) for a moved MIDI (s,
+    e then shown ticks)."""
     n = len(s)
     if not n:
         return 0
@@ -540,7 +502,7 @@ def own_hits(lm, s, e, lane, cancel=None, progress=None, bp=None):
         bp_n = bp_f = np.zeros(1, np.int64)
         chain = None
 
-    def prepared(s, e, lane):  # (sorted by lane, then start: (s, e, lane, lane_at, top, their order))
+    def prepared(s, e, lane):  # returns (s, e, lane, lane_at, top, order), sorted by lane then start
         order = np.lexsort((s, lane))
         s, e, lane = (np.ascontiguousarray(a[order], np.int64) for a in (s, e, lane))
         lane_at = np.searchsorted(lane, np.arange(QS + 1)).astype(np.int64)
@@ -550,26 +512,26 @@ def own_hits(lm, s, e, lane, cancel=None, progress=None, bp=None):
     whole = prepared(s, e, lane)
     t0, t1 = int(s.min()), int(e.max())
     k_lo, k_hi = int((lane & 255).min()), int((lane & 255).max())
-    hit = np.zeros(n, np.uint8)  # (in the given order)
+    hit = np.zeros(n, np.uint8)  # in the given order
     loops = speed.loops()
     busy = loops.midi_busy_hits if loops else midi_scan.busy_hits
     mf = lm.mf
     moved = lm.rechannel
     jobs = []
     for num, t in enumerate(lm.tracks):
-        if use_map:  # (the track's span as shown: nothing of it can meet an own note outside t0 .. t1)
+        if use_map:  # track's span as shown: no overlap outside t0..t1
             t_first, t_end = (int(loaded_map.apply_link(bp_n, bp_f, np.int64(x))) for x in (t.first, t.end))
         else:
             t_first, t_end = t.first, t.end
         if (not t.notes or num in lm.gone or t_end <= t0 or t_first >= t1 or t.khi < k_lo or t.klo > k_hi
                 or not len(t.cp_off)):
             continue
-        if use_map:  # (a checkpoint strictly before the first file tick shown at t0: its shown tick is before t0)
+        if use_map:  # a checkpoint before t0 as shown
             j = max(0, int(np.searchsorted(t.cp_tick, first_at(chain, t0), "left")) - 1)
         else:
             j = max(0, int(np.searchsorted(t.cp_tick, t0, "right")) - 1)
         if moved is not None and num < len(moved) and moved[num] >= 0:
-            # (its notes all on the new channel: the own notes there, read as if on each channel it was written on)
+            # all its notes moved: read as on each channel it was written on
             mine = np.flatnonzero(lane >> 8 == moved[num])
             for ch in np.flatnonzero(t.chn).tolist():
                 if len(mine):
@@ -582,13 +544,13 @@ def own_hits(lm, s, e, lane, cancel=None, progress=None, bp=None):
     with open(mf.path, "rb") as f:
         watch = mf.watch()
         for num, t, j, start, (s, e, lane, lane_at, top), back in jobs:
-            got = np.zeros(len(s), np.uint8)  # (hit, in this job's order)
+            got = np.zeros(len(s), np.uint8)  # in this job's order
             cnt, since = np.zeros(QS, np.int64), np.zeros(QS, np.int64)
             e0, e1 = t.cp_ent[j], t.cp_ent[j + 1]
             qs = t.e_q[e0:e1].astype(np.int64)
             cnt[qs] = t.e_cnt[e0:e1]
             since[qs] = (loaded_map.apply_link(bp_n, bp_f, t.cp_tick[j]) if use_map else t.cp_tick[j])
-            lanes, counts = lm.hidden_open(num, start)  # (extracted: not sounding)
+            lanes, counts = lm.hidden_open(num, start)  # extracted notes are not sounding
             cnt[lanes] -= counts
             skip = lm.skip_of(num)
             st = np.zeros(midi_scan.BH_SIZE, np.int64)
@@ -620,9 +582,9 @@ def own_hits(lm, s, e, lane, cancel=None, progress=None, bp=None):
                     except StopIteration:
                         break
                 reader.close()
-            # (still sounding: to the own notes' end, or to the track's end when it ran out: shown up to there)
+            # still sounding: to the own notes' end, or the track's end
             at = t1 if st[midi_scan.BH_STOP] else max(int(st[midi_scan.BH_TICK]), t.last_tick)
-            if use_map and not st[midi_scan.BH_STOP]:  # (the walk's own tick is the file's: as shown)
+            if use_map and not st[midi_scan.BH_STOP]:  # the walk's tick is the file's: map it to shown
                 at = int(loaded_map.apply_link(bp_n, bp_f, np.int64(at)))
             for q in np.flatnonzero(cnt > 0).tolist():
                 a, z = int(lane_at[q]), int(lane_at[q + 1])
@@ -643,25 +605,24 @@ def _clean_group(v):
         return None
     out = {"boxes": boxes, "tracks": tracks}
     chans = clean_chans(v.get("chans"))
-    if chans:  # (only these channels of its tracks: a part / a Ch row was shown, PLAN #11 D hunt)
+    if chans:
         out["chans"] = chans
-    if v.get("ports") is True:  # (some notes came from tracks on another port: the export writes ports)
+    if v.get("ports") is True:  # some notes come from tracks on another port (the export writes ports)
         out["ports"] = True
-    sig = v.get("sig")  # (its notes as made: load_extract.untouched)
+    sig = v.get("sig")  # signature of its notes as made (load_extract.untouched)
     if isinstance(sig, str) and len(sig) == 32 and all(c in "0123456789abcdef" for c in sig):
         out["sig"] = sig
     return out
 
 
 def clean_chans(v):
-    """A box group's "chans" as read: sorted channels 0-15, each once; none / all 16 = [] (every channel)."""
+    """Box group "chans" as read: sorted unique channels 0-15; none or all 16 = []."""
     chans = sorted({c for c in v if type(c) is int and 0 <= c <= 15}) if isinstance(v, (list, tuple)) else []
     return chans if len(chans) < 16 else []
 
 
 def extract_groups(v):
-    """A shape's "extract" as a list of {"boxes", "tracks"(, "ports")} (one, or several when a shape took over the
-    Extracts of others: Turn into plain notes / Slice of a merge holding them)."""
+    """Shape extract (one group or a list) as a list of groups; bad ones dropped."""
     if isinstance(v, list):
         return [g for g in (_clean_group(x) for x in v[:256]) if g is not None]
     g = _clean_group(v)
@@ -669,15 +630,13 @@ def extract_groups(v):
 
 
 def clean_extract(v):
-    """A shape's "extract" (the loaded notes it took, Extract): {"boxes": [[t0, t1, k0, k1]] (ticks: note-ons in
-    t0 .. t1 - 1; keys k0..k1), "tracks": [numbers]} or a list of them, checked; None when it can't be used."""
+    """Shape extract checked: one group, a list of groups, or None."""
     groups = extract_groups(v)
     return None if not groups else groups[0] if len(groups) == 1 else groups
 
 
 def held_extract(sh):
-    """Every Extract shape sh holds (its own + its merge's parts'), as one "extract" value, or None: a shape made
-    from its notes takes them over (the notes stay out of the loaded file)."""
+    """All extract groups sh holds, merge parts included, as one extract value or None."""
     groups = extract_groups(sh.get("extract"))
     for p in _parts(sh):
         groups += extract_groups(held_extract(p))
@@ -685,7 +644,7 @@ def held_extract(sh):
 
 
 def drop_extract(sh):
-    """sh (a copy) holds no Extract any more, nor do its merge's parts at any depth."""
+    """Remove the extract from sh and from its merge parts, in place."""
     sh.pop("extract", None)
     for p in _parts(sh):
         drop_extract(p)
@@ -697,8 +656,7 @@ def _parts(sh):
 
 
 def shape_boxes(shapes):
-    """Every box the shapes' "extract" hold, in order: the loaded notes hidden. A Gate sensitive merge's shapes
-    (kept inside it for Split, merge.py) count: its notes hold them."""
+    """Every extract box the shapes hold, parts included, in order."""
     out = []
     for sh in shapes:
         out += group_boxes(extract_groups(sh.get("extract")))
@@ -707,14 +665,13 @@ def shape_boxes(shapes):
 
 
 def group_boxes(groups):
-    """The boxes of Extract-like groups ({"boxes", "tracks"}), as shape_boxes gives them (also App.deleted's: Delete
-    loaded notes, group D)."""
+    """Boxes of extract-like groups as dicts (t0, t1, k0, k1, tracks, chans)."""
     return [{"t0": b[0], "t1": b[1], "k0": b[2], "k1": b[3], "tracks": g["tracks"],
              **({"chans": g["chans"]} if g.get("chans") else {})} for g in groups for b in g["boxes"]]
 
 
 def box_groups(boxes):
-    """Boxes (box dicts) as Extract-like groups {"boxes", "tracks"(, "chans")}: one per tracks + channels."""
+    """Box dicts as extract-like groups, one per tracks + channels set."""
     out = {}
     for b in boxes:
         k = (tuple(b["tracks"]), tuple(clean_chans(b.get("chans"))))
@@ -723,38 +680,28 @@ def box_groups(boxes):
 
 
 def extract_ports(shapes):
-    """An Extract among the shapes holds notes from another port than the first (the export writes ports)."""
+    """True when an Extract holds notes from another port."""
     return any(g.get("ports") for sh in shapes for g in extract_groups(sh.get("extract"))) or any(
         extract_ports(_parts(sh)) for sh in shapes)
 
 
 def box_key(box):
-    """An Extract box (a shape's "extract": t0, t1 ticks, k0, k1 keys, tracks, chans: () = every channel) as
-    something to compare."""
+    """An Extract box as a comparable tuple."""
     return (int(box["t0"]), int(box["t1"]), int(box["k0"]), int(box["k1"]), tuple(sorted(box["tracks"])),
             tuple(clean_chans(box.get("chans"))))
 
 
 def boxes_meet(a, b):
-    """Two Extract boxes could hold the same notes (time, keys and tracks all overlap)."""
+    """True when two Extract boxes could hold the same notes."""
     a, b = box_key(a), box_key(b)
     return a[0] < b[1] and b[0] < a[1] and a[2] <= b[3] and b[2] <= a[3] and bool(set(a[4]) & set(b[4])) and (
         not a[5] or not b[5] or bool(set(a[5]) & set(b[5])))
 
 
 def gather_box(lm, box, cancel=None, progress=None, most=None, held=False, chain=None, every=False):
-    """The notes an Extract box takes (note-on in ticks t0 .. t1 - 1, keys k0..k1, its tracks), each whole:
-    {"trk", "s", "e", "lane" (channel x 256 + key), "vel", "on", "off" (byte places; off -1 = never let go, e =
-    its track's end)} sorted by start; notes hidden already (another box) left out. Each track read from its
-    checkpoint before t0 until every note it took has ended. most: stops soon after taking more than this many
-    in all (Extract refuses then: a box over a dense part never fills the memory first).
-    held: also what's still sounding at t0 (Fill with tempo jumps' Top note, hunt 2026-10-29: a note held from
-    before the area hid nothing): each track's notes taken from its checkpoint before t0 on, and the keys sounding
-    at that checkpoint as "held_s" (the checkpoint's tick), "held_e" (their latest end), "held_lane".
-    chain (loaded_shown.chain_of: Change visual time signature over this MIDI): the box's ticks are SHOWN ticks, the
-    notes taken those whose note-on is SHOWN in it (= file note-ons in first_at(t0) .. first_at(t1) - 1: the map
-    never falls). What comes back stays in the FILE's ticks (s, e, held_*; byte places): the hidden set + its
-    caches are the file's; readers that want them shown use loaded_shown.shown."""
+    """Notes an Extract box takes, sorted by start, as arrays: trk, s, e, lane (channel x 256 + key), vel, on, off (-1 =
+    never let go). most: stop past this many notes (Extract refuses). held: also the notes still sounding at t0 (held_s,
+    held_e, held_lane). chain: box ticks are shown ticks; output stays in file ticks."""
     t0, t1, k0, k1, tracks, only = box_key(box)
     if chain:
         from notes.loaded_shown import first_at
@@ -763,16 +710,16 @@ def gather_box(lm, box, cancel=None, progress=None, most=None, held=False, chain
     run = loops.midi_gather if loops else midi_scan.gather
     mf = lm.mf
     chans = np.ones(16, np.uint8)
-    if only:  # (some channels alone: a part / Ch row shown, PLAN #11 D hunt)
+    if only:
         chans[:] = 0
         chans[list(only)] = 1
     jobs, hold = [], []
     for n in tracks:
         t = lm.tracks[n] if 0 <= n < len(lm.tracks) else None
         if (t is None or not t.notes or t.end <= t0 or t.first >= t1 or t.khi < k0 or t.klo > k1
-                or not len(t.cp_off) or not mf.tracks[n].whole):  # (a damaged track is only ever copied whole)
+                or not len(t.cp_off) or not mf.tracks[n].whole):  # damaged tracks are only copied whole
             continue
-        # (moved: a checkpoint strictly before, so its tick is shown before the area's start too, as held_s wants)
+        # checkpoint before t0, so its tick is shown before the area's start too (held_s)
         j = max(0, int(np.searchsorted(t.cp_tick, t0, "left" if chain else "right")) - 1)
         jobs.append((n, t, j, int(t.cp_off[j]), int(t.cp_tick[j]) if held else t0))
         if held:
@@ -790,14 +737,14 @@ def gather_box(lm, box, cancel=None, progress=None, most=None, held=False, chain
         for n, t, j, start, tt0 in jobs:
             old, newer = np.zeros(QS, np.int64), np.zeros(QS, np.int64)
             e0, e1 = t.cp_ent[j], t.cp_ent[j + 1]
-            old[t.e_q[e0:e1].astype(np.int64)] = t.e_cnt[e0:e1]  # (hidden ones too: gather pairs with every note)
+            old[t.e_q[e0:e1].astype(np.int64)] = t.e_cnt[e0:e1]  # hidden notes too: gather pairs every note
             head, tail = np.full(QS, -1, np.int64), np.full(QS, -1, np.int64)
             size = 1 << 12
-            o = [np.zeros(size, np.int64) for _ in range(8)]  # (s, e, lane, vel, on, off, next, was)
+            o = [np.zeros(size, np.int64) for _ in range(8)]  # s, e, lane, vel, on, off, next, was
             o[7] = np.zeros(size, np.uint8)
             st = np.zeros(midi_scan.GA_SIZE, np.int64)
             st[midi_scan.GA_TICK], st[midi_scan.GA_RUN] = t.cp_tick[j], t.cp_run[j]
-            skip = NO_SKIP if every else lm.skip_of(n)  # (every: hidden notes too, shown_grid)
+            skip = NO_SKIP if every else lm.skip_of(n)  # every: hidden notes too (shown_grid)
             limit = t.limit - start
             reader = None
             if t.data is None:
@@ -805,7 +752,7 @@ def gather_box(lm, box, cancel=None, progress=None, most=None, held=False, chain
                 filled, final = next(reader)
             else:
                 filled, final = limit, True
-            at = 0  # (the bytes read so far, before the piece)
+            at = 0  # bytes read so far, before the piece
             while True:
                 if cancel and cancel():
                     raise Cancelled()
@@ -823,7 +770,7 @@ def gather_box(lm, box, cancel=None, progress=None, most=None, held=False, chain
                 if st[midi_scan.GA_DONE]:
                     break
                 full = st[midi_scan.GA_N] >= len(o[0])
-                if full:  # (bigger, on from where it stopped)
+                if full:  # full: grow the arrays and go on from here
                     if st[midi_scan.GA_N] > EXTRACT_MOST or most is not None and taken + st[midi_scan.GA_N] > most:
                         break
                     o = [np.concatenate([a, np.zeros(len(a), a.dtype)]) for a in o]
@@ -839,7 +786,7 @@ def gather_box(lm, box, cancel=None, progress=None, most=None, held=False, chain
                 reader.close()
             m = int(st[midi_scan.GA_N])
             s, e, lane, vel, on, off, was = (a[:m] for a in (o[0], o[1], o[2], o[3], o[4], o[5], o[7]))
-            e = np.where(e < 0, max(int(st[midi_scan.GA_TICK]), t.last_tick), e)  # (never let go: its track's end)
+            e = np.where(e < 0, max(int(st[midi_scan.GA_TICK]), t.last_tick), e)  # never let go: its track's end
             keep = was == 0
             got.append((np.full(int(keep.sum()), n, np.int64), s[keep], e[keep], lane[keep], vel[keep], on[keep],
                         off[keep]))
@@ -859,14 +806,13 @@ def gather_box(lm, box, cancel=None, progress=None, most=None, held=False, chain
     return out
 
 
-EDO_MOST = 4_000_000  # notes a loaded MIDI may have to be played in 31-EDO (edo_rows: all read into memory)
+EDO_MOST = 4_000_000  # notes a loaded MIDI may have to play in 31-EDO (all read into memory)
 
 
 def edo_notes(lm):
-    """Every note of lm as (track, start, end, key, channel, velocity) arrays, for playing it in 31-EDO (user
-    2026-11-10: forced; its instruments / controllers too since 2026-11-13: edo_events): removed tracks and
-    Extract's hidden notes left out, keys up to 255.
-    Read once per hidden set (gather_box over the whole song), kept on lm."""
+    """Every note of lm for 31-EDO, as arrays (track, start, end, key, channel, velocity): removed tracks and hidden
+    notes left out. Kept on lm per hidden set. Forced to 31-EDO (user 2026-11-10); instruments and controllers too since
+    2026-11-13 (edo_events)."""
     key = (lm.hide_ver, lm.gone)
     got = getattr(lm, "_edo_notes", None)
     if got is not None and got[0] == key:
@@ -874,7 +820,7 @@ def edo_notes(lm):
     tracks = [n for n in range(len(lm.tracks)) if n not in lm.gone]
     g = gather_box(lm, {"t0": 0, "t1": lm.last_tick + 1, "k0": 0, "k1": 255, "tracks": tracks})
     lane = g["lane"]
-    # (small types: kept beside the rows, ~23 bytes a note instead of 48)
+    # small types: ~23 bytes a note, not 48
     out = (g["trk"].astype(np.int32), g["s"].astype(np.int64), g["e"].astype(np.int64), (lane & 255).astype(np.uint8),
            (lane >> 8).astype(np.uint8), g["vel"].astype(np.uint8))
     del g, lane
@@ -883,20 +829,20 @@ def edo_notes(lm):
 
 
 def edo_forget(lm):
-    """The 31-EDO copies of lm's notes let go (the Loaded MIDI tick / 31-EDO / Audio off: ~0.4 GB at 4 M notes)."""
+    """Let go of lm's 31-EDO copies (~0.4 GB at 4 M notes)."""
     for name in ("_edo_notes", "_edo_rows", "_edo_events"):
         if getattr(lm, name, None) is not None:
             setattr(lm, name, None)
 
 
 def edo_left_out(lm):
-    """(pitch bends, instrument changes, controller changes: CC + key / channel pressure) in lm's tracks (removed
-    ones not counted): what playing it in 31-EDO leaves out. From the load's own counts, nothing read."""
+    """What 31-EDO playback leaves out of lm's tracks (bends, instrument and controller changes), from the load's
+    counts."""
     from files import midi_scan as S
     got = getattr(lm, "_edo_left", None)
     if got is not None and got[0] == lm.gone:
         return got[1]
-    c = np.zeros(S.C_CHANNELS, np.int64)  # (counts up to C_BEND)
+    c = np.zeros(S.C_CHANNELS, np.int64)
     for n, t in enumerate(lm.mf.tracks):
         if n not in lm.gone and t.counts is not None:
             got = np.asarray(t.counts, np.int64)[:len(c)]
@@ -907,10 +853,8 @@ def edo_left_out(lm):
 
 
 def edo_rows(lm, muted, ppq, saved=None):
-    """lm's notes as the player's rows (start, end, key row, velocity, slot, owner -1) in ppq's ticks, the muted
-    tracks / channels (TrackList.loaded_mutes) left out. slot = OWN0 + the file channel, so engine.channels_of gives
-    the channel it's played on (31-EDO's channel groups: playback.edo_code). Kept on lm until something it reads
-    changes. saved = app.loaded_map (Change visual time signature): the rows' ticks are SHOWN ones (loaded_map)."""
+    """lm's notes as player rows (start, end, key row, velocity, slot, owner -1) in ppq's ticks, muted tracks / channels
+    left out. slot = OWN0 + file channel. saved = app.loaded_map: ticks are shown ones."""
     from notes.loaded_shown import map_key, shown
     chain = loaded_map.links(saved)
     key = (lm.hide_ver, lm.gone, tuple(muted), ppq, map_key(saved))
@@ -923,9 +867,9 @@ def edo_rows(lm, muted, ppq, saved=None):
         mask = mute_masks(muted, len(lm.tracks)).astype(np.int64)
         keep = ((mask[trk] >> ch) & 1) == 0
         trk, s, e, k, ch, vel = (a[keep] for a in (trk, s, e, k, ch, vel))
-    if chain:  # (the file's ticks through the map: what the screen shows and the export writes)
+    if chain:  # file ticks through the map: as shown and exported
         s, e = shown(chain, s), shown(chain, e)
-    if ppq != lm.ppq:  # (the project's ticks: the same beats)
+    if ppq != lm.ppq:
         s, e = s * ppq // lm.ppq, e * ppq // lm.ppq
     from notes.engine import OWN0
     rows = np.column_stack([s, e, k, vel, OWN0 + ch.astype(np.int64), np.full(len(s), -1, np.int64)]).astype(np.int64)
@@ -933,18 +877,16 @@ def edo_rows(lm, muted, ppq, saved=None):
     return rows
 
 
-EDO_EVENTS_MOST = 2_000_000  # controller events a loaded MIDI may have to be played along in 31-EDO (edo_events)
-_RPN_TUNE = ((0, 1), (0, 2))  # (RPN fine / coarse tune: left out in 31-EDO, our tuning wins, user 2026-11-13)
+EDO_EVENTS_MOST = 2_000_000  # controller events a loaded MIDI may have for 31-EDO playback
+_RPN_TUNE = ((0, 1), (0, 2))  # RPN fine / coarse tune: left out in 31-EDO (our tuning wins, user 2026-11-13)
 
 
 def edo_events(lm, muted, ppq, saved=None):
-    """lm's instrument / controller / bend / pressure changes for playing it in 31-EDO WITH them (PLAN.md 2026-11-13):
-    {OWN0 + file channel: [(tick in ppq's, status kind, data 1, data 2)]} as App.play_apart's messages (each then
-    goes to every channel of its channel's group, playback.edo_fan), ports folded as edo_rows does, muted tracks /
-    channels left out. The file's own fine / coarse tune (RPN 1 / 2 data) left out: our tuning wins (user). None =
-    not kept (more than the index keeps, or past EDO_EVENTS_MOST). Kept on lm like edo_rows."""
+    """lm's instrument, controller, bend and pressure changes for 31-EDO, as {OWN0 + channel: [(tick, kind, data 1, data
+    2)]}; None when too many. Kept on lm like edo_rows. Fine / coarse tune RPN data left out (our tuning wins, user
+    2026-11-13)."""
     from notes.loaded_shown import map_key, shown
-    chain = loaded_map.links(saved)  # (saved = app.loaded_map: the events' ticks are SHOWN ones)
+    chain = loaded_map.links(saved)  # saved = app.loaded_map: ticks are shown ones
     key = (lm.gone, tuple(muted), ppq, map_key(saved))
     got = getattr(lm, "_edo_events", None)
     if got is not None and got[0] == key:
@@ -979,7 +921,7 @@ def edo_events(lm, muted, ppq, saved=None):
             tick, code, ch = tick[keep], code[keep], ch[keep]
         kind, one, two = code & 0xF0, code >> 8 & 0x7F, code >> 16 & 0x7F
         keep = np.ones(len(code), bool)
-        # (fine / coarse tune data: dropped, our tuning wins; an NRPN picked (99 / 98) = its data isn't an RPN's)
+        # drop fine / coarse tune data; an NRPN (99 / 98) clears the RPN pick
         rpn = (kind == 0xB0) & np.isin(one, (101, 100, 99, 98, 6, 38))
         if rpn.any():
             sel = {}
@@ -991,7 +933,7 @@ def edo_events(lm, muted, ppq, saved=None):
                     sel[c, 101] = sel[c, 100] = None
                 elif (sel.get((c, 101)), sel.get((c, 100))) in _RPN_TUNE:
                     keep[i] = False
-        if chain:  # (the file's ticks through the map: where the screen shows them and the export writes them)
+        if chain:  # file ticks through the map: as shown and exported
             tick = shown(chain, tick)
         if ppq != lm.ppq:
             tick = tick * ppq // lm.ppq
@@ -1003,9 +945,9 @@ def edo_events(lm, muted, ppq, saved=None):
 
 
 def scrub_ccs(lm, muted, saved=None):
-    """lm's controllers / instruments / bends / pressure for right-drag listening (user 2026-12-19) as a
-    playback.CcState in SHOWN ticks (lm's ppq; saved = app.loaded_map): every unmuted track like Play, each track's
-    channel as Track Properties set it. Tracks with more than the index keeps (cc_over) left out. Kept on lm."""
+    """lm's controllers, instruments, bends and pressure for right-drag listening (user 2026-12-19) as a
+    playback.CcState in shown ticks. Unmuted tracks, channels as Track Properties set them. cc_over tracks left out.
+    Kept on lm."""
     from files.playback import CcState
     from notes.loaded_shown import map_key, shown
     moved = lm.rechannel
@@ -1037,7 +979,7 @@ def scrub_ccs(lm, muted, saved=None):
             to = mv[trk]
             code = np.where(to >= 0, code & ~15 | to, code)
         chain = loaded_map.links(saved)
-        if chain:  # (where the screen shows them)
+        if chain:
             tick = shown(chain, tick)
     state = CcState(tick, code)
     lm._scrub_ccs = (key, state)
@@ -1045,20 +987,20 @@ def scrub_ccs(lm, muted, saved=None):
 
 
 def set_boxes(lm, boxes, found=None, chain=None):
-    """The loaded notes hidden = the ones these Extract boxes took (the shapes holding them now, in order); a box
-    not seen before is gathered (found = {box_key: gather_box's} made already). The overview loses them too."""
+    """Hide the notes these Extract boxes took; new boxes are gathered (found: boxes already read). True when
+    changed."""
     keys = [box_key(b) for b in boxes]
     if tuple(keys) == lm.boxes:
         return False
     taken = {}
-    lm._taken.update(found or {})  # (boxes read are kept: undo / redo bring them back without reading)
+    lm._taken.update(found or {})  # read boxes kept: undo / redo need no re-read
     for b, k in zip(boxes, keys):
         if k in taken:
             continue
         got = lm._taken.pop(k, None)
         if got is None:
             got = gather_box(lm, b, chain=chain)
-        taken[k] = lm._taken[k] = got  # (newest used last: the ones dropped first are the longest unused)
+        taken[k] = lm._taken[k] = got  # newest used last: drops go longest-unused first
     spare = sum(_bytes(g) for k, g in lm._taken.items() if k not in taken)
     for k in [k for k in lm._taken if k not in taken]:
         if spare <= TAKEN_SPARE:
@@ -1068,7 +1010,7 @@ def set_boxes(lm, boxes, found=None, chain=None):
     parts = list(taken.values())
     cols = [np.concatenate([np.zeros(0, np.int64)] + [p[c] for p in parts]) for c in
             ("trk", "s", "e", "lane", "vel", "on", "off")]
-    if len(parts) > 1:  # (boxes of one Extract may overlap: each note once)
+    if len(parts) > 1:  # boxes may overlap: each note once
         _, first = np.unique(np.column_stack([cols[0], cols[5]]), axis=0, return_index=True)
         if len(first) < len(cols[0]):
             first.sort()
@@ -1080,7 +1022,7 @@ def set_boxes(lm, boxes, found=None, chain=None):
 
 
 def unhide_all(lm):
-    """Nothing hidden (the boxes read again from scratch: loaded_shown.bind after another map)."""
+    """Nothing hidden; boxes get read again later (see loaded_shown.bind)."""
     empty = [np.zeros(0, np.int64) for _ in range(7)]
     lm._set_hidden(*empty)
     _hide_overview(lm, *empty[:4])
@@ -1092,10 +1034,8 @@ def _bytes(got):
 
 
 def edge_levels(etop, levels):
-    """Each overview level's edges (LoadedMidi.edges) from etop (level 0: the highest track with a note starting /
-    ending in each bucket; halved by the highest of two, like top): 2 where that's the top track, 1 under it
-    (user 2026-10-25: far zoomed out a giant song's dense notes showed as one note running across). Big overviews:
-    key rows shared out on several cores (each row on its own: the very same arrays)."""
+    """Edge levels (2 = top track, 1 = under it, 0 = none) for each overview level, from etop (user 2026-10-25: far
+    zoomed out, dense notes must not run as one). Big grids: key rows on several cores."""
     out = [np.empty(t.shape, np.uint8) for c, t in levels]
     _by_rows(levels[0][1], lambda a, b: _edge_rows(etop[a:b], [t[a:b] for c, t in levels], [o[a:b] for o in out]),
              True)
@@ -1111,12 +1051,12 @@ def _edge_rows(etop, tops, outs):
         out[:] = np.where(etop < 0, 0, np.where(etop >= top, 2, 1))
 
 
-LEVELS_APART = 1 << 21  # overview cells (keys x buckets of level 0) from which its levels are made on several cores
+LEVELS_APART = 1 << 21  # overview cells from which the levels are made on several cores
 
 
 def _by_rows(grid, work, numpy_ok):
-    """work(a, b) for key rows a..b of grid: in one go, or (big grids) shared out on half the cores (load_rows'
-    threads: SCAN_WORKERS). numpy_ok = work lets go of the GIL without the own loops too (NumPy only)."""
+    """Runs work(a, b) on key rows a..b, in one go or on several threads (big grids). numpy_ok: work frees the GIL
+    without the own loops."""
     from files.midi_read import SCAN_WORKERS
     nk = grid.shape[0]
     n = min(SCAN_WORKERS, nk) if grid.size >= LEVELS_APART and (numpy_ok or speed.loops()) else 1
@@ -1129,7 +1069,7 @@ def _by_rows(grid, work, numpy_ok):
     def one(a, b):
         try:
             work(a, b)
-        except BaseException as e:  # (raised below, on the caller's thread)
+        except BaseException as e:
             errors.append(e)
     threads = [threading.Thread(target=one, args=(a, b), daemon=True, name="overview")
                for a, b in zip(cuts[:-1], cuts[1:])]
@@ -1142,8 +1082,8 @@ def _by_rows(grid, work, numpy_ok):
 
 
 def halved_levels(cnt, top):
-    """The overview's levels from level 0 (cnt, top): each next one two buckets -> one (most sounding, highest
-    track). Big overviews: key rows shared out on several cores (rows never mix: the very same arrays)."""
+    """Overview levels from level 0 (cnt, top): each next level merges two buckets (most sounding, highest track). Key
+    rows on several cores."""
     loops = speed.loops()
     halve = loops.midi_halve if loops else midi_index.halve
     levels = [(cnt, top)]
@@ -1159,8 +1099,7 @@ def halved_levels(cnt, top):
 
 
 def _hide_overview(lm, trk, s, e, lane):
-    """The overview without the hidden notes: each key's sounding count taken down over the buckets they cover
-    (as the loading pass counted them), a bucket with none left = empty; the halved levels made again."""
+    """Overview without the hidden notes: counts taken down, levels made again."""
     if lm._level0 is None:
         if not len(trk):
             return
@@ -1169,8 +1108,7 @@ def _hide_overview(lm, trk, s, e, lane):
 
 
 def hidden_levels(level0, G, s, e, lane):
-    """The overview's levels from level0 (cnt, top: every note) without the notes s, e, lane (ticks of the grid's
-    own: the file's, or as SHOWN for shown_grid's)."""
+    """Overview levels from level0 (every note) without notes s, e, lane. Ticks as the grid's own."""
     cnt, top = (a.copy() for a in level0)
     ng = cnt.shape[1]
     g0 = s // G
@@ -1187,21 +1125,16 @@ def hidden_levels(level0, G, s, e, lane):
     return halved_levels(cnt, top)
 
 
-SHOWN_BYTES = 16 << 20  # (shown_grid reads a track this many bytes at a time at most: the notes' arrays stay small)
+SHOWN_BYTES = 16 << 20  # bytes read per window in shown_grid (keeps the arrays small)
 
 
 def shown_grid(lm, chain, cancel=None):
-    """The overview's level 0 (cnt, top) + etop made again with every note's ticks moved by chain (Change visual
-    time signature over the loaded MIDI, user 2026-11-14: rebuilt in the background so far zoom matches the exported
-    file loaded): the loading pass's own rule (midi_index.index / close / grid) on the moved ticks: a note sounds over
-    the buckets from its start's to its end's (end at least start + 1, one never let go = its track's last tick),
-    edges in the buckets of its start and end; a bucket's count = notes sounding there, top = the highest track
-    sounding there, etop = the highest track with an edge there; notes starting past GRID_MOST buckets left out.
-    Every note counts (hidden ones too: hidden_levels takes them off, as for the file's grid). Each track read a
-    window of checkpoints (SHOWN_BYTES) at a time. cancel() True = Cancelled."""
+    """Level 0 (cnt, top, etop) again with ticks moved by chain (user 2026-11-14). Same bucket rule as midi_index.grid
+    (loading pass): change both. cnt = notes sounding per bucket, top = highest track sounding, etop = highest track
+    with an edge. Hidden notes count too. cancel() True = Cancelled."""
     G, nk = lm.G, lm.keys
     G_MOST = GRID_MOST - 1
-    ng = max(1, int(loaded_map.map_ticks(chain, int(lm.end))) // G + 1)  # (grown below if an end lands later)
+    ng = max(1, int(loaded_map.map_ticks(chain, int(lm.end))) // G + 1)  # grown below if an end lands later
     ng = min(ng, GRID_MOST)
     cnt = np.zeros((nk, ng), np.int32)
     top = np.full((nk, ng), -1, np.int32)
@@ -1210,7 +1143,7 @@ def shown_grid(lm, chain, cancel=None):
     for n, t in enumerate(lm.tracks):
         if not t.notes or not len(t.cp_off) or not lm.mf.tracks[n].whole:
             continue
-        cuts = [0]  # (checkpoints SHOWN_BYTES apart: each window's notes = note-ons in its ticks)
+        cuts = [0]  # windows of SHOWN_BYTES; a window's notes are the note-ons in its ticks
         for j in range(1, len(t.cp_off)):
             if int(t.cp_off[j]) - int(t.cp_off[cuts[-1]]) >= SHOWN_BYTES:
                 cuts.append(j)
@@ -1236,8 +1169,8 @@ def shown_grid(lm, chain, cancel=None):
                 continue
             k = (got["lane"] & 255)[keep]
             g0, g1 = g0[keep], np.minimum((ee[keep] - 1) // G + 1, G_MOST)
-            need = int(g1.max())  # (d holds a column past the grid for the ends)
-            if need > ng:  # (an end moved past the guess: the grid grows, as the loading pass's does)
+            need = int(g1.max())  # d needs a column past the grid for the ends
+            if need > ng:  # an end moved past the guess: grow the grid
                 more = need - ng
                 cnt = np.concatenate([cnt, np.zeros((nk, more), np.int32)], axis=1)
                 top = np.concatenate([top, np.full((nk, more), -1, np.int32)], axis=1)
@@ -1261,7 +1194,7 @@ def shown_grid(lm, chain, cancel=None):
         cnt[on] = np.minimum(cnt[on].astype(np.int64) + c[on], most).astype(np.int32)
         top[on] = n
         etop[e_mark[:, :ng]] = n
-    w = min(max(1, max_ee // G + 1), GRID_MOST) if max_ee else ng  # (the loading pass's width: the last end's bucket)
+    w = min(max(1, max_ee // G + 1), GRID_MOST) if max_ee else ng  # width: the last end's bucket, as the loading pass
     if w > ng:
         more = w - ng
         cnt = np.concatenate([cnt, np.zeros((nk, more), np.int32)], axis=1)
@@ -1271,26 +1204,25 @@ def shown_grid(lm, chain, cancel=None):
 
 
 def levels_of(cnt, top, etop):
-    """(levels, edges) of an overview from its level 0 (the loading pass's halving)."""
+    """level-0 counts -> (levels, edges) of the overview"""
     levels = halved_levels(cnt, top)
     return levels, edge_levels(etop, levels)
 
 
 def file_hash(mf):
-    """One short code for every byte of a scanned file (its tracks' hashes + the rest's): a project knows the file
-    again by it, wherever it's moved."""
+    """scanned file -> short code; a project knows the file by it, wherever moved"""
     return HASH_KIND + _joined([t.hash for t in mf.tracks], mf.raw_hash)
 
 
 def old_file_hash(mf):
-    """file_hash as projects saved before 2026-11-25 kept it (blake2b; mf scanned with mf.old = True), or None."""
+    """file_hash as saved before 2026-11-25 (blake2b), or None"""
     if mf.old_raw_hash is None or any(t.old_hash is None for t in mf.tracks):
         return None
     return _joined([t.old_hash for t in mf.tracks], mf.old_raw_hash)
 
 
 def is_old_hash(h):
-    """A project link's hash from before 2026-11-25 (blake2b of the old track hashes)."""
+    """True for a project link hash in the pre-2026-11-25 format"""
     return bool(h) and not h.startswith(HASH_KIND)
 
 
@@ -1303,7 +1235,7 @@ def _joined(hashes, rest):
 
 
 def clean_link(link):
-    """A project file's "loaded" block, checked: None when it can't be used."""
+    """A project file's "loaded" block, cleaned; None when unusable"""
     if not isinstance(link, dict) or not isinstance(link.get("path"), str) or not link["path"]:
         return None
     out = {"path": link["path"], "hash": link.get("hash") if isinstance(link.get("hash"), str) else "",
@@ -1317,8 +1249,8 @@ def clean_link(link):
 
 
 def located(link, folder):
-    """Where a project's MIDI is now: its own path, else the same name relative to the project's folder (moved
-    together), else just beside the project. None = not found."""
+    """Where a project's MIDI is now: its own path, else beside the project (same name, or relative to its folder); None
+    = not found"""
     tries = [link["path"]]
     if folder:
         if link.get("rel"):
@@ -1328,17 +1260,17 @@ def located(link, folder):
 
 
 def memory_need(mf):
-    """Bytes "Keep in memory" takes on top of reading from the file (the tracks' bytes)."""
+    """Bytes "Keep in memory" needs: all tracks' bytes"""
     return sum(t.size for t in mf.tracks)
 
 
 def can_keep(mf, free):
-    """"Keep in memory" is offered (free = bytes of memory free now, None = unknown)."""
+    """Whether "Keep in memory" is offered; free = bytes free now, None = unknown"""
     return free is not None and memory_need(mf) + SPARE <= free
 
 
 class _Thread:
-    """One reading thread's reused arrays (the per-track pairing ones are cleared for each track)."""
+    """One reading thread's reused arrays"""
 
     def __init__(self, nk, ng):
         self.q_hd = np.full(QS, -1, np.int64)
@@ -1365,16 +1297,15 @@ class _Thread:
 
 
 class Loader:
-    """Reads a MIDI file once into a LoadedMidi. run() on a background thread; the window reads .stage / .done /
-    .total / .notes_found / .tracks_done while it runs, and sets .cancelled to stop it."""
+    """Reads a MIDI file once into a LoadedMidi; run() on a thread, .cancelled stops it"""
 
     def __init__(self, mf, keep):
         self.mf, self.keep = mf, keep
         self.G = max(1, (mf.ppq or 960) // 16)
-        self.stage = "wait"  # "wait" (speed-ups) / "read" / "overview" / "done"
+        self.stage = "wait"  # wait: waiting for the speed-ups
         self.done = 0
         self.total = sum(t.size for t in mf.tracks)
-        self._base = 0  # (bytes read before this read: a second read for wider overview buckets, _wider)
+        self._base = 0  # bytes read before this pass (see _wider)
         self.notes_found = 0
         self.tracks_done = 0
         self.cancelled = False
@@ -1388,13 +1319,13 @@ class Loader:
         self.top = np.full((nk, 1024), -1, np.int32)
         self.etop = np.full((nk, 1024), -1, np.int32)
         self.started = time.perf_counter()
-        self.cc_kept = 0  # (CC events kept so far, all tracks: past CC_MOST none are kept)
+        self.cc_kept = 0  # CC events kept so far, all tracks; past CC_MOST none are kept
         self.cc_over = False
 
     def run(self):
         try:
             self.result = self._run()
-        except BaseException as e:  # (the window says it; Cancelled = nothing changes)
+        except BaseException as e:  # Cancelled = nothing changes
             self.error = e
         self.stage = "done"
 
@@ -1405,10 +1336,10 @@ class Loader:
             time.sleep(0.05)
         if speed.loops() is None and self.total > PLAIN_MOST:
             raise MidiError("load.needs_speed")
-        self.started = time.perf_counter()  # (the reading's time only: never the wait above, hunt 2026-10-25)
+        self.started = time.perf_counter()  # the reading's time only, not the wait above
         self.stage = "read"
-        if not self.keep and not self.mf.old:  # (its index saved by an earlier load: a moment, no read of the
-            # file, step 12; mf.old = an older project's link wants the old hashes: only a read makes them)
+        if not self.keep and not self.mf.old:  # an index saved by an earlier load: no file read; mf.old (older project
+            # hashes) needs one
             from files.midi_saved import load_index
             lm = load_index(self.mf)
             if lm is not None:
@@ -1420,32 +1351,31 @@ class Loader:
         self._close = loops.midi_close if loops else midi_index.close
         self._grid = loops.midi_grid if loops else midi_index.grid
         cols = min(GRID_MOST, max(SMALL_COLS, self.total // BYTES_PER_COL))
-        if cols < GRID_MOST:  # (a small file: its length first, so the overview's buckets fit in cols)
+        if cols < GRID_MOST:  # small file: read its length first, so the buckets fit cols
             self.mf.scan(cancel=lambda: self.cancelled)
             far = max((t.last_tick for t in self.mf.tracks), default=0)
             if far // self.G >= cols - 2:
                 self.G = self._fit(far, cols)
         self.mf.scan(progress=self._progress, cancel=lambda: self.cancelled, each=self._each)
         far = max((t.last_tick for t in self.mf.tracks), default=0)
-        if far // self.G >= GRID_MOST - 2 and not self.cancelled:  # (a song past the overview's reach, 16,384 beats:
-            # huge-tick MIDIs (60 M BPM at PPQ 32767 = 16 ms) showed nothing zoomed out: read again with wider buckets)
+        if far // self.G >= GRID_MOST - 2 and not self.cancelled:  # song past the overview's reach (16,384 beats): read
+            # again with wider buckets
             self._wider(far)
             self.mf.scan(progress=self._progress, cancel=lambda: self.cancelled, each=self._each)
         self.stage = "overview"
         if self.cancelled:
             raise Cancelled()
         levels, edges = self._levels(loops)
-        if self.cc_over:  # (tracks done before it went over kept theirs: none kept, the same for every track)
+        if self.cc_over:  # CC limit passed: no track keeps its CCs
             for i in self._infos:
                 i.c_tick, i.c_code, i.cc_over = np.zeros(0, np.int64), np.zeros(0, np.int32), True
         return LoadedMidi(self.mf, "memory" if self.keep else "file", self.G, self._infos, levels,
                           time.perf_counter() - self.started, edges)
 
     def _wider(self, far):
-        """The overview's buckets made wide enough for ticks up to far (a whole number of the usual 1/16 beat each),
-        everything the first read made thrown away (read again: _run)."""
+        """Wider buckets reaching ticks up to far; the first read's data is dropped"""
         self.G = self._fit(far, GRID_MOST)
-        self._base, self.total = self.total, 2 * self.total  # (the bar goes on, never back)
+        self._base, self.total = self.total, 2 * self.total  # the progress bar only goes on, never back
         self._infos = [None] * len(self.mf.tracks)
         self.cnt = np.zeros((128, 1024), np.int32)
         self.top = np.full((128, 1024), -1, np.int32)
@@ -1455,7 +1385,7 @@ class Loader:
         self.cc_over = False
 
     def _fit(self, far, cols):
-        """Bucket ticks (a whole number of the usual 1/16 beat) putting ticks up to far inside cols buckets."""
+        """Bucket size in ticks (a multiple of G) fitting ticks up to far in cols buckets"""
         step = -(-(far + 1) // (cols - 4))
         return self.G * -(-step // self.G)
 
@@ -1476,7 +1406,7 @@ class Loader:
         return levels_of(cnt, top, etop)
 
     def grow_grid(self, nk, ng):
-        """The overview grows to nk keys x ng buckets at least (under the lock)."""
+        """Grow the overview to at least nk x ng (caller holds the lock)"""
         k0, g0 = self.cnt.shape
         if nk <= k0 and ng <= g0:
             return
@@ -1491,7 +1421,7 @@ class Loader:
 
 
 class _TrackPass:
-    """Load MIDI's pass over one track (MidiFile.scan's each=): pieces in, a TrackInfo out."""
+    """One track's pass: pieces in, a TrackInfo out"""
 
     def __init__(self, loader, t, th):
         self.L, self.t, self.th = loader, t, th
@@ -1557,14 +1487,14 @@ class _TrackPass:
                                                     for a in (self.m_tick, self.m_type, self.m_len))
             self.m_data = np.concatenate([self.m_data, np.zeros((n - len(self.m_data), META_KEEP), np.uint8)])
         elif status == MORE_CC:
-            n = min(len(self.c_tick) * 2, midi_index.CC_MOST)  # (the read's own limit: it stops asking there)
+            n = min(len(self.c_tick) * 2, midi_index.CC_MOST)
             self.c_tick = np.concatenate([self.c_tick, np.zeros(n - len(self.c_tick), np.int64)])
             self.c_code = np.concatenate([self.c_code, np.zeros(n - len(self.c_code), np.int32)])
         elif status in (MORE_GRID, MORE_KEYS):
             self.cover(256 if status == MORE_KEYS else th.cov.shape[0], min(th.cov.shape[1] * 2, GRID_MOST))
 
     def cover(self, nk, ng):
-        """This thread's diff grid grows to nk keys x ng buckets (its counts so far kept)."""
+        """Grow this thread's grid to nk x ng, keeping its counts"""
         th = self.th
         k0, g0 = th.cov.shape
         if nk <= k0 and ng <= g0:
@@ -1616,7 +1546,7 @@ class _TrackPass:
         i.limit = self.limit
         i.stopped = bool(ix[X_STOP])
         glo, ghi = int(ix[X_GLO]), int(ix[X_GHI])
-        if i.notes and glo <= ghi:  # (notes, not all past the overview's end)
+        if i.notes and glo <= ghi:  # only with notes inside the overview
             pf = 1
             while (ghi - glo + 1 + pf - 1) // pf > PIC_COLS:
                 pf *= 2
@@ -1634,7 +1564,7 @@ class _TrackPass:
 
 
 def load(path, keep=False, progress=None):
-    """Loads a MIDI file in one go (tests, scratch): a LoadedMidi."""
+    """Load a MIDI file in one go: a LoadedMidi"""
     mf = MidiFile(path)
     loader = Loader(mf, keep)
     loader.run()

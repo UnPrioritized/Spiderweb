@@ -30,15 +30,15 @@ import uuid
 import numpy as np
 
 ROLES = ("first", "last", "step", "key")
-KINDS = ("line", "poly", "curve", "arc", "free")  # the lines that can be used (user: open lines, no funnels;
-# freehand + drawn shapes since 2026-11-25: between_draw.py)
+KINDS = ("line", "poly", "curve", "arc", "free")  # open lines, no funnels (user); freehand and drawn shapes added
+# 2026-11-25
 STEPS_DEFAULT = 10
 MOST_STEPS = 500
 STRAIGHT = [[0.0, 0.0], [1.0, 1.0]]
 SETTINGS_DEFAULT = {"steps": STEPS_DEFAULT, "graph": STRAIGHT, "rev": False, "colours": 15}
-MOST_TURN = 3600.0  # (Turn by: ten spins each way)
-COLOURS_MOST = 16 # (16 with "Use channel 10"; the window allows areas.most_colours)
-_made = {}  # remembered steps: (the pair, f) -> (the step, its fingerprint)
+MOST_TURN = 3600.0  # degrees; ten spins each way
+COLOURS_MOST = 16  # 16 with Use channel 10 (window limit: areas.most_colours)
+_made = {}  # (pair, f) -> (step, fingerprint)
 
 
 # ---------------------------------------------------------------- reading from a file
@@ -54,7 +54,7 @@ def clean_settings(s):
         g = [[min(1.0, max(0.0, float(u))), min(1.0, max(0.0, float(y)))] for u, y in s.get("graph", STRAIGHT)]
         if len(g) >= 2 and all(math.isfinite(a) for p in g for a in p):
             g[0][0], g[-1][0] = 0.0, 1.0
-            g[0][1], g[-1][1] = 0.0, 1.0  # (the ends are the first and last shapes themselves)
+            g[0][1], g[-1][1] = 0.0, 1.0
             for a, b in zip(g, g[1:]):
                 b[0] = max(b[0], a[0])
             out["graph"] = g
@@ -65,8 +65,8 @@ def clean_settings(s):
         out["colours"] = max(0, min(COLOURS_MOST, int(s.get("colours", 15))))
     except (TypeError, ValueError):
         pass
-    out["smooth"] = s.get("smooth") is True  # (off for groups saved before it: they keep their look)
-    try:  # (Turn by, drawn shapes: degrees typed, + = clockwise; missing / None = found by itself, between_draw)
+    out["smooth"] = s.get("smooth") is True  # off for groups saved before this: they keep their look
+    try:  # Turn by: degrees, + = clockwise; None = found by itself
         turn = float(s["turn"]) if s.get("turn") is not None else None
         if turn is not None and math.isfinite(turn):
             out["turn"] = round(max(-MOST_TURN, min(MOST_TURN, turn)), 6)
@@ -76,7 +76,7 @@ def clean_settings(s):
 
 
 def clean_between(b):
-    """A shape's sh["between"] from a file made valid, or None."""
+    """A shape's between dict from a file made valid; None if it can't be."""
     if not isinstance(b, dict) or b.get("role") not in ROLES or not isinstance(b.get("id"), str) or not b["id"]:
         return None
     out = {"id": b["id"], "role": b["role"]}
@@ -96,22 +96,22 @@ def clean_between(b):
             out["sig"] = b["sig"]
         if b["role"] == "step" and isinstance(b.get("vel"), dict) and _clean_vel(b["vel"]):
             out["vel"] = _clean_vel(b["vel"])
-        if b["role"] == "step" and "sus" in b:  # (its own Sustain: a setting, or False = off)
+        if b["role"] == "step" and "sus" in b:  # own Sustain setting; False = off
             from notes.sustain import clean_sustain
             sus = False if b["sus"] is False else clean_sustain(b["sus"])
             if sus is not None:
                 out["sus"] = sus
-        if b["role"] == "step" and "sub" in b:  # (its own Gate subtract, alike)
+        if b["role"] == "step" and "sub" in b:  # own Gate subtract, same way
             from notes.subtract import clean_subtract
             sub = False if b["sub"] is False else clean_subtract(b["sub"])
             if sub is not None:
                 out["sub"] = sub
-        if b["role"] == "step" and "ext" in b:  # (its own Gate extend, alike)
+        if b["role"] == "step" and "ext" in b:  # own Gate extend, same way
             from notes.extend import clean_extend
             ext = False if b["ext"] is False else clean_extend(b["ext"])
             if ext is not None:
                 out["ext"] = ext
-        if b["role"] == "step" and isinstance(b.get("fxvel"), list):  # (velocity lines drawn after its pages)
+        if b["role"] == "step" and isinstance(b.get("fxvel"), list):  # velocity lines drawn after its pages
             from notes.fx import clean_pts
             try:
                 got = [{"tool": "vel", "pts": clean_pts(s["pts"])} for s in b["fxvel"]]
@@ -140,9 +140,8 @@ def _same(p, q):
 
 
 def usable(sh):
-    """A shape Add between can start from, not in a group already: an open line, polyline, freehand line, curve
-    (joined: only one continuous piece) or arc, or a drawn shape (between_draw.morphable: not text, pasted notes,
-    pictures or Hz bass; user 2026-11-25)."""
+    """True for a shape Add between can start from: not grouped, and an open line / polyline / freehand / curve (one
+    piece) / arc, or a drawn shape. Not text, pasted notes, pictures or Hz bass (user 2026-11-25)."""
     if "between" in sh:
         return False
     from notes.between_draw import morphable
@@ -152,7 +151,7 @@ def usable(sh):
 
 
 def closed_line(sh):
-    """A closed line shape not in a group: usable only with a drawn shape at the other end (one closed piece)."""
+    """True for a closed line not in a group: needs a drawn shape at its other end."""
     return (sh["kind"] in KINDS and closed(sh) and not sh.get("gaps") and "between" not in sh
             and len(sh["pts"]) >= 2)
 
@@ -162,17 +161,17 @@ def group_of(sh):
 
 
 def members(shapes, gid):
-    """The numbers of the shapes in group gid."""
+    """Indices of the shapes in group gid."""
     return [i for i, sh in enumerate(shapes) if group_of(sh) == gid]
 
 
 def ordered(shapes, gid):
-    """The group's shape numbers from the first shape, through its steps / keys by place, to the last."""
+    """Indices of gid's shapes: first, then steps / keys by place, last."""
     return in_order(shapes, members(shapes, gid))
 
 
 def in_order(shapes, got):
-    """A group's shape numbers got (in list order) sorted as ordered gives them."""
+    """Sorts indices got by role, then place, as ordered does."""
     rank = {"first": -1.0, "last": 2.0}
     return sorted(got, key=lambda i: rank.get(shapes[i]["between"]["role"], shapes[i]["between"].get("at", 0.5)))
 
@@ -193,8 +192,7 @@ def new_id():
 # ---------------------------------------------------------------- blending two shapes
 
 def _bezier(sh):
-    """(curve points, sharp anchors) of a shape (its shape formula baked in, not its pattern: that one changes as a
-    setting)."""
+    """(curve points, sharp anchors) of a shape; its shape formula baked in, its pattern left out."""
     from notes.joined import to_bezier
     plain = {k: v for k, v in sh.items() if k != "pattern"}
     pts, sharp = to_bezier(plain, 1.0)
@@ -211,7 +209,7 @@ def _seg_lengths(pts, n=32):
 
 
 def _fractions(pts):
-    """Where each anchor is along the curve, 0 .. 1 (by length; evenly when it has none)."""
+    """Each anchor's place along the curve, 0..1 by length (even when there is no length)."""
     ln = _seg_lengths(pts)
     total = sum(ln)
     if total <= 1e-12:
@@ -221,7 +219,7 @@ def _fractions(pts):
 
 
 def _t_at(seg, share, n=64):
-    """The curve parameter on one segment at `share` (0..1) of its length."""
+    """Curve parameter at share (0..1) of one segment's length."""
     from notes.bezier import sample
     a = np.asarray(sample(seg, n), float)
     ln = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(a, axis=0).T))])
@@ -231,7 +229,7 @@ def _t_at(seg, share, n=64):
 
 
 def _split_at(pts, sharp, fracs, at):
-    """The curve with anchors added at the places `at` (fractions along it, as in fracs = its anchors' places)."""
+    """The curve with anchors added at fractions `at` along it (fracs = its anchors' places)."""
     from notes.bezier import split
     out, new_sharp, offset = [list(pts[0])], [], 0
     segs = len(fracs) - 1
@@ -239,7 +237,7 @@ def _split_at(pts, sharp, fracs, at):
         f0, f1 = fracs[s], fracs[s + 1]
         inside = [f for f in at if f0 + 1e-9 < f < f1 - 1e-9]
         seg = [list(p) for p in pts[3 * s:3 * s + 4]]
-        done = 0.0  # (the part of the segment already split off, in its curve parameter)
+        done = 0.0  # curve parameter already split off
         for f in inside:
             t = _t_at([tuple(p) for p in pts[3 * s:3 * s + 4]], (f - f0) / (f1 - f0) if f1 > f0 else 0.5)
             local = (t - done) / (1 - done) if done < 1 else 0.0
@@ -255,7 +253,7 @@ def _split_at(pts, sharp, fracs, at):
 
 
 def matched(a, b):
-    """Two curves (pts, sharp) given the same number of anchors: each gets the other's at its places along it."""
+    """Two curves (pts, sharp) with equal anchor counts: each takes the other's anchor places."""
     na, nb = (len(a[0]) - 1) // 3, (len(b[0]) - 1) // 3
     if na == nb:
         return a, b
@@ -263,7 +261,7 @@ def matched(a, b):
     a = _split_at(a[0], set(a[1]), fa, fb[1:-1])
     b = _split_at(b[0], set(b[1]), fb, fa[1:-1])
     na, nb = (len(a[0]) - 1) // 3, (len(b[0]) - 1) // 3
-    if na != nb:  # (two places too close together to tell apart: matched by count instead)
+    if na != nb:  # places too close to tell apart: match by count
         while na < nb:
             a = _split_at(a[0], set(a[1]), _fractions(a[0]), [_longest(a[0])])
             na += 1
@@ -274,22 +272,21 @@ def matched(a, b):
 
 
 def _longest(pts):
-    """The middle of the longest segment, as a place along the curve."""
+    """Middle of the longest segment, as a place along the curve."""
     fr = _fractions(pts)
     s = max(range(len(fr) - 1), key=lambda i: fr[i + 1] - fr[i])
     return (fr[s] + fr[s + 1]) / 2
 
 
 class Pair:
-    """Two shapes ready to be blended: their points matched ONCE, then each step only moves them part of the way
-    (matching long curves for every step made 500 steps take half a minute)."""
+    """Two shapes ready to blend: points matched once, each step only moves them part way."""
 
     def __init__(self, a, b, rev, turn=None):
         self.a, self.b, self.rev = a, b, rev
         self.draw = None
         from notes.between_draw import DrawPair, drawn
-        if drawn(a) or drawn(b):  # (a drawn shape at either end: each piece into the nearest piece, between_draw;
-            self.draw = DrawPair(a, b, turn)  # turn: the Turn by box, None = found by itself)
+        if drawn(a) or drawn(b):  # a drawn shape at either end: each piece goes to the nearest piece (between_draw)
+            self.draw = DrawPair(a, b, turn)  # turn: Turn by box; None = found by itself
             self.kind, self.sharp, self.d = "custom", [], self.draw.d
             return
         plain = not (a.get("shape") or b.get("shape"))
@@ -308,7 +305,7 @@ class Pair:
         self.d = np.asarray(pb, float).reshape(-1, 2) - self.pa
 
     def geometry(self, f):
-        """The step's kind and points (and sharp anchors / k; a drawn step: its box, strokes and fill settings)."""
+        """Step's kind and points (+ sharp anchors, k; a drawn step: box, strokes, fill)."""
         if self.draw is not None:
             return self.draw.geometry(f)
         a, b = self.a, self.b
@@ -320,21 +317,21 @@ class Pair:
         return out
 
     def at(self, f):
-        """The shape f of the way from a to b (see blend)."""
+        """Shape f of the way from a to b (see blend)."""
         from notes.engine import clean_shape
         a, b, rev = self.a, self.b, self.rev
         out = self.geometry(f)
         out.update(_velocity(a, b, f))
         out["end_dot"] = a.get("end_dot", False) if f < 0.5 else b.get("end_dot", False)
-        x, y = a.get("by_snap"), b.get("by_snap")  # (Notes by snap: both on = the step length blends, else halfway)
+        x, y = a.get("by_snap"), b.get("by_snap")  # Notes by snap: both ends on = length blends; else switches halfway
         snap = x + (y - x) * f if x and y else x if f < 0.5 else y
         if snap:
             out["by_snap"] = snap
             end = next((e for e in ((a, b) if f < 0.5 else (b, a)) if e.get("by_snap") == snap), None)
-            if end and end.get("by_snap_name"):  # (a note length typed at that end: shown so)
+            if end and end.get("by_snap_name"):  # typed note length name, shown from that end
                 out["by_snap_name"] = end["by_snap_name"]
             near = (a if f < 0.5 else b) if (a if f < 0.5 else b).get("by_snap") else end
-            if near and near.get("by_snap_end"):  # (Line's end: the nearer end's, switching halfway)
+            if near and near.get("by_snap_end"):  # Line's end: the nearer end's, switching halfway
                 out["by_snap_end"] = near["by_snap_end"]
         tm = _tumour(a, b, f, rev)
         if tm:
@@ -343,19 +340,19 @@ class Pair:
             p = _pattern(a, b, f, rev)
             if p:
                 out["pattern"] = p
-            from notes.pen import pen_between  # (Thickness blends step by step, user 2026-11-19)
+            from notes.pen import pen_between  # Thickness blends step by step (user 2026-11-19)
             out.update(pen_between(a, b, f))
-        for key in ("glue", "fx", "cycle"):  # (only when both have the same: the numbers change step by step, user)
+        for key in ("glue", "fx", "cycle"):  # only when both ends have it in one form: numbers change step by step
+        # (user)
             x, y = a.get(key), b.get(key)
-            if key == "cycle" and x and y:  # (Diagonal / Each key row missing at one end = 0 / Off: they blend)
+            if key == "cycle" and x and y:  # missing Diagonal / Each key row at one end = 0 / Off, so they blend
                 x, y = _full_cycle(x), _full_cycle(y)
-                if alike(dict(x, rows=None), dict(y, rows=None)):  # (Each key row switches at the middle)
+                if alike(dict(x, rows=None), dict(y, rows=None)):
                     out[key] = mix(x, y, f)
                 continue
             if key == "fx" and x is not None and y is not None and not alike(x, y):
-                # (velocity lines drawn after an end's pages (trailing "vel" steps) are that end's own, like a line
-                # drawn on a step: the pages compared without them. Drawn on one end, every step lost its pages,
-                # sweep 488597830)
+                # vel lines after an end's pages belong to that end: compare pages without them, or one end's vel lines
+                # drop every step's pages
                 xs, ys = _no_trailing_vel(x), _no_trailing_vel(y)
                 if xs and ys and alike(xs, ys):
                     out[key] = mix(xs, ys, f)
@@ -363,30 +360,30 @@ class Pair:
             if x is not None and y is not None and alike(x, y):
                 out[key] = mix(x, y, f)
         x, y = a.get("sustain"), b.get("sustain")
-        if x is not None and y is not None:  # (both ends sustained: typed gaps change step by step, else the middle)
+        if x is not None and y is not None:  # both ends sustained: gaps change step by step, else switch halfway
             out["sustain"] = mix(x, y, f)
         x, y = a.get("subtract"), b.get("subtract")
-        if x is not None and y is not None:  # (both ends with Gate subtract: amounts / graph step by step, each side)
+        if x is not None and y is not None:  # both ends with Gate subtract: amounts / graph change step by step
             from notes.subtract import mixed_subtract
             out["subtract"] = mixed_subtract(x, y, f, mix)
         x, y = a.get("extend"), b.get("extend")
-        if x is not None and y is not None:  # (both ends with Gate extend: step by step when in the same unit)
+        if x is not None and y is not None:  # both ends with Gate extend: step by step when in the same unit
             from notes.extend import mixed_extend
             out["extend"] = mixed_extend(x, y, f, mix)
         from notes.recolour import (BLEND_DEFAULTS, KEEP, KEEP_KEYS, blend_sizes, clean_recolour, full_stir,
                                     size_parts, stir_stack)
         x, y = clean_recolour(a.get("recolour")), clean_recolour(b.get("recolour"))
-        # (Off + a Stir at one end, plain Off at the other: the stir fades out step by step, hunt 2026-11-02)
+        # Off + a Stir at one end, plain Off at the other: the stir fades out step by step
         if x and not y and x["mode"] == KEEP:
             y = {"mode": KEEP, "seed": x["seed"]}
         elif y and not x and y["mode"] == KEEP:
             x = {"mode": KEEP, "seed": y["seed"]}
-        clumps_off = False  # (Clumps at one end only: it switches on halfway, PLAN.md "Order of colour settings" G)
-        ends = (x, y)  # (each end's own steps: the steps' order comes from them, blend_order)
+        clumps_off = False  # Clumps at one end only: switches on halfway
+        ends = (x, y)  # each end's own steps; the order comes from them (blend_order)
         if x and y and x["mode"] != y["mode"] and KEEP in (x["mode"], y["mode"]):
-            # (Shuffle / Scattered / Clumps at one end only, the other Off with colour effects: its step fades in like
-            # any other step only one end has: Amount 0 = Off exactly; Clumps colours every note at any Amount, so it
-            # switches halfway; user 2026-11-10 "an effect only one end has fades in / out")
+            # Shuffle / Scattered / Clumps at one end, Off with a stir / warp / liquify at the other: fades in / out
+            # like any step only one end has (Amount 0 = Off). Clumps colours every note at any Amount, so it switches
+            # halfway (user 2026-11-10).
             has, lacks = (x, y) if y["mode"] == KEEP else (y, x)
             pad = dict(lacks, **{k: v for k, v in has.items() if k not in KEEP_KEYS}, mode=has["mode"])
             if has["mode"] != "clumps":
@@ -394,45 +391,41 @@ class Pair:
             elif (lacks is x) == (f < 0.5):
                 clumps_off = True
             x, y = (pad, y) if lacks is x else (x, pad)
-        if x and y and x["mode"] == y["mode"]:  # (both ends recoloured alike: the numbers step by step, a setting
-            near = x if f < 0.5 else y  # only one end has its default there; choices, dice, flips: the nearer end's)
-            # (stacked stirs: the shorter stack padded, so an extra one fades in. A stir with nothing to blend with
-            # meets a copy of itself with no Turn / Twist (and no squeeze: that end shows none), so it fades where
-            # it is: inside its circle too; plain stirs switched the circle off halfway, hunt 11-03)
+        if x and y and x["mode"] == y["mode"]:  # both ends the same mode: numbers change step by step
+            near = x if f < 0.5 else y  # choices, dice, flips: the nearer end's
+            # stacked stirs: shorter stack padded so extras fade in; a copy with no Turn / Twist / squeeze, so it fades
+            # in place
             n = max(len(stir_stack(x.get("stir"))), len(stir_stack(y.get("stir"))), 1)
             plain = full_stir(None)
             sx, sy = ((stir_stack(r.get("stir")) + [plain] * n)[:n] for r in (x, y))
             calm = lambda s: dict(s, turn=0.0, twist=0.0, squeeze=False, flip_side=False, flip_up=False,
                                   reverse=False, bulge=0.0, polar=0.0, ripple=0.0, kaleido=0, wring=0.0)
-            sized = []  # (stirs whose Size counts another way at each end: blend_sizes)
+            sized = []  # stirs whose Size counts differently at each end (blend_sizes)
             for j in range(n):
                 if sx[j] == plain and sy[j] != plain:
                     sx[j] = calm(sy[j])
                 elif sy[j] == plain and sx[j] != plain:
                     sy[j] = calm(sx[j])
-                # (the screen look ("seen") blends only when both ends use it for the same round ticks; else
-                # each step takes the look of the end whose ticks it has (they switch halfway), hunt 11-04)
-                # (an area with its own spot at one end only: the other end's sits on its Centre point, so the area
-                # slides from one to the other, PLAN C1)
+                # seen blends only when both ends use the same round ticks and spin; else it switches halfway to the
+                # nearer end's look.
+                # an area with its own spot at one end only: the other end's spot is its Centre, so it slides across
                 if sx[j]["reach"] is not None and sy[j]["reach"] is not None and \
                         (sx[j]["spot"] is None) != (sy[j]["spot"] is None):
                     sx[j], sy[j] = (dict(s, spot=s["spot"] or list(s["centre"])) for s in (sx[j], sy[j]))
                 if sx[j]["reach"] is not None and sy[j]["reach"] is not None and \
-                        size_parts(sx[j]) != size_parts(sy[j]):  # (Size counted another way at each end: the
-                    # steps count part way, so the area grows smoothly, hunt 11-05 6; its REAL size blends straight,
-                    # worked out after the numbers below: recolour.blend_sizes, hunt 11-06)
+                        size_parts(sx[j]) != size_parts(sy[j]):  # Size counted differently at each end: steps count
+                    # part way so the area grows smoothly; real size via blend_sizes
                     sized.append(j)
-                if sx[j]["shape"] != sy[j]["shape"]:  # (two drawn areas never blend point by point: they switch
-                    # halfway, like the area itself, PLAN C2)
+                if sx[j]["shape"] != sy[j]["shape"]:  # two drawn areas never blend point by point: switch halfway
                     shape = (sx[j] if f < 0.5 else sy[j])["shape"]
                     sx[j], sy[j] = dict(sx[j], shape=shape), dict(sy[j], shape=shape)
-                # (the area's Angle turns the short way: 170° to -170° goes through 180°, not 0°, hunt C 10)
+                # Angle turns the short way: 170 to -170 goes through 180, not 0
                 ta = sx[j]["tilt"]
                 tb = ta + (sy[j]["tilt"] - ta + 180.0) % 360.0 - 180.0
-                shift = -360.0 if max(ta, tb) > 360 else 360.0 if min(ta, tb) < -360 else 0.0  # (kept in +-360)
+                shift = -360.0 if max(ta, tb) > 360 else 360.0 if min(ta, tb) < -360 else 0.0  # keep within +-360
                 sx[j], sy[j] = dict(sx[j], tilt=ta + shift), dict(sy[j], tilt=tb + shift)
-                # (Twist along a line's angle the short way too; Kaleidoscope's turn the short way within one slice
-                # (the pattern repeats every 360 / slices), hunt 11-07: 170 -> -170 swung through 0)
+                # Twist and Kaleidoscope turn the short way too; Kaleidoscope's stays within one slice (pattern repeats
+                # every 360 / slices)
                 same = sx[j]["kaleido"] == sy[j]["kaleido"] and sx[j]["kaleido"] >= 2
                 for key, turn in (("wring_angle", 360.0), ("kaleido_turn", 360.0 / sx[j]["kaleido"] if same
                                                             else 360.0)):
@@ -450,15 +443,14 @@ class Pair:
             got = {k: mix(x[k], y[k], f) for k in x
                    if k not in ("seed", "frame", "whole", "cut_frame", "liquify", "warp", "order", "turned", "turns",
                                 "stir_held")}
-            # (the colour steps' order + Reverse swaps: the nearer end's for now (swaps never blend), PLAN.md "Order of
-            # colour settings" stage G)
+            # colour steps' order + Reverse swaps: the nearer end's (swaps never blend)
             got.update({k: near[k] for k in ("seed", "frame", "whole", "cut_frame", "order", "turned", "turns",
                                              "stir_held") if k in near})
-            from notes.liquify import blend  # (Liquify: the bend maps blended spot by spot, one end's fades)
+            from notes.liquify import blend  # Liquify: bend maps blend spot by spot; one end's fades
             lb = blend(x.get("liquify"), y.get("liquify"), f)
             if lb:
                 got["liquify"] = lb
-            from notes.warp import blend as warp_blend  # (Warp: the points' offsets blended, one end's fades)
+            from notes.warp import blend as warp_blend  # Warp: point offsets blend; one end's fades
             wb = warp_blend(x.get("warp"), y.get("warp"), f)
             if wb:
                 got["warp"] = wb
@@ -469,7 +461,7 @@ class Pair:
             if clumps_off:
                 got["mode"] = KEEP
             got = clean_recolour(got)
-            if got:  # (the steps in order: the nearer end's, the far end's own ones where they sit there)
+            if got:  # steps in order: the nearer end's; the far end's own where they sit
                 from notes.fx import pages
                 pa, pb = len(pages(a.get("fx"))), len(pages(b.get("fx")))
                 near_end, far_end = (ends[0], pa), (ends[1], pb)
@@ -478,10 +470,9 @@ class Pair:
                 got = blend_order(near_end, far_end, got, len(pages(out.get("fx"))))
             out["recolour"] = got
         from notes.steps import carried
-        carried(out, a if f < 0.5 else b)  # (its steps' order + ones switched off: the nearer end's for now, steps.py)
+        carried(out, a if f < 0.5 else b)  # steps' order and switched-off ones: the nearer end's (steps.py)
         if self.draw is not None and len(out.get("strokes") or ()) > 1:
-            # (a drawn step's strokes are made clean already (polylines of floats, looks from clean strokes): only
-            # the rest checked, a quarter of the time with big drawings)
+            # strokes already clean: only the rest is checked
             strokes = out["strokes"]
             got = clean_shape(dict(out, strokes=strokes[:1]))
             if got is not None:
@@ -491,11 +482,9 @@ class Pair:
 
 
 def blend_order(near, far, got, n_pages):
-    """An Add between step's Recolour got (clean) with its colour steps in order (user 2026-11-10: matching steps
-    blend, one only one end has fades in / out, the order switches halfway where the ends differ): the nearer end's
-    order, each step only the far end has put right after the step it follows there (first when none). near / far =
-    (that end's clean Recolour or None, its note tool pages); n_pages = the step's own pages (none when the ends'
-    pages differ: they switch off)."""
+    """Recolour got with its colour steps in order: the nearer end's order, far-only steps after the step they follow
+    there. near / far = (end's clean Recolour or None, its pages); n_pages = the step's own pages (0 where the ends'
+    pages differ). User 2026-11-10: the order switches halfway where the ends differ."""
     from notes.recolour import PAGE, full_order, order_counts, tags_of, turns_of, with_order
     want = dict(order_counts(got), turned=len(turns_of(got)))
     want[PAGE] = n_pages
@@ -514,16 +503,16 @@ def blend_order(near, far, got, n_pages):
 
 
 def _full_cycle(c):
-    """A Colours setting with Diagonal [0, 1] / Each key row False filled in where it has none (clean_cycle drops them
-    again), so a step can blend one end's into the other's."""
+    """Colours setting with Diagonal [0, 1] and Each key row False filled in, so ends can blend (clean_cycle drops them
+    again)."""
     from notes.custom import cycle_effect
     c = cycle_effect(c)
     return dict(c, shift=c.get("shift", [0, 1]), rows=c.get("rows", False))
 
 
 def mix(a, b, f):
-    """Any two settings f of the way from a to b: numbers in between (whole numbers stay whole), the same lists /
-    dicts number by number, anything else (or things that don't match) switches at the middle."""
+    """Setting f of the way from a to b: numbers blend (ints stay whole); same-shape lists / dicts blend item by item;
+    anything else switches at the middle."""
     if isinstance(a, bool) or isinstance(b, bool) or a is None or b is None:
         return a if f < 0.5 else b
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
@@ -537,7 +526,7 @@ def mix(a, b, f):
 
 
 def _form(x):
-    """x with every number as 0: two settings of the same form change into each other number by number."""
+    """x with every number as 0, so settings of one form compare equal."""
     if isinstance(x, bool) or x is None or isinstance(x, str):
         return x
     if isinstance(x, (int, float)):
@@ -554,7 +543,7 @@ def alike(a, b):
 
 
 def _no_trailing_vel(fx):
-    """fx without the velocity lines drawn after its pages (the "vel" steps at its end)."""
+    """fx without its trailing vel lines."""
     k = len(fx)
     while k and fx[k - 1].get("tool") == "vel":
         k -= 1
@@ -578,20 +567,20 @@ def _velocity(a, b, f):
 
 
 def _grown(tm, key, share):
-    """A copy of a tumour / pattern setting with its size (key) times share."""
+    """A copy of a tumour / pattern setting, its key times share."""
     tm = json.loads(json.dumps(tm))
     tm[key] = tm[key] * share
     return tm
 
 
 def _swap(x, y, f, key):
-    """x shrinking to nothing by the middle step, then y growing from there (either may be None)."""
+    """x shrinks to nothing by the middle, then y grows; either may be None."""
     if f < 0.5:
         return _grown(x, key, 1 - 2 * f) if x else None
     return _grown(y, key, 2 * f - 1) if y else None
 
 
-TUMOUR_SAME = ("shape", "side", "wrap", "fit", "mirror")  # tumours that differ in these can't change into each other
+TUMOUR_SAME = ("shape", "side", "wrap", "fit", "mirror")  # tumours that differ here can't blend into each other.
 
 
 def _tumour(a, b, f, rev):
@@ -609,18 +598,18 @@ def _tumour(a, b, f, rev):
 
 
 PATTERN_SAME = ("formula", "along", "loop", "preset", "sym", "mirror")
-# (on the other side: shrinks to nothing, then grows on the other side, like a tumour: user)
+# Patterns that differ here shrink, then grow on the other side (user).
 
 
 def _pattern(a, b, f, rev):
     pa, pb = a.get("pattern"), b.get("pattern")
-    if pb and rev:  # (the line runs the other way: the pattern stays on the same side, its graphs end to end)
+    if pb and rev:  # Reversed line: the pattern keeps its side, its graphs run end to end.
         pb = dict(pb, mirror=not pb["mirror"])
         if pb.get("graphs"):
             pb["graphs"] = {key: [[1.0 - u, v] for u, v in reversed(g)] for key, g in pb["graphs"].items()}
     if pa and pb and all(pa.get(k) == pb.get(k) for k in PATTERN_SAME) and alike(pa["vars"], pb["vars"]):
         from notes.pattern import SOFT_DEFAULT
-        flat = {}  # (Flatten / Softness blend too: a missing one = 0 / the shown 50, so both ends have them)
+        flat = {}  # a missing Flatten = 0, a missing Softness = the shown 50, so both ends have them.
         if any(p.get(k) is not None for p in (pa, pb) for k in ("flatten", "soft")):
             flat = {k: [p.get(k, d) for p in (pa, pb)] for k, d in (("flatten", 0.0), ("soft", SOFT_DEFAULT))}
         out = mix(dict(pa, graphs=None, **{k: v[0] for k, v in flat.items()}),
@@ -637,13 +626,11 @@ def _pattern(a, b, f, rev):
 
 
 def _mix_graphs(ga, gb, f):
-    """Two patterns' graphs (pattern.py) f of the way from ga to gb, point for point at every place either has a
-    point (a number without a graph = flat 100 %); a sudden jump (two points at one place) stays a jump, the
-    values just before and just after it blended apart. None when none are left."""
+    """Graphs ga to gb, f of the way, point by point; a jump stays a jump; None if none are left."""
     from notes.tumour import clean_graph
 
     def sides(g, u):
-        """g's value just before and just after u."""
+        """g's value just before and just after u (two values at a jump)."""
         at = [v for w, v in g if abs(w - u) < 1e-9]
         if at:
             return at[0], at[-1]
@@ -668,8 +655,7 @@ def _mix_graphs(ga, gb, f):
 
 
 def blend(a, b, f, rev=False):
-    """The shape f of the way from shape a to shape b (0 = a, 1 = b; the points of b paired the other way round when
-    rev). A plain shape (no "between"), cleaned like one read from a file."""
+    """Shape a, f of the way to b (0 = a, 1 = b); rev pairs b's points the other way round. Plain shape out."""
     out = Pair(a, b, rev).at(f)
     out.pop("own_name", None)
     return out
@@ -678,8 +664,7 @@ def blend(a, b, f, rev=False):
 # ---------------------------------------------------------------- groups
 
 def _plain(sh):
-    """A step as compared for hand edits: without its group mark and its own name (a name changes no note: a
-    renamed step stays a step; hunt 2026-11-30)."""
+    """A step without its group mark and its own name, for comparing hand edits (a rename keeps it a step)."""
     return {k: v for k, v in sh.items() if k not in ("between", "own_name")}
 
 
@@ -687,13 +672,12 @@ def fingerprint(sh):
     return hashlib.md5(json.dumps(_plain(sh), sort_keys=True).encode()).hexdigest()[:16]
 
 
-_PRINTS = {}  # id(step) -> (step, marshal bytes of it, its fingerprint): the steps of the last sync_groups
+_PRINTS = {}  # id(step) -> (step, marshal bytes, fingerprint), from the last sync_groups.
 
 
 def step_print(sh, kept):
-    """fingerprint(sh) of a step in the shape list, known by its bytes when nothing in it changed since the last
-    sync_groups (marshal: exact, any change in place too; a 500-step drawn group wrote ~2.4 M points out as JSON at
-    every edit). kept: this pass's own memory (the next one's _PRINTS)."""
+    """Fingerprint of sh, reused from _PRINTS while its marshal bytes are unchanged (JSON per edit was too slow); kept =
+    this pass's memory."""
     try:
         now = marshal.dumps(sh)
     except ValueError:
@@ -712,24 +696,22 @@ def _no_vel(sh):
 
 
 def with_vel(step, vel):
-    """A made step with a step's own velocity (one changed by hand, e.g. a velocity line drawn over the group: it
-    stays a step, user)."""
+    """A made step with the step's own velocity; a hand change keeps it a step (user)."""
     out = {k: v for k, v in step.items() if k != "vel_env"}
     out.update(json.loads(json.dumps(vel)))
     return out
 
 
 def _no_own(sh):
-    """sh without what a step may have of its own and stay a step: velocity, Sustain and Gate subtract."""
+    """sh without velocity and the step's own settings (Sustain, Gate subtract)."""
     return {k: v for k, v in _no_vel(sh).items() if k not in OWN}
 
 
-OWN = {"sustain": "sus", "subtract": "sub", "extend": "ext"}  # a step's own settings -> their marks in sh["between"]
+OWN = {"sustain": "sus", "subtract": "sub", "extend": "ext"}
 
 
 def with_sus(step, sus, key="sustain"):
-    """A made step with a step's own Sustain (sustain.py; False = off) or Gate subtract (key "subtract"): changed on
-    a step by hand keeps it a step, like its velocity."""
+    """A made step with its own Sustain (False = off) or Gate subtract; a hand change keeps it a step."""
     out = {k: v for k, v in step.items() if k != key}
     if sus is not False:
         out[key] = json.loads(json.dumps(sus))
@@ -737,11 +719,11 @@ def with_sus(step, sus, key="sustain"):
 
 
 def with_own(step, b):
-    """A made step with every own setting its mark in b (sh["between"]) holds."""
+    """A made step with every own setting that b has a mark for."""
     for key, mark in OWN.items():
         if mark in b:
             step = with_sus(step, b[mark], key)
-    if b.get("fxvel"):  # (velocity lines drawn on it after its pages: its own, like its velocity, sweep 69812094)
+    if b.get("fxvel"):  # Velocity lines drawn after its pages are its own, like its velocity.
         from notes.fx import pages
         if pages(step.get("fx")):
             step = dict(step, fx=list(step["fx"]) + json.loads(json.dumps(b["fxvel"])))
@@ -750,19 +732,17 @@ def with_own(step, b):
     return step
 
 
-OWN_MARKS = ("sus", "sub", "ext", "fxvel", "ord")  # (every own mark kept in sh["between"])
+OWN_MARKS = ("sus", "sub", "ext", "fxvel", "ord")
 
 
 def own_fx_vel(mine, want):
-    """mine (a step as it is) = want (as made) but for velocity lines drawn after its pages (fx "vel" steps at the
-    end, and the step order that put them there)? -> those vel steps, else None."""
+    """The velocity steps drawn on mine past want's fx, or None if mine differs otherwise."""
     from notes.fx import pages
     fx = list(mine.get("fx") or [])
     k = len(fx)
     while k and fx[k - 1].get("tool") == "vel":
         k -= 1
-    # (the step as made may end in velocity lines of its own already (its ends' trailing "vel" steps): only the ones
-    # past those are drawn on it; sweep 206580853, every trailing one was taken and it became a key)
+    # Only vel steps past its own trailing ones count, or it turns into a key.
     wfx = list(want.get("fx") or [])
     if k < len(wfx) < len(fx) and close(fx[:len(wfx)], wfx):
         k = len(wfx)
@@ -774,8 +754,8 @@ def own_fx_vel(mine, want):
     wk = len(wfx)
     while wk and wfx[wk - 1].get("tool") == "vel":
         wk -= 1
-    if wk < len(wfx) == len(fx) and wk == k:  # (a line drawn over the one an end handed down REPLACED it, fx.
-        base["fx"] = wfx[:wk]                 # with_velocity: the same steps but that line; sweep 192809668)
+    if wk < len(wfx) == len(fx) and wk == k:  # A drawn line replaces the one an end handed down.
+        base["fx"] = wfx[:wk]  # Same steps as with_velocity makes, with that line.
     if not close(_no_own(core), _no_own(base)):
         return None
     return fx[k:]
@@ -793,7 +773,7 @@ def _clean_vel(v):
 
 
 def close(a, b, tol=1e-6):
-    """a and b (shapes / settings) the same, numbers within tol."""
+    """a and b equal; numbers within tol."""
     if isinstance(a, bool) or isinstance(b, bool):
         return a == b
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
@@ -806,31 +786,30 @@ def close(a, b, tol=1e-6):
 
 
 def change_at(graph, u):
-    """How far a step at place u has changed from the first shape (0) to the last (1)."""
+    """Graph value at place u (0 = first shape, 1 = last)."""
     return float(np.interp(u, [p[0] for p in graph], [p[1] for p in graph]))
 
 
 def anchors(shapes, gid):
-    """[(place, shape)]: the first shape, the keys by place, the last shape."""
+    """[(place, shape)] for the first shape, the keys and the last shape."""
     got = [(0.0 if shapes[i]["between"]["role"] == "first" else 1.0 if shapes[i]["between"]["role"] == "last"
             else shapes[i]["between"]["at"], shapes[i]) for i in ordered(shapes, gid)
            if shapes[i]["between"]["role"] != "step"]
     return got
 
 
-PUSH_REACH = 4.0  # a full push (pad at its edge) = the path leaving this many times the group's size per whole group
-PUSH_FLOOR = (1.0, 12.0)  # (the group's size counts as at least 1 beat wide and 12 keys high: a flat group can still
-# be pushed up / down)
-PUSH_MOST = 4.0  # (the pad goes to 1; a small group stretched can need more: keep_pushes)
+PUSH_REACH = 4.0  # A full push takes the path this many group sizes away.
+PUSH_FLOOR = (1.0, 12.0)  # Minimum group size: 1 beat wide, 12 keys high, so flat groups can still be pushed.
+PUSH_MOST = 4.0  # Max push length in pad edges; longer pushes are scaled down.
 
 
 def push_of(sh):
-    """A shape's push [x, y] (the pad's edge = 1 long; [0, 0] = none): which way and how hard the steps leave it."""
+    """A shape's push [x, y] in pad edges; [0, 0] = none."""
     return _clean_push((sh.get("between") or {}).get("push")) or [0.0, 0.0]
 
 
 def _clean_push(p):
-    """A push from a file made valid, or None when there is none."""
+    """A push from a file made valid; None when unusable."""
     try:
         x, y = float(p[0]), float(p[1])
     except (TypeError, ValueError, IndexError, KeyError):
@@ -842,27 +821,25 @@ def _clean_push(p):
 
 
 def _size(marks):
-    """How far a full push reaches, in beats and keys: the group's size (anchors' points) x PUSH_REACH."""
+    """Reach of a full push in beats and keys: group size (at least PUSH_FLOOR) times PUSH_REACH."""
     pts = np.asarray([p for _, sh in marks for p in sh["pts"]], float).reshape(-1, 2)
     return np.maximum(pts.max(0) - pts.min(0), PUSH_FLOOR) * PUSH_REACH
 
 
 def whole_groups(shapes, idx):
-    """The groups all of whose shapes are among the shape numbers idx."""
+    """Groups whose shapes are all in idx."""
     idx = set(idx)
     gids = {group_of(shapes[i]) for i in idx} - {None}
     return [g for g in sorted(gids) if set(members(shapes, g)) <= idx]
 
 
 def push_sizes(shapes, gids):
-    """{group: _size} before a whole-group flip / turn / stretch (keep_pushes)."""
+    """{group: _size} taken before a flip, turn or stretch."""
     return {g: _size(anchors(shapes, g)) for g in gids}
 
 
 def keep_pushes(shapes, sizes, fn):
-    """After whole groups were flipped / turned / stretched: their pushes changed the same way (fn: a push's reach
-    [beats, keys] -> the new one), so the steps still match what the group makes (else every step became a key,
-    hunt 2026-10-08). sizes = push_sizes from before."""
+    """Applies fn to each group's pushes after a flip, turn or stretch, else steps turn into keys."""
     for g, old in sizes.items():
         marks = anchors(shapes, g)
         if not marks:
@@ -880,8 +857,7 @@ def keep_pushes(shapes, sizes, fn):
 
 
 def _capped(extra, d, reach):
-    """An extra speed over a part of length d, cut so it bends the path no further than reach (each axis: how far
-    the shapes move over the key's two parts)."""
+    """Extra speed over a part of length d, capped so the path bends no more than reach."""
     lim = reach + 1e-9
     return np.clip(extra * d, -lim, lim) / d
 
@@ -895,30 +871,23 @@ def _h11(f):
 
 
 class Steps:
-    """A group's steps as its anchors (first shape, keys, last shape) and settings make them now: each pair of
-    anchors written out once, not once per step (it was slow with many steps of long curves).
-
-    Push (user): each anchor can push the steps a way (push_of); the steps then travel on a curve, not straight. The
-    curve of every point is a Hermite curve whose speed at an anchor is its straight speed plus the push, so the
-    pushes only move each step as a whole (a shift, worked out once per step): no pushes = exactly the straight
-    steps. A key with a push (or every key, with "Smooth through keys" on) is gone through without a corner: the
-    speeds on its two sides are made the same (their average) before the push is added."""
+    """A group's steps from its anchors and settings, each anchor pair made once (per step was slow); pushes bend them
+    onto curves (user). A key with a push, or Smooth through keys, passes without a corner."""
 
     def __init__(self, shapes, gid, s):
         self.marks, self.s, self.keys = anchors(shapes, gid), s, {}
         self.bends = self._bends()
 
     def _part(self, i):
-        """Anchors i and i + 1: (the pair's key for made, the part's length in the graph's change)."""
+        """Anchors i and i + 1: (key for made, the part's length in the graph's change)."""
         (u0, a), (u1, b) = self.marks[i], self.marks[i + 1]
         rev = self.s["rev"] and b["between"]["role"] == "last"
-        # (a key runs the way the first shape does, like the steps it was made from: Reverse pairs the last shape
-        # the other way round with the first shape AND with a key)
+        # Keys run like the first shape; Reverse flips the pairing with the last shape and with keys.
         k = (id(a), id(b), rev)
         graph = self.s["graph"]
         dy = change_at(graph, u1) - change_at(graph, u0)
-        if k not in self.keys:  # (Turn by: the group's turn; with keys each part turns its share of it, by how much
-            turn = self.s.get("turn")  # of the change it holds: a key stopped the turning, hunt 2026-11-25)
+        if k not in self.keys:  # Turn by: the group's turn, with keys split by each part's change.
+            turn = self.s.get("turn")
             if len(self.marks) > 2:
                 total = turn if turn is not None else self._found()
                 turn = total * dy if total else None
@@ -926,7 +895,7 @@ class Steps:
         return self.keys[k], (dy if abs(dy) > 1e-12 else u1 - u0)
 
     def _found(self):
-        """The angle Turn by finds by itself between the group's first and last shape (0 for lines)."""
+        """Angle Turn by finds between the first and last shape (0 for lines)."""
         if not hasattr(self, "_found_at"):
             a, b = self.marks[0][1], self.marks[-1][1]
             self._found_at = 0.0
@@ -935,8 +904,7 @@ class Steps:
         return self._found_at
 
     def _bends(self):
-        """Each part's (extra speed leaving its first anchor, extra speed arriving at its last) as [x, y], or None
-        when no part bends (the steps straight, as before pushes)."""
+        """Per part: [extra speed leaving its first anchor, arriving at its last], or None if no part bends."""
         marks = self.marks
         pushes = [push_of(sh) for _, sh in marks]
         smooth = self.s.get("smooth") and len(marks) > 2
@@ -945,16 +913,15 @@ class Steps:
         size = _size(marks)
         push = [np.asarray(p) * size for p in pushes]
         parts = [self._part(i) for i in range(len(marks) - 1)]
-        moves = [_pair(key).d.mean(0) for key, _ in parts]  # (each part's move of the shape as a whole: its middle)
+        moves = [_pair(key).d.mean(0) for key, _ in parts]  # each part's move as a whole (its middle).
         out = [[push[i].copy(), push[i + 1].copy()] for i in range(len(parts))]
-        for j in range(1, len(marks) - 1):  # (the keys)
+        for j in range(1, len(marks) - 1):
             if not (smooth or pushes[j] != [0.0, 0.0]):
                 continue
             d0, d1 = parts[j - 1][1], parts[j][1]
             if abs(d0 + d1) < 0.5 * (abs(d0) + abs(d1)) or abs(d0) < 1e-12 or abs(d1) < 1e-12:
-                continue  # (the graph turning back at the key, or a part with no length: a corner)
-            # (the speed through the key = the move over both parts / both parts' length, weighted by length: a short
-            # part's huge speed no longer flings the steps on the other side far off, hunt 2026-10-08)
+                continue  # A turn back at the key, or a zero-length part, is a corner: skip.
+            # Speed through the key: both parts' move over their total length, so a short part can't fling steps far.
             mid = (moves[j - 1] + moves[j]) / (d0 + d1)
             reach = np.abs(moves[j - 1]) + np.abs(moves[j])
             out[j - 1][1] += _capped(mid - moves[j - 1] / d0, d0, reach)
@@ -962,7 +929,8 @@ class Steps:
         return out
 
     def at(self, at):
-        """(the step at place `at` between the anchors around it, its fingerprint): remembered, don't change it."""
+        """The step at place `at` and its fingerprint, between the anchors around it; cached, so don't change the step
+        in place."""
         marks = self.marks
         lo = min(max([i for i in range(len(marks)) if marks[i][0] <= at] or [0]), len(marks) - 2)
         u0, u1 = marks[lo][0], marks[lo + 1][0]
@@ -983,7 +951,7 @@ class Steps:
         return step, fingerprint(step)
 
 
-_pairs = {}  # remembered Pairs: their two shapes + Reverse as JSON -> Pair
+_pairs = {}  # Pair per JSON key (two shapes, Reverse, turn).
 
 
 def _pair(key):
@@ -997,8 +965,7 @@ def _pair(key):
 
 
 def found_turn(shapes, gid):
-    """(the angle Turn by finds by itself for the group's first and last shape, can it be typed): (None, False) when
-    neither end is drawn (Turn by greyed). With keys each part turns its share (Steps._part)."""
+    """Angle Turn by finds, and whether it can be typed; (None, False) when neither end is drawn."""
     marks = anchors(shapes, gid)
     a, b = marks[0][1], marks[-1][1]
     if a["kind"] != "custom" and b["kind"] != "custom":
@@ -1008,8 +975,7 @@ def found_turn(shapes, gid):
 
 
 def made(key, f):
-    """(blend, its fingerprint) of the pair `key` (Steps.at) at f, remembered (dragging an end remakes every step at
-    every mouse move)."""
+    """(blend, fingerprint) of pair key at f; remembered, as a drag remakes every step each move."""
     k = (key, round(f, 12))
     got = _made.get(k)
     if got is None:
@@ -1017,7 +983,7 @@ def made(key, f):
         if len(_made) > 4000:
             _made.clear()
         step = pair.at(f)
-        step.pop("own_name", None)  # (steps never take an end's own name: the group's name is its first shape's)
+        step.pop("own_name", None)  # steps never take an end's name.
         got = _made[k] = (step, fingerprint(step))
     return got
 
@@ -1030,9 +996,8 @@ def unlink(shapes, gid):
 
 
 def sync_groups(shapes):
-    """Every group's steps remade from its first / last shape and keys, in place (the shapes keep their numbers). A
-    step changed by hand becomes a key (only its velocity changed: it keeps that velocity and stays a step); a
-    group missing its first or last shape is unlinked. True if anything changed."""
+    """Remakes every group's steps in place; True if changed. A hand edit makes a key, unless only velocity / Sustain /
+    Gate changed; a group without a first or last shape is unlinked."""
     global _PRINTS
     changed = False
     gids, kept = [], {}
@@ -1051,7 +1016,7 @@ def sync_groups(shapes):
         now = Steps(shapes, gid, s)
         prints = [step_print(sh, kept) for sh in steps]
         keyed = False
-        for sh, sig in zip(steps, prints):  # changed by hand since it was made (not by moving the whole group)
+        for sh, sig in zip(steps, prints):  # changed by hand (not by moving the whole group).
             b = sh["between"]
             if not b.get("sig") or b["sig"] == sig:
                 continue
@@ -1064,7 +1029,7 @@ def sync_groups(shapes):
                 continue
             plain = with_own(now.at(b["at"])[0], {k: v for k, v in b.items() if k not in ("fxvel", "ord")})
             vels = own_fx_vel(mine, plain)
-            if vels is not None:  # (a velocity line drawn on it after its pages: its own too, it stays a step)
+            if vels is not None:  # A velocity line drawn after its pages is its own too; still a step.
                 b["fxvel"] = json.loads(json.dumps(vels))
                 if mine.get("order"):
                     b["ord"] = list(mine["order"])
@@ -1075,9 +1040,9 @@ def sync_groups(shapes):
                 plain = {k: v for k, v in plain.items() if k != "order"}
                 pfx = list(plain.get("fx") or [])
                 if len(pfx) > len(mine["fx"]) and all(s.get("tool") == "vel" for s in pfx[len(mine["fx"]):]):
-                    plain["fx"] = pfx[:len(mine["fx"])]  # (the line replaced the end's: sweep 192809668)
+                    plain["fx"] = pfx[:len(mine["fx"])]  # the line replaced the end's vel steps.
             if close(_no_own(mine), _no_own(want if vels is None else plain)):
-                # (only its velocity / Sustain / Gate subtract: its own, user)
+                # only velocity / Sustain / Gate subtract changed: its own (user).
                 if not close(mine, dict(_no_vel(mine), **{k: want[k] for k in VEL_KEYS if k in want})):
                     b["vel"] = {k: sh[k] for k in VEL_KEYS if k in sh}
                 for key, mark in OWN.items():
@@ -1102,7 +1067,7 @@ def sync_groups(shapes):
                 sig = fingerprint(new)
             if b.get("sig") == sig and old == sig:
                 continue
-            own = sh.get("own_name")  # (a step's own name stays when it's remade)
+            own = sh.get("own_name")  # a step's own name survives a remake.
             sh.clear()
             sh.update(json.loads(json.dumps(new)))
             if own:
@@ -1116,13 +1081,13 @@ def sync_groups(shapes):
 
 
 def slots(n):
-    """The places of n steps, from the first shape (0) to the last (1)."""
+    """Places of n steps from the first shape (0) to the last (1)."""
     return [i / (n + 1) for i in range(1, n + 1)]
 
 
 def places(n, keys):
-    """The places of the steps when n in-between shapes are wanted and some are keys (at their own places, in
-    keys): the parts between the keys share the steps by their length, each part's steps evenly spread (user)."""
+    """Places for the steps when n in-between shapes are wanted (keys count): parts between keys share the rest by
+    length, each evenly spread (user)."""
     ks = sorted(k for k in keys if 0 < k < 1)
     free = max(0, n - len(ks))
     edges = [0.0] + ks + [1.0]
@@ -1134,10 +1099,8 @@ def places(n, keys):
 
 
 def rebuild(shapes, gid, s, remake=None):
-    """Settings s put on the group (on its first shape) and its steps made again: only remade from scratch when
-    the step count changed (or remake): keys stay at their places, the steps spread between them (places);
-    otherwise the steps there are stay (a deleted one stays gone, user). Returns the new shape list (new steps right
-    after the first shape) and the numbers of the group's shapes in it."""
+    """Settings s go on the group's first shape; its steps are remade when their count changed (or remake), else a
+    deleted step stays gone (user). Returns (shapes, the group's positions in them)."""
     first = first_of(shapes, gid)
     old = clean_settings(first["between"].get("set"))["steps"]
     first["between"]["set"] = clean_settings(s)
@@ -1157,14 +1120,13 @@ def rebuild(shapes, gid, s, remake=None):
 
 
 def _blank(gid, at):
-    """A step still to be made (sync_groups)."""
+    """A placeholder step of group gid at position at (sync_groups makes it)."""
     return {"kind": "line", "pts": [[0, 0], [1, 1]], "between": {"id": gid, "role": "step", "at": at}}
 
 
 def start_group(shapes, i, j, colours=15):
-    """Shapes i and j become the first and last shape of a new group (the one starting earlier first; Reverse on
-    when pairing the ends the other way round travels less; colours = turns, 16 with "Use channel 10"). Returns
-    (new shape list, the group's id)."""
+    """Shapes i and j become a new group's first and last (the earlier-starting one first); colours = turns (16 with
+    "Use channel 10"). Returns (shapes, group id)."""
     a, b = shapes[i], shapes[j]
     if min(p[0] for p in b["pts"]) < min(p[0] for p in a["pts"]):
         a, b = b, a
@@ -1178,8 +1140,7 @@ def start_group(shapes, i, j, colours=15):
 
 
 def ends_cross(a, b):
-    """True when a's start is nearer b's end than b's start (pairing them the other way round travels less). A drawn
-    shape: False (its pieces find their own way round, between_draw)."""
+    """True when a's start is nearer b's end; a drawn (custom) shape gives False."""
     if a["kind"] == "custom" or b["kind"] == "custom":
         return False
     a0, a1, b0, b1 = a["pts"][0], a["pts"][-1], b["pts"][0], b["pts"][-1]
@@ -1187,17 +1148,15 @@ def ends_cross(a, b):
 
 
 def turns(shapes, laps=None):
-    """Each shape's (group, colour turn) when its group gives each shape its own colour, else None. A shape with
-    Colours on keeps its own Colours (user: Colours always comes first). laps: a list, filled with each shape's
-    round of its group's colours (0 = the first time through; None = not a step of a group's colours: "New
-    channels each Colours round")."""
+    """Each shape's (group, colour turn), else None; a shape with Colours on keeps its own (user). laps: filled with
+    each shape's colour round (None = no group colour step)."""
     out = [None] * len(shapes)
     if laps is not None:
         laps[:] = [None] * len(shapes)
     done = set()
     for i, sh in enumerate(shapes):
-        if "team" in sh and not sh.get("cycle"):  # (its group unlinked by Turn into plain notes: its turn kept, and
-            out[i] = tuple(sh["team"][:2])  # its repeat when kept: a plain-notes shape keeps only its turn, hunt)
+        if "team" in sh and not sh.get("cycle"):  # Turn's plain notes keep their colour turn.
+            out[i] = tuple(sh["team"][:2])  # Their repeat too, when they have one.
             if laps is not None and len(sh["team"]) > 2:
                 laps[i] = sh["team"][2]
         gid = group_of(sh)
@@ -1209,17 +1168,16 @@ def turns(shapes, laps=None):
             for k, i in enumerate(ordered(shapes, gid)):
                 if not shapes[i].get("cycle"):
                     out[i] = (gid, k % n)
-                    if laps is not None:  # (one colour never repeats, hunt)
+                    if laps is not None:  # One colour never repeats (round 0).
                         laps[i] = k // n if n > 1 else 0
     return out
 
 
 def copied(shapes, start=0):
-    """shapes[start:] are copies (pasted / duplicated): a group copied with its first and last shape stays a group
-    (a new one; copied without any of its steps: they're made again, added at the end); otherwise the copies are
-    plain shapes (user)."""
+    """Copies shapes[start:] (pasted / duplicated): a group copied with its first and last stays a group, else plain
+    shapes (user)."""
     copies = shapes[start:]
-    for sh in copies:  # (a kept colour turn: the shape's own, not its copies')
+    for sh in copies:  # Copies lose the colour turn; the original keeps its own.
         sh.pop("team", None)
     gids = {group_of(sh) for sh in copies} - {None}
     count = len(shapes)
@@ -1230,7 +1188,7 @@ def copied(shapes, start=0):
             for sh in copies:
                 if group_of(sh) == gid:
                     sh["between"]["id"] = fresh
-            if "step" not in roles:  # (keys copied without steps too: the steps spread between them, hunt 2026-10-08)
+            if "step" not in roles:  # Keys copied without steps: the steps spread between them.
                 keys = [sh["between"]["at"] for sh in copies if group_of(sh) == fresh and sh["between"]["role"] == "key"]
                 shapes += [_blank(fresh, u) for u in places(settings_of(copies, fresh)["steps"], keys)]
         else:

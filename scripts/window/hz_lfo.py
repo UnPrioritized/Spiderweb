@@ -22,37 +22,37 @@ from roll.roll_shared import ALT, CTRL, SHIFT
 from window import look
 from window.widgets import REDO_KEYS, UNDO_KEYS, Tooltip, delete_menu, menu_click, name_list, remember_place, set_names
 
-GRAB = 7  # px: how near a point a press takes it
-CURVE_PX = 40  # px: Alt+dragging a piece this far up / down = a full curve
-PAD = 10  # px round an editor's drawing area
-WAVE_SNAP = (1 / 16, 1 / 8)  # a wave point snaps to these steps (x, y); Shift = free, like the whole Hz window
-LINE_SNAP = (1 / 16, 0.05)  # ... a depth / speed line's point (user 2026-11-13: not the plugin's Shift = snap)
-PHASE_STEPS = {"plain": 1 / 8, "shift": 1 / 4, "ctrl": 1 / 64}  # the phase ◀ ▶ buttons (THE CONTROL SCHEME, user 2026-11-23: Shift big, Ctrl small; was the plugin's other way)
-LOCKS = ("none", "start", "end", "both")  # the speed lock's choices (hz_settings.SPEED_LOCKS + none)
-DEPTH_MOST = 48.0  # keys: the Depth box's top (the plugin's); a deeper wobble made on the piano roll is shown as it is
-NEW_DEPTH = 1.0  # keys: a new wobble's depth
-EDITOR_W, WAVE_H, LINE_H = 300, 120, 54  # px at 100 %: the editors' sizes
+GRAB = 7  # px: how near a press takes a point
+CURVE_PX = 40  # px: Alt+drag this far = a full curve
+PAD = 10  # px round each editor's drawing area
+WAVE_SNAP = (1 / 16, 1 / 8)  # (x, y) steps; Shift = free
+LINE_SNAP = (1 / 16, 0.05)  # (x, y) steps; Shift = free (user 2026-11-13: not the plugin's Shift = snap)
+PHASE_STEPS = {"plain": 1 / 8, "shift": 1 / 4, "ctrl": 1 / 64}  # phase buttons: Shift big, Ctrl small (THE CONTROL
+# SCHEME, user 2026-11-23: the plugin had it the other way)
+LOCKS = ("none", "start", "end", "both")  # same choices as hz_settings.SPEED_LOCKS, plus none
+DEPTH_MOST = 48.0  # keys: the Depth box's top (the plugin's); a deeper wobble from the piano roll shows as it is
+NEW_DEPTH = 1.0  # keys: depth of a new wobble
+EDITOR_W, WAVE_H, LINE_H = 300, 120, 54  # px at 100 %
 
 
 # ------------------------------------------------------------ the shape bank
 
 def load_bank():
-    """The saved drawn waves [{"name", "points", "path"}], newest LAST (user/presets/Hz wobble waves/, one file
-    each)."""
+    """Saved drawn waves [{name, points, path}], newest last (one file each in user/presets/Hz wobble waves/)."""
     from window import preset_files
     from window.hz_trace import read_named
     return read_named(preset_files.WOBBLES, clean_wave)
 
 
 def ready_name(name):
-    """True when name is one of the ready shapes' (as shown or its id; capitals or not)."""
+    """True when name is a ready shape's name or id (any capitals)."""
     low = name.casefold()
     return any(low in (k.casefold(), tr("hz.wobble_" + k).casefold()) for k in WOBBLE_SHAPES)
 
 
 def wave_points(run):
-    """Run's wave as drawn points (for the wave editor): a drawn one's own, a ready shape's corners (sine, pluck: a
-    few points with the curves nearest it; random: shown as a sine, its heights change every wave)."""
+    """Run's wave as editor points: its drawn wave, else the ready shape's (random shows as a sine, its heights change
+    per wave)."""
     shape = run.get("shape", "sine")
     if shape == WAVE_DRAWN and run.get("wave"):
         return [list(p) for p in run["wave"]]
@@ -66,8 +66,7 @@ def wave_points(run):
 
 
 def _fitted(xs, f):
-    """Points at xs on wave f (an array function), each piece the single curve nearest f over it (sine, pluck: few
-    points to drag, close to the real shape)."""
+    """Points at xs on wave f, each piece with the one curve nearest f."""
     from window.hz_sketch import nearest_bend
     s = np.linspace(0.0, 1.0, 33)
     out = []
@@ -89,11 +88,8 @@ _CURVED = {"sine": lambda: _fitted([0.0, 0.25, 0.5, 0.75, 1.0], lambda x: np.sin
 # ------------------------------------------------------------ a line drawn with the mouse
 
 class LineEdit:
-    """A small canvas where a line of points [[x 0..1, y(, curve)], ...] (first at 0, last at 1) is drawn: a press on
-    empty space = a new point there (held: drag it), a press on a point = drag it (the ends only up / down), right-click
-    an inner point = gone, Alt+drag a piece (Ctrl+Shift too) = curve it; points snap to `snap` (x, y), Shift = free.
-    y from lo to hi (centre: a faint line there). get() = the points now; put(points) on every change; before() at a
-    press, after() at its let go (a drag's start / end: the window keeps its numbers steady meanwhile)."""
+    """Mouse editor for a point line [[x 0..1, y(, curve)], ...]: get() reads it, put() writes each change, before /
+    after bracket a press."""
 
     def __init__(self, canvas, s, lo, hi, snap, colour, get, put, before=None, centre=None, after=None):
         self.c, self.s, self.lo, self.hi, self.snap, self.colour = canvas, s, lo, hi, snap, colour
@@ -118,7 +114,7 @@ class LineEdit:
         return (px - x0) / (x1 - x0), self.lo + (y1 - py) / (y1 - y0) * (self.hi - self.lo)
 
     def hit(self, px, py):
-        """The point under (px, py) (the nearest within GRAB px; the later of a jump's two when on both), or None."""
+        """The nearest point within GRAB px (the later of two on a jump), or None."""
         best, far = None, (GRAB * self.s) ** 2
         for j, p in enumerate(self.get()):
             x, y = self.xy(p[0], p[1])
@@ -128,7 +124,7 @@ class LineEdit:
         return best
 
     def piece(self, px):
-        """The piece (its first point's number) under x px, or None."""
+        """Index of the piece under x px, or None."""
         pts = self.get()
         u = self.at(px, 0)[0]
         return next((j for j in range(len(pts) - 1) if pts[j][0] <= u <= pts[j + 1][0]
@@ -136,19 +132,19 @@ class LineEdit:
 
     def press(self, e):
         self.c.focus_set()
-        if menu_click(e):  # (the click that closed the right-click menu: nothing)
+        if menu_click(e):  # the click that closed a right-click menu: nothing
             return
         if self.before:
             self.before()
         pts = [list(p) for p in self.get()]
-        if bool(e.state & ALT) or e.state & (CTRL | SHIFT) == CTRL | SHIFT:  # (curve a piece)
+        if bool(e.state & ALT) or e.state & (CTRL | SHIFT) == CTRL | SHIFT:
             j = self.piece(e.x)
             if j is not None and abs(pts[j + 1][1] - pts[j][1]) > 1e-9:
                 self.drag = {"curve": j, "y0": e.y, "b0": bend_of(pts[j]) or 0.0,
                              "up": 1.0 if pts[j + 1][1] > pts[j][1] else -1.0}
             return
         j = self.hit(e.x, e.y)
-        if j is None:  # (a new point there, held)
+        if j is None:
             u, v = self.place(e)
             u = min(1.0, max(0.0, u))
             j = next((k for k in range(1, len(pts)) if pts[k][0] > u), len(pts) - 1)
@@ -180,7 +176,7 @@ class LineEdit:
         if j >= len(pts):
             return
         u, v = self.place(e)
-        if 0 < j < len(pts) - 1:  # (inner points: between their neighbours; ends stay at 0 / 1)
+        if 0 < j < len(pts) - 1:  # inner points stay between their neighbours; ends stay at x 0 / 1
             pts[j][0] = min(pts[j + 1][0], max(pts[j - 1][0], u))
         pts[j][1] = v
         self.put(pts)
@@ -191,15 +187,16 @@ class LineEdit:
             self.after(held)
 
     def right(self, e):
-        if self.drag:  # (a point held: right-clicks do nothing, the Hz window's rule; hunt 2026-11-13: one taken out
-            return     # under the held one made the next point follow the mouse)
+        if self.drag:  # a point held: right-clicks do nothing (the Hz window's rule; a delete would shift the held
+        # point's index)
+            return
         pts = [list(p) for p in self.get()]
         j = self.hit(e.x, e.y)
-        if j is not None:  # (THE CONTROL SCHEME: a menu with Delete point, greyed on the ends)
+        if j is not None:  # menu with Delete point, greyed on the ends (the control scheme)
             delete_menu(self.c, e, lambda: self.drop(j), 0 < j < len(pts) - 1)
 
     def drop(self, j):
-        """Point j taken away (Delete point in its right-click menu), if it's still a middle point."""
+        """Removes middle point j (the ends stay)."""
         if self.drag or not 0 < j < len(self.get()) - 1:
             return
         if self.before:
@@ -213,7 +210,7 @@ class LineEdit:
         c.delete("all")
         x0, y0, x1, y1 = self.box()
         c.create_rectangle(x0, y0, x1, y1, outline=look.CHART_FRAME)
-        for k in range(1, 4):  # (a faint grid: quarters)
+        for k in range(1, 4):
             x = x0 + (x1 - x0) * k / 4
             c.create_line(x, y0, x, y1, fill=look.CHART_GRID)
         if self.centre is not None:
@@ -222,7 +219,7 @@ class LineEdit:
         pts = self.get()
         line = []
         for a, b in zip(pts, pts[1:]):
-            if b[0] - a[0] <= 1e-12:  # (a jump: straight up / down)
+            if b[0] - a[0] <= 1e-12:  # equal x = a jump: straight up / down
                 line += [self.xy(*a[:2]), self.xy(*b[:2])]
                 continue
             t = np.linspace(0.0, 1.0, 25 if bend_of(a) else 2)
@@ -239,18 +236,17 @@ class LineEdit:
 # ------------------------------------------------------------ the window
 
 class LfoWindow(tk.Toplevel):
-    """The LFO window for one wobble (`run`, a copy: changed here). beats = the stretch's length (cycles shown);
-    notes = how many notes change; apply(run) on every change (the live preview). .result = "apply" / "bake" /
-    "delete" / None (Cancel / Escape / closed)."""
+    """Editor for one wobble run (a copy); beats = stretch length, notes = notes changed; apply(run) on each change;
+    .result = apply / bake / delete / None."""
 
     def __init__(self, hz, run, beats, notes, apply):
         super().__init__(hz)
         self.hz, self.run, self.beats, self.apply_to = hz, run, beats, apply
-        self.app = hz.app  # (the name box asks it for the sizes: hunt 2026-11-13, Save… did nothing without it)
+        self.app = hz.app  # the name box reads sizes from it
         self.result = None
-        self.depth_scale = None  # (a depth line point held: the Depth it's shown as shares of, kept till let go)
-        self.speed_waves = None  # (a speed line point held: the waves to keep, from the press)
-        self.kept_waves = None  # (the waves the last time the speed line wasn't stopped: a stopped line keeps them)
+        self.depth_scale = None  # Depth the depth line's shares are taken of, while a point is held.
+        self.speed_waves = None  # waves to keep while a speed point is held.
+        self.kept_waves = None  # waves at the last moving speed line; a stopped line keeps them.
         s = self.s = hz.s
         self.title(tr("hz.lfo_title"))
         self.transient(hz)
@@ -258,7 +254,6 @@ class LfoWindow(tk.Toplevel):
         f = ttk.Frame(self, padding=10)
         f.pack(fill="both")
         r = 0
-        # shape row: the six ready shapes + "Drawn" (on while the wave is one drawn here), Upside down
         ttk.Label(f, text=tr("hz.lfo_shape")).grid(row=r, column=0, sticky="nw", pady=(2, 0))
         row = ttk.Frame(f)
         row.grid(row=r, column=1, sticky="w")
@@ -274,7 +269,6 @@ class LfoWindow(tk.Toplevel):
         ttk.Checkbutton(row, text=tr("hz.wobble_flip"), variable=self.flip, command=self.changed,
                         takefocus=False).pack(side="left", padx=(8, 0))
         r += 1
-        # the wave editor: one wave
         c = self.wave_canvas = tk.Canvas(f, width=round(EDITOR_W * s), height=round(WAVE_H * s),
                                          background=look.CHART_BG, highlightthickness=0, takefocus=True)
         c.grid(row=r, column=1, sticky="w", pady=(6, 0))
@@ -283,7 +277,6 @@ class LfoWindow(tk.Toplevel):
                                   self.put_wave, centre=0.0)
         Tooltip(c, tr("hz.lfo_wave_tip"))
         r += 1
-        # the shape bank: saved drawn waves
         bank = ttk.Frame(f)
         bank.grid(row=r, column=1, sticky="w", pady=(4, 0))
         self.bank_box = name_list(ttk.Combobox(bank, state="readonly", width=18, takefocus=False,
@@ -298,7 +291,6 @@ class LfoWindow(tk.Toplevel):
         self.delete_btn.pack(side="left", padx=(6, 0))
         self.bank, self.bank_pick = [], None
         r += 1
-        # depth + cycles
         nums = ttk.Frame(f)
         nums.grid(row=r, column=1, sticky="w", pady=(8, 0))
         ttk.Label(f, text=tr("hz.lfo_depth")).grid(row=r, column=0, sticky="w", pady=(8, 0))
@@ -321,7 +313,7 @@ class LfoWindow(tk.Toplevel):
         self.per_beat = ttk.Label(nums, text="", foreground=look.HINT)
         self.per_beat.pack(side="left", padx=(4, 0))
         r += 1
-        if notes > 1:  # (several notes: the plugin's SAME CYCLES / SAME SPEED; shared with the Sketch menu's tick)
+        if notes > 1:  # several notes: Same cycles / Same speed (shared with the Sketch menu's tick)
             same = ttk.Frame(f)
             same.grid(row=r, column=1, sticky="w", pady=(4, 0))
             self.same = tk.StringVar(self, value=hz.wobble_same)
@@ -330,7 +322,7 @@ class LfoWindow(tk.Toplevel):
                                 command=self.put_same, takefocus=False).pack(side="left", padx=(0, 10))
             ttk.Label(same, text=trn("n.notes", notes, n=notes), foreground=look.HINT).pack(side="left")
             r += 1
-        # the depth line: shares of the depth box's depth
+        # line = shares of the Depth box's depth
         ttk.Label(f, text=tr("hz.lfo_depth_line")).grid(row=r, column=0, sticky="nw", pady=(8, 0))
         c = self.depth_canvas = tk.Canvas(f, width=round(EDITOR_W * s), height=round(LINE_H * s),
                                           background=look.CHART_BG, highlightthickness=0, takefocus=True)
@@ -346,7 +338,6 @@ class LfoWindow(tk.Toplevel):
             ttk.Button(presets, text=tr(f"hz.depth_{k}"), style="Toolbutton", takefocus=False,
                        command=lambda k=k: self.put_preset(k)).pack(side="left", padx=(0, 2))
         r += 1
-        # the speed line + its lock
         ttk.Label(f, text=tr("hz.lfo_speed_line")).grid(row=r, column=0, sticky="nw", pady=(8, 0))
         c = self.speed_canvas = tk.Canvas(f, width=round(EDITOR_W * s), height=round(LINE_H * s),
                                           background=look.CHART_BG, highlightthickness=0, takefocus=True)
@@ -368,14 +359,13 @@ class LfoWindow(tk.Toplevel):
         ttk.Button(lock, text=tr("hz.wobble_even"), command=self.even_speed, takefocus=False).pack(side="left",
                                                                                                     padx=(8, 0))
         r += 1
-        # phase
         ttk.Label(f, text=tr("hz.lfo_phase")).grid(row=r, column=0, sticky="w", pady=(8, 0))
         ph = ttk.Frame(f)
         ph.grid(row=r, column=1, sticky="w", pady=(8, 0))
         for text, sign in (("◀", -1), ("▶", 1)):
             b = ttk.Button(ph, text=text, width=3, takefocus=False)
             b.pack(side="left", padx=(0, 2))
-            # (only when let go over the button, like any button: hunt 2026-11-13)
+            # acts only when let go over the button, like any button
             b.bind("<ButtonRelease-1>", lambda e, sign=sign: self.nudge(sign, e.state)
                    if 0 <= e.x < e.widget.winfo_width() and 0 <= e.y < e.widget.winfo_height() else None)
             Tooltip(b, tr("hz.lfo_phase_tip"))
@@ -395,7 +385,7 @@ class LfoWindow(tk.Toplevel):
         ttk.Button(btns, text=tr("hz.live_cancel"), command=self.destroy).pack(side="left")
         self.bind("<Return>", lambda e: None if isinstance(e.widget, ttk.Spinbox) else self.done("apply"))
         self.bind("<Escape>", lambda e: self.destroy())
-        for k in UNDO_KEYS + REDO_KEYS:  # (the main undo would change the notes under the window)
+        for k in UNDO_KEYS + REDO_KEYS:  # the main undo would change the notes under this window
             self.bind(k, lambda e: "break")
         self.fill_bank()
         self.show()
@@ -405,19 +395,19 @@ class LfoWindow(tk.Toplevel):
     # ---- reading the run
 
     def waves(self):
-        """The run's waves over its stretch (its phase not counted)."""
+        """Waves of the run over its stretch (phase not counted)."""
         return self.run["rate"] * self.beats * speed_mean(self.run)
 
     def depth_shape(self):
-        """The depth line as shares (0..1) of its deepest depth (while a point is held: of the Depth at the press, so
-        the held point stays under the mouse; hunt 2026-11-13: worked out anew each move, the wobble melted away)."""
+        """The depth line as shares (0..1) of the deepest depth; while a point is held, of the Depth at the press (so
+        the held point stays under the mouse)."""
         most = self.depth_scale or depth_most(self.run)
         if most <= 0:
             return [[0.0, 1.0], [1.0, 1.0]]
         return [[p[0], round(p[1] / most, 6), *p[2:3]] for p in depth_pts(self.run)]
 
     def show(self):
-        """Everything shown again from the run."""
+        """Redraws all controls from the run."""
         run = self.run
         self.shape.set(run.get("shape", "sine"))
         self.shape_btns[WAVE_DRAWN].state(["!disabled"] if run.get("shape") == WAVE_DRAWN else ["disabled"])
@@ -438,7 +428,7 @@ class LfoWindow(tk.Toplevel):
         self.show_bank()
 
     def changed(self):
-        """A control changed: the run from the controls, then shown on the notes."""
+        """Flip changed: sets or drops the run's flip, then live()."""
         if self.flip.get():
             self.run["flip"] = True
         else:
@@ -446,11 +436,12 @@ class LfoWindow(tk.Toplevel):
         self.live()
 
     def live(self):
-        if self.result is not None or not self.winfo_exists():  # (a box left while the window closes)
+        if self.result is not None or not self.winfo_exists():  # a box left while the window closes
             return
         got = self.apply_to(self.run)
-        if got:  # (as made: whole half waves; the Cycles box shows what's heard, hunt 2026-11-13)
-            for k in ("rate",) if self.speed_waves is not None else ("rate", "speed"):  # (the line held: stays put)
+        if got:  # keeps what apply made (whole half waves); the Cycles box shows what's heard.
+            for k in ("rate",) if self.speed_waves is not None else ("rate", "speed"):  # a held speed line: only the
+            # rate is taken back
                 if k in got:
                     self.run[k] = copy.deepcopy(got[k])
                 else:
@@ -461,7 +452,7 @@ class LfoWindow(tk.Toplevel):
 
     def pick_shape(self, kind):
         run = self.run
-        if kind == WAVE_DRAWN:  # (only on while drawn: a click on it changes nothing)
+        if kind == WAVE_DRAWN:  # click on Drawn does nothing (it is on only while drawn)
             return self.show()
         run.pop("wave", None)
         if kind == "sine":
@@ -475,7 +466,7 @@ class LfoWindow(tk.Toplevel):
         self.live()
 
     def put_wave(self, pts):
-        """The wave editor changed: the run's wave is the drawn one now."""
+        """Wave editor changed: the run now holds that drawn wave."""
         got = clean_wave(pts)
         if got:
             self.run.update(shape=WAVE_DRAWN, wave=got)
@@ -497,7 +488,7 @@ class LfoWindow(tk.Toplevel):
     def depth_release(self, held):
         if self.depth_scale is not None:
             self.depth_scale = None
-            self.show()  # (the Depth box = the line's deepest now; the line's top at it again)
+            self.show()  # Depth box = the line's deepest again; the line's top back to it.
 
     def speed_press(self):
         self.speed_waves = self.waves() if speed_mean(self.run) > 1e-6 else self.kept_waves
@@ -522,8 +513,9 @@ class LfoWindow(tk.Toplevel):
             v = float(self.cycles.get().replace(",", "."))
         except ValueError:
             return self.show()
-        if v <= 0 or self.beats <= 1e-12 or speed_mean(self.run) <= 1e-6:  # (a stopped speed line: no waves to set,
-            return self.show()                                               # hunt 2026-11-13: divided by zero)
+        if v <= 0 or self.beats <= 1e-12 or speed_mean(self.run) <= 1e-6:  # a stopped speed line has no waves to set
+        # (would divide by zero)
+            return self.show()
         self.run["rate"] = round(min(WOBBLE_RATE_MOST, max(0.01, v / (self.beats * speed_mean(self.run)))), 9)
         self.live()
 
@@ -532,8 +524,7 @@ class LfoWindow(tk.Toplevel):
         self.live()
 
     def put_speed(self, pts):
-        # (the waves from the press (a drag), else from before (a stopped line keeps the last ones): hunt 2026-11-13,
-        # down to the floor and back up lost them)
+        # waves from the press (a drag), else from before: a stopped line keeps the last ones.
         waves = self.speed_waves if self.speed_waves is not None else (
             self.waves() if speed_mean(self.run) > 1e-6 else self.kept_waves)
         got = clean_speed(pts)
@@ -541,7 +532,7 @@ class LfoWindow(tk.Toplevel):
             self.run["speed"] = got
         else:
             self.run.pop("speed", None)
-        if speed_mean(self.run) > 1e-6 and waves:  # (the same waves over the stretch, like the Sketch strip's points)
+        if speed_mean(self.run) > 1e-6 and waves:  # keeps the same waves over the stretch, like the Sketch strip.
             self.run["rate"] = round(min(WOBBLE_RATE_MOST, max(0.01, waves / (self.beats * speed_mean(self.run)))), 9)
         self.live()
 
@@ -568,13 +559,13 @@ class LfoWindow(tk.Toplevel):
     # ---- the shape bank
 
     def fill_bank(self):
-        """The bank's list, read again each time it opens (newest first; each remembers its file)."""
+        """Reload the saved wave list, newest first."""
         self.bank = list(reversed(load_bank()))
         set_names(self.bank_box, [], [t["name"] for t in self.bank])
         self.show_bank()
 
     def show_bank(self):
-        """The box shows the saved wave the run's drawn wave is (empty when none); Delete only on a picked saved one."""
+        """Box shows the saved wave the drawn wave matches; Delete only for a picked one."""
         now = self.run.get("wave") if self.run.get("shape") == WAVE_DRAWN else None
         k = next((j for j, t in enumerate(self.bank) if now and t["points"] == now), None)
         self.bank_pick = k
@@ -593,7 +584,7 @@ class LfoWindow(tk.Toplevel):
         self.live()
 
     def save_wave(self):
-        """The wave as it is (a ready shape too: as drawn points) saved in the bank under a name."""
+        """Save the wave's points in the bank under a name."""
         from window import preset_files
         from window.hz_trace import add_named
         from window.settings_window import ask_name
@@ -612,7 +603,7 @@ class LfoWindow(tk.Toplevel):
         self.says.config(text=tr("hz.lfo_saved", name=name), foreground=look.INFO)
 
     def delete_wave(self):
-        """The picked saved wave's file to the Recycle Bin (asked first); the wobble keeps its wave."""
+        """Send the picked saved wave's file to the Recycle Bin (asked first); the wobble keeps its wave."""
         from window import preset_files
         if self.bank_pick is None:
             return
@@ -625,11 +616,11 @@ class LfoWindow(tk.Toplevel):
     def focused(self):
         try:
             return self.focus_get()
-        except (KeyError, tk.TclError):  # (a dropdown's own list has the keyboard)
+        except (KeyError, tk.TclError):  # a dropdown's list takes the keys
             return None
 
     def done(self, what):
-        if self.focused() is self.depth_box:  # (a number typed, Enter not pressed)
+        if self.focused() is self.depth_box:  # a typed number not yet entered
             self.put_depth()
         elif self.focused() is self.cycles_box:
             self.put_cycles()
@@ -643,9 +634,7 @@ class HzLfo:
     lfo_top = None
 
     def open_lfo(self, i=None):
-        """The LFO window for note i (None: the picked Sketch stretch's note, else the first selected note): on the
-        picked stretch when it's that note's, else on the whole note; the other selected notes too when i is one of
-        them. Live on the notes while open; one undo step (Apply / Bake / Delete), none on Cancel."""
+        """Open the LFO window for note i; one undo step unless Cancel."""
         if self.lfo_top is not None or self.drag:
             return
         pick = self.picked_piece() if self.sketching() else None
@@ -657,9 +646,8 @@ class HzLfo:
         n = self.tones[i]
         u0, u1 = (pick[2], pick[3]) if pick and pick[0] == i else (0.0, 1.0)
         nid, many = n["id"], i in self.sel and len(self.sel) > 1
-        got = self.wobble_run(n, u0, u1)  # (none there: a new one; shorter ones inside it are replaced on Apply)
-        if not got:  # (a shorter one inside: the window starts from ITS settings, on the whole stretch; hunt
-            # 2026-11-13: a fresh sine replaced it the moment the window opened)
+        got = self.wobble_run(n, u0, u1)  # none there: a new one; shorter ones inside get replaced on Apply
+        if not got:  # a shorter wobble inside: start from its settings
             inside = [w for w in n.get("wobble") or () if w["at"][0] < u1 - ON_POINT and w["at"][1] > u0 + ON_POINT]
             if inside:
                 got = {k: v for k, v in max(inside, key=lambda w: w["at"][1] - w["at"][0]).items()
@@ -673,10 +661,10 @@ class HzLfo:
         sel0 = set(self.sel)
 
         def put(what, r):
-            """The notes from `before` with run r put on (what: "live" / "apply" / "bake" / "delete")."""
+            """Notes from `before` with run r put on; what is live, apply, bake or delete."""
             from window.hz_bend import tidy_bend
             from window.hz_sketch import bake_wobble, put_run
-            self.tones[:] = copy.deepcopy(before)  # (the same list: the selection keeps its numbers)
+            self.tones[:] = copy.deepcopy(before)  # same list object, so the selection keeps its numbers
             self.sel = set(sel0)
             k = next(j for j, m in enumerate(self.tones) if m.get("id") == nid)
             m = self.tones[k]
@@ -691,7 +679,7 @@ class HzLfo:
             if what == "bake":
                 for j, a, b in [(k, u0, u1)] + spread:
                     t = self.tones[j]
-                    fit_wobbles(t)  # (as it would be once made: whole half waves)
+                    fit_wobbles(t)  # whole half waves, as when made
                     w = self.wobble_run(t, a, b)
                     if w:
                         t["wobble"] = [x for x in t["wobble"] if x is not w]
@@ -701,7 +689,7 @@ class HzLfo:
             return k
 
         def apply(r, what="live"):
-            """The notes with run r (what as in put); the run as made back (whole half waves) or None."""
+            """Notes with run r; returns the run as made back, or None."""
             was = copy.deepcopy(self.tones)
             put(what, r)
             if self.tones != was or not state["pushed"] and self.tones != before:
@@ -716,9 +704,7 @@ class HzLfo:
             return self.wobble_run(m, u0, u1) if m is not None and what == "live" else None
 
         def drop():
-            """Cancel: the notes as before, the window's step taken out, but ONLY while it's still the newest (a
-            safety net, hunt 2026-11-13: an undo behind the window, then Cancel took out an older step); else only the
-            notes put back, no step taken out or made."""
+            """Cancel: undo the window's step only while it is still the newest; else put the notes back only."""
             if self.app.last_step() is state.get("step"):
                 return self.live_drop(before, redo)
             if self.tones != before:
@@ -729,19 +715,19 @@ class HzLfo:
 
         win = self.lfo_top = LfoWindow(self, run, beats, len(self.sel) if many else 1, apply)
         win.grab_set()
-        win.live()  # (shown on the notes at once: a new wobble there too; the window shows it as made)
+        win.live()  # shown on the notes at once
         win.wait_window()
         self.lfo_top = None
         what = win.result
-        if what is None:  # (Cancel: as before, no step)
+        if what is None:
             if state["pushed"]:
                 drop()
             return
         apply(win.run, what)
-        if self.tones == before and state["pushed"]:  # (nothing changed after all)
+        if self.tones == before and state["pushed"]:
             drop()
             return
-        if what == "apply" and self.sketching():  # (its depth line shows on the stretch)
+        if what == "apply" and self.sketching():  # so its depth line shows on the stretch
             self.sketch_pick = (nid, u0, u1)
         else:
             self.sketch_pick = None

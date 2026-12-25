@@ -7,21 +7,21 @@ from tkinter import font as tkfont, ttk
 from files.lang import tr
 from files.mathexpr import calc, fmt
 from window import look
-from window.widgets_place import placed, fit_screen, set_least, PLACE, remember_place, centre_over  # (moved)
+from window.widgets_place import placed, fit_screen, set_least, PLACE, remember_place, centre_over
 from window.widgets_wheel import (set_glide, took, can_change, wheel_ready, wheel_turns, click_first,
-                                  mac_buttons, wheel_unit)  # (moved)
-from window.widgets_tips import Tooltip, ListTip, greyed_why  # (moved)
+                                  mac_buttons, wheel_unit)
+from window.widgets_tips import Tooltip, ListTip, greyed_why
 
 SHIFT, CTRL = 0x1, 0x4
-DRAG_PX = 4  # pixels of label dragging per step
+DRAG_PX = 4
 
 
-SMALLEST_FIT = 7  # points: a squeezed dropdown's text never gets smaller than this
+SMALLEST_FIT = 7  # points: a squeezed dropdown's text never shrinks below this
 
 
 def no_focus(root):
-    """Ticks / buttons / radio buttons under root never take the keyboard (user 2026-10-22: a clicked Tempo pane
-    tick kept the focus and Space ticked it off instead of playing)."""
+    """Makes ticks, buttons and radio buttons under root skip the keyboard (user 2026-10-22: Space ticked a clicked tick
+    instead of playing)"""
     for w in root.winfo_children():
         if w.winfo_class() in ("TCheckbutton", "TButton", "TRadiobutton", "Checkbutton", "Button", "Radiobutton",
                                "TMenubutton", "Menubutton"):
@@ -30,30 +30,25 @@ def no_focus(root):
 
 
 def fit_dropdowns(root):
-    """Every dropdown fits its longest choice (measured in its own font, so wide letters count right) the first
-    time it shows, and again if its choices changed: it only ever GROWS, so English looks as it was. Dropdowns
-    holding names (shapes, fonts, devices...) opt out with keep_width; the synth window's keep their size and
-    make the text smaller instead (its knob grid stays put)."""
+    """Dropdowns grow to fit their longest choice when first shown and when choices change (never shrink; names opt out
+    with keep_width; synth window: smaller text instead, its knob grid stays put)"""
     root.bind_class("TCombobox", "<Map>", lambda e: fit_dropdown(e.widget), add="+")
-    # (a pick from the list leaves the text highlighted, and highlighted text is drawn in the plain colour: an
-    # orange warning box showed black or half black, hunt 2026-10-25; a box you can't type in never needs it)
+    # a pick leaves the text highlighted; Tk then draws it in the wrong colour on coloured boxes
     root.bind_class("TCombobox", "<<ComboboxSelected>>", lambda e: unhighlight(e.widget), add="+")
 
 
-LIST_WATCH_MS = 150  # an open dropdown list: how often it checks that Spiderweb is still the program in front
+LIST_WATCH_MS = 150  # ms: how often an open dropdown list checks that Spiderweb is still in front
 
 
 def lists_close_away(root):
-    """An open dropdown list closes once another program comes to the front (user 2026-11-23: after Alt+Tab it
-    stayed open on top of everything, still clickable). Tk's own list waits for the keyboard leaving it, which
-    Windows never tells it while the list holds the mouse; so while a list is open it checks what's in front. Only
-    after Spiderweb WAS in front while it was open (test windows sit behind others: their lists stay). Every
-    dropdown in every window (Tk's list class, once at start); Linux / Mac: Tk's own closing only."""
+    """Closes an open dropdown list once another program comes to the front (user 2026-11-23: it stayed on top after
+    Alt+Tab); Windows only. Polls because Windows sends no focus-out while a list holds the mouse; only after Spiderweb
+    was in front while open (test windows' lists stay)"""
     from files import system
     if not system.WINDOWS:
         return
 
-    opened = {}  # list path -> how many times it opened (a watcher from an earlier opening stops)
+    opened = {}  # list path -> number of openings (an older watcher stops when this differs)
 
     def watch(pop, seen, sunk=False, n=None):
         n = opened.get(pop) if n is None else n
@@ -62,19 +57,18 @@ def lists_close_away(root):
                 return
             front = system.program_in_front()
             if front is False and seen and not sunk:
-                # (another program in front: the list SINKS behind it, nothing hidden or let go yet; hiding it then
-                # gave Windows a reason to bring Spiderweb back on top with a custom Alt+Tab, user 2026-11-23)
+                # sink, don't hide: hiding let Windows bring Spiderweb back on top (user 2026-11-23)
                 root.tk.call("wm", "attributes", pop, "-topmost", 0)
                 root.tk.call("lower", pop)
                 sunk = True
-            elif front is True and sunk:  # (Spiderweb in front again: the list closes, nothing picked)
+            elif front is True and sunk:  # closes without a pick
                 root.tk.call("ttk::combobox::Unpost", root.tk.call("winfo", "parent", pop))
                 return
             root.after(LIST_WATCH_MS, watch, pop, seen or front is True, sunk, n)
-        except tk.TclError:  # (the dropdown's window closed meanwhile)
+        except tk.TclError:  # the dropdown's window closed meanwhile
             pass
     try:
-        cb = ttk.Combobox(root)  # (Tk's list code loaded before adding to its binding)
+        cb = ttk.Combobox(root)  # loads Tk's list code first, or the binding below fails
         root.tk.call("ttk::combobox::PopdownWindow", cb)
         cb.destroy()
         def mapped(pop):
@@ -87,13 +81,12 @@ def lists_close_away(root):
         pass
 
 
-TEXT_DRAG_PX = 4  # dragging text past a text box's edge: one more letter a step for every this many pixels past it
+TEXT_DRAG_PX = 4  # pixels past a text box's edge per extra letter scrolled per step
 
 
 def faster_text_drag(root):
-    """Dragging a selection past a text box's edge scrolls faster the further past it the mouse is (user
-    2026-11-16: Tk's own 2 letters a step, 20 a second, crawled through a long Output file path). Every text box in
-    every window (Tk's own scroll steps, rewritten once)."""
+    """Dragging a selection past a text box's edge scrolls faster the further out (user 2026-11-16: Tk's own speed
+    crawled through long paths); all text boxes"""
     try:
         root.tk.eval("""
             namespace eval ::ttk::entry {
@@ -129,19 +122,18 @@ def faster_text_drag(root):
                     set Priv(afterId) [after 50 [list tk::EntryAutoScan $w]]
                 }
             }""" % {"px": TEXT_DRAG_PX})
-    except tk.TclError:  # (another Tk's own names: its slow way stays)
+    except tk.TclError:  # other Tk builds may lack these names: they keep the slow scroll
         pass
 
 
 def unhighlight(cb):
     if isinstance(cb, ttk.Combobox) and cb.winfo_exists() and "readonly" in str(cb.cget("state")):
-        cb.selection_clear()  # (after the box's own handler: it may have closed its window)
+        cb.selection_clear()  # after the box's own handler, which may close its window
 
 
 def line_up(rows, labels=()):
-    """Rows (frames laid out with grid) line up like one table: each column as wide as its widest cell in any of
-    them. A cell spanning several columns doesn't count (a dropdown or a long unit at a row's end). labels: rows
-    lined up by their first column only (their labels count too)."""
+    """Makes grid rows line up like one table: each column as wide as its widest cell (spanning cells don't count);
+    labels: rows lined up by column 0 only"""
     widest = {}
     for row in list(rows) + list(labels):
         for w in row.grid_slaves(column=None if row in rows else 0):
@@ -160,8 +152,7 @@ def line_up(rows, labels=()):
 
 
 def label_column(labels):
-    """Labels packed at the left of their own rows: padded to the widest one, so what comes after them starts at
-    one place (like a table's first column). Returns that width in pixels."""
+    """Pads labels packed left to the widest one's width; returns that width in pixels"""
     widest = max(lb.winfo_reqwidth() for lb in labels)
     for lb in labels:
         lb.pack_configure(padx=(0, widest - lb.winfo_reqwidth()))
@@ -169,8 +160,7 @@ def label_column(labels):
 
 
 def keep_width(cb):
-    """This dropdown keeps the width it was given (its choices are names someone typed, not texts); a name cut off
-    in its open list shows whole in a tip (ListTip)."""
+    """Keeps the dropdown's width; a name cut off in its open list shows whole in a tip"""
     if not getattr(cb, "keep_width", False):
         ListTip.dropdown(cb)
     cb.keep_width = True
@@ -183,40 +173,40 @@ def fit_dropdown(cb):
     if not isinstance(cb, ttk.Combobox) or getattr(cb, "keep_width", False):
         return
     try:
-        values = (tuple(str(v) for v in cb.cget("values") if str(v) != DIVIDER)  # (name_list's grey line: no room)
+        values = (tuple(str(v) for v in cb.cget("values") if str(v) != DIVIDER)  # the divider row is no choice, so it's
+        # left out
                   + tuple(getattr(cb, "fit_also", ())))
         if not values or getattr(cb, "fitted_for", None) == values:
             return
         cb.fitted_for = values
         f = tkfont.Font(cb, font=cb.cget("font") or "TkTextFont")
         width = int(cb.cget("width"))
-        zero = max(1, f.measure("0"))  # (a dropdown's width counts "0"s)
+        zero = max(1, f.measure("0"))  # a dropdown's width is counted in "0" characters
         need = math.ceil(max(f.measure(v) for v in values) / zero)
         if need <= width:
             return
         if not str(cb.cget("style")).startswith("Synth."):
             cb.config(width=need)
             return
-        room = width * zero  # (pixels: the box stays this wide, its width then counts the smaller font's "0"s)
+        room = width * zero  # room in pixels: the box keeps this width, counted in the smaller font's "0"s
         size = f.actual("size") or 9
-        sign, size = (-1 if size < 0 else 1), abs(size)  # (below 0 = pixels: kept so)
+        sign, size = (-1 if size < 0 else 1), abs(size)  # a negative size is in pixels: keep the sign
         while size > SMALLEST_FIT and max(f.measure(v) for v in values) > room:
             size -= 1
             f = tkfont.Font(cb, family=f.actual("family"), size=sign * size, weight=f.actual("weight"))
-        cb.fit_font = f  # (kept: Tk forgets a font once Python lets go of it)
+        cb.fit_font = f  # keep a reference: Tk forgets a font once Python drops it
         cb.config(font=f, width=max(1, room // max(1, f.measure("0"))))
     except (tk.TclError, ValueError):
         pass
 
 
-JUMP_MS = 1000  # name lists open: letters typed closer together than this make one word (letter_jump)
-DIVIDER = "─" * 12  # name lists: the row between the ready-made names and the saved ones (set_names)
-WHEEL_PICK_S = 0.5  # name lists: a pick this soon after a wheel step there = that step (name_list's picked)
+JUMP_MS = 1000  # ms: letters typed closer than this make one word (letter_jump)
+DIVIDER = "─" * 12  # divider row between ready-made and saved names (set_names)
+WHEEL_PICK_S = 0.5  # s: a pick this soon after a wheel step counts as that step
 
 
 def open_list(cb):
-    """The Tk path of a dropdown's open list (Tk makes it itself: pop.f.l on Windows / Linux; a macOS user's Tk
-    kept it elsewhere, so it's looked for), or None when there's none: the extras on the list are left off."""
+    """Tk path of a dropdown's open list (searched for: Tk's place differs on macOS), or None when Tk made no list"""
     todo = [cb.tk.call("ttk::combobox::PopdownWindow", cb)]
     while todo:
         w = todo.pop(0)
@@ -227,8 +217,7 @@ def open_list(cb):
 
 
 def letter_jump(cb):
-    """Typing while the dropdown's list is open jumps to the first name starting with the letters typed (a pause of
-    JUMP_MS starts a new word; the same letter again = the next name with it). Returns the jump function (tests)."""
+    """Typed letters jump the open list to the first name starting with them; returns the handler (tests use it)"""
     lb = open_list(cb)
     jump = {"text": "", "at": 0}
     if lb is None:
@@ -240,11 +229,11 @@ def letter_jump(cb):
         when = int(when)
         jump["text"] = (jump["text"] if when - jump["at"] < JUMP_MS else "") + char.casefold()
         jump["at"] = when
-        skip = skipped(cb)  # (folder names indented: they count from the name itself; headings are never picked)
+        skip = skipped(cb)  # folder names are indented: compare without the indent; headings are never picked
         values = ["\0" if i in skip else str(v).lstrip(" ")
                   for i, v in enumerate(cb.tk.splitlist(cb.tk.call(lb, "get", 0, "end")))]
         k = next((i for i, f in enumerate(values) if f.casefold().startswith(jump["text"])), None)
-        if k is None and len(jump["text"]) > 1:  # (the same letter again: the next name with it)
+        if k is None and len(jump["text"]) > 1:  # the same letter again moves to the next match
             jump["text"] = char.casefold()
             now = int(cb.tk.call(lb, "index", "active"))
             k = next((i for i, f in list(enumerate(values))[now + 1:] + list(enumerate(values))[:now + 1]
@@ -259,23 +248,22 @@ def letter_jump(cb):
 
 
 def name_list(cb):
-    """A dropdown of names (shapes, palettes, presets...; user 2026-10-14): ready-made names first, a divider row,
-    then the saved ones (set_names), letters typed jump (letter_jump), names keep the box's width. The divider can't
-    be picked: a click on it changes nothing, the mouse wheel steps over it."""
+    """Name dropdown (user 2026-10-14): ready-made names, a divider, saved names; letters jump, the divider can't be
+    picked"""
     keep_width(cb)
     cb.jump = letter_jump(cb)
     cb.divider_at = None
-    cb.headings = set()  # rows that are folder headings (set_names folders=): grey, never picked, like the divider
-    cb.row_colours = {}  # {row in the open list: its text colour}
+    cb.headings = set()  # folder heading rows: grey, never picked
+    cb.row_colours = {}  # row in the open list -> its text colour
     cb.name_before = cb.get()
     pop = cb.tk.call("ttk::combobox::PopdownWindow", cb)
     lb = open_list(cb)
 
-    def shown():  # (the list opened, just filled: the divider greyed, the name picked before kept)
+    def shown():  # on open: grey the divider and keep the name picked before
         cb.name_before, cb.list_open, cb.wheel_from = cb.get(), True, None
         if lb is None:
             return
-        for k, colour in cb.row_colours.items():  # (rows with a colour of their own, e.g. orange = a warning)
+        for k, colour in cb.row_colours.items():  # rows with their own colour, e.g. orange for a warning
             if k < int(cb.tk.call(lb, "size")):
                 cb.tk.call(lb, "itemconfigure", k, "-foreground", colour)
         size = int(cb.tk.call(lb, "size"))
@@ -284,8 +272,8 @@ def name_list(cb):
                 cb.tk.call(lb, "itemconfigure", k, "-foreground", look.HINT, "-selectforeground", look.HINT,
                            "-selectbackground", cb.tk.call(lb, "cget", "-background"))
         k = name_place(cb)
-        if 0 <= k < size and k != cb.current():  # (its own row picked in the list: a name shown without its folder
-            # indent, or one whose text another row above has too, e.g. a heading or a ready-made area)
+        if 0 <= k < size and k != cb.current():  # a name shown without its folder indent, or with the same text as a
+            # row above
             cb.tk.call(lb, "selection", "clear", 0, "end")
             cb.tk.call(lb, "selection", "set", k)
             cb.tk.call(lb, "activate", k)
@@ -298,16 +286,14 @@ def name_list(cb):
     cb.tk.call("bind", pop, "<Unmap>", "+" + cb.register(hidden))
 
     def picked(e):
-        # THE ROW ITSELF (hunt 2026-11-24): Tk finds a pick again by its TEXT, so a heading "Hearts" above the
-        # shape "Hearts", or Stir's ready-made "Diamond" above a drawing called Diamond, took the pick. The row is
-        # known here: the wheel's step from the row shown (wheel), else the open list's picked row.
+        # The row itself, not its text: a heading or another row with the same text would take the pick
         skip, values = skipped(cb), list(cb.cget("values"))
         k, w = None, getattr(cb, "wheel_from", None)
         cb.wheel_from = None
         if w is not None and time.perf_counter() - w[2] < WHEEL_PICK_S:
             start, step = w[0], w[1]
             j = start + step
-            while 0 <= j < len(values) and j in skip:  # (over the divider / headings, the way it went)
+            while 0 <= j < len(values) and j in skip:  # skip the divider and headings, in the direction stepped
                 j += step
             k = j if 0 <= j < len(values) else start
         elif lb is not None:
@@ -317,12 +303,12 @@ def name_list(cb):
         if k is None:
             k = cb.current()
         if k in skip:
-            if cb.list_open or not values:  # (a click on the divider / a heading: as before, nothing picked)
+            if cb.list_open or not values:  # a click on the divider or a heading picks nothing
                 cb.set(cb.name_before)
                 return "break"
             before = (values.index(cb.name_before) if cb.name_before in values else
                       cb.shown_at if 0 <= getattr(cb, "shown_at", -1) < len(values) else k - 1)
-            step = 1 if before < k else -1  # (a step from elsewhere landed on it: over it, the way it went)
+            step = 1 if before < k else -1  # a step that landed here passes over it
             j = k
             while 0 <= j < len(values) and j in skip:
                 j += step
@@ -331,35 +317,35 @@ def name_list(cb):
             cb.current(k)
         cb.shown_at = k
         text = cb.get()
-        if text != text.lstrip(" "):  # (a shape inside a folder heading: the box shows its name alone)
+        if text != text.lstrip(" "):  # the box shows a shape's name without its folder indent
             cb.set(text.lstrip(" "))
         cb.name_before = cb.get()
         return None
     tag = f"NameList{cb}"
     bind_class_owned(cb, tag, "<<ComboboxSelected>>", picked)
 
-    def wheel(e):  # (what it shows NOW is where the wheel starts: set by the program since, e.g. undo, counts)
+    def wheel(e):  # the wheel starts from what is shown now (the program may have changed it, e.g. undo)
         if not cb.list_open:
             cb.name_before = cb.get()
             k = name_place(cb)
-            if k >= 0:  # (the wheel steps from the row shown, not the first row with its text: picked() does it)
-                if cb.current() != k:  # (so the dropdown's own step starts there; a step it doesn't take, e.g. the
-                    cb.current(k)      # box not clicked first, leaves no folder indent showing)
+            if k >= 0:  # the wheel steps from the row shown, not the first row with its text
+                if cb.current() != k:  # so the dropdown's own step starts from this row
+                    cb.current(k)  # a step not taken after a click would leave the folder indent showing
                     cb.after_idle(lambda: cb.get() != cb.get().lstrip(" ") and cb.set(cb.get().lstrip(" ")))
                 down =getattr(e, "num", 0) == 5 or (getattr(e, "delta", 0) or 0) < 0
                 cb.wheel_from = (k, 1 if down else -1, time.perf_counter())
-    for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):  # (before the dropdown's own wheel step)
+    for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):  # bound before the dropdown's own wheel step
         bind_class_owned(cb, tag, seq, wheel)
     cb.bindtags((tag,) + cb.bindtags())
     return cb
 
 
-_CLASS_CMDS = {}  # (bind tag, event) -> the Python command bound there by bind_class_owned
+_CLASS_CMDS = {}  # (tag, event) -> the Python command bound there
 
 
 def bind_class_owned(owner, tag, seq, fn):
-    """bind_class whose Python command goes when owner is destroyed (or when the same tag + event is bound again):
-    a plain bind_class keeps it, and the closed window it reaches, for the whole session (audit 2026-12-07)."""
+    """bind_class that frees its Python command when the owner is destroyed or rebound (a plain bind_class keeps the
+    closed window alive; audit 2026-12-07)"""
     old = _CLASS_CMDS.pop((tag, seq), None)
     fid = _CLASS_CMDS[(tag, seq)] = owner.bind_class(tag, seq, fn)
     if old:
@@ -371,7 +357,7 @@ def bind_class_owned(owner, tag, seq, fn):
 
 
 def _drop_command(w, name):
-    root = w._root()  # (bind_class registers on the main window: its list too, or its destroy fails on it)
+    root = w._root()  # bind_class registers on the main window, so the command is deleted there
     try:
         root.tk.deletecommand(name)
     except tk.TclError:
@@ -393,13 +379,12 @@ def _forget_class(owner):
     owner._class_binds = []
 
 
-FOLDER_INDENT = "    "  # (a folder heading's names, one level in: set_names folders=)
+FOLDER_INDENT = "    "  # folder names: one level in from their heading
 
 
 def set_names(cb, top, saved, folders=()):
-    """A name_list's choices: the ready-made names, the divider (only when both kinds are there), the saved ones,
-    then folders = [(heading, depth, names)]: each a grey heading row (never picked) indented by depth, its names
-    one level further in (the box shows a picked one without the indent). name_index counts the names only."""
+    """Fills a name_list: ready-made names, divider, saved names, then folders = [(heading, depth, names)]; returns the
+    values"""
     rest = list(saved)
     heads = []
     for head, depth, names in folders:
@@ -415,16 +400,14 @@ def set_names(cb, top, saved, folders=()):
 
 
 def skipped(cb):
-    """The rows that can't be picked: the divider and folder headings."""
+    """Rows that can't be picked: the divider and folder headings."""
     d = getattr(cb, "divider_at", None)
     return set(getattr(cb, "headings", ())) | ({d} if d is not None else set())
 
 
 def name_place(cb):
-    """The shown name's row: the row it was picked from (name_list's picked: never a heading or another row with
-    the same text, hunt 2026-11-24) while it still shows that name, else cb.current() when that isn't the divider
-    or a heading, else the first pickable row holding the name (a name inside a folder is shown without its
-    indent); -1 when none."""
+    """The row the shown name comes from (-1 if none): the picked row while it still shows that name, else the current
+    row, else the first match"""
     values, text, skip = cb.cget("values"), cb.get(), skipped(cb)
     k = getattr(cb, "shown_at", -1)
     if 0 <= k < len(values) and k not in skip and str(values[k]).lstrip(" ") == text:
@@ -439,29 +422,25 @@ def name_place(cb):
 
 
 def name_index(cb):
-    """The picked choice's place in the names as given to set_names (ready-made, then saved, then each folder's:
-    the divider and headings not counted), or -1 (none, the divider or a heading)."""
+    """The picked name's place among the names given to set_names (dividers and headings not counted), -1 if none"""
     k, skip = name_place(cb), skipped(cb)
     return -1 if k < 0 or k in skip else k - sum(1 for s in skip if s < k)
 
 
 def grid_shown(w, on):
-    """Show / hide a gridded widget (where it was gridded before), only when that changes: placing a widget again
-    lays its window out again, which flashes while a number is stepped."""
+    """Show or hide a gridded widget, only when that changes (re-gridding flashes while a number steps)"""
     if on and not w.winfo_manager():
         w.grid()
     elif not on and w.winfo_manager():
         w.grid_remove()
 
 
-LINE_PIECE = 200  # points in one piece of a long wide line (long_line)
+LINE_PIECE = 200  # points per piece of a long wide line (long_line)
 
 
 def long_line(canvas, coords, **opts):
-    """canvas.create_line for a line of any length (coords: x, y, x, y, ...). Wider than 1 px and past LINE_PIECE
-    points it's drawn as pieces sharing their end points: Windows draws ONE wide line in time growing with the square
-    of its points (measured 2026-11-19: 8,000 points 0.4 s, 33,000 over 3 minutes, a busy formula shape froze the
-    Custom… window; in pieces of 200: 10 ms). Returns nothing (pieces have many ids: tag them to find them)."""
+    """create_line for any length (coords x, y, ...): a wide line over LINE_PIECE points goes in pieces (Windows freezes
+    on one long wide line, measured 2026-11-19). Returns nothing: the pieces have many ids, delete them by their tag"""
     coords = list(coords)
     n = len(coords) // 2
     try:
@@ -477,8 +456,7 @@ def long_line(canvas, coords, **opts):
 
 
 def pack_shown(w, on, **opts):
-    """Show (packed with opts) / hide a packed widget, only when that changes (grid_shown's rule: re-packing every
-    sync flashed the panel)."""
+    """re-packing every sync flashed the panel, so only on change"""
     if on and not w.winfo_manager():
         w.pack(**opts)
     elif not on and w.winfo_manager():
@@ -486,8 +464,7 @@ def pack_shown(w, on, **opts):
 
 
 def open_or_lift(app, attr, make):
-    """A tool window kept in app.<attr>: open = brought up to date + to the front (False); else make() opens it
-    (True: the caller's first-open steps follow)."""
+    """Lifts the tool window kept in app.<attr> (synced first; False), else make()s it (True)"""
     w = getattr(app, attr, None)
     if w:
         w.sync()
@@ -499,12 +476,9 @@ def open_or_lift(app, attr, make):
 
 
 def wrap_to_room(label):
-    """A label packed with fill="x" (expand=True when packed side by side, and packed after its neighbours, so
-    they get their room first): its text wraps onto more lines when it's given less room than one line needs,
-    instead of being cut at the edge (user 2026-10-19: no cut texts, also with other Windows languages' wider
-    fonts). NEVER in a frame that takes its width from what's in it (the Image window's settings): each wrap
-    makes it narrower, which wraps it again, on and on (froze the window)."""
-    edge = []  # (the label's own edges beside its text: measured once, while it isn't wrapped yet)
+    """Label packed fill=x (with expand=True, packed after its neighbours): wraps onto more lines when given too little
+    room, never cut (user 2026-10-19). Never in a frame that sizes itself from its contents (it wraps forever)"""
+    edge = []  # the label's side edges, measured once before it wraps
 
     def measure():
         if not edge:
@@ -520,27 +494,21 @@ def wrap_to_room(label):
         if str(label.cget("wraplength")) != str(room):
             label.configure(wraplength=room)
     label.bind("<Configure>", fit, add="+")
-    label.wrap_measure = measure  # (side_panel.loosen_wraps: measured first, then it stops asking for its
-    return label  #                  one-line width)
+    label.wrap_measure = measure  # side_panel.loosen_wraps measures it first, then uses the one-line width
+    return label
 
 
 def chart_edges(s, left_texts, left, bottom):
-    """A graph's left and bottom margins (pixels): at least left / bottom (at 100 % scaling), wider / taller when
-    the labels drawn there (look.font(7): left_texts beside the plot, a line under it) need more in this font."""
+    """Left and bottom margins in pixels: at least left and bottom (scaled), wider when the axis labels need more"""
     f = tkfont.Font(font=look.font(7))
     return (max(int(left * s), max(f.measure(t) for t in left_texts) + int(6 * s)),
             max(int(bottom * s), f.metrics("linespace") + int(6 * s)))
 
 
 class WrapRow:
-    """The widgets packed side by side in a frame, laid out again on more lines when the room given is too narrow
-    for one (like words). together = tuples of widgets kept on one line (a label and its box). Made once they're
-    all packed; the owner calls fit(room) when its width changes, and changed() is called (when idle) whenever
-    one of the widgets changes size (a pinned tool, a longer text).
-    items: when the widgets come and go (pinned tools), a function giving the groups to lay out now, in order, as
-    (widgets, extra px): extra = room kept for the group as if wider (a group that opens beside a button: the
-    toolbar doesn't jump a line when it does). A widget not packed at the start gives its pack options as
-    widget.wrap_opts. drop = widgets (a separator line) left out where their group starts a line."""
+    """Packed widgets that wrap onto more lines when short of room; fit(room) on width changes; changed() on size
+    change. together: kept on one line; items: fn giving (widgets, extra px) groups; late-packed widgets need
+    widget.wrap_opts; drop: separators left out at a line start"""
 
     def __init__(self, frame, together=(), changed=None, items=None, drop=()):
         self.frame, self.items, self.drop, self.changed = frame, items, set(drop), changed
@@ -588,12 +556,12 @@ class WrapRow:
         return sum(self.width(g, x) for g, x in self.now())
 
     def widest(self):
-        """The width of its widest group (a line can't be narrower without cutting it)."""
+        """The width of its widest group (a line can't be narrower than that)."""
         return max((self.width(g, x) for g, x in self.now()), default=0)
 
     def fit(self, room):
-        """Lines filled from the first, each as full as room allows (a group wider than room gets a line of its
-        own). Returns how many lines."""
+        """Fills lines from the first, each as full as room allows (a group wider than room gets its own line). Returns
+        the line count."""
         groups = self.now()
         laid, line, used = [], 0, 0
         for g, extra in groups:
@@ -607,14 +575,15 @@ class WrapRow:
             self.laid = key
             while len(self.lines) <= line:
                 f = ttk.Frame(self.frame)
-                f.lower()  # (made after the widgets: kept under them, or it would hide them)
+                f.lower()  # lowered under the widgets, or it would hide them
                 self.lines.append(f)
             for w in self.packed:
                 if w.winfo_exists():
                     w.pack_forget()
             for i, f in enumerate(self.lines):
                 if i <= line:
-                    f.pack(side="top", fill="x", pady=(2 if i else 0, 0))  # (fill: side="right" ones at the end)
+                    f.pack(side="top", fill="x", pady=(2 if i else 0, 0))  # full width, so side="right" widgets stay at
+                    # the end
                 else:
                     f.pack_forget()
             self.packed = []
@@ -629,18 +598,15 @@ class WrapRow:
 
 
 def box_text(e):
-    """What a box holds (from its variable: while that's being set, the box itself still shows the old text).
-    globalgetvar: typing in a box sets its variable from inside Tk's own key code, where a plain getvar looks for
-    the name there and fails ("can't read PY_VAR17")."""
+    """What a box holds, from its variable (the box lags while typing). globalgetvar: getvar fails inside Tk's key
+    code."""
     name = str(e.cget("textvariable"))
     return str(e.tk.globalgetvar(name)) if name else e.get()
 
 
 def read_number(text, lo=None, hi=None, whole=False):
-    """The number typed in a box as a float (simple math works: 960*4, calc), or None when it isn't one or is
-    outside lo..hi. whole: rounded to the nearest whole number (an int) BEFORE the lo..hi check. Only the reading:
-    what a wrong number does (back to the last good one, a message...) stays with each box. calc never gives an
-    endless number (inf / nan)."""
+    """Typed text as a float (simple math ok), or None if it isn't a number or is outside lo..hi. whole: rounded to an
+    int first. calc never gives inf / nan (int() would crash)."""
     try:
         v = float(calc(text))
     except (ValueError, ZeroDivisionError, OverflowError):
@@ -653,22 +619,22 @@ def read_number(text, lo=None, hi=None, whole=False):
 
 
 def no_spaces(var):
-    """A box's spaces taken out (Space types one there, user; numbers have none) when the box is left."""
+    """Takes the spaces out of a box's text when it's left (Space types one there, user; numbers have none)."""
     if " " in var.get():
         var.set(var.get().replace(" ", ""))
 
 
 def good(e):
-    """A number box's value taken: kept as its last good value (bad() goes back to it), shown as normal."""
+    """Keeps the box's text as its last good value; shows it as normal."""
     e.good_text = box_text(e)
     e.config(style="TEntry")
 
 
 def bad(e, typing=False):
-    """A wrong value in a number box (not a number, out of range): back to its last good value (user 2026-10-05: not
-    left red). typing = checked at every key: red until it's right, put back on Enter / leaving it (watch_bad)."""
+    """A wrong value: back to the last good one, not left red (user 2026-10-05). typing: stays red while typing, back on
+    Enter / leaving."""
     text = getattr(e, "good_text", None)
-    if typing or text is None:  # (none known: red, as it can't go back)
+    if typing or text is None:  # none known: stays red, nothing to go back to
         return e.config(style="Bad.TEntry")
     e.config(style="TEntry")
     if e.get() != text:
@@ -677,7 +643,7 @@ def bad(e, typing=False):
 
 
 def watch_bad(e):
-    """A box checked at every key (bad(typing=True)): still red on Enter / when it's left = back to its good value."""
+    """Checks a typing box on Enter / when it's left: still red = back to its good value."""
     def check(ev):
         if str(e.cget("style")) == "Bad.TEntry":
             bad(e)
@@ -686,27 +652,23 @@ def watch_bad(e):
 
 
 def traced(widget, var, fn, mode="write"):
-    """var.trace_add(mode, fn) for as long as widget lives. Tk keeps a trace's code until it's taken away, and that code
-    keeps whatever it uses alive: a closed window whose boxes / own variables were traced stayed in memory with every
-    box and tooltip (2026-11-19: each Properties window opened and closed left ~8 behind; the sweep's copies hit their
-    memory guard every few minutes). Every trace in a window that closes goes through this."""
+    """var.trace_add(mode, fn), removed when widget closes (else Tk keeps it and what it uses alive). Every trace in a
+    closing window must use this."""
     tid = var.trace_add(mode, fn)
 
     def gone(ev):
-        if str(ev.widget) == str(widget):  # (its children's <Destroy> reach a window's bindings too)
+        if str(ev.widget) == str(widget):  # its children's <Destroy> events reach it too
             try:
                 var.trace_remove(mode, tid)
-            except (tk.TclError, ValueError):  # (already taken away)
+            except (tk.TclError, ValueError):  # already removed
                 pass
     widget.bind("<Destroy>", gone, add="+")
     return tid
 
 
 def leave_box(app, e, var, fn):
-    """A side panel box that takes its number on Enter or when it's left. fn(left=True) is called when the box is
-    left, and before the selection changes with a number typed but not entered (App.commit_typing: it goes to the
-    shapes it was typed for, user). With left it must do nothing while unchanged(e): the box still shows what the
-    panel put there (several shapes with different numbers all got the first one's, user)."""
+    """Side panel number box: fn(left=True) runs when it's left or before the selection changes (App.commit_typing).
+    Does nothing while unchanged(e), else every shape gets the first one's number (user)."""
     traced(e, var, lambda *_: setattr(e, "shown_text", var.get()) if app._loading else None)
     e.bind("<FocusOut>", lambda ev: fn(left=True))
     app.leave_boxes[e] = lambda: fn(left=True)
@@ -714,21 +676,20 @@ def leave_box(app, e, var, fn):
 
 
 def unchanged(e):
-    """The box still shows what the panel put in it (leave_box)."""
+    """True while the box still shows what the panel put in it."""
     return box_text(e) == getattr(e, "shown_text", None)
 
 
 def mixed_tip(w):
-    """The widget's own tooltip for the shared "different settings" sentence (made the first time)."""
+    """The widget's tooltip for the "different settings" sentence, made on first use."""
     if not hasattr(w, "mixed_tip"):
         w.mixed_tip = Tooltip(w, "")
     return w.mixed_tip
 
 
 def same_or_blank(e, var, values):
-    """A number box for several shapes (call it while app._loading): their number when they all have the same, else
-    left empty with the shared tip (user: the box showed the first one's). Typing a number sets it on all of them;
-    stepping it starts from the first one's (Scrub). True when they differ."""
+    """Number box for several shapes: their shared number, else empty with the mixed tip (True then). Call while
+    app._loading. user: the first one's number had been shown."""
     values = [str(v) for v in values]
     mixed = len(set(values)) > 1
     var.set("" if mixed else values[0] if values else "")
@@ -738,11 +699,11 @@ def same_or_blank(e, var, values):
 
 
 def show_mixed(box, mixed, tip=None, text=""):
-    """A dropdown for several shapes with different choices: shows the shared word (it isn't one of its choices);
-    tip: its tooltip, which then starts with the shared sentence (text = its usual text)."""
+    """Dropdown for several shapes: shows the shared word when mixed. tip: its tooltip, with the shared sentence first
+    when mixed."""
     if mixed:
         box.set(tr("widgets.mixed"))
-        if not getattr(box, "fit_also", ()):  # (the shared word fits too: a long translation of it isn't cut)
+        if not getattr(box, "fit_also", ()):  # fit the shared word too (a long translation isn't cut)
             box.fit_also = (tr("widgets.mixed"),)
             box.fitted_for = None
             fit_dropdown(box)
@@ -751,7 +712,7 @@ def show_mixed(box, mixed, tip=None, text=""):
 
 
 def remember_good(root):
-    """Every number box's last good value starts as what it shows when it gets the keyboard (then good())."""
+    """Sets a number box's good value when it gets the keyboard."""
     def got(ev):
         w = ev.widget
         if isinstance(w, ttk.Entry) and str(w.cget("style")) != "Bad.TEntry":
@@ -760,9 +721,8 @@ def remember_good(root):
 
 
 class PointGraph:
-    """A small graph of points [u, y] (both 0..1) on a canvas self.w x self.h with margins self.ml / mr / mt / mb,
-    self.pts the points, self.s the scale (Add between's Spread, Gate Range's graph)."""
-    U_SNAP, Y_SNAP = 1 / 40, 1 / 20  # dragging moves points in these steps (Shift = free)
+    """Graph of points [u, y], both 0..1, on a self.w x self.h canvas (margins ml / mr / mt / mb)."""
+    U_SNAP, Y_SNAP = 1 / 40, 1 / 20  # dragging steps (Shift = free)
 
     def u2x(self, u):
         return self.ml + u * (self.w - self.ml - self.mr)
@@ -777,7 +737,7 @@ class PointGraph:
         return min(1.0, max(0.0, 1 - (c - self.mt) / (self.h - self.mt - self.mb)))
 
     def point_at(self, x, y):
-        """The point under the canvas spot x, y (the nearest within 8 px), or None."""
+        """The point under canvas spot x, y (nearest within 8 px), or None."""
         r = 8 * self.s
         best = None
         for i, (u, v) in enumerate(self.pts):
@@ -793,12 +753,11 @@ class PointGraph:
         return u, y
 
     def points_editable(self):
-        """The graph's points can be changed now (Range: its tick on; Gate subtract: a graph in use)."""
+        """Whether points can be changed now (Range: tick on; Gate subtract: graph in use)."""
         return True
 
     def point_menu(self, e):
-        """Right-click a point (THE CONTROL SCHEME): a menu with Delete point, never deleting at once; the first and
-        last points stay (greyed). The window's delete_point(i) does it (one undo step)."""
+        """Right-click menu: Delete point (first and last greyed; never deletes at once)."""
         i = self.point_at(e.x, e.y)
         if i is None or self.drag is not None or not self.points_editable():
             return
@@ -809,8 +768,7 @@ class PointGraph:
 
 
 def one_line(text):
-    """A tip written one choice per line ("intro:\\n• A = ...\\n• B = ...\\nmore") as one line for a status line:
-    the lines joined with " · ", the "•" signs left out (hunt 2026-11-30: a 5-line status made the Hz window jump)."""
+    """Tip lines joined into one status line with " · "; the "•" signs dropped."""
     if not text or "\n" not in text:
         return text
     parts = [p.strip() for p in text.split("\n")]
@@ -819,18 +777,17 @@ def one_line(text):
 
 
 def shortened(label, text, reserve=0):
-    """text as a one-line ttk label shows it: whole when it fits in the label's width (less its padding and
-    reserve px), else its longest start that fits followed by "…". Line breaks become " · " (one_line)."""
+    """Text as a one-line label shows it: whole if it fits (less padding and reserve px), else cut with "…"."""
     text = one_line(text)
     if not text or label.winfo_width() <= 1:
         return text
-    pad = [str(p) for p in label.tk.splitlist(label.cget("padding"))]  # (left [top right bottom])
+    pad = [str(p) for p in label.tk.splitlist(label.cget("padding"))]  # Tk padding order: left [top right bottom].
     pad = label.winfo_fpixels(pad[0]) + label.winfo_fpixels(pad[2 if len(pad) > 2 else 0]) if pad else 0
     room = label.winfo_width() - reserve - pad
     font = tkfont.Font(font=label.cget("font") or "TkDefaultFont")
     if font.measure(text) <= room:
         return text
-    lo, hi = 0, len(text)  # (the longest start that fits with "…")
+    lo, hi = 0, len(text)
     while lo < hi:
         mid = (lo + hi + 1) // 2
         if font.measure(text[:mid] + "…") <= room:
@@ -841,17 +798,15 @@ def shortened(label, text, reserve=0):
 
 
 class ShortLabel(ttk.Label):
-    """A one-line label that asks for only `least` letters' room, so a long text never makes its window wider:
-    packed with fill="x", expand=True, it shows as much as the room it's given holds, ending in "…" with the whole
-    text in a tip when cut (hunt 2026-10-19: the velocity hint beside the Formula boxes, a long shape name in the
-    Hz window). config(text=) / cget("text") are the whole text."""
+    """One-line label that asks only for `least` letters of room, so long text never widens its window; cut with "…",
+    full text in a tip. config / cget give the whole text."""
 
     def __init__(self, master, least=12, **kw):
         text = kw.pop("text", "")
         super().__init__(master, width=least, **kw)
         self._full = ""
         self.tip = Tooltip(self, "")
-        self.tip.readable = True  # (only the cut-off text: still shows with Hover tips Off)
+        self.tip.readable = True  # shows even with Hover tips off
         self.bind("<Configure>", lambda e: self._put(self._full), add="+")
         self._put(text)
 
@@ -877,27 +832,25 @@ class ShortLabel(ttk.Label):
 
 
 class StatusLine(ttk.Label):
-    """The main window's status line. Text put in with config(text=...) is a message: it stays HOLD_MS (user: the
-    mouse position wrote over it at once), then the line goes back to what show() gave last (position, counts)."""
+    """The main window's status line. config(text=) is a message: it stays HOLD_MS (user: mouse position wrote over it
+    at once), then back to what show() gave last."""
     HOLD_MS = 3000
 
     def __init__(self, master, **kw):
         super().__init__(master, **kw)
         self._normal = ""
         self._job = None
-        self._full = kw.get("text", "")  # (the text before cutting it short to fit)
-        self.reserve = 0  # pixels kept free at the right end (the red "Overloaded")
-        # (one piece of the usual text drawn in red: a label laid exactly over it, set_red; the text itself stays in
-        # the line, so cutting short with "…" and _full work as before)
+        self._full = kw.get("text", "")  # text before cutting it short to fit
+        self.reserve = 0  # px kept free at the right end (the red "Overloaded")
+        # the red piece: a label laid over it (set_red); the text stays in the line
         self.red, self.red_piece = None, ""
-        # (text longer than the line ends in "…", the whole of it in a tip; user 2026-10-19: no texts cut off)
+        # cut texts end in "…", the whole in a tip (user 2026-10-19: no texts cut off)
         self.tip = Tooltip(self, "")
-        self.tip.readable = True  # (only the cut-off text: still shows with Hover tips Off)
+        self.tip.readable = True  # shows even with Hover tips off
         self.bind("<Configure>", lambda e: self._put(self._full), add="+")
 
     def set_red(self, label, piece):
-        """Draw piece (a part of the text, e.g. "(+1,447 off-range)") in red: label (a child of this line, red
-        foreground, same font) is laid over it wherever it is now; "" = none."""
+        """Draws piece of the text in red: a label (red text, same font) laid over it; "" = none."""
         self.red, self.red_piece = label, piece
         self._place_red()
 
@@ -907,7 +860,7 @@ class StatusLine(ttk.Label):
             return
         full, shown = self._full, str(super().cget("text"))
         at = full.find(piece) if piece else -1
-        if at < 0 or not shown.startswith(full[:at + len(piece)]):  # (not there, or cut off by the "…")
+        if at < 0 or not shown.startswith(full[:at + len(piece)]):  # not shown, or cut by "…"
             lab.place_forget()
             return
         try:
@@ -935,25 +888,25 @@ class StatusLine(ttk.Label):
     config = configure
 
     def keep_free(self, px):
-        """Keep px pixels free at the right end (0 = none); the text is cut short to fit beside them."""
+        """Keeps px free at the right end (0 = none); the text is cut to fit beside them."""
         self.reserve = px
         self._put(self._full)
 
     def _put(self, text):
         self._full = str(text)
         shown = shortened(self, self._full, self.reserve)
-        self.tip.set_text(self._full if shown != self._full else "")  # (the tip: the whole text when it's cut)
+        self.tip.set_text(self._full if shown != self._full else "")
         super().configure(text=shown)
         self._place_red()
 
     def show(self, text):
-        """The line's usual text: shown now, or when the message on it is done."""
+        """The usual text: shown now, or when the current message ends."""
         self._normal = text
         if not self._job:
             self._put(text)
 
     def release(self):
-        """The message is done (its time is up, or e.g. a busy "Copying…" ended): the usual text back."""
+        """Ends the message (time up, or e.g. a "Copying…" ended): the usual text is back."""
         if self._job:
             self.after_cancel(self._job)
             self._job = None
@@ -968,35 +921,29 @@ class StatusLine(ttk.Label):
 
 
 class Scrub:
-    """Quick number changes for entry boxes: drag the box or its label sideways, Up / Down in the box, or the
-    mouse wheel over the box while it has the keyboard. Shift = big steps, Ctrl = fine steps.
-
-    boxes: [(entry, variable, apply)] — apply() is what Enter does in that box (None: the variable applies itself).
-    EVERY BOX DRAGS ITSELF, EVERY LABEL DRAGS WHAT IT NAMES (user 2026-11-23): a box dragged = that box only (a click
-    without moving still types); a label over several boxes (a start / end pair) steps them all together, the gap
-    kept (they stop together at a limit). steps: (step, Shift step, Ctrl step), or a function giving them. One scrub
-    of a box is one undo step (App.scrub_step)."""
+    """Entry boxes: drag the box or its label sideways, Up / Down, or the wheel. Shift = big steps, Ctrl = fine. boxes:
+    [(entry, variable, apply)]; apply() runs on Enter (None: the variable applies itself). steps: (step, Shift, Ctrl),
+    or a function. Every box drags itself, every label drags what it names (user 2026-11-23). One scrub = one undo
+    step."""
 
     def __init__(self, app, boxes, steps, lo=None, hi=None, label=None, no_undo=False, text=None, own_boxes=True,
                  label_on=None):
-        """label: a widget or a list of them (e.g. a pair's name + the arrow between its boxes). no_undo: the boxes
-        make no undo step (app settings): Ctrl+Z while held puts their numbers back itself. text: number -> what
-        the box shows (default fmt). own_boxes=False: only the labels drag (a pair's grip over boxes that have their
-        own Scrub each: pair_grip). label_on: () -> whether the labels drag now (None: always)."""
+        """label: widget(s) that drag the boxes. no_undo: no undo step (Ctrl+Z restores numbers itself). text: number ->
+        shown text. own_boxes: False = only labels drag. label_on: () -> whether labels drag now (None = always)."""
         self.app, self.boxes, self.steps, self.lo, self.hi = app, boxes, steps, lo, hi
         self.text = text or fmt
         self.no_undo = no_undo
-        self.drag = None  # label drag: {"x": where the last step was, "n": steps waiting, "job", "gesture", "boxes"}
-        self.held = None  # the box pressed, until the mouse has moved far enough to be a drag
+        self.drag = None  # label drag state: {x: last step, n: steps waiting, job, gesture, boxes}
+        self.held = None  # box pressed, until the mouse moves far enough to drag
         for entry, var, apply in boxes if own_boxes else ():
-            entry._scrub = True  # the side panel's wheel scrolling leaves it alone
+            entry._scrub = True  # side panel's wheel scroll skips it
             for key in ("<Up>", "<Down>"):
                 entry.bind(key, lambda e, box=(entry, var, apply): self.key(e, box))
             entry.bind("<MouseWheel>", lambda e, box=(entry, var, apply): self.wheel(e, box))
             entry.bind("<ButtonPress-1>", lambda e, box=(entry, var, apply): self.box_press(e, box))
             entry.bind("<B1-Motion>", self.box_motion)
             entry.bind("<ButtonRelease-1>", self.box_release)
-            # the first time one is clicked into: how else it can be changed
+            # the first click shows how else it can change
             entry.bind("<FocusIn>", lambda e: app.tips.show("numbers", wait=True), add="+")
         labels = [w for w in (label if isinstance(label, (list, tuple)) else [label]) if w is not None]
         for lb in labels:
@@ -1007,11 +954,11 @@ class Scrub:
             lb.bind("<ButtonRelease-1>", self.release if label_on is None else
                     lambda e: self.release(e) if self.drag else None)
         for w in labels + ([entry for entry, _, _ in boxes] if own_boxes else []):
-            # (its window closed mid-drag, e.g. Esc: the let-go never comes)
+            # window closed mid-drag: no let-go event comes
             w.bind("<Destroy>", lambda e: self.gone(), add="+")
 
     def gone(self):
-        """A box / label being dragged went away: the drag ends there (no more steps)."""
+        """A dragged box or label went away: the drag ends."""
         if self.drag:
             if self.drag["job"]:
                 self.app.after_cancel(self.drag["job"])
@@ -1025,17 +972,17 @@ class Scrub:
         return big if state & SHIFT else fine if state & CTRL else step
 
     def change(self, boxes, n, state, gesture):
-        """Every box (that's on and holds a number) n steps up (minus: down). self.read (optional): the box's text ->
-        its number (default calc); self.step_for (optional): (number, n, state) -> the step size there."""
+        """Moves every box n steps (minus: down). self.read: text -> number (default calc); self.step_for: (number, n,
+        state) -> step size."""
         d = n * self.step_size(state)
         read = getattr(self, "read", None) or calc
         step_for = getattr(self, "step_for", None)
-        step_text = getattr(self, "step_text", None)  # (optional: (text, change) -> new text or None, for boxes
-        # holding more than a number, Gate extend's "50% + 10": its last number steps)
+        step_text = getattr(self, "step_text", None)  # (text, change) -> new text or None, for boxes with more than a
+        # number (Gate extend "50% + 10": last number steps)
 
-        live = [b for b in boxes if can_change(b[0])]  # (greyed either way: state or ttk's own; hunt 2026-11-23)
-        if len(live) > 1:  # (a label over several: a box taken off the window, e.g. Melody's second BPM with a
-            live = [b for b in live if b[0].winfo_manager()] or live  # one-BPM shape, stays as it is)
+        live = [b for b in boxes if can_change(b[0])]  # skips greyed boxes (state or ttk's own)
+        if len(live) > 1:  # off-window boxes are skipped (Melody's second BPM of a one-BPM shape)
+            live = [b for b in live if b[0].winfo_manager()] or live
         if len(live) > 1 and not (step_text or step_for):
             return self.change_pair(live, d, read, gesture)
 
@@ -1048,12 +995,12 @@ class Scrub:
                         if apply:
                             apply()
                     continue
-                try:  # (an empty box for shapes with different numbers: from the first one's, same_or_blank)
+                try:  # empty mixed box: starts from the first shape's number
                     value = float(read(var.get() or getattr(entry, "blank_from", None) or ""))
                 except (ValueError, ZeroDivisionError):
                     continue
                 value = round(value + (n * step_for(value, n, state) if step_for else d), 6)
-                lo, hi = (v() if callable(v) else v for v in (self.lo, self.hi))  # (a limit may be asked now)
+                lo, hi = (v() if callable(v) else v for v in (self.lo, self.hi))  # a limit may be a function, asked now
                 if lo is not None:
                     value = max(lo, value)
                 if hi is not None:
@@ -1064,12 +1011,10 @@ class Scrub:
         self.app.scrub_step(gesture, run)
 
     def change_pair(self, boxes, d, read, gesture):
-        """A label over several boxes (start / end): all move by the same amount, so the gap stays; at a limit they
-        stop together (never squashed). The box leading the move goes first (a window that pushes the other end
-        when they'd cross sees no crossing)."""
+        """Boxes move together by the same amount (gap kept, stop together at a limit); the leading box is set first."""
         values = []
         for entry, var, apply in boxes:
-            try:  # (an empty box for shapes with different numbers: from the first one's, same_or_blank)
+            try:  # empty mixed box: starts from the first shape's number
                 values.append(float(read(var.get() or getattr(entry, "blank_from", None) or "")))
             except (ValueError, ZeroDivisionError):
                 values.append(None)
@@ -1099,21 +1044,21 @@ class Scrub:
 
     def wheel(self, e, box):
         if not wheel_ready(box[0]) or not can_change(box[0]):
-            return None  # not clicked into / greyed: the panel scrolls
-        if wheel_turns(box[0], e):  # (else a scroll going on took it)
+            return None  # not clicked into or greyed: the panel scrolls
+        if wheel_turns(box[0], e):  # else a scroll already going takes it
             self.change([box], 1 if e.delta > 0 else -1, e.state, box[0])
         return "break"
 
     def box_press(self, e, box):
-        # (the box's own click still puts the text cursor there; a greyed box never drags)
+        # the click still places the text cursor; greyed boxes never drag
         self.held = {"x": e.x_root, "box": box, "cursor": box[0].cget("cursor")} if can_change(box[0]) else None
 
     def box_motion(self, e):
-        """In the box: once the mouse has gone DRAG_PX sideways it's a scrub of that box, not a text selection."""
+        """Past DRAG_PX sideways it's a scrub of the box, not a text selection."""
         h = self.held
         if not h:
             return None
-        if h.get("dead"):  # (Ctrl+Z took the drag back: the mouse does nothing more until let go, no text selecting)
+        if h.get("dead"):  # after Ctrl+Z the mouse does nothing until let go
             return "break"
         if not self.drag:
             if abs(e.x_root - h["x"]) < DRAG_PX * self.app.scale:
@@ -1122,35 +1067,33 @@ class Scrub:
             entry.selection_clear()
             entry.config(cursor="sb_h_double_arrow")
             self.press(e, [h["box"]])
-            self.drag["x"] = h["x"]  # (the steps count from where it was pressed)
+            self.drag["x"] = h["x"]  # steps count from where it was pressed
         self.motion(e)
         return "break"
 
     def box_release(self, e):
-        """The let go is never swallowed (hunt 2026-11-23): the program's own let-go handling (page turning while
-        playing, waiting questions, Tk's own text box clean-up) runs after a box drag too."""
+        """The let-go still runs the program's own handling after a box drag."""
         h, self.held = self.held, None
         if h and (self.drag or h.get("dead")):
-            h["box"][0].config(cursor=h["cursor"])  # (the box's own text pointer back, not the plain arrow)
+            h["box"][0].config(cursor=h["cursor"])
             self.release(e)
         return None
 
     def press(self, e, boxes=None):
         self.drag = {"x": e.x_root, "n": 0, "job": None, "gesture": object(), "state": e.state,
                      "boxes": boxes or self.boxes, "start": [var.get() for _, var, _ in boxes or self.boxes]}
-        self.app._edit_key = None  # (a new drag = a new undo step, even on the box typed in / dragged just before)
-        self.app.scrubbing = True  # (slow notes are made when the mouse rests or is let go: App.shapes_changed)
-        self.app.held_scrub = self  # (shortcuts / Delete wait, Ctrl+Z = cancel: App.key_undo)
+        self.app._edit_key = None  # A new drag is a new undo step.
+        self.app.scrubbing = True  # Slow notes wait for a rest or the let-go.
+        self.app.held_scrub = self  # Shortcuts wait while held; Ctrl+Z cancels.
 
     def cancel(self):
-        """Ctrl+Z while held: the drag ends, the numbers go back to the press with no step (the mouse does nothing
-        more until let go)."""
+        """Ctrl+Z while held: end the drag and put the numbers back, with no undo step."""
         d = self.drag
         if not d:
             return
         if d["job"]:
             self.app.after_cancel(d["job"])
-        if self.held:  # (kept till the let go: further moves of this press do nothing)
+        if self.held:  # Dead until let-go: further moves do nothing.
             self.held["box"][0].config(cursor=self.held["cursor"])
             self.held["dead"] = True
         self.drag = None
@@ -1174,7 +1117,7 @@ class Scrub:
         d["x"] += n * px
         d["n"] += n
         d["state"] = e.state
-        if not d["job"]:  # one change for all the mouse moves that came in while the last one was being worked out
+        if not d["job"]:  # One change covers all mouse moves that came in meanwhile.
             d["job"] = self.app.after_idle(self.flush)
 
     def flush(self):
@@ -1195,17 +1138,13 @@ class Scrub:
         self.app.scrubbing = False
         self.app.held_scrub = None
         self.app.catch_up_notes()
-        if gesture is not None and hasattr(self.app, "scrub_let_go"):  # (questions put off while held: now)
+        if gesture is not None and hasattr(self.app, "scrub_let_go"):  # Questions put off during the hold run now.
             self.app.scrub_let_go(gesture)
 
 
 def bind_double(widget, double, single=None):
-    """Left double-clicks on widget: double(e). CLICKS PAIR UP (THE CONTROL SCHEME, user 2026-11-23): Tk counts every
-    quick click after the first as another double-click, so a double-click then one more click "double-clicked"
-    again (Sketch points vanished; bind_double_right fixed the same for right-clicks). Here only the 2nd, 4th...
-    click of a quick row is a double; the 3rd, 5th... goes to single(e) (the widget's own press handler) as a plain
-    click. Call AFTER the widget's own <ButtonPress-1> binding (a plain press is added to it, never replacing it).
-    EVERY left double-click in the program goes through here."""
+    """Left double-click calls double(e); clicks pair up, the rest go to single(e) (user 2026-11-23). Call after the
+    widget's own <ButtonPress-1> bind."""
     widget._left_paired = False
 
     def reset(e):
@@ -1216,19 +1155,16 @@ def bind_double(widget, double, single=None):
         if widget._left_paired:
             return double(e)
         return single(e) if single else None
-    widget.left_twice = twice  # (tests: a quick click Tk would call a double-click)
+    widget.left_twice = twice
     widget.bind("<Double-Button-1>", twice)
     widget.bind("<ButtonPress-1>", reset, add="+")
 
 
-MENU_CLICK_S = 0.25  # a press this soon after a right-click menu closed = the click that closed it (Windows hands it on)
+MENU_CLICK_S = 0.25  # Windows passes the click that closed a menu on.
 
 
 def popup_menu(menu, owner, e):
-    """A right-click menu at the mouse (THE CONTROL SCHEME: right-click = a menu). The press that closes it must do
-    nothing on owner: its press handler starts with `if menu_click(e): return`. ONLY a menu closed by clicking away
-    arms that: an item picked (its command runs before or after the menu closes) clears it, so a quick click right
-    after Delete point still works (hunt 2026-11-23)."""
+    """Right-click menu at the mouse; closing it by clicking away makes the next press do nothing on owner."""
     picked = [False]
 
     def wrapped(cmd):
@@ -1245,7 +1181,7 @@ def popup_menu(menu, owner, e):
                 cmd = str(m.entrycget(i, "command"))
                 if cmd:
                     m.entryconfigure(i, command=wrapped(cmd))
-            elif kind == "cascade" and depth < 4:  # (a pick inside a submenu counts too)
+            elif kind == "cascade" and depth < 4:  # Submenu picks count too.
                 sub = str(m.entrycget(i, "menu"))
                 if sub:
                     wrap_all(m.nametowidget(sub), depth + 1)
@@ -1258,32 +1194,31 @@ def popup_menu(menu, owner, e):
             owner._menu_shut = time.perf_counter()
 
 
-TYPING = {"Entry", "TEntry", "Text", "Spinbox", "TSpinbox", "TCombobox"}  # (Enter there = that box's own)
+TYPING = {"Entry", "TEntry", "Text", "Spinbox", "TSpinbox", "TCombobox"}  # Enter there is the box's own.
 
 
 def help_page(win, app, page):
-    """F1 in this window = its own Help page (THE CONTROL SCHEME), not the general one."""
+    """F1 in win opens its own Help page."""
     app = getattr(app, "_app", app)
     win.bind("<F1>", lambda e: (app.open_help(page), "break")[1])
 
 
 def enter_presses(win, button):
-    """Enter in this window = its main button (THE CONTROL SCHEME; button: a ttk button, or () -> the one shown now).
-    A greyed button does nothing; typing in a box keeps that box's own Enter (a new line in a text box)."""
+    """Enter in win presses button (a function gives the one shown now); a typing box keeps its own Enter."""
     def go(e):
         w = win.focus_get()
         if w is not None and w.winfo_class() in TYPING:
             return None
         b = button() if callable(button) and not isinstance(button, tk.Widget) else button
         if b is not None and b.winfo_exists():
-            b.invoke()  # (a disabled ttk button ignores it)
+            b.invoke()
         return "break"
     win.bind("<Return>", go)
 
 
 def delete_menu(owner, e, do, can=True):
-    """Right-click a point (THE CONTROL SCHEME): a menu with Delete point (greyed when it can't go, e.g. an end), never
-    deleting at once. do() runs on the pick. Returns True (the right-click is taken)."""
+    """Right-click a point: a menu with Delete point (greyed when it can't go), never deleting at once (THE CONTROL
+    SCHEME). Returns True."""
     m = tk.Menu(owner, tearoff=0)
     m.add_command(label=tr("graph_window.delete_point"), command=do, state="normal" if can else "disabled")
     popup_menu(m, owner, e)
@@ -1291,36 +1226,31 @@ def delete_menu(owner, e, do, can=True):
 
 
 def menu_click(e):
-    """This press (its event, or the widget pressed) is the click that closed that widget's right-click menu
-    (popup_menu)."""
+    """True if this press is the click that closed owner's right-click menu."""
     owner = getattr(e, "widget", e)
     return time.perf_counter() - getattr(owner, "_menu_shut", 0.0) < MENU_CLICK_S
 
 
 def pair_grip(app, parent, boxes, steps, lo=None, hi=None, no_undo=False):
-    """A small "↔" between a start / end pair whose boxes each have their own Scrub and label (From / To): dragging
-    it moves both together, the gap kept (Scrub.change_pair). Returns the label: the caller packs / grids it."""
+    """Small grip that moves a start / end pair together; returns the label to place."""
     grip = ttk.Label(parent, text="↔", foreground=look.HINT)
     Scrub(app, boxes, steps, lo, hi, label=grip, no_undo=no_undo, own_boxes=False)
     Tooltip(grip, tr("pair.grip_tip"))
     return grip
 
 
-# Undo / redo keys. Upper case = Caps Lock on; Ctrl+Shift+Z is redo too (it wins over <Control-Z>: Shift is named)
+# Upper case = Caps Lock on. Ctrl+Shift+Z is redo too.
 UNDO_KEYS = ("<Control-z>", "<Control-Z>")
 REDO_KEYS = ("<Control-y>", "<Control-Y>", "<Control-Shift-z>", "<Control-Shift-Z>")
 
 
 class LocalUndo:
-    """Ctrl+Z / Ctrl+Y inside a pop-up window: its own steps, which never reach the main window's undo.
-    get(): how it is now (a string, e.g. JSON); put(state): make it so. mark(key) after each change: changes with the
-    same key (not None) in a row are one step (typing in one box, stepping one number). main: () -> the main window's
-    last undo step, for windows whose Ctrl+Z on the piano roll steps theirs first (main_newer)."""
+    """Own undo / redo steps for a pop-up window, apart from the main window's."""
 
     def __init__(self, win, get, put, limit=300, main=None):
         self.get, self.put, self.limit, self.main = get, put, limit, main
-        self.root = win._root()  # (App: its held_scrub)
-        self.hold = None  # a number box label held: (its gesture, the steps before its first change)
+        self.root = win._root()
+        self.hold = None  # Gesture and steps before a held number box's first change.
         self.reset()
         for k in UNDO_KEYS:
             win.bind(k, lambda e: (self.press_key(-1), "break")[1])
@@ -1328,13 +1258,12 @@ class LocalUndo:
             win.bind(k, lambda e: (self.press_key(1), "break")[1])
 
     def reset(self):
-        """Start again from how it is now (nothing to undo)."""
+        """Forget the steps; the current state is the only one."""
         self.states, self.at, self.key = [self.get()], 0, None
         self.seen()
 
     def press_key(self, d):
-        """Ctrl+Z (d -1) / Ctrl+Y (1). A number box label held: Ctrl+Z = back to the press with no step (the steps
-        it made go, redo kept), Ctrl+Y nothing, like the main window's."""
+        """Undo (d -1) or redo (d 1); a held number box: Ctrl+Z puts it back to the press."""
         held = getattr(self.root, "held_scrub", None)
         if not held:
             return self.step(d)
@@ -1348,24 +1277,24 @@ class LocalUndo:
             self.put(self.states[self.at])
 
     def seen(self):
-        """The main window's steps so far are older than this window's (its own settled step, a step of it made)."""
+        """Record the main window's last step."""
         self.main_was = self.main() if self.main else None
 
     def main_newer(self):
-        """Has the main window made a step since this window's last one (a shape changed while open)?"""
+        """Has the main window made a step since seen()?"""
         return self.main is not None and self.main() is not self.main_was
 
     def mark(self, key=None, end=False):
-        """end: the last change of a keyed gesture (a drag let go): it joins the gesture's step, then the gesture
-        is over (a slow preview catching up on let go made a second step, so Ctrl+Z seemed to do nothing)."""
+        """end: the last change of a drag let go joins the drag's step, then the gesture is over (else Ctrl+Z seems to
+        do nothing)."""
         state = self.get()
         if state == self.states[self.at]:
-            if key is None or end:  # (a gesture ended: the next keyed change is a step of its own, hunt)
+            if key is None or end:  # A gesture ended: its next change is a step of its own.
                 self.key = None
             return
         held = getattr(self.root, "held_scrub", None)
         if held and held.drag and not (self.hold and self.hold[0] is held.drag["gesture"]):
-            self.hold = (held.drag["gesture"], list(self.states), self.at)  # (press_key: back to before it)
+            self.hold = (held.drag["gesture"], list(self.states), self.at)  # For press_key: the state before the drag.
         del self.states[self.at + 1:]
         if key is not None and key == self.key and self.at > 0:
             self.states[self.at] = state
@@ -1385,7 +1314,7 @@ class LocalUndo:
         self.step(1)
 
     def step(self, d):
-        if self.get() != self.states[self.at]:  # (a change not marked yet: it's the step to undo)
+        if self.get() != self.states[self.at]:  # An unmarked change is saved first.
             self.mark()
         if 0 <= self.at + d < len(self.states):
             self.at += d
@@ -1395,12 +1324,11 @@ class LocalUndo:
 
 ONE = {"unit.keys": "unit.key", "unit.ticks": "unit.tick", "unit.degrees": "unit.degree", "unit.beats": "unit.beat",
        "unit.steps": "unit.step", "unit.cents": "unit.cent",
-       "unit.seconds": "unit.second"}  # (unit keys -> their key for 1)
+       "unit.seconds": "unit.second"}
 
 
 def unit_text(text, many, one=None):
-    """The unit word for a number box's text: key one (default: ONE's, else many + "_one" if there is one) while it
-    holds exactly 1 or -1 ("1 tick"), else many."""
+    """Unit word for a number box's text: the singular at exactly 1 or -1."""
     try:
         n = abs(float(calc(text)))
     except Exception:
@@ -1409,13 +1337,11 @@ def unit_text(text, many, one=None):
         return tr(many)
     one = one or ONE.get(many) or many + "_one"
     got = tr(one)
-    return tr(many) if got == one else got  # (no such key: the usual word)
+    return tr(many) if got == one else got
 
 
 def unit_word(label, var, many, one=None):
-    """A unit word beside a number box (label: a ttk.Label): unit_text, following the box as it's typed. Returns
-    the label. It always takes the room of its longer word, so what comes after it never moves (user 2026-10-23:
-    "1 beat" / "beats" moved the Claw machine's ▾)."""
+    """Unit word beside a number box; keeps its longest word's room so what follows never moves (user 2026-10-23)."""
     f = tkfont.Font(root=label, font=str(label.cget("font")) or ttk.Style(label).lookup(
         label.cget("style") or label.winfo_class(), "font") or "TkDefaultFont")
     widths = {t: f.measure(t) for t in (unit_text("2", many, one), unit_text("1", many, one))}
@@ -1433,10 +1359,10 @@ def unit_word(label, var, many, one=None):
 
 
 def symmetry_menu(m, current, choose):
-    """"Symmetric halves ▸" in menu m for a curve (current = its "sym" or None); choose(mode or None)."""
+    """Symmetric halves submenu for a curve; current = its mode or None; choose gets the mode."""
     sub = tk.Menu(m, tearoff=0)
     now = tk.StringVar(m, value=current or "off")
-    m.symmetry_var = now  # keep it alive while the menu is open
+    m.symmetry_var = now  # Keeps the variable alive while the menu is open.
     for value, label in (("off", tr("widgets.off")), ("mirror", tr("widgets.mirrored_like_an_arch")),
                          ("turn", tr("widgets.turned_half_way_round_like_an"))):
         sub.add_radiobutton(label=label, value=value, variable=now,

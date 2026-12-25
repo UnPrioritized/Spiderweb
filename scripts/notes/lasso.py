@@ -14,12 +14,12 @@ from notes.bezier import fit, seg_point, segments, split
 from notes.pen import pen_kept
 from notes.slice import EPS, _halves
 
-FIT_PX = 2.0  # a freehand loop smoothed on closing stays this near the drawn line (screen pixels)
+FIT_PX = 2.0  # screen pixels: how far a smoothed freehand loop may stray from the drawn line
 
 
 def row_spans(loop, rows, ppq):
-    """{row: sorted tick edges [a0, b0, a1, b1, ...]} of the stretches of each key row's middle inside the closed
-    loop ((beat, key) points, back to the first by itself), ticks rounded; rows it doesn't reach left out."""
+    """Loop (beat, key) points + rows -> {row: sorted tick edges of the stretches inside the loop}; rows it misses left
+    out."""
     pts = np.asarray(loop, float)
     x0, y0 = pts[:, 0], pts[:, 1]
     x1, y1 = np.roll(x0, -1), np.roll(y0, -1)
@@ -27,14 +27,14 @@ def row_spans(loop, rows, ppq):
     lo, hi = np.minimum(y0, y1), np.maximum(y0, y1)
     out = {}
     for r in rows:
-        on = (lo <= r) & (r < hi)  # (half open: a point exactly on a row counts once)
+        on = (lo <= r) & (r < hi)  # half open: a point on a row counts once
         if not on.any():
             continue
         x = x0[on] + (r - y0[on]) * (x1[on] - x0[on]) / (y1[on] - y0[on])
         turn = np.where(up[on], 1, -1)
         order = np.argsort(x, kind="stable")
         x, turn = x[order], turn[order]
-        wind = np.cumsum(turn)  # (round the row's middle from the left: not 0 = inside, so a loop twice = inside)
+        wind = np.cumsum(turn)  # nonzero winding = inside (a loop drawn twice counts as inside)
         edges, was = [], False
         for k in range(len(x)):
             now = wind[k] != 0
@@ -47,21 +47,20 @@ def row_spans(loop, rows, ppq):
 
 
 def knife_spans(notes):
-    """Slice with shape's knife (user 2026-10-24): {row: sorted tick edges} of the stretches its notes (start, end,
-    key, ...) cover on each key row; touching or overlapping notes = one stretch, only an empty gap parts them.
-    Passed to the lasso functions in place of a loop."""
+    """Slice's knife (user 2026-10-24): knife notes (start, end, key, ...) -> {row: sorted tick edges} of their covered
+    stretches; touching notes join."""
     notes = np.asarray(notes, np.int64)
     if len(notes):
         notes = notes[notes[:, 1] > notes[:, 0]]
     if not len(notes):
         return {}
-    s0 = notes[:, 0] - notes[:, 0].min()  # (by row, then start: one key, quicker than lexsort)
+    s0 = notes[:, 0] - notes[:, 0].min()
     notes = notes[np.argsort((notes[:, 2] - notes[:, 2].min()) * (int(s0.max()) + 1) + s0)]
     s, e, r = notes[:, 0], notes[:, 1], notes[:, 2]
-    # each note's end, the furthest so far on its row (rows kept apart by a lift bigger than any span)
+    # furthest end so far on the row; the lift keeps rows apart
     lift = (np.cumsum(np.r_[0, r[1:] != r[:-1]])) * (int(e.max()) - int(s.min()) + 1)
     reach = np.maximum.accumulate(e - s.min() + lift) - lift + s.min()
-    new = np.r_[True, (r[1:] != r[:-1]) | (s[1:] > reach[:-1])]  # (a row's first note, or after an empty gap)
+    new = np.r_[True, (r[1:] != r[:-1]) | (s[1:] > reach[:-1])]  # a row's first note, or one after an empty gap
     first = np.flatnonzero(new)
     last = np.r_[first[1:] - 1, len(s) - 1]
     rows = r[first]
@@ -71,15 +70,14 @@ def knife_spans(notes):
 
 
 def _spans(loop, rows, ppq):
-    """row_spans of a loop, or a knife's spans (a dict from knife_spans) for these rows."""
+    """Stretches per row: a loop's (row_spans) or a knife's (knife_spans dict)."""
     if isinstance(loop, dict):
         return {int(r): loop[int(r)] for r in rows if int(r) in loop}
     return row_spans(loop, rows, ppq)
 
 
 def _box_spans(boxes, r, ppq):
-    """The kept Select boxes' stretches of row r as sorted tick edges (joined where they overlap), or None (no
-    boxes: the whole row)."""
+    """Select boxes' stretches on row r as sorted tick edges; None = no boxes (whole row)."""
     if boxes is None:
         return None
     got = sorted((edge_tick(min(b[0], b[2]), ppq), edge_tick(max(b[0], b[2]), ppq)) for b in boxes
@@ -94,7 +92,7 @@ def _box_spans(boxes, r, ppq):
 
 
 def _both(e1, e2):
-    """Where two sets of stretches (sorted edges) overlap, as sorted edges."""
+    """Overlap of two stretch sets (sorted edges), as sorted edges."""
     out = []
     i = j = 0
     while i < len(e1) and j < len(e2):
@@ -109,9 +107,8 @@ def _both(e1, e2):
 
 
 def rows_taken(loop, boxes, beat, ppq):
-    """The key rows a Lasso takes in at a cut at beat: inside the loop (and the kept Select boxes, like pasted
-    notes: lasso_pieces) there, a tick either way (the cut sits on the loop's edge). As [[first, last], ...]: what
-    a line piece keeps for its held notes (LASSO = ONLY ROWS IN ITS BOX, user 2026-11-19; cut_share)."""
+    """Key rows a cut at beat takes, as [[first, last], ...] runs (inside the loop or kept Select boxes, a tick either
+    way); user 2026-11-19: a line piece keeps only these rows for held notes."""
     ys = [float(p[1]) for p in loop]
     t = int(round(beat * ppq))
     taken = []
@@ -131,9 +128,8 @@ def rows_taken(loop, boxes, beat, ppq):
 
 
 def lasso_pieces(notes, loop, ppq, boxes=None):
-    """notes (start, end, key, ...) ints cut where the loop crosses their row -> (which note each piece is from,
-    piece starts, piece ends, inside: True where the piece is inside the loop; or under a knife_spans knife). boxes: the kept Select boxes
-    (b0, p0, b1, p1): only inside them counts as inside."""
+    """Notes (start, end, key, ...) cut where the loop crosses their row -> (source note, piece starts, piece ends,
+    inside flag); boxes: only inside them counts as inside; a knife_spans knife also works."""
     notes = np.asarray(notes, np.int64)
     if not len(notes):
         z = np.zeros(0, np.int64)
@@ -151,7 +147,7 @@ def lasso_pieces(notes, loop, ppq, boxes=None):
         e = np.asarray(edges, np.int64)
         i0 = np.searchsorted(e, lo, "right")
         i1 = np.searchsorted(e, hi, "left")
-        cnt = np.maximum(i1 - i0, 0)  # (edges strictly inside each note: it's cut there)
+        cnt = np.maximum(i1 - i0, 0)  # edges strictly inside each note = its cuts
         rep = np.repeat(np.arange(len(at)), cnt + 1)
         k = np.arange(len(rep)) - np.repeat(np.cumsum(cnt + 1) - (cnt + 1), cnt + 1)
         last = len(e) - 1
@@ -164,15 +160,14 @@ def lasso_pieces(notes, loop, ppq, boxes=None):
         z = np.zeros(0, np.int64)
         return z, z, z, np.zeros(0, bool)
     starts, ends, inside = np.concatenate(starts), np.concatenate(ends), np.concatenate(inside)
-    keep = ends > starts  # (two edges on one tick: no empty piece)
+    keep = ends > starts  # no empty piece (two edges on one tick)
     return whose[keep], starts[keep], ends[keep], inside[keep]
 
 
 def lasso_notes(sh, notes, tracks, loop, ppq, boxes=None):
-    """Pasted notes (a custom shape holding notes) cut by the loop -> ([outside, inside] pasted-notes shapes with
-    sh's other settings, or None when nothing is inside or nothing outside; how many of its notes are inside or
-    cut). notes: its (start, end, key, velocity) notes as they sound now (rows above the top key too), tracks: each
-    one's track."""
+    """Pasted notes cut by the loop -> ([outside, inside] shapes like sh, or None if one side is empty; count of notes
+    inside or cut). notes: (start, end, key, velocity) as they sound now (rows above the top key too); tracks: each
+    note's track."""
     notes = np.asarray(notes, np.int64)[:, :4] if len(notes) else np.zeros((0, 4), np.int64)
     tracks = np.zeros(len(notes), np.int64) if tracks is None else np.asarray(tracks, np.int64)
     whose, s, e, inside = lasso_pieces(notes, loop, ppq, boxes)
@@ -180,7 +175,7 @@ def lasso_notes(sh, notes, tracks, loop, ppq, boxes=None):
         return None, 0
     took = np.zeros(len(notes), bool)
     took[whose] = True
-    rest = ~took  # (rows the loop doesn't reach, notes outside every stretch: whole, outside)
+    rest = ~took  # notes on rows the loop doesn't reach stay whole, outside
     cols = lambda w: (notes[w, 2], notes[w, 3], tracks[w])
     out = np.concatenate([np.column_stack([notes[rest, 0], notes[rest, 1] - notes[rest, 0], *cols(rest)]),
                           np.column_stack([s, e - s, *cols(whose)])[~inside]])
@@ -194,18 +189,17 @@ def touches(notes, loop, ppq, boxes=None):
 
 
 def takes(notes, loop, ppq, boxes=None):
-    """What the loop does to these notes (start, end, key, ...): "cut" (some inside, some not), "whole" (all of them
-    inside) or None (none inside)."""
+    """What the loop does to these notes (start, end, key, ...): "cut", "whole" (all inside) or None (none inside)."""
     notes = np.asarray(notes, np.int64)
     whose, _, _, inside = lasso_pieces(notes, loop, ppq, boxes)
     if not inside.any():
         return None
-    out = (~inside).any() or len(np.unique(whose)) < len(notes)  # (notes on rows it doesn't reach: outside)
+    out = (~inside).any() or len(np.unique(whose)) < len(notes)  # notes on rows it doesn't reach: outside
     return "cut" if out else "whole"
 
 
 def inside_point(loop, pt):
-    """True when the loop goes round pt (beat, key): nonzero winding, as the notes' rule (a figure-8: both halves)."""
+    """True when the loop goes round pt (beat, key): nonzero winding (a figure-8: both halves)."""
     pts = np.asarray(loop, float)
     x0, y0 = pts[:, 0], pts[:, 1]
     x1, y1 = np.roll(x0, -1), np.roll(y0, -1)
@@ -215,9 +209,8 @@ def inside_point(loop, pt):
 
 
 def loop_crossings(path, loop, spots=False):
-    """Where the polyline path ((N, 2) points) crosses the closed loop: [(point, the loop's way there)], every loop
-    edge at once (one edge at a time took seconds with hundreds of lines and a curved loop; hunt 10-23). A crossing on
-    a loop point counts once. spots: (spot along the path = point number + share, point, way)."""
+    """Where polyline path crosses the closed loop -> [(point, loop way)]; spots=True adds the path position first. A
+    crossing on a loop corner counts once."""
     p = np.asarray(path, float).reshape(-1, 2)
     lp = np.asarray(loop, float).reshape(-1, 2)
     if len(p) < 2 or len(lp) < 2:
@@ -237,8 +230,8 @@ def loop_crossings(path, loop, spots=False):
         ok = np.abs(den) > EPS
         den = np.where(ok, den, 1)
         w = a[None] - q
-        t = (w[..., 0] * d[None, :, 1] - w[..., 1] * d[None, :, 0]) / den  # (along the path's piece)
-        s = (w[..., 0] * r[..., 1] - w[..., 1] * r[..., 0]) / den  # (along the loop's edge)
+        t = (w[..., 0] * d[None, :, 1] - w[..., 1] * d[None, :, 0]) / den  # share along the path piece
+        s = (w[..., 0] * r[..., 1] - w[..., 1] * r[..., 0]) / den  # share along the loop edge
         last = (j == len(p) - 2)[:, None]
         hit = ok & (t >= -EPS) & ((t < 1 - EPS) | last & (t <= 1 + EPS)) & (s >= -EPS) & (s < 1 - EPS)
         for pi, ei in zip(*np.nonzero(hit)):
@@ -253,7 +246,7 @@ def loop_crossings(path, loop, spots=False):
 
 
 def path_middle(path):
-    """The point half way along a polyline ((N, 2) points)."""
+    """Point halfway along a polyline ((N, 2) points)."""
     p = np.asarray(path, float).reshape(-1, 2)
     if len(p) < 2:
         return p[0]
@@ -266,8 +259,8 @@ def path_middle(path):
 
 
 def seg_controls(pts, hd, i):
-    """Piece i of a loop (point i to the next) as its 4 curve points, or None when it's straight. hd: each point's
-    handles [in, out, corner] or None (no handles: straight on both sides)."""
+    """Loop piece i (point i to the next) as 4 curve points, None if straight; hd: [in, out, corner] handles per
+    point."""
     j = (i + 1) % len(pts)
     a, b = pts[i], pts[j]
     c1 = hd[i][1] if hd and hd[i] else a
@@ -278,8 +271,7 @@ def seg_controls(pts, hd, i):
 
 
 def curved_loop(pts, hd, steps):
-    """The loop's line as points (curved pieces sampled, steps(i, controls) points each), back to the first by
-    itself."""
+    """The loop's line as points: curved pieces sampled (steps(i, controls) points each), back to the first."""
     out = []
     for i in range(len(pts)):
         out.append(list(pts[i]))
@@ -291,8 +283,7 @@ def curved_loop(pts, hd, steps):
 
 
 def split_piece(pts, hd, i, t):
-    """A new point at t (0..1) on piece i; the line stays exactly the same (handles where it's curved). Returns the
-    new point's number."""
+    """New point at t (0..1) on piece i, the curve unchanged; returns the new point's number."""
     j = (i + 1) % len(pts)
     c = seg_controls(pts, hd, i)
     if c is None:
@@ -301,7 +292,7 @@ def split_piece(pts, hd, i, t):
         hd.insert(i + 1, None)
         return i + 1
     flat = split([list(p) for p in c], 0, t)  # [a, a', d, m, e, c', b]
-    if hd[i]:  # (a point without handles keeps none: its side of the piece is straight from it either way)
+    if hd[i]:  # no handles: that side stays straight
         hd[i] = [list(hd[i][0]), flat[1], hd[i][2]]
     if hd[j]:
         hd[j] = [flat[5], list(hd[j][1]), hd[j][2]]
@@ -311,11 +302,11 @@ def split_piece(pts, hd, i, t):
 
 
 def smooth_loop(xy):
-    """A freehand loop's screen points (closed straight back to the first) fitted with curves (like Straighten) ->
-    (points, handles [in, out, corner]) in screen pixels, at least 3 points."""
+    """Freehand loop's screen points (closed back to the first) fitted with curves -> (points, handles [in, out,
+    corner]), at least 3 points."""
     sharp = []
     c = fit(list(map(tuple, xy)) + [tuple(xy[0])], FIT_PX, sharp)
-    while len(c) < 10:  # (fewer than 3 points: the longest piece halved)
+    while len(c) < 10:  # under 3 points: halve the longest piece
         s = max(range(len(c) // 3), key=lambda s: sum(math.dist(c[3 * s + k], c[3 * s + k + 1]) for k in range(3)))
         c = split(c, s, 0.5)
     n = len(c) // 3
@@ -325,18 +316,16 @@ def smooth_loop(xy):
 
 
 # ---------------------------------------------------------------- Magnetic (user 2026-10-22, planned-features.md)
-# The loop clings to the notes it can cut: it runs BETWEEN key rows (along notes' tops / bottoms) and up / down only
-# on a note's start or end, so it never cuts a note. Found as the cheapest way along that grid, a step along a
-# note's edge costing its length on screen, one through empty space OPEN times that (so it hugs the notes).
+# Runs between key rows, up / down only at a note's start or end: never cuts a note.
 
-OPEN = 4.0  # a step through empty space costs this many times one along a note's edge
-THROUGH = 1000.0  # (cutting through a note: only when there's no other way in reach)
-PAD_PX = 40  # the path may go this far round past its two ends (screen pixels)
-MOST_NODES = 60000  # a bigger grid (very many notes in reach) = a straight line instead
+OPEN = 4.0  # empty-space step cost, x a step along a note's edge
+THROUGH = 1000.0  # cost of cutting through a note: only when no other way is in reach
+PAD_PX = 40  # screen pixels the path may go past its two ends
+MOST_NODES = 60000  # grid cap: bigger = a straight line instead
 
 
 def magnet_rows(notes, ppq):
-    """The notes the loop clings to, (start, end, key) ticks -> {key: (starts, ends)} sorted, in beats."""
+    """Notes (start, end, key) ticks -> {key: (starts, ends)} sorted, in beats."""
     out = {}
     if not len(notes):
         return out
@@ -352,8 +341,8 @@ def magnet_rows(notes, ppq):
 
 
 def magnet_spot(rows, pt, sx, sy, width):
-    """Where the loop goes for the mouse at pt (beat, key): the nearest note corner (a start / end on a row's top or
-    bottom) within width screen pixels, else the mouse's time on the nearest line between key rows."""
+    """Loop point for the mouse at pt (beat, key): nearest note corner (start / end on a row's top or bottom) within
+    width screen pixels, else the mouse's time on the nearest line between key rows."""
     level = round(pt[1] - 0.5) + 0.5
     best = None
     dk = width / sy
@@ -361,8 +350,8 @@ def magnet_spot(rows, pt, sx, sy, width):
         got = rows.get(k)
         if not got:
             continue
-        for arr in got:  # (on a row the nearest start / end on each side of the mouse is all that can win: a big
-            i = int(np.searchsorted(arr, pt[0]))  # Width over millions of notes went one by one; hunt 10-23)
+        for arr in got:  # per row only the nearest start / end on each side of the mouse can win
+            i = int(np.searchsorted(arr, pt[0]))
             for x in arr[max(0, i - 1):i + 1]:
                 for y in (k - 0.5, k + 0.5):
                     d = math.hypot((x - pt[0]) * sx, (y - pt[1]) * sy)
@@ -372,8 +361,8 @@ def magnet_spot(rows, pt, sx, sy, width):
 
 
 def _row_flags(rows, r, xs):
-    """Row r against the columns xs: (each gap between columns covered by a note, each column strictly inside a
-    note, each column on a note's start / end)."""
+    """Row r against the columns xs: (gaps covered by a note, columns strictly inside a note, columns on a note's start
+    / end)."""
     got = rows.get(r)
     n = len(xs)
     if not got:
@@ -390,8 +379,8 @@ def _row_flags(rows, r, xs):
 
 
 def magnetic_path(rows, a, b, sx, sy):
-    """The way from a to b (beat, key; keys on lines between rows, k + 0.5) clinging to the notes: points where it
-    turns, a first, b last; None when there'd be too much to look through."""
+    """Way from a to b (beat, key; keys on lines between rows, k + 0.5) clinging to the notes: turn points, a first, b
+    last; None when too much to search."""
     if a == b:
         return [list(a)]
     lo, hi = math.floor(min(a[1], b[1])) - 3, math.floor(max(a[1], b[1])) + 3
@@ -407,7 +396,7 @@ def magnetic_path(rows, a, b, sx, sy):
     C, L = len(xs), len(levels)
     if C * L > MOST_NODES:
         return None
-    flags = {r: _row_flags(rows, r, xs) for r in range(lo, hi + 2)}  # (row r sits between levels r - 0.5, r + 0.5)
+    flags = {r: _row_flags(rows, r, xs) for r in range(lo, hi + 2)}  # row r sits between levels r - 0.5 and r + 0.5
     dx = np.diff(xs) * sx
     hcost = [(dx * np.where(flags[lo + j][0] | flags[lo + j + 1][0], 1.0, OPEN)).tolist() for j in range(L)]
     vcost = [(sy * np.where(flags[lo + j + 1][1], THROUGH, np.where(flags[lo + j + 1][2], 1.0, OPEN))).tolist()
@@ -444,7 +433,7 @@ def magnetic_path(rows, a, b, sx, sy):
     while path[-1] != start:
         path.append(came[path[-1]])
     pts = [[float(xs[n % C]), float(levels[n // C])] for n in reversed(path)]
-    out = [pts[0]]  # (only where it turns)
+    out = [pts[0]]  # only where it turns
     for k in range(1, len(pts) - 1):
         p, q, r = out[-1], pts[k], pts[k + 1]
         if not (p[0] == q[0] == r[0] or p[1] == q[1] == r[1]):
@@ -455,7 +444,7 @@ def magnetic_path(rows, a, b, sx, sy):
 
 
 def _split_path(path, at):
-    """A polyline cut at these places along it (piece number + how far along it) -> its pieces."""
+    """Polyline cut at these places (piece number + how far along it) -> its pieces."""
     path = [[float(u), float(v)] for u, v in path]
     at = sorted({round(x, 12) for x in at if 1e-9 < x < len(path) - 1 - 1e-9})
     pieces, cur, k = [], [path[0]], 0
@@ -476,9 +465,8 @@ def _split_path(path, at):
 
 
 def near_edges(path, edges):
-    """The loop edges (a, b) longer than EPS whose box comes near the path's: only they can cross it (_crossings
-    allows EPS of each piece's length past its ends, so the boxes get a few times that). In their order. (250
-    strokes x 650 loop edges, every pair checked: 4 s, speed hunt 2026-10-29.)"""
+    """Loop edges (a, b) longer than EPS whose box is near the path's, in order: only they can cross it. Pad 4 x EPS:
+    _crossings allows EPS past each piece's end, so boxes need more."""
     p = np.asarray(path, float).reshape(-1, 2)
     if not edges or len(p) < 2:
         return [(a, b) for a, b in edges if math.dist(a, b) > EPS]
@@ -493,9 +481,8 @@ def near_edges(path, edges):
 
 
 def lasso_stroke(st, loops, slack=0.0):
-    """The drawer's Lasso: one stroke cut wherever the closed loops cross it (closed strokes too: a loop goes in and
-    out) -> its pieces (keeping role, colour and layer; curves, arcs, polylines as themselves, like Slice), each
-    marked "_inside" when it's inside a loop; None when it isn't cut. slack: as slice_stroke's."""
+    """One stroke cut where closed loops cross it -> its pieces (role, colour, layer kept; curves, arcs, polylines as
+    themselves), each marked "_inside" when inside a loop; None when uncut. slack: as slice_stroke's."""
     from notes.custom import stroke_points
     from notes.slice import _crossings, curve_cuts, curve_pieces, exact, is_closed, joined_curve
     poly = stroke_points(st)
@@ -518,7 +505,7 @@ def lasso_stroke(st, loops, slack=0.0):
         us = _real_cuts(us, lambda u: seg_point(*segs[min(int(u), len(segs) - 1)], u - min(int(u), len(segs) - 1)),
                         len(segs), closed, status)
         pieces = curve_pieces(st, us) if us else [st]
-        if closed and len(pieces) > 1 and not any(u <= 1e-9 for u in us):  # (a cut on its start: no join)
+        if closed and len(pieces) > 1 and not any(u <= 1e-9 for u in us):  # a cut on its start: no join
             pieces = [joined_curve(pieces[-1], pieces[0])] + pieces[1:-1]
     else:
         path = st["pts"] if st["kind"] == "poly" and exact(st) else poly
@@ -533,7 +520,7 @@ def lasso_stroke(st, loops, slack=0.0):
         else:
             keep = {k: st[k] for k in ("free", "k") if k in st and st["kind"] == "poly" and exact(st)}
             pieces = [dict(keep, kind="poly", pts=[list(q) for q in p]) for p in parts]
-    pieces = [pen_kept(st, dict(p)) for p in pieces if len(p["pts"]) >= 2  # (a wide pen kept: hunt 2026-11-19)
+    pieces = [pen_kept(st, dict(p)) for p in pieces if len(p["pts"]) >= 2  # a wide pen's settings kept
               and np.ptp(np.asarray(stroke_points(p), float).reshape(-1, 2), axis=0).max() > 1e-9]
     if len(pieces) < 2:
         return None
@@ -547,8 +534,7 @@ def lasso_stroke(st, loops, slack=0.0):
 
 
 def in_or_on(loops, pt, eps=1e-7):
-    """pt (u, v) inside one of the closed loops or lying on one (a stroke along the loop counts as inside: a square
-    lassoed by its corners, hunt 10-23)."""
+    """pt (u, v) inside or on one of the closed loops (on counts as inside)."""
     for lp in loops:
         if inside_point(lp, pt):
             return True
@@ -562,23 +548,21 @@ def in_or_on(loops, pt, eps=1e-7):
 
 
 def _path_at(path, u):
-    """The point at u (piece number + how far along it) on a polyline."""
+    """The point at u (piece number + fraction along it)."""
     j = min(int(u), len(path) - 2)
     t = u - j
     return [path[j][0] + (path[j + 1][0] - path[j][0]) * t, path[j][1] + (path[j + 1][1] - path[j][1]) * t]
 
 
 def _real_cuts(cands, at, end, closed, status):
-    """Of the places a stroke meets a loop (u from 0 to end along it), those where it really goes from inside to
-    outside or back (status(at(u)) differs on the two sides): not where it only touches or runs along the loop (hunt
-    10-23). A closed stroke's start and end are one place."""
+    """Crossings (u from 0 to end) where the stroke really switches sides of the loop, not touches."""
     c = sorted({min(end, max(0.0, round(x, 12))) for x in cands})
     if closed:
         c = sorted({0.0 if x >= end - 1e-9 else x for x in c})
     real = []
     for k, x in enumerate(c):
         if not closed and (x <= 1e-9 or x >= end - 1e-9):
-            continue  # (an open stroke's own ends)
+            continue
         prev = c[k - 1] if k else (c[-1] - end if closed else 0.0)
         nxt = c[k + 1] if k + 1 < len(c) else (c[0] + end if closed else end)
         a, b = (prev + x) / 2, (x + nxt) / 2
@@ -590,8 +574,7 @@ def _real_cuts(cands, at, end, closed, status):
 
 
 def tidy_loop(pts):
-    """A loop's points with repeats in a row dropped (and a last point on the first), or None when it closes
-    nothing (fewer than 3 points or no area)."""
+    """A loop's points without repeats, or None when fewer than 3 or no area."""
     out = []
     for p in pts:
         if not out or abs(p[0] - out[-1][0]) > EPS or abs(p[1] - out[-1][1]) > EPS:
@@ -600,5 +583,5 @@ def tidy_loop(pts):
         out.pop()
     if len(out) < 3:
         return None
-    a = np.asarray(out)  # (not by area: a figure-8's halves cancel out)
+    a = np.asarray(out)  # not by area: a figure-8's halves cancel out
     return out if np.ptp(a[:, 0]) > EPS and np.ptp(a[:, 1]) > EPS else None

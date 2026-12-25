@@ -18,20 +18,17 @@ import zipimport
 from files import folder_zip, signing
 from files.about import BUNDLE, FROZEN, HERE, VERSION, WEBSITE
 
-REPAIR = "--spiderweb-repair"  # (boot.py: run() instead of Spiderweb)
-# Given to the Spiderweb started after a repair that worked: the starter skips its file check and its
-# "closed unexpectedly" question for that start, and if Spiderweb still can't start nothing offers another repair,
-# only the download page (no question loops; user 2026-11-27). boot.py takes it out of sys.argv: sys.spiderweb_repaired.
+REPAIR = "--spiderweb-repair"  # boot.py: run() instead of Spiderweb
+# started after a repair that worked: no file check, no crash question, no second repair offer (user 2026-11-27)
 REPAIRED = "--spiderweb-repaired"
-# Given with REPAIRED when the repair found every file fine: if Spiderweb still can't start, the files aren't the cause
-# ("repair.fine_still": the crash log + the problem page, never the download page).
+# given with REPAIRED when every file was fine: the files aren't the cause
 FINE = "--spiderweb-files-fine"
 FROM = os.environ.get("SPIDERWEB_REPAIR_FROM") or "%s/releases/download/v%s/" % (WEBSITE, VERSION)
 ZIP = "Spiderweb-%s.zip" % VERSION
 OLD_MARK = ".repair-old-"
-STARTER = "starter"  # (offer(): the question left to the starter; boot.py / spiderweb.py then end with 4)
-REPAIRED_LIST = "repaired-files.txt"  # (in user/: what the last repair put back; native/starter reads it)
-ENGLISH = {  # (used when the language files themselves are damaged)
+STARTER = "starter"  # offer() hands the question to the starter (exit code 4)
+REPAIRED_LIST = "repaired-files.txt"  # in user/: what the last repair put back; the starter reads it
+ENGLISH = {  # English texts for when the language files are damaged
     "repair.ask": "Spiderweb couldn't start: some of its program files seem to be damaged.\n\nRepair them now? "
                   "Spiderweb downloads this version again and puts back only the damaged files. Your own files "
                   "stay as they are.\n\nNo = Spiderweb stays closed.",
@@ -67,7 +64,7 @@ ENGLISH = {  # (used when the language files themselves are damaged)
 
 
 def t(key, n=None, **places):
-    """The text in the user's language; English (ENGLISH) when the language files can't be read."""
+    """text for key in the user's language, else English"""
     try:
         from files.lang import tr, trn
         text = trn(key, n, n=n, **places) if n is not None else tr(key, **places)
@@ -92,7 +89,7 @@ def _box(text, kind):
 
 
 def _own_icon(root):
-    """Spiderweb's icon on the repair window (Tk's own otherwise), like the main window's; missing icons = Tk's."""
+    """Spiderweb's icon on the repair window; Tk's own if the icon files are missing"""
     import tkinter as tk
     from files.about import ICONS
     from files.system import small_title_icon
@@ -114,7 +111,7 @@ def tell(text, error=False):
 
 
 def looks_damaged(exc):
-    """An error at start that damaged program files cause: a module or DLL that won't load, unreadable .pyc."""
+    """True when exc looks like damaged program files (a module, DLL or .pyc that won't load)"""
     if isinstance(exc, (ImportError, SyntaxError, EOFError, zipimport.ZipImportError)):
         return True
     if isinstance(exc, ValueError) and ("marshal" in str(exc) or "bad magic" in str(exc).lower()):
@@ -123,18 +120,14 @@ def looks_damaged(exc):
 
 
 def start_repair(args=()):
-    """Spiderweb.exe started again in repair mode (a fresh program: nothing half loaded in the way); args = what this
-    start was given (a project double-clicked), handed on to the Spiderweb started after the repair."""
+    """starts a fresh Spiderweb.exe in repair mode; args go on to the Spiderweb started after it"""
     subprocess.Popen([sys.executable, REPAIR, *args], cwd=HERE, close_fds=True)
 
 
 def offer(exc):
-    """Spiderweb couldn't start because of exc: True when it looked like damaged files and the user was asked (a
-    repair started on Yes; this program should end with boot's "said already" code, so the starter adds nothing).
-    Right after a repair (sys.spiderweb_repaired): never another repair, the download page offered instead; after one
-    that found every file fine (sys.spiderweb_files_fine): the files aren't the cause, the error log offered (no
-    problem report page: user 2026-11-27). STARTER (not after a repair): an update's older version is still there,
-    so nothing is asked here: the starter asks instead, offering that version too (this program ends with 4)."""
+    """True when the user was asked (boot ends with the 'said already' code, so the starter adds nothing); STARTER when
+    the starter asks; else False. After a repair: no repair offer; the download page, or the error log when every file
+    was fine (no problem report page; user 2026-11-27)."""
     if not FROZEN or sys.platform != "win32" or not looks_damaged(exc):
         return False
     if getattr(sys, "spiderweb_previous", "") and not getattr(sys, "spiderweb_repaired", False):
@@ -142,7 +135,7 @@ def offer(exc):
     try:
         if getattr(sys, "spiderweb_repaired", False):
             fine = getattr(sys, "spiderweb_files_fine", False)
-            # ("_log": the old "repair.fine_still" offered the problem page; an old translation must not show here)
+            # _log: not repair.fine_still, whose old translations offer the problem page
             if ask(t("repair.fine_still_log" if fine else "repair.still")):
                 if fine:
                     from files import errors, system
@@ -167,8 +160,7 @@ def _sha(path):
 
 
 def damaged(folder=None, progress=None, cancel=None):
-    """Places (from checksum.txt) of files missing, of another size or another SHA-256. None = the list is missing or
-    damaged (a line that doesn't read, cut short: never a check that quietly skips files)."""
+    """Places of files from checksum.txt that are missing or changed; None if the list is broken"""
     folder = folder or BUNDLE
     files = folder_zip.listed(folder, strict=True)
     if files is None:
@@ -189,11 +181,11 @@ def damaged(folder=None, progress=None, cancel=None):
 
 
 class NoConnection(Exception):
-    """The download failed or was cut off (told apart from disk trouble: hunt 2026-11-26)."""
+    """download failed or was cut off (not disk trouble)"""
 
 
 def _fetch(url, most, progress=None, cancel=None):
-    """url's bytes. NoConnection = network trouble / a refused or cut-short download; Refused("cancelled" / "too_big")."""
+    """url's bytes; NoConnection on network trouble or a cut-short download; Refused("cancelled" / "too_big")"""
     import http.client
     import urllib.request
     req = urllib.request.Request(url, headers={"User-Agent": "Spiderweb-repair/" + VERSION})
@@ -214,13 +206,13 @@ def _fetch(url, most, progress=None, cancel=None):
                     progress(len(got), size)
             if size and len(got) != size:
                 raise NoConnection("cut short")
-    except (http.client.HTTPException, OSError) as e:  # (only held in memory here: any OSError is the network's,
-        raise NoConnection(str(e)) from None  # e.g. ssl.SSLEOFError for a secure connection cut mid-file)
+    except (http.client.HTTPException, OSError) as e:  # every OSError here is the network's
+        raise NoConnection(str(e)) from None  # e.g. ssl.SSLEOFError when a secure download is cut
     return bytes(got)
 
 
 def _put(path, data):
-    """Writes path (a file Windows holds is renamed aside first). Raises OSError."""
+    """writes path (renames aside a file Windows holds); raises OSError"""
     tmp = "%s.%s.new" % (path, secrets.token_hex(4))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
@@ -231,7 +223,7 @@ def _put(path, data):
         except PermissionError:
             os.replace(path, path + OLD_MARK + secrets.token_hex(4))
             os.replace(tmp, path)
-    except OSError:  # (e.g. the disk full: no stray part file left in the version folder)
+    except OSError:  # no stray part file left behind (e.g. disk full)
         try:
             os.remove(tmp)
         except OSError:
@@ -240,15 +232,12 @@ def _put(path, data):
 
 
 def repair(progress=None, cancel=None, putting_back=None):
-    """Checks the files here first (progress(n, all, "check")): all fine = nothing downloaded, 0 (user 2026-11-29: it
-    downloaded the whole version just to find nothing wrong). Otherwise downloads, checks and puts back what differs.
-    progress(done, size) while downloading, progress(n, all, True) while checking / putting back files (cancel is
-    no longer looked at then: putting_back() is called first).
-    Returns how many files were put back; raises Refused / NoConnection / OSError (disk)."""
+    """checks first, downloads only when a file is wrong (user 2026-11-29); returns how many files were put back; raises
+    Refused / NoConnection / OSError"""
     bad = damaged(progress=progress and (lambda n, size: progress(n, size, "check")), cancel=cancel)
     if cancel is not None and cancel.is_set():
         raise folder_zip.Refused("cancelled")
-    if bad == []:  # (None = the list itself missing or damaged: downloaded like a damaged file)
+    if bad == []:  # None (list damaged) is downloaded like a bad file
         _remember_put_back([])
         return 0
     if not signing.have_nacl():
@@ -277,12 +266,11 @@ def repair(progress=None, cancel=None, putting_back=None):
 
 
 def _remember_put_back(places):
-    """user/repaired-files.txt = the places this repair put back (empty list = none): the starter names one that goes
-    missing again (a virus scanner removing it; native/starter gone_again)."""
+    """saves the places put back to user/repaired-files.txt for the starter to check"""
     try:
         from files.about import USER
         from files.safefile import write_text
-        os.makedirs(USER, exist_ok=True)  # (a folder never started yet has no user/)
+        os.makedirs(USER, exist_ok=True)  # a folder never started yet has no user/
         write_text(os.path.join(USER, REPAIRED_LIST), "".join(p + "\n" for p in places))
     except Exception:  # noqa: BLE001 (only a hint later: never stops a repair)
         pass
@@ -324,9 +312,7 @@ def _put_back(data, inner, progress, put_back):
 
 
 def _crash_dealt_with():
-    """A start that crashed (user/crash-now.log without its closing line) is dealt with by the repair: the closing
-    line added, so the starter doesn't ask again and Spiderweb doesn't say "it crashed" (the dump still goes into
-    spiderweb-crash.log at the next start, as a dump in a run that closed)."""
+    """adds the closing line to a crash in user/crash-now.log, so the crash isn't asked about again"""
     import time
     try:
         from files.errors import CLOSED, CRASH_NOW
@@ -340,14 +326,13 @@ def _crash_dealt_with():
 
 
 def repair_lock_name(exe=None):
-    """The lock a repair of this folder holds while it runs (native/starter repair_lock: same text): the starter then
-    says "being repaired" instead of a second repair or a start on half-replaced files."""
-    exe = os.path.realpath(exe or sys.executable)  # (the true path: another way of writing it = the same lock)
+    """name of the repair lock for this exe; must match native/starter's repair_lock"""
+    exe = os.path.realpath(exe or sys.executable)  # same lock for any spelling of the path
     return "Local\\SpiderwebRepair-" + hashlib.sha256(exe.lower().encode("utf-8")).hexdigest()[:32]
 
 
 def _hold_lock():
-    """Takes the repair lock for the rest of this program (Windows lets go when it ends). None elsewhere."""
+    """takes the repair lock until this program ends; None off Windows"""
     if sys.platform != "win32":
         return None
     try:
@@ -361,17 +346,14 @@ def _hold_lock():
 
 
 def run(args=()):
-    """Repair mode (boot.py with --spiderweb-repair): repair with a small window (Cancel / X stop it while it is
-    still downloading: nothing changed yet), a message. A repair that worked starts Spiderweb, given args (a project
-    double-clicked) + REPAIRED; a failed or cancelled one leaves it closed (user 2026-11-27, option B: like other
-    apps; the next start asks again, where "No" still starts it). Exit code always 0 (everything was said here; the
-    starter speaks only when this never ran)."""
+    """repair mode in a small window; a repair that worked starts Spiderweb, a failed or cancelled one leaves it closed
+    (user 2026-11-27); always returns 0 (the starter speaks only when this never ran)."""
     import threading
     lock = _hold_lock()  # noqa: F841 (held until this program ends)
     result = {}
     progress = [0, 0, False]
     cancel = threading.Event()
-    late = threading.Event()  # (putting files back: too late to stop)
+    late = threading.Event()  # set once files go back: too late to stop
 
     def work():
         try:
@@ -381,7 +363,7 @@ def run(args=()):
             result["fail"] = str(e)
         except NoConnection:
             result["fail"] = "no_connection"
-        except OSError:  # (writing the files back: a read-only folder, a full disk)
+        except OSError:  # read-only folder or full disk
             result["fail"] = "disk"
         except Exception:  # noqa: BLE001
             result["fail"] = "other"
@@ -392,7 +374,7 @@ def run(args=()):
                 pass
     worker = threading.Thread(target=work, daemon=True)
     worker.start()
-    try:  # (a small window while it works; without Tk (damaged too) it simply works)
+    try:  # without Tk the repair just runs
         import tkinter as tk
         from tkinter import ttk
         root = tk.Tk()
@@ -412,7 +394,7 @@ def run(args=()):
                 button.state(["disabled"])
         button = ttk.Button(frame, text=t("repair.cancel"), command=stop)
         button.pack(side="right")
-        root.protocol("WM_DELETE_WINDOW", stop)  # (X = Cancel while downloading; once files go back it finishes)
+        root.protocol("WM_DELETE_WINDOW", stop)  # X = Cancel while downloading
 
         def poll():
             done, size, files = progress
@@ -431,27 +413,28 @@ def run(args=()):
             if worker.is_alive():
                 root.after(100, poll)
             else:
-                root.quit()  # (ends this wait itself, whatever other windows there are)
+                root.quit()  # ends only this wait, even with other windows open
         root.after(100, poll)
         root.mainloop()
         root.destroy()
     except Exception:  # noqa: BLE001
         pass
     worker.join()
-    _crash_dealt_with()  # (whatever happened: the user has answered that crash's question)
+    _crash_dealt_with()  # the crash question is answered whatever happened
     if result.get("fail") == "cancelled":
-        return 0  # (the user stopped it: nothing changed, Spiderweb stays closed)
+        return 0  # cancelled: nothing changed, Spiderweb stays closed
     if "fail" in result:
         fail = result["fail"]
-        why = t("repair.other") if fail == "other" else t("repair.fail." + fail)  # (a repair's own words if any)
+        why = t("repair.other") if fail == "other" else t("repair.fail." + fail)  # no repair text: the updater's text
+        # for the same failure
         if why == "repair.fail." + fail:
             why = t("updates.fail." + fail)
         if ask(t("repair.failed", why=why)):
             import webbrowser
             webbrowser.open(WEBSITE + "/releases/latest")
-        return 0  # (never half-started on files a repair couldn't fix; the next start asks again)
+        return 0  # a failed repair never starts Spiderweb on bad files
     n = result.get("fixed", 0)
     tell(t("repair.done", n) if n else t("repair.none"))
-    marks = [REPAIRED] if n else [REPAIRED, FINE]  # (no file check, no new offer; FINE: files aren't the cause)
+    marks = [REPAIRED] if n else [REPAIRED, FINE]  # FINE: nothing put back, so the files aren't the cause
     subprocess.Popen([sys.executable, *marks, *args], cwd=HERE, close_fds=True)
     return 0

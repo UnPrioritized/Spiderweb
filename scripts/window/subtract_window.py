@@ -27,24 +27,24 @@ from files.mathexpr import amount, fmt
 from notes.gaterange import DIRS, STRAIGHT, few_steps, gate_steps, y_gate
 from notes.subtract import (MOST, MOST_PCT, box_of, clean_subtract, cut_marks, empty_side, end_side, is_subtracted, marked, part_subtract,
                             side_used, subtracts, ticks_of, touched, touching, with_sides)
-from window.widgets import help_page  # (THE CONTROL SCHEME)
+from window.widgets import help_page
 from window import look
 from window.default_pin import DefaultPin, defaults_changed
 from window.range_window import PRESETS
 from window.widgets import (LocalUndo, PointGraph, Scrub, menu_click, Tooltip, chart_edges, remember_place, show_mixed, traced,
                             unit_text)
 
-GRAPH_KEYS = ("to", "graph", "dir", "rows", "join", "count")  # (a side's graph settings, shared by all)
-ALONG = ("time", "count")  # "Along a row:" choices (count = by note count)
-SIDES = ("end", "start")  # the tabs, Note end first (user 2026-10-20: it doesn't move when notes sound; sh["subtract"] = the end side, its
-# "start" = the start side)
-SIDE_LISTS = ("use", "bys", "touches", "varies", "owns", "g", "g_all")  # (each tab's, see side_data)
-UNITS = ("pct", "ticks")  # "Amount in:" choices ("% + ticks" = only shown as its text, not in the list: user 2026-11-23)
+GRAPH_KEYS = ("to", "graph", "dir", "rows", "join", "count")
+ALONG = ("time", "count")  # count = by note count
+SIDES = ("end", "start")  # tabs; Note end first (user 2026-10-20: it doesn't move when notes sound); sh["subtract"] =
+# the end side
+SIDE_LISTS = ("use", "bys", "touches", "varies", "owns", "g", "g_all")
+UNITS = ("pct", "ticks")  # "% + ticks" is shown as text only, not in the list (user 2026-11-23)
 _LAST_NUMBER = re.compile(r"(\d+(?:\.\d+)?)(\s*[%％]?\s*)$")
 
 
 def value_of(side, key):
-    """A stored side's "by" / "to" as the window's [% or None, beats] (0 % with ticks = ticks only)."""
+    """Stored side's by / to -> [% or None, beats]; 0 % with ticks = ticks only."""
     if side.get("unit") != "pct":
         return [None, float(side[key])]
     p, b = float(side[key]), float(side.get("plus" if key == "by" else "plus_to") or 0.0)
@@ -52,12 +52,12 @@ def value_of(side, key):
 
 
 def kind(v):
-    """An amount's kind: "ticks", "pct" or "both"."""
+    """Amount [% or None, beats] -> "ticks", "pct" or "both"."""
     return "ticks" if v[0] is None else "pct" if not v[1] else "both"
 
 
 def amount_text(v, ppq):
-    """[% or None, beats] as typed: 50% + 10 / 50% / 10."""
+    """[% or None, beats] -> the text as typed (50% + 10)."""
     p, b = v
     ticks = ticks_of(b, ppq)
     parts = [] if p is None else [fmt(p) + "%"]
@@ -67,8 +67,7 @@ def amount_text(v, ppq):
 
 
 def describe(key, saved, ppq):
-    """A saved default in a few words (Settings → User set defaults): each side used, its amount (and the second one
-    with a graph), "only touching", "same amount"."""
+    """Saved default -> words per used side (Settings: User set defaults)."""
     def side_words(s):
         a = amount_text(value_of(s, "by"), ppq)
         if s.get("vary") and "to" in s:
@@ -76,7 +75,7 @@ def describe(key, saved, ppq):
         ends = [value_of(s, "by")] + ([value_of(s, "to")] if s.get("vary") and "to" in s else [])
         kinds = {kind(v) for v in ends}
         unit = tr("subtract.pct_word") if kinds == {"pct"} else tr("subtract.ticks") if "pct" not in kinds \
-            else tr("subtract.both_word")  # (50% + 10 ticks / 10% of each note / 2 ticks to 50%: both words)
+            else tr("subtract.both_word")
         words = [f"{a} {unit}"]
         if s.get("touch"):
             words.append(tr("defaults.touching"))
@@ -93,8 +92,7 @@ def describe(key, saved, ppq):
 
 
 def step_text(text, delta):
-    """A box's text with its LAST number stepped by delta (never under 0): 50% + 10 -> 50% + 11; None when the text
-    doesn't end in a number."""
+    """Box text with its last number moved by delta (not under 0); None if no number ends it."""
     m = _LAST_NUMBER.search(text)
     if not m:
         return None
@@ -102,20 +100,19 @@ def step_text(text, delta):
 
 
 def side_data():
-    """One tab's settings: per shape "use" (Use this side), "bys", "touches", "varies", "owns" (its own graph); "g" =
-    the graph shown, "g_all" = a graph control was used (every shape takes g)."""
+    """One tab's settings: per-shape lists (use, bys, touches, varies, owns); g = graph shown; g_all = all shapes take
+    g."""
     return {"use": [], "bys": [], "touches": [], "varies": [], "owns": [], "g": None, "g_all": False, "cuts": []}
 
 
 def _side_list(key):
-    """A tab's setting as an attribute (self.bys...): the tab shown's."""
+    """A tab's setting, read and set on the shown tab."""
     return property(lambda self: self.sides[self.side][key],
                     lambda self, v: self.sides[self.side].__setitem__(key, v))
 
 
 def target_indices(app):
-    """The selected shapes Gate subtract works on (their numbers): not a Hz bass (its own note lengths), not an image
-    (its notes are its picture), like Sustain."""
+    """Selected shape numbers for Gate subtract: no Hz bass or image (as Sustain)."""
     return [i for i in sorted(app.sels)
             if i < len(app.shapes) and not app.shapes[i].get("hz") and "picture" not in app.shapes[i]]
 
@@ -125,14 +122,12 @@ def subtract_targets(app):
 
 
 def bare_notes(app, sh):
-    """Shape sh's notes before Gate subtract."""
+    """Shape -> its notes as an int array, Gate subtract left out."""
     return np.asarray(app.notes_of({k: v for k, v in sh.items() if k != "subtract"}), np.int64).reshape(-1, 4)
 
 
 def carry_subtract(app, whole, pieces):
-    """Pieces cut off shape whole (Slice, Split here, Split into letters) that took its Gate subtract: a graph across
-    the shape is cut so each note keeps its amount (subtract.part_subtract), and "Only notes that touch" keeps the
-    notes that touched one now in another piece (cut marks, subtract.cut_marks; hunt 2026-10-20)."""
+    """Pieces cut off a shape take its Gate subtract: each note keeps its amount; touching notes keep their marks."""
     sub = whole.get("subtract")
     if not isinstance(sub, dict):
         return
@@ -155,7 +150,7 @@ def carry_subtract(app, whole, pieces):
         col = 1 if key == "end" else 0
         fn = touching if key == "end" else touched
         flags = fn(every)
-        if side.get("cuts") and len(whole_notes):  # (the whole's own marks, from an earlier cut: on its box)
+        if side.get("cuts") and len(whole_notes):  # the whole's own marks (from an earlier cut) count too
             flags |= marked(every, side["cuts"], col, box_of(whole_notes))
         at = 0
         for p, n in zip(pieces, own):
@@ -171,8 +166,7 @@ def carry_subtract(app, whole, pieces):
 
 
 def own_part(sh):
-    """What the window changes on a shape: its Gate subtract, and an Add between step's mark for one of its own
-    ("-": none), like the Sustain window."""
+    """The shape's Gate subtract and its Add between mark ("-" = none)."""
     return [sh.get("subtract"), (sh.get("between") or {}).get("sub", "-")]
 
 
@@ -191,21 +185,20 @@ def put_own(sh, part):
 
 
 class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
-    notes_pass = True  # (its clicks / drags don't wait for notes made in the background: notes_wait.pass_window)
+    notes_pass = True  # clicks and drags don't wait for background notes (notes_wait.pass_window)
     use, bys, touches, varies, owns, g, g_all = (_side_list(k) for k in SIDE_LISTS)
 
-    KEY = "subtract"  # the shape's key (sh["subtract"])
-    T = "subtract"  # texts' first word (subtract.title...), window place, tip / Help topic
-    ATTR = "subtract_window"  # App's attribute holding the open one
+    KEY = "subtract"
+    T = "subtract"  # text key prefix, window place, Help page
+    ATTR = "subtract_window"
     SIDES = SIDES
-    TOUCH = True  # "Only notes that touch..." shown
+    TOUCH = True
 
     def extra_rows(self, box):
-        """More rows above the amount (Gate extend: what the amount is in)."""
+        """Hook: extra rows above the amount, for a subclass."""
 
     def tx(self, key, **kw):
-        """A text of this window: "<T>.<key>" (Gate extend: Gate subtract's where it has none of its own); a key with a
-        dot = that one."""
+        """Window text "<T>.<key>", else subtract.<key>; a dotted key is used as is."""
         if "." not in key:
             k = f"{self.T}.{key}"
             key = k if k in texts() else "subtract." + key
@@ -224,19 +217,16 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         put_own(sh, part)
 
     # ---- TYPED AMOUNTS (user 2026-11-22, PLAN.md stages B + C): the % SIGN decides, never the dropdown: 50 = 50
-    # ticks, 50% = % of each note's length, 50% + 10 = both (files/mathexpr.amount). Each amount in the window =
-    # [% or None, beats] (None = no % typed). "Amount in" follows what's typed (Ticks / %; both = "% + ticks" shown,
-    # not in the list; shapes that differ = Mixed); picking Ticks or % turns every number into that unit (50% + 10
-    # -> 60 ticks). Text that can't work = the box red + why under it.
+    # ticks; 50% = % of each note; 50% + 10 = both (files/mathexpr.amount). Text that can't work: red box + reason.
 
-    BOX_WIDTH = 14  # (letters the amount boxes show: "120% + 20" whole)
+    BOX_WIDTH = 14  # characters a box shows: "120% + 20" whole
 
     def as_shown(self, s):
-        """A stored side with its amounts as the window keeps them ([% or None, beats])."""
+        """Stored side -> its amounts as [% or None, beats]."""
         return dict(s, by=value_of(s, "by"), **({"to": value_of(s, "to")} if "to" in s else {}))
 
     def stored(self, side):
-        """One side's window settings -> how it's stored (a % in either amount = unit "pct" + "plus" ticks)."""
+        """Window settings -> stored form; a % in either amount = unit "pct" + "plus" ticks."""
         side = dict(side)
         by, to = side["by"], side.get("to")
         if any(v is not None and v[0] is not None for v in (by, to)):
@@ -255,15 +245,15 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return side
 
     def widest_label(self):
-        """The widest amount the graph's left edge shows (its margin)."""
+        """Widest amount the graph's left edge shows (sets its margin)."""
         return self.tx("pct_n", n=MOST_PCT) + " + " + trn("n.ticks", 99999, n=99999)
 
     def first_amount(self):
-        """What a shape gets where it has no amount yet: 1 tick."""
+        """Amount a shape gets with none yet: 1 tick."""
         return [None, 1 / self.app.ppq]
 
     # ---- the user's own default ("use as default" pin, window/default_pin.py; user 2026-11-22/23: saves EVERYTHING the
-    # window sets on a shape, from the first shape worked on)
+    # window sets on a shape, from the first shape worked on.
 
     @classmethod
     def clean_saved(cls, v):
@@ -281,32 +271,32 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return bool(self.idx) and any(self.ons)
 
     def default_now(self):
-        """The first shape's settings shown here = what shapes get from now on."""
+        """First shown shape's settings = what shapes get from now on."""
         if not self.idx:
             return None
         self.take_typing()
         i = next((i for i, on in enumerate(self.ons) if on), 0)
         mine = self.made_of(i)
-        mine.pop("cuts", None)  # (a piece's own marks: never a default)
+        mine.pop("cuts", None)  # a piece's own marks are never a default.
         if isinstance(mine.get("start"), dict):
             mine["start"] = {k: v for k, v in mine["start"].items() if k != "cuts"}
         return mine
 
     def made_of(self, i):
-        """Shape i's stored settings from the window's."""
+        """Shape i's stored settings from the window's controls."""
         end, start = self.side_of("end", i), self.side_of("start", i)
         return with_sides(self.stored(end) if end else {"by": 0.0, "off": True}, start and self.stored(start))
 
     def hook_scrub(self, scrub):
-        """A box's Scrub: its LAST number steps (50% + 10 -> 50% + 11)."""
+        """Box Scrub: the last number steps (50% + 10 -> 50% + 11)."""
         scrub.step_text = step_text
 
     def scaled(self, v, k):
-        """An amount k times as big (each part at most the most it may be)."""
+        """Amount times k, each part capped at its max."""
         return [None if v[0] is None else min(v[0] * k, MOST_PCT), min(v[1] * k, MOST)]
 
     def shape_values(self):
-        """Per shape with an amount on the tab shown: the amounts it uses."""
+        """Each shape's amounts on the shown tab (two if it varies)."""
         d = self.sides[self.side]
         out = []
         for i, b in enumerate(d["bys"]):
@@ -317,7 +307,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return out
 
     def shape_kinds(self):
-        """Each shape's kind of amount: "ticks", "pct" or "both" (10 ticks changing to 50% = both)."""
+        """Set of each shape's kind: "ticks", "pct" or "both"."""
         out = set()
         for vs in self.shape_values():
             ks = {kind(v) for v in vs}
@@ -325,7 +315,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return out
 
     def unit_row(self, box):
-        """"Amount in:" Ticks / % (follows what's typed)."""
+        """"Amount in:" dropdown, Ticks or %; follows what's typed."""
         row = ttk.Frame(box)
         row.pack(anchor="w", pady=(6, 0))
         self.unit_label = ttk.Label(row, text=self.tx("unit"))
@@ -337,19 +327,19 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         Tooltip(self.unit_label, self.tx("unit_tip"))
 
     def show_unit(self):
-        """The dropdown as the tab shown's amounts are."""
-        kinds = self.shape_kinds() or {kind(self.first_amount())}  # (nothing yet: what a shape would get)
+        """Set the dropdown from the shown tab's amounts."""
+        kinds = self.shape_kinds() or {kind(self.first_amount())}  # nothing yet: the kind a new shape gets
         both = self.tx("unit_both")
         if both not in getattr(self.unit_box, "fit_also", ()):
             self.unit_box.fit_also = (both, tr("widgets.mixed"))
-        if kinds == {"both"}:  # (shown, not a choice: user 2026-11-23)
+        if kinds == {"both"}:  # "both" is shown, not picked (user 2026-11-23)
             self.unit_box.set(both)
         elif len(kinds) == 1:
             self.unit_box.current(UNITS.index(kinds.pop()))
         show_mixed(self.unit_box, len(kinds) > 1, self.unit_tip, self.tx("unit_tip"))
 
     def pick_unit(self, unit):
-        """Ticks or % picked: every number on the tab shown takes that unit (50% + 10 -> 60 ticks, or 60%)."""
+        """Ticks or % picked: every number on the shown tab takes that unit (50% + 10 -> 60 ticks)."""
         if not self.idx:
             return self.show_controls()
         self.take_typing()
@@ -379,8 +369,8 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.resizable(False, False)
         self.closed = False
         s = self.s = app.scale
-        self.ppq = app.ppq  # (the PPQ the boxes show ticks of)
-        self.idx = []  # the shapes worked on (numbers in app.shapes)
+        self.ppq = app.ppq  # PPQ for the tick boxes
+        self.idx = []  # shape numbers (in app.shapes) worked on
         self.drag, self.hover = None, None
         box = ttk.Frame(self, padding=10)
         box.pack(fill="both", expand=True)
@@ -392,7 +382,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         Tooltip(self.on_tick, self.tx("on_tip"))
         self.side = "end"
         self.side_var = tk.StringVar(value=self.side)
-        tabs = len(self.SIDES) > 1  # (Gate extend: one side, no tabs / "Use this side")
+        tabs = len(self.SIDES) > 1  # Gate extend has one side: no tabs
         if tabs:
             row = ttk.Frame(box)
             row.pack(anchor="w", pady=(8, 0))
@@ -438,18 +428,19 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.graph_part = self.make_graph(ttk.Frame(box), s)
         self.after_graph = row = ttk.Frame(box)
         row.pack(anchor="e", pady=(10, 0))
-        from window.edit_line import EditLine  # ("Hidden while you edit this one: ..." + Preview all, stage C)
+        from window.edit_line import EditLine  # edit line, with Preview all
         self.edit_line = EditLine(box, app, self.KEY, None, order=False, before=row)
         self.pin_row(row)
         ttk.Button(row, text=tr("range_window.ok"), command=self.ok).pack(side="left")
         ttk.Button(row, text=tr("range_window.cancel"), command=self.cancel).pack(side="left", padx=(4, 0))
         self.bind("<Escape>", lambda ev: self.cancel())
-        help_page(self, self.app, self.KEY)  # (THE CONTROL SCHEME: F1 = this window's page)
+        help_page(self, self.app, self.KEY)  # F1 = this window's Help page
         self.bind("<Return>", lambda ev: self.ok())
         self.protocol("WM_DELETE_WINDOW", self.cancel)
-        self.ons, self.sides = [], {side: self.side_data() for side in self.SIDES}  # (ons: "Subtract from gates" per shape)
+        self.ons, self.sides = [], {side: self.side_data() for side in self.SIDES}  # ons: "Subtract from gates" on /
+        # off per shape
         self.hist = LocalUndo(self, self.state, self.put_state, main=app.last_step)
-        self.bind("<Control-Key>", lambda e: "break")  # (the piano roll's shortcuts wait until it's closed)
+        self.bind("<Control-Key>", lambda e: "break")  # piano roll shortcuts wait until this closes
         self.retarget(start=True)
         self.update_idletasks()
         self.geometry(f"+{app.winfo_rootx() + 160}+{app.winfo_rooty() + 160}")
@@ -460,7 +451,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         label.pack(side="left", padx=(0 if key == "by" else 6, 0))
         e = ttk.Entry(row, textvariable=var, width=self.BOX_WIDTH)
         e.pack(side="left", padx=(4, 0))
-        e.bind("<Return>", lambda ev: (self.on_box(key), "break")[1])  # (not OK: the window stays)
+        e.bind("<Return>", lambda ev: (self.on_box(key), "break")[1])  # Enter keeps the window open (not OK).
         e.bind("<FocusOut>", lambda ev: self.on_box(key))
         if key == "to":
             self.hook_scrub(Scrub(self.app, [(e, var, lambda: self.on_box("to"))], lambda: (1, 10, 1), 0, None,
@@ -469,7 +460,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return e
 
     def make_graph(self, part, s):
-        """The part shown while "Change across the shape" is ticked: Across, the row ticks, the graph, presets."""
+        """The part shown with "Change across the shape": Across, row ticks, graph, presets."""
         self.w, self.h = int(460 * s), int(170 * s)
         self.ml, self.mb = chart_edges(s, (self.widest_label(),), 56, 22)
         self.mr, self.mt = int(12 * s), int(10 * s)
@@ -512,7 +503,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         cv.bind("<Leave>", lambda e: self.on_hover(None))
         row = ttk.Frame(part)
         row.pack(anchor="w", padx=(pad, 0))
-        for key, pts in PRESETS:  # (Gate Range's, named for gaps: subtract.short_longer...)
+        for key, pts in PRESETS:  # Gate Range's presets, named for gaps
             ttk.Button(row, text=self.tx(key.split(".")[1]), command=lambda pts=pts: self.put_graph("graph", [list(p) for p in pts])
                        ).pack(side="left", padx=(0, 4))
         ttk.Label(part, text=self.tx("hint"), foreground=look.HINT, font=look.font(8), justify="left",
@@ -536,31 +527,30 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return json.dumps([self.own_part(t) for t in self.tgts])
 
     def retarget(self, start=False):
-        """Work on the selected shapes (start: opened, which puts Gate subtract on)."""
+        """Work on the selected shapes; start (opened) turns Gate subtract on."""
         self.idx = target_indices(self.app)
-        self.saved_sel = self.app.sel_state()  # (for the undo step)
+        self.saved_sel = self.app.sel_state()
         self.before = self.sub_now()
-        self.kept = self.own_now()  # (put back by Cancel)
-        self.now = self.before  # (store tells a change from this: opening changes nothing = no step edited)
+        self.kept = self.own_now()  # put back by Cancel
+        self.now = self.before  # store compares with this to find a change
         self.load(start)
         if start and self.idx:
             self.store()
         else:
-            self.now = self.before  # (as this window last left them)
+            self.now = self.before  # as the window last left them
             self.show()
         self.hist.reset()
 
     def load(self, start):
-        """Each shape's settings from the shapes, then the controls. start (opened from the menu): all on, and a shape
-        with no side used gets the Note end side (1 tick where it had none; user 2026-10-20: the first tab). Opened
-        on the Note end tab unless only the start side is used."""
+        """Settings from the shapes, then the controls. start (opened from the menu): all on; a shape with no side used
+        gets Note end, 1 tick (user 2026-10-20: the first tab). Opened on Note end unless only Start is used."""
         subs = [t.get(self.KEY) if self.has_it(t) else None for t in self.tgts]
         self.ons = [start or s is not None for s in subs]
-        mine = self.saved_default()  # (shapes without it yet start from the user's own default, stage D)
+        mine = self.saved_default()  # shapes without one start from the user's own default
         if mine is not None:
             subs = [mine if s is None else s for s in subs]
         for side in self.SIDES:
-            # (an empty side = none: one a flip left with 0 ticks gets 1 tick when used, hunt 2026-10-20)
+            # an empty side = none; one with 0 ticks gets 1 tick when used.
             ss = [s and (end_side(s) if side == "end" else s.get("start")) for s in subs]
             ss = [None if empty_side(s) else self.as_shown(s) for s in ss]
             d = self.sides[side]
@@ -568,10 +558,10 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
             d["bys"] = [s["by"] if s else None for s in ss]
             d["touches"] = [bool(s and s.get("touch")) for s in ss]
             d["varies"] = [bool(s and s.get("vary")) for s in ss]
-            d["cuts"] = [s.get("cuts") if s else None for s in ss]  # (kept as they are: subtract.cut_marks)
-            # each shape's own graph (kept until a graph control is used: then the one shown goes to all, hunt)
+            d["cuts"] = [s.get("cuts") if s else None for s in ss]  # kept as they are
+            # kept until a graph control is used; then the shown one goes to all.
             d["owns"] = [{k: s[k] for k in GRAPH_KEYS if k in s} if s and "to" in s else None for s in ss]
-            d["g"] = json.loads(json.dumps(next((o for o in d["owns"] if o), None)))  # (shown: the first shape's)
+            d["g"] = json.loads(json.dumps(next((o for o in d["owns"] if o), None)))  # shown = the first shape's
             d["g_all"] = False
         if start:
             self.use_first()
@@ -582,8 +572,8 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.show_controls()
 
     def use_first(self):
-        """Shapes with neither side used: the Note end side used (1 tick where it has no amount)."""
-        ends, starts = self.sides["end"], self.sides.get("start")  # (Gate extend: no start side)
+        """Shapes with neither side used: the end side gets used, 1 tick where it has no amount."""
+        ends, starts = self.sides["end"], self.sides.get("start")  # Gate extend has no start side.
         for i in range(len(self.ons)):
             if self.ons[i] and not ends["use"][i] and not (starts and starts["use"][i]):
                 ends["use"][i] = True
@@ -591,7 +581,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
                     ends["bys"][i] = self.first_amount()
 
     def pick_side(self):
-        """A tab clicked: its settings shown (a number typed on the other one goes to it first)."""
+        """A tab clicked: shows its settings; typed numbers on the other tab are taken first."""
         side = self.side_var.get()
         if side == self.side:
             return
@@ -603,14 +593,14 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.show()
 
     def new_graph(self):
-        """The graph settings a shape gets the first time it changes across: To = 4 times its amount (0: 4 ticks)."""
+        """New graph settings: To = 4 times the first amount (0 gives 4 ticks)."""
         b = next((b for b in self.bys if b is not None), None) or self.first_amount()
         return {"to": self.scaled(b, 4), "graph": [list(p) for p in STRAIGHT], "dir": "time"}
 
     def show_controls(self):
-        """The ticks, boxes and graph as the shapes' settings are: ticked when every shape has it, half-ticked when
-        only some do; a box shows the number they share, else stays empty."""
-        self.accepted()  # (the boxes show the shapes' amounts again: no red / reason left from before)
+        """Ticks, boxes and graph from the shapes: half-ticked when only some have it; a box shows a number only if they
+        share it."""
+        self.accepted()  # Clears any red error from before.
         def tick(var, w, flags):
             var.set(bool(flags) and all(flags))
             w.state(["alternate"] if any(flags) and not all(flags) else ["!alternate"])
@@ -636,39 +626,38 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.show_unit()
 
     def sync(self):
-        """The main window changed the selection or the shapes (sync_panel)."""
+        """The main window changed the selection or the shapes."""
         if self.closed:
             return
         if target_indices(self.app) != self.idx:
             self.settle()
             self.retarget()
-        elif self.sub_now() != self.now:  # (undo, a file opened)
+        elif self.sub_now() != self.now:  # Undo or a file opened changes shapes without the selection moving.
             self.retarget()
 
     def fresh(self):
-        """The shapes worked on are still there, as this window last left them."""
+        """The shapes worked on are still there and unchanged since the last store."""
         return (not self.closed and bool(self.idx) and self.idx[-1] < len(self.app.shapes)
                 and self.sub_now() == self.now)
 
     def pending(self):
-        """Is there a change tried here that settle would keep?"""
+        """A change tried here that settle would keep."""
         return self.fresh() and self.now != self.before
 
     def put_back(self, saved):
-        """The shapes' Gate subtract as before the change tried here, on saved (a copy of the shapes)."""
+        """Puts back the Gate subtract as before the tried change, on the saved copy of the shapes."""
         for i, sub in zip(self.idx, json.loads(self.kept)):
             if i < len(saved):
                 self.put_own(saved[i], sub)
 
     def settle(self, also=()):
-        """Something else is about to change in the main window: the change tried so far is kept (its own undo
-        step), and from now on Cancel only puts back what changes after this. also: other windows kept next
-        (App.settle_windows): this step takes their tries back too."""
+        """Main window about to change: keep the tried change as an undo step; also: other windows' tries are taken back
+        too."""
         if self.fresh():
             self.hist.reset()
         if not self.pending():
             return
-        saved = json.loads(json.dumps(self.app.shapes))  # (the step takes back only what was tried here)
+        saved = json.loads(json.dumps(self.app.shapes))  # The undo step takes back only this window's tries.
         for w in (self, *also):
             w.put_back(saved)
         sel, self.saved_sel, self.before = self.saved_sel, self.app.sel_state(), self.now
@@ -677,7 +666,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.hist.seen()
 
     def ppq_changed(self):
-        """A new PPQ: the boxes show the same lengths in the new ticks (App.on_project_change)."""
+        """New PPQ: the boxes keep the same lengths, in the new ticks."""
         old = self.ppq
         if self.app.ppq == old:
             return
@@ -695,8 +684,8 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return amount_text(v, self.app.ppq)
 
     def read(self, text, ppq=None):
-        """Typed text -> [% or None, beats] (whole % and whole ticks, each at most its most), or None (self.why = the
-        reason to show, "" = none: an empty box). ppq: the one it was typed for (default the project's)."""
+        """Typed text -> [% or None, beats], or None (self.why = reason; "" for an empty box). ppq: the one it was typed
+        for."""
         ppq = ppq or self.app.ppq
         self.why = ""
         if not text.strip():
@@ -706,18 +695,17 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         except ValueError as e:
             self.why = str(e)
             return None
-        if p < -1e-9 or t < -1e-9:  # (a hair under 0 from decimals, 0.3% - 0.1% - 0.2%, counts as 0: hunt)
+        if p < -1e-9 or t < -1e-9:  # Decimal noise: a hair under 0 counts as 0.
             self.why = self.tx("below_zero")
             return None
         ticks = math.floor(max(t, 0) + 0.5)
-        p = min(math.floor(max(p, 0) + 0.5), MOST_PCT)  # (rounded FIRST: 0.4% + 10 = plain 10 ticks, hunt)
+        p = min(math.floor(max(p, 0) + 0.5), MOST_PCT)  # Round first: 0.4% + 10 is plain 10 ticks.
         if "%" not in text and "％" not in text or p == 0 and ticks > 0:
             p = None
         return [None if p is None else float(p), min(ticks / ppq, MOST)]
 
     def put_all(self, what):
-        """A tick changed ("on", "use", "touch", "vary"): every shape takes it (a half-ticked one: a click = all
-        on)."""
+        """A tick changed: every shape takes it; a click on a half-tick sets all on."""
         if not self.idx:
             return
         self.take_typing()
@@ -728,7 +716,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         if what in ("on", "use"):
             if what == "use":
                 self.use = [self.use_var.get()] * n
-            if any(self.use):  # (shapes on this side with no amount yet: the box's, else 1 tick)
+            if any(self.use):  # Shapes on this side without an amount take the box's, else 1 tick.
                 b = self.read(self.by_var.get())
                 b = self.first_amount() if b is None else b
                 self.bys = [v if v is not None or not u else b for v, u in zip(self.bys, self.use)]
@@ -743,12 +731,12 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.hist.mark()
 
     def put_graph(self, key, value, mark=True):
-        """A graph setting changed: every shape takes the graph settings."""
+        """A graph setting changed: every shape takes the graph."""
         if not self.idx or not self.g:
             return
-        if self.drag is None:  # (a drag: once, at its press)
+        if self.drag is None:  # A drag takes its typing once, at the press.
             self.take_typing()
-        self.g_all = True  # (from now on every shape takes the graph shown)
+        self.g_all = True  # Every shape takes the graph from now on.
         self.g[key] = value
         if key in ("rows", "join", "count") and not value:
             del self.g[key]
@@ -758,12 +746,12 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
             self.hist.mark()
 
     def on_box(self, key):
-        """An amount typed / stepped: every shape takes it (To: the graph's)."""
+        """An amount typed or stepped: every shape takes it; To goes to the graph."""
         box, var = (self.by_box, self.by_var) if key == "by" else (self.to_box, self.to_var)
         if self.closed or str(box.cget("state")) == "disabled":
             return
         beats = self.read(var.get())
-        if beats is None:  # (a wrong number: back to the last good one, or empty)
+        if beats is None:  # A wrong number goes back to the last good one, or empty.
             return self.refused(box, var)
         self.accepted(box)
         if key == "by":
@@ -776,8 +764,8 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.hist.mark(key)
 
     def refused(self, box, var):
-        """A typed amount that can't be used: left as typed, red, with why under it (user 2026-11-22); an emptied
-        box: back to the last good one."""
+        """A typed amount that can't be used: stays as typed, red, with the why under it (user 2026-11-22); an emptied
+        box goes back to the last good one."""
         if not getattr(self, "why", ""):
             return self.show_controls()
         box.config(style="Bad.TEntry")
@@ -789,8 +777,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
             self.why_label.pack(anchor="w", after=self.by_box.master, pady=(2, 0))
 
     def accepted(self, box=None):
-        """A typed amount taken, or the boxes refilled from the shapes (a tab, Ctrl+Z, another selection, back to the
-        last good number: hunt, the red + why stayed): the red + why gone."""
+        """A typed amount taken or the boxes refilled: the red and why go."""
         for b in (self.by_box, self.to_box):
             if str(b.cget("style")) == "Bad.TEntry":
                 b.config(style="TEntry")
@@ -800,7 +787,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
     # ---- showing
 
     def put_unit(self):
-        """The word after the boxes: "of each note" (only %), ticks (a ticks part in every box shown), or both."""
+        """The word after the boxes: "of each note" for %, ticks, or both."""
         texts = [self.by_var.get()] + ([self.to_var.get()] if self.vary_var.get() else [])
         kinds, t = set(), 0
         for text in texts:
@@ -817,15 +804,16 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
             self.by_unit.config(text=self.tx("both_word"))
 
     def show(self):
-        """The window as the settings are: what can be used greyed or not, the graph shown while it's used."""
-        self.seen = (self.by_var.get(), self.to_var.get())  # (typed past them without Enter = OK takes it)
+        """Greys what can't be used; shows the graph while it's used."""
+        self.seen = (self.by_var.get(), self.to_var.get())  # Typed numbers without Enter: OK takes them.
         if self.idx:
             self.what.pack_forget()
-        elif not self.what.winfo_manager():  # (nothing to work on selected: said so, all greyed)
+        elif not self.what.winfo_manager():  # Nothing selected: the message shows and all is greyed.
             self.what.pack(anchor="w", before=self.on_tick, pady=(0, 6))
-        self.on_tick.state(["!disabled"] if self.idx else ["disabled"])  # (state(): config(state=) drops a half-tick)
+        self.on_tick.state(["!disabled"] if self.idx else ["disabled"])  # state() keeps a half-tick; config(state=)
+        # drops it.
         self.use_tick.state(["!disabled"] if any(self.ons) and self.idx else ["disabled"])
-        on = any(self.ons) and any(self.use) and bool(self.idx)  # (this tab's controls)
+        on = any(self.ons) and any(self.use) and bool(self.idx)
         vary = on and any(self.varies)
         for w in (self.touch_tick, self.vary_tick):
             w.state(["!disabled"] if on else ["disabled"])
@@ -833,8 +821,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         for w in (self.by_label, self.by_unit):
             w.config(foreground="" if on else look.LABEL_OFF)
         self.by_label.config(text=self.tx("from" if vary else "by"))
-        # (the second number and the graph only while it's used; each checked by itself: opened with it ticked, the
-        # graph stayed hidden)
+        # Each checked by itself: opened ticked, the graph stayed hidden.
         if vary and not self.to_box.winfo_manager():
             self.to_label.pack(side="left", padx=(6, 0), before=self.by_unit)
             self.to_box.pack(side="left", padx=(4, 0), before=self.by_unit)
@@ -844,7 +831,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
             for w in (self.to_label, self.to_box, self.graph_part):
                 if w.winfo_manager():
                     w.pack_forget()
-        time = (self.g or {}).get("dir", "time") == "time"  # (each key row by itself: left to right only)
+        time = (self.g or {}).get("dir", "time") == "time"  # Rows only in time mode: left to right.
         rows = time and bool((self.g or {}).get("rows"))
         self.rows_check.state(["!disabled"] if time else ["disabled"])
         self.join_check.state(["!disabled"] if rows else ["disabled"])
@@ -854,13 +841,13 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.draw()
 
     def ends(self):
-        """The first and second amount shown (the first shape's, the graph's)."""
+        """The first and second amount shown: first shape's, graph's."""
         got = [b for b in self.bys if b is not None]
         g = self.g or self.new_graph()
         return got[0] if got else self.first_amount(), g["to"]
 
     def gates(self):
-        """The first and second amount in whole steps, for the pale steps (None: % and ticks both, none drawn)."""
+        """First and second amount in whole steps for the pale steps; None when % and ticks are mixed."""
         a, b = self.ends()
         if kind(a) == kind(b) == "ticks":
             return ticks_of(a[1], self.app.ppq), ticks_of(b[1], self.app.ppq)
@@ -869,7 +856,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return None
 
     def label_at(self, y):
-        """The amount the notes get at height y (0..1) of the graph, as text."""
+        """Text for the amount notes get at height y (0..1)."""
         a, b = self.ends()
         ppq = self.app.ppq
         parts = []
@@ -882,7 +869,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return " + ".join(parts)
 
     def draw(self):
-        """The graph: amounts at 0, 25 ... 100 % up, the whole-tick amounts the notes get (pale steps), the line."""
+        """Draws the graph: % grid, pale whole-tick steps, the line."""
         cv, s = self.canvas, self.s
         cv.delete("all")
         if not self.g:
@@ -929,7 +916,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
     # ---- the graph's mouse (like Gate Range's)
 
     def press(self, e):
-        if not self.g or menu_click(e):  # (the click that closed the right-click menu: nothing)
+        if not self.g or menu_click(e):  # The click that closed a right-click menu does nothing.
             return
         self.take_typing()
         i = self.point_at(e.x, e.y)
@@ -952,7 +939,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         u, y = self.snapped(e)
         pts = [list(p) for p in self.pts]
         if i in (0, len(pts) - 1):
-            u = pts[i][0]  # (the ends stay at the edges)
+            u = pts[i][0]  # Ends stay at the edges.
         else:
             u = min(max(u, pts[i - 1][0]), pts[i + 1][0])
         if [u, y] != pts[i]:
@@ -970,7 +957,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return bool(self.g)
 
     def delete_point(self, i):
-        """Right-click menu > Delete point (the ends stay: THE CONTROL SCHEME)."""
+        """Right-click menu > Delete point; the ends stay (control scheme)."""
         if not self.g or not 0 < i < len(self.pts) - 1 or self.drag is not None:
             return
         pts = [list(p) for p in self.pts]
@@ -993,7 +980,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.drag = None
         ons, sides = json.loads(state)
         changed = [s for s in self.SIDES if sides[s] != self.sides[s]]
-        if changed and self.side not in changed:  # (Ctrl+Z / Ctrl+Y show the tab they change, hunt 2026-10-20)
+        if changed and self.side not in changed:  # Ctrl+Z / Ctrl+Y show the tab they change.
             self.side = changed[0]
             self.side_var.set(self.side)
         self.ons, self.sides = ons, sides
@@ -1008,12 +995,11 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         sub = {"by": d["bys"][i]}
         if d["touches"][i]:
             sub["touch"] = True
-            if d["cuts"][i]:  # (a piece's notes that touched another piece: kept)
+            if d["cuts"][i]:  # Kept: notes that touched another piece.
                 sub["cuts"] = d["cuts"][i]
-        if not d["use"][i]:  # (kept while unused: using it again brings them back)
+        if not d["use"][i]:  # Kept while unused; using it again brings them back.
             sub["off"] = True
-        # (its own graph until a graph control is used; none of its own and ticked: the one shown. Kept while
-        # unticked too: ticking again brings it back)
+        # Its own graph until a graph control is used; with none and ticked, the shown one. Kept while unticked too.
         g = d["g"] if d["g_all"] or (d["varies"][i] and not d["owns"][i]) else d["owns"][i]
         if g:
             sub.update(json.loads(json.dumps(g)))
@@ -1022,7 +1008,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         return sub
 
     def store(self):
-        """Put each shape's settings on it and show them."""
+        """Puts each shape's settings on it, then shows them."""
         had = [self.has_it(t) for t in self.tgts]
         was = getattr(self, "now", None)
         for i, t in enumerate(self.tgts):
@@ -1032,8 +1018,7 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
             t[self.KEY] = self.made_of(i)
         self.now = self.sub_now()
         self.show()
-        # (its settings changed on shapes that keep it: the steps after it skipped until the user leaves it, stage C;
-        # put on / taken off: whole; nothing changed (the window opening): as it was)
+        # Edited on shapes that keep it: later steps skip until the user leaves it; put on or taken off: whole.
         if self.now != was:
             edited = had and all(had) and all(self.has_it(t) for t in self.tgts)
             self.app.colour_edit_set((self.KEY, 0) if edited else None)
@@ -1042,8 +1027,8 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
     # ---- closing
 
     def take_typing(self):
-        """Numbers typed without Enter count too (OK, or a tick / dropdown / the graph used next: clicking the graph
-        leaves the box the keyboard, so it never takes its number by itself, hunt)."""
+        """Numbers typed without Enter count (OK, a tick, a dropdown or the graph used next); a graph click never takes
+        them alone."""
         if not any(self.ons) or not any(self.use):
             return
         if self.by_var.get() != self.seen[0]:
@@ -1056,29 +1041,27 @@ class SubtractWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.settle()
         self.close()
         if any(self.ons) and self.idx:
-            self.app.tips.show(self.T, wait=True)  # (the first time: what it does)
+            self.app.tips.show(self.T, wait=True)  # First time: the tip shows what it does.
 
     def cancel(self):
         if self.idx and self.idx[-1] < len(self.app.shapes) and self.own_now() != self.kept:
-            self.app.roll.cancel_draft()  # (as it was: an Add between step tried out stays one)
+            self.app.roll.cancel_draft()  # As it was; an Add between steps tried out stays one.
             for i, part in zip(self.idx, json.loads(self.kept)):
                 self.put_own(self.app.shapes[i], part)
-        self.app.colour_edit_drop(self.KEY)  # (whole again: made just below)
+        self.app.colour_edit_drop(self.KEY)
         self.close()
         self.app.shapes_changed()
 
     def close(self):
         self.closed = True
         setattr(self.app, self.ATTR, None)
-        self.app.colour_edit_leave(self.KEY)  # (the steps after it worked out again)
+        self.app.colour_edit_leave(self.KEY)  # The steps after it are worked out again.
         self.destroy()
         self.app.roll.focus_set()
 
 
 def default_editor(cls):
-    """cls (SubtractWindow / ExtendWindow) changing the user's DEFAULT only (Settings → User set defaults, double-click
-    a row; user 2026-11-23): the same window on a stand-in shape no one sees; no shape, selection or undo step
-    touched; OK saves it as the default, Cancel changes nothing. done(): called after OK (the list refreshed)."""
+    """The cls window editing its default, not shapes (Settings, user 2026-11-23); OK saves it, done() runs after."""
     class Editor(cls):
         ATTR = cls.ATTR + "_defaults"
         editing_default = True
@@ -1098,7 +1081,7 @@ def default_editor(cls):
             return [self.fake]
 
         def pin_row(self, row):
-            """(no pin here: OK is what saves)"""
+            """No pin here: OK saves."""
 
         def retarget(self, start=False):
             self.idx = [0]
@@ -1119,14 +1102,14 @@ def default_editor(cls):
             self.show()
 
         def sync(self):
-            """(the main window's selection doesn't matter here)"""
+            """The main window's selection doesn't matter here."""
 
         def settle(self, also=()):
-            """(nothing tried on shapes to keep)"""
+            """Nothing tried on shapes to keep."""
 
         def show(self):
             super().show()
-            self.on_tick.state(["disabled"])  # (a default goes only with Reset, never from here: user 2026-11-23)
+            self.on_tick.state(["disabled"])  # a default goes only with Reset, never from here (user 2026-11-23)
 
         def ok(self):
             self.take_typing()
@@ -1140,7 +1123,7 @@ def default_editor(cls):
                 shape_defaults.put(self.KEY, {"settings": mine})
             except OSError:
                 self.app.status.config(text=tr("defaults.cant_save"))
-            defaults_changed(self.app)  # (the Settings list if it's still open + the open windows' pins: hunt)
+            defaults_changed(self.app)  # Refresh the Settings list if open, and the open windows' pins.
 
         def forget_default(self):
             try:
@@ -1162,7 +1145,7 @@ def default_editor(cls):
 
 def open_subtract(app):
     w = app.subtract_window
-    if w:  # (already open: it follows the selection; the menu item puts Gate subtract on)
+    if w:  # already open: follows the selection
         w.sync()
         used = [a or b for a, b in zip(w.sides["end"]["use"], w.sides["start"]["use"])]
         if w.idx and (not all(w.ons) or not all(used)):  # (or a shape with no side used: Note end on)

@@ -11,7 +11,7 @@ from files import lang, settings, system
 from files.lang import tr, trn
 from files.playback import AHEAD, BUILTIN, KESTREL, MAESTRO, devices
 from files.system import WINDOWS, open_path, work_area
-from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
+from window.widgets import bind_double  # control scheme: double-clicks pair up
 from window import button_look, look, palettes
 from window.builtin_settings import BuiltinPanel
 from window.drawer import clean_name
@@ -21,19 +21,19 @@ from window.widgets_tips import greyed_why
 
 
 def look_box(parent):
-    """Light / Dark / Follow Windows (only on Windows). Saved at once; a different look than the one showing = a
-    message to restart (user: it's put on at the next start)."""
+    """Light / Dark / Follow Windows (Windows only); saved at once; asks for a restart (user: applies at the next
+    start)."""
     names = {k: tr("look." + k) for k in look.LOOKS if k != "windows" or WINDOWS}
     var = tk.StringVar(value=names.get(look.read_look(), names["light"]))
     box = ttk.Combobox(parent, textvariable=var, values=list(names.values()), state="readonly", width=18)
 
     def picked(e):
-        how = list(names)[box.current()]  # (the place: two translated alike stay apart)
+        how = list(names)[box.current()]  # by place: two translated names can be alike
         try:
             look.save_look(how)
         except OSError:
             messagebox.showerror(tr("look.title"), tr("look.not_saved"), parent=box.winfo_toplevel())
-            var.set(names.get(look.read_look(), names["light"]))  # (back to the pick that's saved)
+            var.set(names.get(look.read_look(), names["light"]))
             return
         if look.is_dark(how) != look.DARK:
             messagebox.showinfo(tr("look.title"), tr("look.restart"), parent=box.winfo_toplevel())
@@ -42,9 +42,8 @@ def look_box(parent):
 
 
 class NameDialog(tk.Toplevel):
-    """Asks a palette's name. OK with a name that won't do (empty, or check(name) gives a reason) keeps it open: the
-    question turns into that reason in red for WRONG_MS, then comes back (user: it closed doing nothing).
-    .name = the name given, None = cancelled."""
+    """Asks a palette's name; a name that won't do (empty, or check gives a reason) keeps it open with the reason in red
+    (user: never closes on a bad name). .name = the name, None = cancelled."""
     WRONG_MS = 2000
 
     def __init__(self, parent, title, prompt, initial="", check=None):
@@ -55,8 +54,7 @@ class NameDialog(tk.Toplevel):
         self.name, self.check, self.prompt, self._back = None, check, prompt, None
         box = ttk.Frame(self, padding=(12, 10, 12, 12))
         box.pack(fill="both", expand=True)
-        # the text's room is fixed (user: the window grew and shrank as the text changed): as tall as the longest
-        # text it can show, plus a line for a long name in the "taken" one; only ever grows past that
+        # Room fixed for the longest text (user: the window jumped as the text changed); grows, never shrinks.
         wrap = round(320 * parent.app.scale)
         self.holder = ttk.Frame(box, width=wrap)
         self.holder.pack(anchor="w", fill="x")
@@ -91,7 +89,7 @@ class NameDialog(tk.Toplevel):
         if wrong:
             self.label.config(text=wrong, foreground=look.ERROR)
             self.label.update_idletasks()
-            if self.label.winfo_reqheight() > self.holder.winfo_height():  # (a really long name: grows, never shrinks)
+            if self.label.winfo_reqheight() > self.holder.winfo_height():
                 self.holder.config(height=self.label.winfo_reqheight())
             if self._back:
                 self.after_cancel(self._back)
@@ -108,9 +106,9 @@ class NameDialog(tk.Toplevel):
 
 
 def ask_name(parent, title, prompt, initial="", check=None):
-    """The name typed in a NameDialog (waits for it), None = cancelled."""
-    old = parent.grab_current()  # (a modal window asking: it gets its hold back after, hunt 2026-11-13: the LFO
-    d = NameDialog(parent, title, prompt, initial, check)  # window's was lost, the windows behind it took clicks)
+    """The typed name (waits for the dialog); None = cancelled."""
+    old = parent.grab_current()  # gives the grab back after (windows behind would take clicks)
+    d = NameDialog(parent, title, prompt, initial, check)
     d.grab_set()
     d.wait_window()
     if old is not None:
@@ -123,7 +121,7 @@ def ask_name(parent, title, prompt, initial="", check=None):
 
 
 def open_settings(app, tab=None):
-    """tab = "look" / "roll" / "sound" / "general" / "language": shown at once (none = the one showing / the first)."""
+    """Tab to show: "look", "roll", "sound", "general" or "language"; none = the one showing, else the first."""
     w = getattr(app, "settings_window", None)
     if w is not None and w.winfo_exists():
         w.deiconify()
@@ -131,29 +129,27 @@ def open_settings(app, tab=None):
         w.focus_set()
     else:
         w = app.settings_window = SettingsWindow(app)
-        app.tips.show("settings", parent=w, wait=True)  # (the first time: what's in it)
+        app.tips.show("settings", parent=w, wait=True)  # first time: shows what's in Settings, and waits
     if tab in w.pages:
         w.tabs.select(w.pages[tab])
     return w
 
 
-PAGE_MOST = 560  # the tallest a Settings page shows at 100 % size, in pixels (taller ones scroll)
-NOTE_WRAP = 380  # a status line's width under its control, at 100 % size
-RESET_NAMED = 8  # User set defaults' Reset question names this many windows at most, then "and N more"
+PAGE_MOST = 560  # tallest page at 100 % size, px (taller ones scroll)
+NOTE_WRAP = 380  # status line width at 100 % size, px
+RESET_NAMED = 8  # user set defaults: windows named in Reset's question, then "and N more"
 
 
 class Form:
-    """Every Settings page laid out alike, in Adobe Audition's way (user 2026-10-31; a centred name column "felt
-    weird"): everything LEFT-aligned; section headings with a line under them; ticks and buttons from the left edge;
-    a short name + its control on one row (column 0 only as wide as the page's names); BRIEF texts, the long
-    explanation = hover tip. .r = the next free row."""
+    """All pages laid out alike, left-aligned (user 2026-10-31); long explanations go in hover tips. .r = next free
+    row."""
 
     def __init__(self, page, app):
         self.page, self.app, self.r = page, app, 0
         page.columnconfigure(1, weight=1)
 
     def head(self, text):
-        """A section heading, a line under it across the page."""
+        """Section heading with a line under it."""
         lb = ttk.Label(self.page, text=text)
         lb.grid(row=self.r, column=0, columnspan=2, sticky="w", pady=(14 if self.r else 0, 0))
         ttk.Separator(self.page).grid(row=self.r + 1, column=0, columnspan=2, sticky="ew", pady=(3, 6))
@@ -161,8 +157,8 @@ class Form:
         return lb
 
     def row(self, label, widget=None, tip=None, pady=3, widget_tip=True):
-        """label (text; None = the widget from the left edge) + widget on one row; tip on both (widget_tip=False:
-        the widget's own pieces have theirs). Returns the widget."""
+        """label text (None = widget from the left edge) + widget on one row; tip on both unless widget_tip is False.
+        Returns the widget."""
         if label:
             lb = ttk.Label(self.page, text=label)
             lb.grid(row=self.r, column=0, sticky="w", padx=(0, 8), pady=pady)
@@ -176,7 +172,7 @@ class Form:
         return widget
 
     def note(self, text="", colour=None, tip=None, under=False):
-        """A grey (or coloured) status line; under = beneath a named row's control (column 1), else from the left."""
+        """Grey (or coloured) status line; under = beneath a row's control, else from the left."""
         lb = ttk.Label(self.page, text=text, foreground=colour or look.HINT,
                        wraplength=round(NOTE_WRAP * self.app.scale), justify="left")
         lb.grid(row=self.r, column=1 if under else 0, columnspan=1 if under else 2, sticky="w", pady=(0, 3))
@@ -186,20 +182,19 @@ class Form:
         return lb
 
     def span(self, widget, pady=(4, 0)):
-        """A widget across both columns (preview box, built-in panel)."""
+        """Widget across both columns."""
         widget.grid(row=self.r, column=0, columnspan=2, sticky="ew", pady=pady)
         self.r += 1
         return widget
 
 
 class ScrollPage(ttk.Frame):
-    """A tab whose page scrolls when the screen is too short for the whole window (user 2026-10-16: on a small
-    screen at a big Size, Look's bottom row was under the taskbar). .page = the frame to fill."""
-    SKIP = (tk.Listbox, tk.Text)  # (they scroll themselves; a clicked dropdown / box takes the wheel: wheel_ready)
+    """Tab page that scrolls when the window is too tall for the screen (user 2026-10-16). .page = the frame to fill."""
+    SKIP = (tk.Listbox, tk.Text)  # widgets that scroll themselves; the wheel leaves them alone
 
     def __init__(self, tabs, padding=(12, 10, 12, 12)):
         super().__init__(tabs)
-        self.most = None  # the tallest the page shows (None = all of it)
+        self.most = None  # tallest shown; None = all
         c = self.canvas = tk.Canvas(self, highlightthickness=0, bd=0,
                                     bg=ttk.Style().lookup("TFrame", "background") or "SystemButtonFace")
         self.bar = ttk.Scrollbar(self, orient="vertical", command=c.yview)
@@ -208,11 +203,11 @@ class ScrollPage(ttk.Frame):
         self.page = ttk.Frame(c, padding=padding)
         item = c.create_window(0, 0, window=self.page, anchor="nw")
         self.page.bind("<Configure>", lambda e: self.fit())
-        # the page as wide as the tab (the widest page sets it): separators run to the edge on every page
+        # page as wide as the tab, so separators run to the edge
         c.bind("<Configure>", lambda e: c.itemconfigure(item, width=max(e.width, self.page.winfo_reqwidth())))
 
     def fit(self):
-        """As big as the page, or as tall as self.most with a scrollbar."""
+        """Sizes the canvas to the page, or to self.most with a scrollbar."""
         w, h = self.page.winfo_reqwidth(), self.page.winfo_reqheight()
         shown = h if self.most is None else max(1, min(h, self.most))
         self.canvas.configure(width=w, height=shown, scrollregion=(0, 0, w, h))
@@ -225,14 +220,13 @@ class ScrollPage(ttk.Frame):
 
     def wheel(self, e):
         if (self.bar.winfo_manager() and str(e.widget).startswith(str(self.canvas))
-                and not isinstance(e.widget, self.SKIP)):  # (a clicked box keeps the wheel itself)
+                and not isinstance(e.widget, self.SKIP)):  # a clicked box keeps its own wheel
             self.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
 
 
 class SidePages(ttk.Frame):
-    """The category list on the left, the picked page on the right (user 2026-10-31: Adobe Audition's Preferences).
-    Notebook-like: add(page, text), select(page / index) or select() = the shown page's name, tab(page / index,
-    "text"). Every page sits in one cell, so the window keeps the biggest page's size."""
+    """Category list left, page right (user 2026-10-31). add(page, text), select(page or index) or select() = shown
+    name, tab(page, "text"); all pages share one cell, so the biggest sets the size."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -251,9 +245,9 @@ class SidePages(ttk.Frame):
         self.shown.append(page)
         self.names.append(text)
         self.list.insert("end", " " + text)
-        font = tkfont.Font(self, font=self.list.cget("font"))  # (as wide as its longest name, translated ones too)
+        font = tkfont.Font(self, font=self.list.cget("font"))  # as wide as the longest name, translations too
         self.list.config(width=max(self.list.cget("width"), font.measure(" " + text + " ") // font.measure("0") + 1))
-        page.grid(in_=self.area, row=0, column=0, sticky="nsew")  # (all kept in the cell: the biggest sets its size)
+        page.grid(in_=self.area, row=0, column=0, sticky="nsew")
         self.select(self._now if self.shown[:-1] else 0)
 
     _now = 0
@@ -268,20 +262,20 @@ class SidePages(ttk.Frame):
         self.shown[k].tkraise()
         self.list.selection_clear(0, "end")
         self.list.selection_set(k)
-        self.list.activate(k)  # (arrow keys go on from the page shown, also one opened from elsewhere: hunt 11-07)
+        self.list.activate(k)  # arrow keys start from the shown page
         self.list.see(k)
         run = self.on_show.get(str(self.shown[k]))
         if run:
             run()
 
-    on_show = {}  # page name -> run each time it's shown (set per window in __init__)
+    on_show = {}  # page name -> run each time shown (set per window)
 
     def tab(self, which, option="text"):
         return self.names[self.index(which)]
 
 
 class SettingsWindow(tk.Toplevel):
-    notes_pass = True  # (its clicks / keys don't wait for notes made in the background: notes_wait.pass_window)
+    notes_pass = True  # clicks and keys don't wait for background notes
 
     def __init__(self, app):
         super().__init__(app)
@@ -291,21 +285,19 @@ class SettingsWindow(tk.Toplevel):
         self.resizable(False, False)
         body = ttk.Frame(self, padding=(10, 10, 10, 10))
         body.pack(fill="both", expand=True)
-        # (Audition's Preferences, user 2026-10-31: categories on the left, small pages; every change saved at once,
-        # so one Close button, no OK / Cancel: user's pick)
+        # Every change saved at once, so one Close button, no OK / Cancel (user 2026-10-31).
         tabs = self.tabs = SidePages(body)
         tabs.pack(fill="both", expand=True)
         bottom = ttk.Frame(body)
         bottom.pack(fill="x", pady=(10, 0))
         ttk.Button(bottom, text=tr("settings.close"), takefocus=False, command=self.close).pack(side="right")
-        self.pages = {}  # page name -> its ScrollPage (.page = what's in it)
+        self.pages = {}  # page name -> its ScrollPage
 
         def page(name, text):
             tab = self.pages[name] = ScrollPage(tabs.area, padding=(4, 0, 12, 4))
             tabs.add(tab, text)
             return Form(tab.page, app)
-        # General first (user 2026-10-18): updates (how often to look, and looking now: the answer shows under the
-        # row), tips, .spwb files
+        # General first (user 2026-10-18): updates, tips, file link, backups.
         f = page("general", tr("settings.general_tab"))
         f.head(tr("settings.head_updates"))
         updates = app.updates
@@ -323,13 +315,13 @@ class SettingsWindow(tk.Toplevel):
         self.build_tips(f)
         self.build_file_link(f)
         self.build_backups(f)
-        self.build_new_projects(page("new", tr("settings.cat_new")))  # (user 2026-11-18: its own page)
-        self.build_defaults(page("defaults", tr("defaults.page")))  # (user 2026-11-23: PLAN.md stage D2)
+        self.build_new_projects(page("new", tr("settings.cat_new")))  # own page (user 2026-11-18)
+        self.build_defaults(page("defaults", tr("defaults.page")))  # defaults page (user 2026-11-23)
         f = page("look", tr("settings.look_tab"))
         f.head(tr("settings.look_tab"))
         self.look = f.row(tr("look.look"), look_box(f.page), tip=tr("settings.look_hint"))
         self.build_size(f)
-        # Piano roll after Look (user 2026-11-08): the space past the edges + the notes kept there
+        # piano roll page (user 2026-11-08): space past the edges and notes kept there.
         self.build_space(page("roll", tr("settings.roll_tab")))
         f = page("colours", tr("settings.cat_colours"))
         self.build_palettes(f)
@@ -340,7 +332,7 @@ class SettingsWindow(tk.Toplevel):
         self.build_domino(f)
         self.build_indexes(page("loaded", tr("settings.cat_loaded")))
         self.build_language(page("language", tr("settings.language_tab")))
-        for name, p in self.pages.items():  # (a page growing / shrinking: the defaults list follows at once)
+        for name, p in self.pages.items():  # pages that resize refit the defaults list at once
             if name != "defaults":
                 p.page.bind("<Configure>", lambda e: self.fit_defaults_list(), add="+")
         tabs.select(0)
@@ -348,36 +340,35 @@ class SettingsWindow(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<MouseWheel>", lambda e: self.pages and self.nametowidget(self.tabs.select()).wheel(e), add="+")
         self.fit_pages()
-        self.update_idletasks()  # (first time: in the middle of the main window)
+        self.update_idletasks()  # so the window's size is known before centring it
         self.geometry("+%d+%d" % (app.winfo_rootx() + (app.winfo_width() - self.winfo_reqwidth()) // 2,
                                   app.winfo_rooty() + (app.winfo_height() - self.winfo_reqheight()) // 3))
         remember_place(self, "settings")
         self.focus_set()
 
     def fit_pages(self):
-        """The pages no taller than the screen above the taskbar leaves room for (the rest scrolls). Kept for pages
-        that grow later (palettes, Built-in BASSMIDI's settings)."""
+        """Caps each page at the room above the taskbar; the rest scrolls. Run again for pages that grow later."""
         app = self.app
         tabs = list(self.pages.values())
-        for t in tabs:  # (all of each page first: the window's own height)
+        for t in tabs:  # all of each page first, so it measures the window's own height
             t.most = None
             t.fit()
         self.update_idletasks()
         left, top, right, bottom = work_area(self, app.winfo_rootx() + app.winfo_width() // 2,
                                              app.winfo_rooty() + app.winfo_height() // 2)
         k = getattr(look, "SCREEN_DPI", 96) / 96
-        room = bottom - top - round(40 * k)  # (the title bar + edges)
+        room = bottom - top - round(40 * k)  # title bar + edges
         tallest = max(t.page.winfo_reqheight() for t in tabs)
         most = max(round(150 * app.scale), tallest - (self.winfo_reqheight() - room))
-        most = min(most, round(PAGE_MOST * app.scale))  # (user 2026-10-29: grew too long; the rest scrolls)
+        most = min(most, round(PAGE_MOST * app.scale))  # (user 2026-10-29: too long, so the rest scrolls)
         for t in tabs:
             t.most = most
             t.fit()
 
     def close(self):
-        """Esc / X: a voice limit / an Opacity typed without Enter is taken first (a wrong one: the last good stays)."""
-        # (size locked first: taking boxes / tearing down the scrolled pages briefly shrank the window on screen;
-        # not withdraw(): that skipped Windows' own closing fade, user 2026-11-28)
+        """Esc / X: applies typed values not yet Entered first (a bad one keeps the last good)."""
+        # size locked first, or the window shrinks on screen; not withdraw(): that skips the closing fade (user
+        # 2026-11-28).
         self.geometry("%dx%d" % (self.winfo_width(), self.winfo_height()))
         panel = self.app.builtin_window
         if panel is not None and panel.winfo_exists():
@@ -385,16 +376,16 @@ class SettingsWindow(tk.Toplevel):
         take = getattr(self, "take_opacity", None)
         if take is not None and self.opacity_box.winfo_exists() and not self.opacity_box.instate(["disabled"]):
             take(True)
-        for take in getattr(self, "backup_take", {}).values():  # (General's backup boxes)
+        for take in getattr(self, "backup_take", {}).values():
             take(True)
-        take = getattr(self, "take_new_typed", None)  # (New projects' PPQ / output boxes)
+        take = getattr(self, "take_new_typed", None)
         if take is not None:
             take()
-        w = getattr(self, "default_window", None)  # (a "your default" window goes with Settings, like Cancel: hunt)
+        w = getattr(self, "default_window", None)  # a defaults window closes with Settings, like Cancel
         if w is not None and w.winfo_exists() and not getattr(w, "closed", False):
-            (getattr(w, "cancel", None) or w.close)()  # (Fill with tempo jumps / Image: Close)
+            (getattr(w, "cancel", None) or w.close)()  # Cancel if the window has one, else Close
         if getattr(self.app, "settings_window", None) is self:
-            self.app.settings_window = None  # (else the closed window stayed alive till the next one)
+            self.app.settings_window = None  # else the closed window stays alive until the next
         self.destroy()
 
     def tick(self, page, key, var, command, tip=None, **kw):
@@ -404,15 +395,15 @@ class SettingsWindow(tk.Toplevel):
         return c
 
     def build_new_projects(self, f):
-        from window import settings_new  # (its own file: the page mirrors the Project panel's rows)
+        from window import settings_new  # own file: mirrors the Project panel's rows
         settings_new.build(self, f)
 
     def build_tips(self, f):
-        """The same tick and button as at the bottom of the Help window (the tick shares app.tips.on)."""
+        """Tips tick and button, shared with the Help window."""
         tips = self.app.tips
         f.head(tr("settings.head_tips"))
         f.row(None, self.tick(f.page, "help.show_a_tip_the_first_time", tips.on, self.app.schedule_autosave))
-        # Hover tips (user 2026-11-30): how long the mouse rests before a tooltip shows, or Off. Read by place.
+        # Hover tips (user 2026-11-30): how long the mouse rests before a tooltip shows, or Off.
         from window import widgets_tips
         choices = list(widgets_tips.HOVER_CHOICES)
         names = [tr("settings.hover_off") if c == "off" else tr("settings.hover_after", s=c) for c in choices]
@@ -435,13 +426,13 @@ class SettingsWindow(tk.Toplevel):
         note.pack(side="left", padx=(6, 0))
 
     def build_space(self, f):
-        """"Space past the keys" / "Space before the start" (user 2026-11-06): how far the main piano roll may scroll
-        (and shapes go) past the lowest / highest key and before beat 0. No notes are made there. Read by place."""
+        """Space past the keys / before the start (user 2026-11-06): how far the roll scrolls and shapes go; no notes
+        made there."""
         from files.settings import SPACE_BARS, SPACE_KEYS
         app = self.app
 
-        def even():  # ("Even key rows", user 2026-11-25: both piano rolls snap to whole row heights at once)
-            from roll.roll_shared import own_roll  # (not Draw on Domino's overlay: hunt 2026-11-26)
+        def even():  # Even key rows (user 2026-11-25): both piano rolls snap to whole rows at once.
+            from roll.roll_shared import own_roll  # own roll, not the Draw on Domino overlay's
             own_roll(app).rows_changed()
             hz = getattr(app, "hz_window", None)
             if hz is not None and hz.winfo_exists():
@@ -450,7 +441,7 @@ class SettingsWindow(tk.Toplevel):
         f.head(tr("settings.head_space"))
         f.row(None, self.tick(f.page, "settings.even_rows", app.even_rows, even, tip=tr("settings.even_rows_tip")))
 
-        def even_cols():  # ("Even tick columns", user 2026-11-28: both piano rolls' time zoom snaps at once)
+        def even_cols():  # Even tick columns (user 2026-11-28): both piano rolls' zoom snaps at once.
             from roll.roll_shared import own_roll
             own_roll(app).cols_changed()
             hz = getattr(app, "hz_window", None)
@@ -479,9 +470,8 @@ class SettingsWindow(tk.Toplevel):
         self.build_keep(f)
 
     def build_keep(self, f):
-        """"Keep notes made there" + its Opacity (user 2026-11-08): shapes keep the notes they make in that space,
-        drawn see-through, kept only in the project (App.offrange_rows). The tick greyed while both Space settings
-        are Off (user), the Opacity box while the tick is off or greyed."""
+        """Keep notes made in that space (user 2026-11-08), drawn see-through, saved in the project only; greyed while
+        both Space settings are Off (user)."""
         from files.settings import OFFRANGE_OPACITY
         from window.widgets import Scrub, bad, good
         app = self.app
@@ -505,37 +495,37 @@ class SettingsWindow(tk.Toplevel):
                 v = int(round(float(self.opacity_var.get())))
                 if not lo <= v <= hi:
                     raise ValueError
-            except (ValueError, OverflowError):  # (OverflowError: "inf" typed)
+            except (ValueError, OverflowError):  # OverflowError: typed inf
                 bad(e)
                 return
             self.opacity_var.set(str(v))
             good(e)
             if v != app.offrange_opacity.get():
                 app.offrange_opacity.set(v)
-                app.offrange_changed(remake=False)  # (only painted again: the colours stay, Exact ones too)
+                app.offrange_changed(remake=False)  # repaint only: colours stay, Exact ones too
                 app.schedule_autosave()
-        self.take_opacity = took  # (tests)
+        self.take_opacity = took  # for tests
         e.bind("<Return>", lambda ev: (took(), "break")[1])
         e.bind("<FocusOut>", lambda ev: took(True))
         f.row(tr("settings.keep_opacity"), row, tip=tr("settings.keep_opacity_tip"))
-        self.opacity_label = f.page.grid_slaves(row=f.r - 1, column=0)[0]  # (Form.row's name label)
+        self.opacity_label = f.page.grid_slaves(row=f.r - 1, column=0)[0]
         Scrub(app, [(e, self.opacity_var, took)], (1, 10, 1), lo, hi, label=self.opacity_label, no_undo=True)
 
-        def wrapped():  # ("Wrap them around", user 2026-11-08: exports, playback and Domino copies; App.outgoing)
+        def wrapped():  # Wrap them around (user 2026-11-08): exports, playback and Domino copies.
             app.offrange_changed(remake=False)
             app.schedule_autosave()
             self.sync_keep()
 
         self.wrap_tick = f.row(None, self.tick(f.page, "settings.wrap_offrange", app.wrap_offrange, wrapped))
         Tooltip(self.wrap_tick, tr("settings.wrap_offrange_tip"))
-        # "Show wrapped notes" (user 2026-11-08): where they land, for the selected shapes / always / never. Read by place
+        # Where wrapped notes show (user 2026-11-08): selected shapes, always or never.
         from files.settings import WRAP_SHOWN
         names = [tr("settings.show_wrapped_" + k) for k in WRAP_SHOWN]
         box = self.wrapped_box = f.row(tr("settings.show_wrapped"),
                                        ttk.Combobox(f.page, values=names, state="readonly", width=16),
                                        tip=tr("settings.show_wrapped_tip"))
         box.current(WRAP_SHOWN.index(app.show_wrapped.get()) if app.show_wrapped.get() in WRAP_SHOWN else 0)
-        self.wrapped_label = f.page.grid_slaves(row=f.r - 1, column=0)[0]  # (Form.row's name label)
+        self.wrapped_label = f.page.grid_slaves(row=f.r - 1, column=0)[0]
 
         def shown(e=None):
             box.selection_clear()
@@ -546,14 +536,14 @@ class SettingsWindow(tk.Toplevel):
         self.sync_keep()
 
     def sync_keep(self):
-        """The Keep notes tick greyed (tip says why) while there's no space for them; Opacity greyed with it off."""
+        """Greys Keep notes (its tip says why) when there's no space; Opacity greys with it off."""
         if getattr(self, "keep_tick", None) is None or not self.keep_tick.winfo_exists():
             return
         app = self.app
         room = app.space_keys.get() > 0 or app.space_bars.get() > 0
         self.keep_tick.state(["!disabled"] if room else ["disabled"])
         self.keep_tip.set_text(tr("settings.keep_offrange_tip") if room else tr("settings.keep_offrange_off"))
-        self.keep_tip.why = tr("settings.keep_offrange_off")  # (QoL H: greyed controls say why)
+        self.keep_tip.why = tr("settings.keep_offrange_off")  # greyed controls say why
         why = tr("settings.keep_offrange_off") if not room else tr("settings.why_keep")
         for w in (self.opacity_box, self.wrap_tick):
             greyed_why(w, why)
@@ -562,14 +552,12 @@ class SettingsWindow(tk.Toplevel):
         self.opacity_box.state(["!disabled"] if on else ["disabled"])
         self.opacity_label.state(["!disabled"] if on else ["disabled"])
         self.wrap_tick.state(["!disabled"] if on else ["disabled"])
-        wraps = on and app.wrap_offrange.get()  # ("Show wrapped notes": greyed while nothing wraps)
-        self.wrapped_box.state(["!disabled"] if wraps else ["disabled"])  # (readonly stays)
+        wraps = on and app.wrap_offrange.get()  # greyed while nothing wraps
+        self.wrapped_box.state(["!disabled"] if wraps else ["disabled"])  # keeps the box readonly
         self.wrapped_label.state(["!disabled"] if wraps else ["disabled"])
 
     def build_backups(self, f):
-        """Backups Save keeps of a project file (QoL E, user 2026-11-23): how many per project (0 = none) and how
-        big all of them together may grow (GB). Typed = Enter / leaving the box; dragged / wheel like any number box;
-        middle-click = the default."""
+        """Backup count per project (0 = none) and total size in GB; middle-click = default (user 2026-11-23)."""
         from files.recent import BACKUP_COUNT, BACKUP_GB
         from window.widgets import Scrub, bad, good
         app = self.app
@@ -597,23 +585,22 @@ class SettingsWindow(tk.Toplevel):
                 v = int(v) if whole else round(v, 2)
                 text.set(f"{v:g}")
                 good(e)
-                if v != var.get():  # (a smaller cap takes effect at the next Save, never while the box steps:
-                    var.set(v)      # deleted backups can't come back; hunt 2026-11-23, user)
+                if v != var.get():  # a smaller cap applies at the next Save, not while the box steps
+                    var.set(v)  # deleted backups can't come back (user 2026-11-23)
                     app.schedule_autosave()
-            self.backup_take[name] = took  # (tests)
+            self.backup_take[name] = took  # for tests
             self.backup_text = getattr(self, "backup_text", {})
             self.backup_text[name] = text
             e.bind("<Return>", lambda ev, took=took: (took(), "break")[1])
             e.bind("<FocusOut>", lambda ev, took=took: took(True))
             e.bind("<Button-2>", lambda ev, took=took, text=text, default=default: (text.set(f"{default:g}"), took()))
             f.row(tr(name), row, tip=tr(name + "_tip"))
-            label = f.page.grid_slaves(row=f.r - 1, column=0)[0]  # (Form.row's name label)
+            label = f.page.grid_slaves(row=f.r - 1, column=0)[0]  # the label Form.row made for the name
             Scrub(app, [(e, text, took)], steps, lo, hi, label=label, no_undo=True)
 
     def build_file_link(self, f):
-        """"Open .spwb files with Spiderweb" (14, user 2026-10-29): Windows told that double-clicking a .spwb opens
-        this Spiderweb. Pressed again after the folder moved = linked to the new place. Windows only. A short
-        status under it, the whole story in its tip."""
+        """Link .spwb files to this Spiderweb (Windows only; user 2026-10-29). Pressing again after a move relinks: keep
+        it enabled."""
         from files.about import HERE
         from files.project import PROJECT_EXT
         from files.system import file_link, link_files
@@ -641,8 +628,8 @@ class SettingsWindow(tk.Toplevel):
         show()
 
     def build_stacked(self, f):
-        """"Stacked notes" (user 2026-10-31: ONE setting for every note in the piano roll): which of the notes on top
-        of each other shows (roll_draw.stack_rule; a loaded MIDI's painter: roll_loaded.loud_on). Read by place."""
+        """Which stacked note shows on top in the piano roll (one setting for all; user 2026-10-31). A loaded MIDI only
+        checks loud (roll_loaded.loud_on)."""
         from roll.roll_draw import STACK_MODES
         f.head(tr("settings.head_stacked"))
         names = [tr("settings.stack_" + k) for k in STACK_MODES]
@@ -657,13 +644,13 @@ class SettingsWindow(tk.Toplevel):
             self.app.roll.request_redraw()
             self.app.schedule_autosave()
         box.bind("<<ComboboxSelected>>", picked)
-        # (user 2026-10-31: "I don't like it but if that floats their boat": off by default; loaded MIDI always has it)
+        # off by default; a loaded MIDI always has it (user 2026-10-31)
         f.row(None, self.tick(f.page, "settings.hidden_shade", self.app.hidden_shade,
                               lambda: (self.app.roll.request_redraw(), self.app.schedule_autosave())),
               tip=tr("settings.hidden_shade_hint"))
 
     def build_indexes(self, f):
-        """Load MIDI's saved indexes (files/midi_saved.py): each MIDI's name, the index's size, a Delete button."""
+        """Saved Load MIDI indexes: name, size and a Delete button for each."""
         from files import midi_saved
         from window.load_midi import size_text
         Tooltip(f.head(tr("settings.head_indexes")), tr("settings.indexes_hint"))
@@ -688,20 +675,15 @@ class SettingsWindow(tk.Toplevel):
                 ShortLabel(row, text=os.path.basename(path)).pack(side="left", fill="x", expand=True)
             ttk.Frame(box, width=width, height=0).pack(anchor="w")
         fill()
-        # (an index saved while Settings is open: listed when the page is shown again, hunt 2026-11-07)
+        # refreshed when the page is shown again
         self.tabs.on_show[str(self.pages["loaded"])] = fill
 
-    # windows with a "use as default" pin: the defaults file's sections (window/default_pin.WINDOWS)
     from window.default_pin import WINDOWS as _PINNED
     DEFAULT_WINDOWS = tuple(_PINNED)
     del _PINNED
 
     def build_defaults(self, f):
-        """User set defaults (user 2026-11-23, PLAN.md stage D2): every tool window whose saved default differs from
-        the program's own, one row each (where it's from + a short summary), scrolling both ways. Ctrl / Shift click
-        picks several; Reset… asks ONCE for all picked. Double-click / Enter = that window opens to change the
-        default; only the row under the mouse / the focused row, and only ONE such window at a time (user: Ctrl+A +
-        Enter could open many): another one while it's open brings it to the front."""
+        """Rows of tool windows with a saved default; one default window open at a time (user 2026-11-23)."""
         from files import shape_defaults
         from window import default_pin
         Tooltip(f.head(tr("defaults.page")), tr("defaults.page_tip"))
@@ -718,7 +700,7 @@ class SettingsWindow(tk.Toplevel):
                                                  selectmode="extended")
         tree.heading("where", text=tr("defaults.col_where"), anchor="w")
         tree.heading("what", text=tr("defaults.col_what"), anchor="w")
-        # (the list keeps a fixed size; a long summary scrolls sideways instead of widening Settings)
+        # fixed size; a long summary scrolls sideways
         tree.column("where", width=round(120 * s), minwidth=round(90 * s), stretch=False)
         tree.column("what", width=round(900 * s), minwidth=round(300 * s), stretch=False)
         ys = ttk.Scrollbar(box, orient="vertical", command=tree.yview)
@@ -745,12 +727,10 @@ class SettingsWindow(tk.Toplevel):
         page = self.pages["defaults"]
 
         def fit_list(e=None):
-            """The list as tall as the page lets it, its buttons at the bottom just above Close (user 2026-11-23:
-            too much empty space under them)."""
+            """as tall as the page allows, buttons just above Close (user 2026-11-23: no empty space under them)"""
             if not box.winfo_exists():
                 return
-            # (sized from the OTHER pages, never this page's own height: that held the window at its old size and
-            # it crept down a few pixels a round after Kestrel -> Built-in BASSMIDI, user 2026-11-26)
+            # from the other pages: this page's own height made it creep (user 2026-11-26)
             tall = [min(p.page.winfo_reqheight(), p.most or 10 ** 6)
                     for name, p in self.pages.items() if name != "defaults"]
             room = max(tall, default=page.winfo_height()) - box.winfo_y() - row.winfo_reqheight() - round(12 * s)
@@ -781,13 +761,12 @@ class SettingsWindow(tk.Toplevel):
             for b in (change, reset):
                 b.state(["!disabled"] if got else ["disabled"])
                 greyed_why(b, tr("settings.why_no_defaults"))
-            box.after_idle(fit_list)  # (the "none yet" line came / went: the room changed)
+            box.after_idle(fit_list)  # the "none yet" line came or went, so the room changed
         self.fill_defaults = fill
         bind_double(tree, lambda e: (self.open_default(tree.identify_row(e.y)), "break")[1])
         tree.bind("<Return>", lambda e: (self.open_default(tree.focus()), "break")[1])
         tree.bind("<Delete>", lambda e: self.reset_defaults())
-        # (more ways to pick several, user 2026-11-23: Ctrl+A, dragging over rows; Ctrl / Shift click and Shift+Up /
-        # Down are the list's own)
+        # more ways to pick several: Ctrl+A and dragging over rows (user 2026-11-23)
         for key in ("<Control-a>", "<Control-A>"):
             tree.bind(key, lambda e: (tree.selection_set(tree.get_children()), "break")[1])
         drag = {}
@@ -813,14 +792,14 @@ class SettingsWindow(tk.Toplevel):
         tree.bind("<ButtonPress-1>", pressed, add="+")
         tree.bind("<B1-Motion>", dragged, add="+")
         fill()
-        self.tabs.on_show[str(self.pages["defaults"])] = fill  # (a default saved with a pin meanwhile: listed)
+        self.tabs.on_show[str(self.pages["defaults"])] = fill  # a default saved meanwhile is listed when shown
 
     def default_window_class(self, sec):
         from window.default_pin import window_class
         return window_class(sec).editor_class()
 
     def open_default(self, sec):
-        """One row's window, changing its default (never more than one open: the open one comes to the front)."""
+        """Opens one row's default window; only one at a time, the open one comes to the front."""
         w = self.default_window
         if w is not None and w.winfo_exists() and not getattr(w, "closed", False):
             w.lift()
@@ -832,7 +811,7 @@ class SettingsWindow(tk.Toplevel):
         self.default_window.transient(self)
 
     def reset_defaults(self):
-        """The picked rows back to the program's own, after ONE question naming them all."""
+        """Resets the picked rows to the program's own, after one question."""
         from files import shape_defaults
         picked = [i for i in self.defaults_tree.selection() if i in self.DEFAULT_WINDOWS]
         if not picked:
@@ -842,8 +821,7 @@ class SettingsWindow(tk.Toplevel):
         def name(sec):
             cls = window_class(sec)
             return cls.default_title() if cls else tr(f"{sec}.title")
-        shown = [name(sec) for sec in picked[:RESET_NAMED]]  # (8 names at most + "and N more": the
-        # question stays short however many windows get a pin, hunt)
+        shown = [name(sec) for sec in picked[:RESET_NAMED]]  # at most 8 names, then "and N more"
         if len(picked) > RESET_NAMED:
             shown.append(trn("defaults.and_more", len(picked) - RESET_NAMED, n=len(picked) - RESET_NAMED))
         names = "\n".join(shown)
@@ -856,32 +834,32 @@ class SettingsWindow(tk.Toplevel):
             except OSError:
                 self.app.status.config(text=tr("defaults.cant_save"))
             if w is not None and w.winfo_exists() and not getattr(w, "closed", False) and w.KEY == sec:
-                (getattr(w, "cancel", None) or w.close)()  # (its window would save the old one back on OK)
+                (getattr(w, "cancel", None) or w.close)()  # its window would save the old one back on OK
         from window.default_pin import defaults_changed
-        defaults_changed(self.app)  # (the list + every open window's pin, hunt)
+        defaults_changed(self.app)  # refreshes the list and every open window's pin
 
     def build_copying(self, f):
-        """Copying: what Ctrl+C puts on the clipboard besides Spiderweb's own copy (App.put_clipboard)."""
+        """What Ctrl+C copies besides Spiderweb's own copy."""
         f.head(tr("settings.head_ctrl_c"))
         f.row(None, self.tick(f.page, "settings.copy_domino", self.app.copy_domino, self.app.schedule_autosave),
               tip=tr("settings.copy_domino_hint"))
-        from files.clipboard import RAW  # (Linux: no such clipboard yet, the tick greyed, user 2026-10-20)
+        from files.clipboard import RAW  # no such clipboard on Linux yet: the tick greyed (user 2026-10-20)
         greyed_why(f.row(None, self.tick(f.page, "settings.copy_notes", self.app.copy_notes, self.app.schedule_autosave,
                                          state="normal" if RAW else "disabled"),
                          tip=tr("settings.copy_notes_hint") + ("" if RAW else tr("settings.copy_notes_windows"))),
                    tr("settings.copy_notes_windows").strip())
 
     def build_domino(self, f):
-        """(Experimental) Domino 256 keys: Copy / Paste / Export to Domino keep keys above 127 (off: left out)."""
+        """(Experimental) Copy / Paste / Export to Domino keep keys above 127 when on."""
         f.head(tr("settings.head_domino"))
         f.row(None, self.tick(f.page, "settings.domino_256_short", self.app.domino256, self.app.schedule_autosave),
               tip=tr("settings.domino_256_hint"))
         from files import system
-        if not system.REAL_WINDOWS:  # (Draw on Domino only exists on real Windows: no rows for it elsewhere)
+        if not system.REAL_WINDOWS:  # Draw on Domino exists only on real Windows: no rows elsewhere
             return
         f.head(tr("settings.head_companion"))
         from window.domino_companion import REMEMBER_ON
-        if REMEMBER_ON:  # (switched off for now: domino_companion.REMEMBER_ON)
+        if REMEMBER_ON:  # off for now (domino_companion.REMEMBER_ON)
             f.row(None, self.tick(f.page, "settings.domino_remember", self.app.domino_remember,
                                   self.app.schedule_autosave), tip=tr("settings.domino_remember_hint"))
         f.row(None, self.tick(f.page, "settings.domino_onion", self.app.domino_onion, self.app.schedule_autosave),
@@ -894,9 +872,9 @@ class SettingsWindow(tk.Toplevel):
         f.head(tr("settings.language_tab"))
         found = lang.languages()
         saved = lang.read_language()
-        if saved not in dict(found):  # (its file was removed: shown as its code, still the saved pick)
+        if saved not in dict(found):  # its file was removed: shown as its code, still the saved pick
             found.append((saved, saved))
-        self.language_codes = codes = [c for c, _ in found]  # (picked by place in the list: names can be alike)
+        self.language_codes = codes = [c for c, _ in found]  # picked by place in the list: names can be alike
         names = [n for _, n in found]
         var = self.language_var = tk.StringVar(value=names[codes.index(saved)])
         box = self.language_box = f.row(tr("language.pick"), ttk.Combobox(
@@ -904,11 +882,11 @@ class SettingsWindow(tk.Toplevel):
             tip=tr("language.tip"))
         letter_jump(box)
         note = self.language_note = f.note(colour=look.WARN, under=True)
-        if saved != lang.LANGUAGE:  # (picked before, not put on yet: said for as long as it's true)
+        if saved != lang.LANGUAGE:  # picked before, not yet put on: said while that stays true
             note.config(text=tr("language.restart"))
         else:
             note.grid_remove()
-        for file, (why, line) in sorted(lang.problems.items()):  # (warnings stay whole: they say what to fix)
+        for file, (why, line) in sorted(lang.problems.items()):  # warnings stay whole: they say what to fix
             f.note(tr("language.broken", file=file, line=line) if why == "line" else
                    tr("language.bad_name", file=file) if why == "name" else tr("language.unreadable", file=file),
                    colour=look.WARN)
@@ -931,8 +909,8 @@ class SettingsWindow(tk.Toplevel):
         box.bind("<<ComboboxSelected>>", picked)
 
     def make_template(self):
-        """Start a translation: a copy of the English texts beside Spiderweb, and its folder opened. One made before
-        is only replaced when the user says so (No = its folder opened as it is)."""
+        """Start a translation: copies the English texts beside Spiderweb and opens the folder; one made before is only
+        replaced when the user says so."""
         if os.path.isdir(lang.template_path()) and not messagebox.askyesno(
                 tr("settings.title"), tr("language.template_replace"), parent=self):
             open_path(lang.OWN)
@@ -940,7 +918,7 @@ class SettingsWindow(tk.Toplevel):
         try:
             path = lang.make_template()
         except OSError:
-            blocked = os.path.isfile(lang.OWN)  # (a file named lang where the folder goes)
+            blocked = os.path.isfile(lang.OWN)  # a file named lang where the folder goes
             messagebox.showerror(tr("settings.title"), tr("language.template_blocked" if blocked else
                                                           "language.template_failed"), parent=self)
             return
@@ -949,29 +927,29 @@ class SettingsWindow(tk.Toplevel):
     # ------------------------------------------------------------ sound (MIDI out + Built-in BASSMIDI)
 
     def build_sound(self, f):
-        """MIDI out (the same choice as the side panel's) and, while Built-in BASSMIDI is picked, its settings."""
+        """MIDI out choice and, while Built-in BASSMIDI is picked, its settings."""
         app, page = self.app, f.page
         f.head(tr("settings.head_playback"))
-        from window.app_playback import STOP_MODES  # ("When playback stops", user 2026-11-23: like Domino's)
+        from window.app_playback import STOP_MODES  # When playback stops (user 2026-11-23: like Domino's)
         stop_names = {k: tr("settings.stop_" + k) for k in STOP_MODES}
         self.stop_var = tk.StringVar(value=stop_names.get(app.stop_mode.get(), stop_names["stay"]))
         stop = f.row(tr("settings.row_stop"), ttk.Combobox(page, textvariable=self.stop_var, state="readonly",
                                                            values=list(stop_names.values())), tip=tr("settings.stop_tip"))
-        stop.bind("<<ComboboxSelected>>", lambda e: (  # (read by place: translations)
+        stop.bind("<<ComboboxSelected>>", lambda e: (  # read by place: translations
             app.stop_mode.set(STOP_MODES[max(0, stop.current())]), app.schedule_autosave()))
-        # (MIDI out under it, user 2026-12-23: right above the picked one's own settings)
+        # MIDI out under it (user 2026-12-23): right above the picked one's own settings.
         f.head(tr("settings.head_midi_out"))
         dev = self.midi_box = f.row(tr("settings.row_midi_out"), ttk.Combobox(page, textvariable=app.midi_device,
                                                                      state="readonly", values=devices(), width=30))
         keep_width(dev)
         letter_jump(dev)
-        dev.configure(postcommand=lambda: dev.configure(values=devices()))  # (re-listed when it opens)
+        dev.configure(postcommand=lambda: dev.configure(values=devices()))  # re-listed when it opens
         self.builtin_off = f.note(tr("settings.builtin_off"), under=True)
         self.builtin_title = f.head(tr("bs.title"))
-        self.sound_sep = page.grid_slaves(row=f.r - 1, column=0)[0]  # (the heading's line: hidden with it)
+        self.sound_sep = page.grid_slaves(row=f.r - 1, column=0)[0]  # the heading's line: hidden with it
         panel = app.builtin_window = f.span(BuiltinPanel(page, app))
         panel.bind("<Destroy>", lambda e: e.widget is panel and setattr(app, "builtin_window", None), add="+")
-        # (Maestro: its sound settings are in its own window, a profile for Spiderweb; user 2026-11-01)
+        # Maestro: its sound settings are in its own window (user 2026-11-01).
         self.maestro_title = f.head(tr("maestro.title"))
         self.maestro_sep = page.grid_slaves(row=f.r - 1, column=0)[0]
         self.maestro_btn = f.row(None, ttk.Button(page, text=tr("maestro.open"), command=self.maestro_settings),
@@ -980,7 +958,7 @@ class SettingsWindow(tk.Toplevel):
         self.show_builtin()
 
     def maestro_settings(self):
-        """Maestro's window for Spiderweb's profile (it needs an open engine: opened as Play would)."""
+        """Opens Maestro's own window for Spiderweb's profile (needs an open engine, as Play does)."""
         out = self.app.out
         err = out.open(MAESTRO)
         if err is None and not out.handle.show_settings():
@@ -990,8 +968,7 @@ class SettingsWindow(tk.Toplevel):
             messagebox.showerror(tr("settings.title"), err, parent=self)
 
     def show_builtin(self):
-        """Built-in BASSMIDI's settings while it's the MIDI out, Maestro's button while that is, else a line saying
-        they're for them."""
+        """Shows the panel for the picked MIDI out (BASSMIDI, Kestrel, Ahead) or Maestro's button, else a note."""
         dev = self.app.midi_device.get()
         on = dev in (BUILTIN, KESTREL, AHEAD)
         for w in (self.sound_sep, self.builtin_title, self.app.builtin_window):
@@ -1005,7 +982,7 @@ class SettingsWindow(tk.Toplevel):
             self.maestro_note.config(text=tr("maestro.version", v=v, tested=maestro.TESTED) if v
                                      else tr("playback.maestro_failed"))
         self.builtin_off.grid_remove() if on or mo else self.builtin_off.grid()
-        if on:  # (Kestrel (GPU), Rendered ahead: their own rows instead, the soundfont list shared)
+        if on:  # Kestrel (GPU) and Rendered ahead get their own rows; the soundfont list is shared.
             which = {KESTREL: "kestrel", AHEAD: "ahead"}.get(dev, "builtin")
             self.builtin_title.config(text=tr({"kestrel": "ks.title", "ahead": "ra.title"}.get(which, "bs.title")))
             self.app.builtin_window.show_for(which)
@@ -1013,8 +990,7 @@ class SettingsWindow(tk.Toplevel):
     # ------------------------------------------------------------ size, font, text size (look.apply_size)
 
     def build_size(self, f):
-        """Size / Font / Text size: saved at once, put on at the next start (an orange line says so while what's
-        saved isn't what's showing)."""
+        """Size / Font / Text size: saved at once, used at next start (orange line until then)."""
         page = f.page
         f.head(tr("settings.head_size"))
         self.size_names = {k: tr("look.size_system") if k == "system" else f"{k} %" for k in look.SIZES}
@@ -1029,7 +1005,8 @@ class SettingsWindow(tk.Toplevel):
         self.edge_var = tk.StringVar(value=self.edge_names[button_look.read_edge()])
         self.lines_names = {k: f"{k} px" for k in look.LINE_WIDTHS}
         self.lines_var = tk.StringVar(value=self.lines_names[look.read_lines()])
-        families = [f for f in tkfont.families(self) if not f.startswith("@")]  # (@ = sideways fonts)
+        families = [f for f in tkfont.families(self) if not f.startswith("@")]  # names starting with @ are sideways
+        # fonts
         rows = (("look.size", self.size_var, list(self.size_names.values()), 18, "look.size_tip"),
                 ("look.font", self.font_var, [self.font_default] + sorted(set(families), key=str.lower), 24,
                  "look.font_tip"),
@@ -1043,7 +1020,7 @@ class SettingsWindow(tk.Toplevel):
             box = self.look_boxes[label] = ttk.Combobox(row, textvariable=var, values=values, state="readonly",
                                                         width=width)
             if label == "look.font":
-                keep_width(box)  # (font names)
+                keep_width(box)  # font names are long: keep the box wide
             box.pack(side="left")
             box.bind("<<ComboboxSelected>>", lambda e: self.save_size())
             Tooltip(box, tr(tip))
@@ -1058,8 +1035,8 @@ class SettingsWindow(tk.Toplevel):
         self.build_preview(f)
 
     def build_preview(self, f):
-        """Pieces that work but change nothing else (user: tick, open the dropdown, step / type the number), drawn
-        with the picked Size / Font / Text size at once, while the rest of the app waits for the restart. Own styles ("Preview.T..."), so the real widgets never change."""
+        """Preview pieces that change nothing else (user: tick, open the dropdown, step / type the number), drawn with
+        the picked Size / Font / Text size at once."""
         box = self.preview = f.span(ttk.LabelFrame(f.page, text=tr("look.preview"), padding=(10, 6, 10, 8)),
                                     pady=(8, 0))
         Tooltip(box, tr("look.preview_tip"))
@@ -1082,7 +1059,7 @@ class SettingsWindow(tk.Toplevel):
         drop = self.pv_widgets[2]
         drop.set(tr("look.preview_drop"))
         drop.bind("<<ComboboxSelected>>", lambda e: drop.selection_clear())
-        try:  # (its open list in the preview's font too)
+        try:  # the open list in the preview's font too
             self.tk.call(self.tk.call("ttk::combobox::PopdownWindow", drop) + ".f.l", "configure", "-font",
                          self.pv_fonts["text"])
         except tk.TclError:
@@ -1090,15 +1067,13 @@ class SettingsWindow(tk.Toplevel):
         self.pv_widgets[3].set("120")
         for k, w in enumerate(self.pv_widgets):
             w.pack(side="left", padx=(0 if k == 0 else 8, 0))
-        # each style's own paddings + arrow sizes, to grow / shrink with the picked Size (the tick box's square has
-        # no size setting: it stays)
+        # each style's own paddings and arrow sizes grow with the picked Size (the tick box keeps its square)
         self.pv_sizes = {}
         self.show_preview()
 
     def show_preview(self):
-        """The preview pieces at the picked size: fonts in pixels for the picked scaling (Tk's own is fixed
-        until the restart), paddings and arrows grown by as much; the button, dropdown and number box in the picked
-        Button style (own styles "Pv<Style>.T...", made the first time it's picked)."""
+        """Preview fonts and paddings at the picked size; fonts in pixels (Tk's own are fixed until restart); each
+        Button style gets its own styles, made the first time it's picked."""
         size, family, text = self.picked_size()
         dpi = look.SCREEN_DPI if size == "system" else 96 * size / 100
         ratio = dpi / self.winfo_fpixels("1i")
@@ -1109,18 +1084,19 @@ class SettingsWindow(tk.Toplevel):
         st = ttk.Style(self)
         style = button_look.shown_style(self.picked_button())
         edge = self.picked_edge()
-        self.look_edge_box.config(state="disabled" if style == "system" else "readonly")  # (it can't change those)
+        self.look_edge_box.config(state="disabled" if style == "system" else "readonly")  # the system style has no edge
+        # setting
         greyed_why(self.look_edge_box, tr("settings.why_system_edges"))
         target = f"Pv{style.title()}{edge}."
         kinds = ("TButton", "TCheckbutton", "TCombobox", "TSpinbox")
-        if target not in self.pv_sizes:  # (made the first time this style is picked; its own paddings kept)
+        if target not in self.pv_sizes:  # made the first time this style is picked; its own paddings kept
             if style != "system":
                 button_look.dress(st, target, style, look.parts())
             else:
                 button_look.system_colours(st, target)
             button_look.put_on(self, st, target, style, look.parts(), kinds, edge)
 
-            def usual(name, option):  # (Tk's own clam values for its styles: the system's theme may be running)
+            def usual(name, option):  # Tk's own clam values: the system's theme may be running
                 if style == "system":
                     return st.lookup(target + name, option)
                 own = st.configure(target + name, option)
@@ -1132,15 +1108,13 @@ class SettingsWindow(tk.Toplevel):
             w.configure(style=target + name)
         for name, (pad, arrow) in self.pv_sizes[target].items():
             if pad not in ("", None):
-                parts = pad if isinstance(pad, (tuple, list)) else self.tk.splitlist(str(pad))  # (Tk 9: a list)
+                parts = pad if isinstance(pad, (tuple, list)) else self.tk.splitlist(str(pad))  # Tk 9: a list
                 st.configure(target + name, padding=[round(self.winfo_fpixels(str(p)) * ratio) for p in parts])
             if arrow not in ("", None) and name in ("TCombobox", "TSpinbox"):
                 st.configure(target + name, arrowsize=round(self.winfo_fpixels(str(arrow)) * ratio))
 
     def font_search(self):
-        """The Font box can be typed in (user): the list keeps only the fonts holding what's typed (starting with
-        it first), Enter takes the one typed or the first left; leaving the box with a font not in the list (or
-        Escape) puts the saved one back."""
+        """Font box can be typed in (user): narrows the list; Enter takes a font, a non-font puts the saved one back."""
         box = self.look_font_box
         box.config(state="normal")
 
@@ -1171,17 +1145,17 @@ class SettingsWindow(tk.Toplevel):
             box.config(values=self.font_values)
             return "break"
 
-        def left(e):  # (focus going into its own open list doesn't count)
+        def left(e):
             def check():
                 focus = self.tk.call("focus")
                 if not str(focus).startswith(str(box)):
                     if self.font_var.get() not in self.font_values:
                         back()
-                    else:  # (a whole name typed: the whole list back too)
+                    else:
                         box.config(values=self.font_values)
             self.after_idle(check)
 
-        self.font_jump = letter_jump(box)  # (typing while its list is open jumps to the first font with those letters)
+        self.font_jump = letter_jump(box)
         box.bind("<KeyRelease>", typed)
         box.bind("<Return>", enter)
         box.bind("<KP_Enter>", enter)
@@ -1191,7 +1165,7 @@ class SettingsWindow(tk.Toplevel):
                                                      self.save_size()))
 
     def picked_size(self):
-        """(size, font, text) as picked in the three lists (a font half typed: the saved one)."""
+        """Returns (size, font, text) from the three lists; a font not in the list falls back to the saved one."""
         size = self.picked("look.size", self.size_names, self.size_var)
         family = self.font_var.get()
         if family not in self.font_values:
@@ -1201,8 +1175,8 @@ class SettingsWindow(tk.Toplevel):
         return size, family, text
 
     def picked(self, label, names, var):
-        """The key of the choice picked in a Look row: by its place in the list (two translated alike stay apart),
-        else by its word."""
+        """Key of the choice picked in a row: by its place in the list (translations alike stay apart), else by its
+        shown word."""
         i = self.look_boxes[label].current() if label in getattr(self, "look_boxes", {}) else -1
         return list(names)[i] if 0 <= i < len(names) else next(k for k, n in names.items() if n == var.get())
 
@@ -1217,7 +1191,7 @@ class SettingsWindow(tk.Toplevel):
 
     def save_size(self):
         size, family, text = self.picked_size()
-        if self.font_var.get() in self.font_values:  # (not half typed, e.g. after Reset: the whole font list back)
+        if self.font_var.get() in self.font_values:  # whole font list back unless a name is half typed
             self.look_font_box.config(values=self.font_values)
         try:
             settings.put("look", "size", size)
@@ -1228,14 +1202,14 @@ class SettingsWindow(tk.Toplevel):
             settings.put("look", "lines", self.picked_lines())
         except OSError:
             messagebox.showerror(tr("look.title"), tr("look.not_saved"), parent=self)
-        if look.LINES != self.picked_lines():  # (shown at once in the piano roll: no restart)
+        if look.LINES != self.picked_lines():  # shown at once in the piano roll, no restart
             look.LINES = self.picked_lines()
             self.app.roll.request_redraw()
         self.show_size_note()
         self.show_preview()
 
     def reset_size(self):
-        """Size, Font, Text size and Buttons back to the usual ones (the look and note colours stay)."""
+        """Size, font, text and button look back to the usual; colours stay."""
         self.size_var.set(self.size_names["system"])
         self.font_var.set(self.font_default)
         self.text_var.set(self.text_names["normal"])
@@ -1262,7 +1236,6 @@ class SettingsWindow(tk.Toplevel):
                                                                          state="readonly", width=24)),
                              tip=tr("palette.tip"))
         self.pal_box.bind("<<ComboboxSelected>>", lambda e: self.pick_palette())
-        # the colours, each over its MIDI channel's number (click one to change it)
         s = self.swatch_size = round(22 * self.app.scale)
         self.number_h = round(16 * self.app.scale)
         r = f.r
@@ -1293,7 +1266,7 @@ class SettingsWindow(tk.Toplevel):
         return tr("palette.default") if name == palettes.DEFAULT else name
 
     def show_palettes(self):
-        """The list, the one in use, its colours; Rename / Delete only for the user's own."""
+        """Fills the palette list and swatches; Rename / Delete only for own palettes."""
         names = palettes.names_newest()
         self.pal_names = {self.shown_name(n): n for n in names}
         set_names(self.pal_box, list(self.pal_names)[:1], list(self.pal_names)[1:])
@@ -1302,23 +1275,24 @@ class SettingsWindow(tk.Toplevel):
         own = ["!disabled"] if now != palettes.DEFAULT else ["disabled"]
         self.palette_rename.state(own)
         self.palette_delete.state(own)
-        for b in (self.palette_rename, self.palette_delete):  # (QoL H)
+        for b in (self.palette_rename, self.palette_delete):
             greyed_why(b, tr("settings.why_default_palette"))
         c, s = self.swatches, self.swatch_size
         c.delete("all")
         colours = palettes.colours_of(now)
-        for ch, k in enumerate(palettes.ORDER):  # (by channel: channel 10's colour is the palette's 16th)
+        for ch, k in enumerate(palettes.ORDER):  # channel order, not palette order: channel 10 is the palette's 16th
+        # colour
             fill, edge = colours[k]
             x = ch * (s + 3)
             c.create_rectangle(x + 1, 1, x + s, s, fill=fill, outline=edge, width=2)
             c.create_text(x + s / 2, s + 2 + self.number_h / 2, text=str(ch + 1),
                           fill=look.LABEL, font=look.font(8))
 
-    # editing: Default itself never changes, so an edit on it first makes a copy (asks its name)
+    # Default never changes: an edit first makes a named copy.
 
     def change_colours(self, make):
-        """make(colours) -> the new colours, None = no change; saved and shown at once. On Default the colours are
-        picked first, then the copy's name asked (a cancelled colour picker makes no copy)."""
+        """make(colours) gives new colours or None; saved and shown at once. On Default a copy is made, named after the
+        colours are picked."""
         try:
             now = palettes.picked()
             colours = make(palettes.colours_of(now))
@@ -1356,8 +1330,7 @@ class SettingsWindow(tk.Toplevel):
         self.change_colours(lambda colours: palettes.random_colours())
 
     def gradient_palette(self):
-        """From a first colour to a last one across every channel (both asked; the first / last channel's now
-        to start with)."""
+        """Gradient from a first to a last colour across every channel."""
         def make(colours):
             first = colorchooser.askcolor(colours[0][0], parent=self, title=tr("palette.gradient_first"))
             if not first or not first[1]:
@@ -1377,15 +1350,15 @@ class SettingsWindow(tk.Toplevel):
         self.show_palettes()
 
     def ask_name(self, title, name, but=None, prompt=None):
-        """A palette name typed (empty / taken: said in red, the dialog stays open), None = cancelled."""
+        """Typed palette name, None if cancelled; empty or taken names keep the dialog open."""
         return ask_name(self, title, prompt or tr("palette.name_ask"), name,
                         check=lambda n: tr("palette.name_taken", name=n) if palettes.taken(n, but) else None)
 
     def new_palette(self):
-        """A new palette: a copy of the one in use (its colours are changed later), picked."""
+        """New palette: a copy of the one in use, then picked."""
         now = palettes.picked()
         k = 2
-        while now != palettes.DEFAULT and palettes.taken(f"{now} {k}"):  # (the first number not taken)
+        while now != palettes.DEFAULT and palettes.taken(f"{now} {k}"):  # first free number
             k += 1
         name = self.ask_name(tr("palette.new_title"), "" if now == palettes.DEFAULT else f"{now} {k}")
         if name is None:
@@ -1421,7 +1394,7 @@ class SettingsWindow(tk.Toplevel):
                     parent=self)):
                 return
             palettes.apply(palettes.colours_of(palettes.DEFAULT), self.app)
-        except system.BinError:  # (in use: nothing deleted, hunt 2026-11-24)
+        except system.BinError:  # in use: nothing deleted
             messagebox.showerror(tr("palette.title"), tr("palette.bin_in_use", name=now), parent=self)
         except OSError as e:
             messagebox.showerror(tr("palette.title"), tr("palette.not_saved", e=e), parent=self)

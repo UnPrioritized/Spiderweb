@@ -21,14 +21,14 @@ from notes.bezier import anchor_count, fit, sample
 from notes.smooth import smooth_path
 from notes.tumour import LINE_KINDS
 
-FREE_TOLERANCE = 0.08  # how closely a freehand stroke's curve follows it, in keys (as the piano roll looks)
+FREE_TOLERANCE = 0.08  # in keys (as the piano roll shows)
 
 
 def to_bezier(sh, k):
-    """The shape as (curve points, sharp anchors). k = beats per key on screen (for fitting freehand strokes)."""
+    """The shape as (curve points, sharp anchors); k = beats per key on screen."""
     pts = [tuple(p) for p in sh["pts"]]
     kind = sh["kind"]
-    if sh.get("shape") or sh.get("pattern"):  # its formulas become ordinary anchors
+    if sh.get("shape") or sh.get("pattern"):  # formulas baked to plain anchors first
         from notes.pattern import baked
         got = baked(sh)
         return got["pts"], got["sharp"]
@@ -44,7 +44,6 @@ def to_bezier(sh, k):
         sharp = []
         got = fit([(b / k, p) for b, p in pts], FREE_TOLERANCE, sharp)
         return [[b * k, p] for b, p in got], sharp
-    # line / polyline: straight pieces, corners at every point
     out = line_bezier(pts[0], pts[1])
     for a, b in zip(pts[1:], pts[2:]):
         out += line_bezier(a, b)[1:]
@@ -57,7 +56,7 @@ def reversed_bezier(pts, sharp):
 
 
 def reversed_tumour(tm):
-    """Tumour settings for the line run the other way round: same bumps (sides, range and graphs turned round)."""
+    """Tumour settings for the line run backwards: sides, range and graphs turned round."""
     if not tm:
         return tm
     tm = json.loads(json.dumps(tm))
@@ -69,11 +68,8 @@ def reversed_tumour(tm):
 
 
 class NearEnds:
-    """The pieces join_shapes still has to put on the chain, found by their two ends (a, b) in a grid. pick gives
-    the piece the one-by-one look through every piece gave (speed hunt 2026-10-29: 4,000 lines ~5 s): the first
-    one found nearer than the best so far by more than TIE, in the pieces' order, each piece's ends in the order
-    tail-a, tail-b, head-b, head-a. Only distances in the nearest run (each within TIE of the one before) can take
-    part in that, so only those are looked at, in that order."""
+    """Pieces still to join, found by their ends in a grid. pick: nearest piece to the chain's ends; ties go to the
+    first in order."""
     TIE = 1e-12
 
     def __init__(self, ends):
@@ -91,12 +87,12 @@ class NearEnds:
         return math.floor(p[0] / self.cell), math.floor(p[1] / self.cell)
 
     def pick(self, head, tail):
-        """(piece number, at_end, flip) for the chain's head and tail, and that piece taken out."""
+        """(piece number, at_end, flip) for the chain's ends; that piece is taken out."""
         found = set()
         keys = [self.key(head), self.key(tail)]
         r = 0
         while True:
-            if 8 * r > len(self.grid):  # (rings wider than the pieces left: all of them)
+            if 8 * r > len(self.grid):  # past the grid's size: take them all
                 found = {n for got in self.grid.values() for n in got}
                 every = True
             else:
@@ -112,7 +108,7 @@ class NearEnds:
                     if d > top + self.TIE:
                         break
                     top = d
-                if every or (r - 1) * self.cell > top + self.TIE:  # (pieces not found are further than that)
+                if every or (r - 1) * self.cell > top + self.TIE:  # nothing unfound can be nearer
                     break
             r += 1
         best = None
@@ -124,7 +120,7 @@ class NearEnds:
         n = best[1]
         for p in self.ends[n]:
             got = self.grid.get(self.key(p))
-            if got is not None:  # (both ends in one cell: gone with the first)
+            if got is not None:  # a cell may be empty already (both ends share it)
                 got.discard(n)
                 if not got:
                     del self.grid[self.key(p)]
@@ -137,8 +133,8 @@ class NearEnds:
 
 
 def join_shapes(shapes, k, touch):
-    """One Curve shape from the shapes (in the order they're listed; the first one's velocity and last-note
-    settings). touch(p, q): whether two ends count as touching. None if fewer than two can be joined."""
+    """One Curve from the shapes, in list order (first one's velocity, last-note). touch(p, q): ends touch? None if
+    under two."""
     shapes = [sh for sh in shapes if sh["kind"] in LINE_KINDS]
     if len(shapes) < 2:
         return None
@@ -150,7 +146,7 @@ def join_shapes(shapes, k, touch):
     chain = [parts[0]]
     ends = NearEnds([(p["pts"][0], p["pts"][-1]) for p in parts[1:]])
     while ends.left:
-        # the nearest end to either end of the chain (turned round if that's nearer)
+        # turned round when that end is nearer
         i, at_end, flip = ends.pick(chain[0]["pts"][0], chain[-1]["pts"][-1])
         p = parts[1 + i]
         if flip:
@@ -160,14 +156,15 @@ def join_shapes(shapes, k, touch):
             chain.append(p)
         else:
             chain.insert(0, p)
-    # put the chain together: touching ends become one point (the later piece moves onto it), others get a gap
+    # touching ends merge (the later piece moves onto it); others get a gap
     pts, sharp, gaps, splits = [list(p) for p in chain[0]["pts"]], list(chain[0]["sharp"]), [], []
     for p in chain[1:]:
         last = anchor_count(pts) - 1
         q, s = p["pts"], p["sharp"]
         if touch(pts[-1], q[0]):
             d = (pts[-1][0] - q[0][0], pts[-1][1] - q[0][1])
-            q = [[x + d[0], y + d[1]] for x, y in q[:2]] + [list(pt) for pt in q[2:]]  # (its start + its handle)
+            q = [[x + d[0], y + d[1]] for x, y in q[:2]] + [list(pt) for pt in q[2:]]  # moves its start and first
+            # handle
             pts += q[1:]
             sharp.append(last)
             splits.append(last)
@@ -185,13 +182,12 @@ def join_shapes(shapes, k, touch):
         out["sharp"] = sharp
     if gaps:
         out["gaps"] = gaps
-    set_tumours(out, [p["tm"] for p in chain], splits)  # (each shape keeps its own, so no bump moves)
+    set_tumours(out, [p["tm"] for p in chain], splits)  # each shape keeps its own bumps
     return out
 
 
 def last_points(arrays):
-    """Where "Last note: starts on it" puts its note on a line made of these pieces (engine.cached_arrays): each
-    piece's later end in time, rounded."""
+    """Each piece's later end point in time, rounded (for "Last note: starts on it")."""
     out = set()
     for a in arrays:
         if len(a):
@@ -201,9 +197,8 @@ def last_points(arrays):
 
 
 def joined_end_dot(olds, arrays, first):
-    """"Last note: starts on it" for the joined curve: on or off, whichever keeps the most of the shapes' last
-    notes where they were (a tie: the first shape's). olds: [(its end_dot, its cached arrays)]; arrays: the
-    curve's. Returns (end_dot, whether every last note stayed as it was)."""
+    """Joined curve's "Last note" dot: on or off, keeping most old last notes; a tie takes olds[0]'s dot (first). olds:
+    (dot, arrays) per shape. Returns (dot, all kept)."""
     want = set().union(*(last_points(a) for dot, a in olds if dot))
     mine = last_points(arrays)
     off, on = len(want), len(want ^ mine)
@@ -212,8 +207,7 @@ def joined_end_dot(olds, arrays, first):
 
 
 def clean_joined(sh, out):
-    """A joined curve's gaps / splits / tumours from a file into out (a cleaned curve); anything that doesn't fit
-    the curve is dropped."""
+    """Clean a joined curve's gaps, splits and tumours from a file into out; misfits are dropped."""
     from notes.tumour import clean_tumour
     last = anchor_count(out["pts"]) - 1
     try:
@@ -221,7 +215,7 @@ def clean_joined(sh, out):
         splits = sorted({int(a) for a in sh.get("splits", ()) if 0 < int(a) < last})
     except (TypeError, ValueError):
         return
-    gaps = []  # (every piece needs at least one segment of its own)
+    gaps = []  # gaps at least two segments apart: each piece keeps one
     for g in want:
         if 1 <= g <= last - 2 and (not gaps or g >= gaps[-1] + 2):
             gaps.append(g)
@@ -241,7 +235,7 @@ def is_joined(sh):
 
 
 def joined_paths(sh, tumour_path):
-    """The joined curve as one path per piece, with its tumours (tumour_path(path, tm) puts them on)."""
+    """The joined curve as one path per piece, tumours on (tumour_path(path, tm))."""
     pts = sh["pts"]
     gaps = sh.get("gaps", [])
     tms = sh.get("tumours")
@@ -251,8 +245,8 @@ def joined_paths(sh, tumour_path):
         pieces.append((a0, g))
         a0 = g + 1
     pieces.append((a0, anchor_count(pts) - 1))
-    if sh.get("shape") or sh.get("pattern"):  # formulas laid along the pieces (pattern.py), then the tumours (one
-        from notes.pattern import formed_paths  # setting for all)
+    if sh.get("shape") or sh.get("pattern"):  # formulas laid on the pieces, then one tumour setting for all
+        from notes.pattern import formed_paths
         paths = formed_paths([sample(pts[3 * p0:3 * p1 + 1], 240) for p0, p1 in pieces], sh)
         tm = shown_tumour(sh)
         return [tumour_path(path, tm) if tm and tm["on"] else path for path in paths]
@@ -277,20 +271,19 @@ def joined_paths(sh, tumour_path):
 
 
 def all_tumours(sh):
-    """Every tumour setting on the shape (a joined curve can have one per joined shape), to flip / turn them."""
+    """Every tumour setting on the shape (a joined curve has one per shape)."""
     return [tm for tm in [sh.get("tumour")] + list(sh.get("tumours") or []) if tm]
 
 
 def shown_tumour(sh):
-    """The tumour settings the tumour window shows: the shape's own, or on a joined curve whose shapes kept their own
-    ones, the first one there is."""
+    """The tumour window's setting: the shape's own, or a joined curve's first one."""
     if sh.get("tumours"):
         return next((t for t in sh["tumours"] if t), None)
     return sh.get("tumour")
 
 
 def unify_tumours(sh):
-    """A joined curve whose shapes kept their own tumours: from now on the shown one is the whole curve's."""
+    """Make a joined curve's per-shape tumours one shown setting."""
     if "tumours" in sh:
         tm = shown_tumour(sh)
         sh.pop("tumours")
@@ -304,7 +297,7 @@ def unify_tumours(sh):
 # ---------------------------------------------------------------- splitting
 
 def _cut(sh, a0, a1, tm):
-    """Anchors a0..a1 of a curve as a curve of their own (a copy of sh's other settings, tumours tm)."""
+    """Anchors a0..a1 as a curve of their own, with tumours tm."""
     out = {key: json.loads(json.dumps(v)) for key, v in sh.items()
            if key not in ("pts", "sharp", "gaps", "splits", "tumours", "tumour", "sym")}
     out["pts"] = [list(p) for p in sh["pts"][3 * a0:3 * a1 + 1]]
@@ -320,8 +313,7 @@ def _cut(sh, a0, a1, tm):
 
 
 def sections(sh):
-    """[(first anchor, last anchor, tumour settings)] of a curve: its pieces, and inside them the joined shapes that
-    kept their own tumours."""
+    """[(first anchor, last anchor, tumour settings)] per piece and per joined shape with its own tumours."""
     gaps = sh.get("gaps", [])
     tms = sh.get("tumours")
     splits = sh.get("splits", []) if tms else []
@@ -329,7 +321,7 @@ def sections(sh):
     bounds = sorted({0, last} | set(gaps) | {g + 1 for g in gaps} | set(splits))
     out, i = [], 0
     for a, b in zip(bounds, bounds[1:]):
-        if a in gaps:  # (a gap, not a piece)
+        if a in gaps:
             continue
         out.append((a, b, (tms[i] if i < len(tms) else None) if tms else sh.get("tumour")))
         i += 1
@@ -337,12 +329,11 @@ def sections(sh):
 
 
 def split_pieces(sh):
-    """A joined curve back as one curve per piece (a piece whose shapes kept their own tumours: one per shape). A
-    formula laid across all the pieces is made into ordinary anchors first, so each piece keeps its part of it."""
+    """A joined curve as one curve per piece (per shape if tumours differ); a formula across pieces is baked first."""
     parts = [_cut(sh, a, b, tm) for a, b, tm in sections(sh)]
     if (sh.get("shape") or sh.get("pattern")) and not _looks_same(sh, parts):
         from notes.pattern import baked
-        tm = shown_tumour(sh)  # (with a formula the tumours are one setting for all: joined_paths)
+        tm = shown_tumour(sh)  # one tumour setting for all, as joined_paths
         plain = dict(sh, **baked(sh), shape=None, pattern=None, tumour=tm, tumours=None, splits=None)
         plain = {key: v for key, v in plain.items() if v is not None and not (key in ("gaps", "sharp") and not v)}
         parts = [_cut(plain, a, b, tm) for a, b, tm in sections(plain)]
@@ -350,7 +341,7 @@ def split_pieces(sh):
 
 
 def _looks_same(sh, parts):
-    """Whether the parts' lines (formulas on, tumours off) are the curve's."""
+    """Whether the parts draw the curve's lines (formulas on, tumours off)."""
     import numpy as np
     bare = {"tumour": None, "tumours": None, "splits": None}
     whole = joined_paths(dict(sh, **bare), None)
@@ -360,9 +351,8 @@ def _looks_same(sh, parts):
 
 
 def set_tumours(sh, tms, splits):
-    """Give a curve one tumour setting per section (tms, in order; splits = where sections start inside a piece).
-    When they're all the same and every section is a whole piece, that's one setting for the curve (each piece
-    gets its own row of bumps either way, so it looks the same)."""
+    """One tumour setting per section (tms; splits: section starts inside a piece). Same everywhere, no splits: one
+    setting."""
     for key in ("tumour", "tumours", "splits"):
         sh.pop(key, None)
     tms = [json.loads(json.dumps(tm)) if tm else None for tm in tms]
@@ -378,8 +368,7 @@ def set_tumours(sh, tms, splits):
 
 
 def split_at(sh, a):
-    """A curve cut in two at anchor a (a joined curve's tumours go with their sections; the section that's cut is
-    shared out so its bumps stay where they were, see tumour.split_tumour). None if a is an end of a piece."""
+    """Curve cut in two at anchor a; the cut section's bumps are shared out. None if a ends a piece."""
     from notes.bezier import piece_ends
     from notes.tumour import split_tumour
     if a in piece_ends(sh):
@@ -402,14 +391,12 @@ def split_at(sh, a):
     return left, right
 
 
-LEAD_MOST = 2000  # points of the line before a piece kept at most (a Formula line can have 40,000)
-STRAIGHT = 1e-12  # (x (1 + velocity)): a point this close to the line through its neighbours adds nothing
+LEAD_MOST = 2000  # max points of the line before a piece (a Formula line can have 40,000)
+STRAIGHT = 1e-12  # tolerance x (1 + velocity): points this close add nothing
 
 
 def straight_out(pts):
-    """[[u, velocity]] without the points lying on the straight line between the ones beside them (the line reads
-    the same). A drawing sliced piece by piece passed every earlier cut's point on to the next piece's line before
-    its start (720 pieces: 720 points each, 2026-11-09). First / last points and jumps (two points on one u) stay."""
+    """[[u, velocity]] without points on the straight line between their neighbours; first, last and jumps stay."""
     if len(pts) < 3:
         return pts
     out = [pts[0]]
@@ -422,8 +409,7 @@ def straight_out(pts):
 
 
 def thin_lead(env):
-    """A piece's velocity line with straight_out on its part before its start (u < 0, plus the point it leads to):
-    older files kept every earlier cut's point there. The line reads the same everywhere."""
+    """Thins the part of a piece's velocity line before its start (u < 0) that older files filled."""
     k = next((i for i, (u, _) in enumerate(env) if u >= 0), len(env))
     if k < 2:
         return env
@@ -432,9 +418,8 @@ def thin_lead(env):
 
 
 def piece_velocity(new, old, new_span, old_span, lead=False):
-    """Give `new` (a part of `old`) the velocities it had as part of old: its own envelope over its own time span
-    (spans: (earliest, latest) beat). lead: old's envelope before new's span kept too (u < 0): a piece with a
-    velocity of its own reads a cut note's velocity where the note started, before the cut (engine)."""
+    """Give `new` (part of `old`) old's velocities over its span (earliest, latest beat). lead: old's line before the
+    span too."""
     from notes.envelope import env_values, velocity_env
     import numpy as np
     env = velocity_env(old)
@@ -446,17 +431,16 @@ def piece_velocity(new, old, new_span, old_span, lead=False):
     va, vb = (float(x) for x in env_values(env, np.array([ua, ub])))
     new.pop("vel_env", None)
     new["vel0"], new["vel1"] = int(round(va)), int(round(vb))
-    # (points ON its start too: a jump right at the cut keeps its value before it)
-    # (a first piece passes on old's own line from before old's start too)
+    # points on the start too: keeps a jump at the cut
+    # first piece: old's line from before its start too
     before = [[(u - ua) / (ub - ua), float(v)] for u, v in env if u <= ua][-LEAD_MOST:] if lead else []
     if not any(u < -1e-12 for u, _ in before):
         before = []
     before = straight_out(before + [[0.0, va]])[:-1]
-    # (old's line past the piece's end too, for a note of the piece starting there: a cut by the path can leave one;
-    # kept also where it carries the piece's last stretch on straight: the line is read flat past its last point)
+    # old's line past the end too, for a note starting there; reads flat past its last point
     after = [[(u - ua) / (ub - ua), float(v)] for u, v in env if u > ub + 1e-12][:LEAD_MOST] if lead else []
     if after and all(abs(v - vb) <= 1e-9 * (1 + abs(v)) for _, v in after):
-        after = []  # (flat on past the end: read so anyway; a flat piece keeps no line, so a new velocity reaches it)
+        after = []  # a flat piece keeps no line, so a new velocity still reaches it
     if after:
         after = straight_out([[1.0, vb]] + after)[1:]
     if inner or before or after:
@@ -466,9 +450,8 @@ def piece_velocity(new, old, new_span, old_span, lead=False):
 
 
 def join_velocity(new, olds, spans, new_span):
-    """Give `new` (olds joined) the velocities its parts had: one envelope over its time span made of each old
-    shape's own, over the time that shape covered (spans: (earliest, latest) beat of each). Where shapes cover the
-    same time, the one listed first wins; in time between shapes the velocity goes straight from one to the next."""
+    """Give `new` one envelope from the olds' own, over their spans (earliest, latest beat). Overlaps: first listed
+    wins."""
     from notes.envelope import env_at, env_values, velocity_env
     import numpy as np
     envs = [velocity_env(sh) for sh in olds]
@@ -480,10 +463,8 @@ def join_velocity(new, olds, spans, new_span):
     def value(i, t, left=False):
         a, b = spans[i]
         u = 0.0 if b - a < 1e-12 else (t - a) / (b - a)
-        # (t came from a point's u and back: a hair off it would miss a jump in the line, two points on one u, so
-        # a point this close counts as on it; then both sides of a jump are read: the value before t / after it)
-        # (the NEAREST point within that: a jump drawn as two points 1e-9 apart is two points, not one; the one after
-        # the jump was read as the one before it and Split + Join lost the jump, case 111187872)
+        # a point this close to t counts as on it; left: the value before t
+        # the nearest point within that: two points 1e-9 apart are a jump, not one
         k = bisect.bisect_left(eus[i], u - 1e-9)
         near = [j for j in (k, k + 1) if j < len(eus[i]) and abs(eus[i][j] - u) <= 1e-9]
         if near:
@@ -494,8 +475,7 @@ def join_velocity(new, olds, spans, new_span):
     times = sorted({t for a, b in spans for t in (a, b)} |
                    {a + (b - a) * u for (a, b), env in zip(spans, envs) for u, _ in env})
     pts = []
-    # (the first listed shape covering each middle: shapes started so far kept by list number, ones ended dropped
-    # as the middles go on; looking through every shape for each took 1.3 s at 4,000 lines, speed hunt 2026-10-29)
+    # first listed shape covering each middle, kept in a heap
     starts = sorted(range(len(spans)), key=lambda i: spans[i][0] - 1e-12)
     live, k = [], 0
     for ta, tb in zip(times, times[1:]):
@@ -506,7 +486,7 @@ def join_velocity(new, olds, spans, new_span):
         while live and not m <= spans[live[0]][1] + 1e-12:
             heapq.heappop(live)
         owner = live[0] if live else None
-        if owner is None:  # (no shape here: straight on to the next one)
+        if owner is None:
             continue
         for t, left in ((ta, False), (tb, True)):
             p = [(t - t0) / (t1 - t0), value(owner, t, left)]
@@ -515,7 +495,7 @@ def join_velocity(new, olds, spans, new_span):
     if not pts:
         return
     pts = [[min(1.0, max(0.0, u)), v] for u, v in pts]
-    # (points on a straight stretch aren't needed)
+    # drops points on straight stretches
     keep = [pts[0]] + [b for a, b, c in zip(pts, pts[1:], pts[2:])
                        if not (b[0] - a[0] > 1e-12 and c[0] - b[0] > 1e-12 and
                                abs((b[1] - a[1]) / (b[0] - a[0]) - (c[1] - b[1]) / (c[0] - b[0])) < 1e-9)] + [pts[-1]]
@@ -525,8 +505,7 @@ def join_velocity(new, olds, spans, new_span):
         keep.append([1.0, keep[-1][1]])
     new.pop("vel_env", None)
     new["vel0"], new["vel1"] = int(round(keep[0][1])), int(round(keep[-1][1]))
-    # (the shape that starts the joined one keeps its line from before its start too (u < 0): a piece with a velocity
-    # of its own reads a cut note's velocity where the note started, before the cut, see piece_velocity)
+    # the first shape's line from before its start too (u < 0), as piece_velocity's lead
     first = min(range(len(olds)), key=lambda i: (spans[i][0], i))
     fa, fb = spans[first]
     lead = []
@@ -539,11 +518,10 @@ def join_velocity(new, olds, spans, new_span):
 
 
 def custom_groups(sh):
-    """A custom shape's strokes in groups that touch each other (end on end or on a point), as lists of stroke
-    numbers; one group = nothing to split."""
+    """A custom shape's strokes grouped by touching ends, as lists of stroke numbers."""
     strokes = sh["strokes"]
-    key = json.dumps(strokes)  # (asked after every change, also while dragging: the same strokes = the same answer)
-    got = _groups.get(key)  # (got once: the notes may be made in a background thread too, see App.notes_made)
+    key = json.dumps(strokes)  # cached per strokes' JSON: asked during drags too
+    got = _groups.get(key)  # read once: notes can be made in a background thread
     if got is None:
         if len(_groups) > 32:
             _groups.clear()
@@ -565,8 +543,7 @@ def stroke_groups(strokes):
             group[i] = group[group[i]]
             i = group[i]
         return i
-    # (two strokes touch when one's end (a polyline's any point) is a point of the other: each point's strokes looked
-    # up once; every pair compared grew with the square, 1,000 strokes 0.7 s a right-click: audit 2026-12-06)
+    # two strokes touch when one's end lies on a point of the other; looked up per point, not per pair
     has = {}
     for i, p in enumerate(pts):
         for q in set(p):
@@ -583,14 +560,14 @@ def stroke_groups(strokes):
 
 
 def split_custom(sh):
-    """A custom shape (e.g. drawn with Live shape) as one custom shape per group of touching strokes."""
+    """One custom shape per group of touching strokes."""
     from notes.custom import refit
     from notes.hzbass import hz_up_to, left_edge
     out = []
     for g in custom_groups(sh):
         new = json.loads(json.dumps(sh))
         new["strokes"] = [new["strokes"][i] for i in g]
-        refit(new, song_beats=True)  # (a Hz bass's tones stay where they were)
+        refit(new, song_beats=True)  # Hz tones are fixed up below.
         if new.get("hz"):
             bs = [b for b, _ in new["pts"]]
             new["hz"] = hz_up_to(new["hz"], max(bs + [bs[1] + bs[2] - bs[0]]) - left_edge(new))

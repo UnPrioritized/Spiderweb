@@ -36,27 +36,27 @@ from window.widgets import (Scrub, Tooltip, bad, good, leave_box, line_up, name_
 from window.widgets_tips import greyed_why
 from window.shape_picture import peek_dropdown
 
-GAP_COLOR = look.WARN  # Fill / Spam on a shape whose outline has one gap (closed with a straight line)
-MISSING_MARK = "✕ "  # in the Shape box: a placed shape whose library shape was renamed or deleted (user, 2026-10-05)
+GAP_COLOR = look.WARN  # orange: outline gaps that Fill / Spam close
+MISSING_MARK = "✕ "  # prefix in the Shape box: library shape renamed or deleted (user 2026-10-05)
 MISSING_COLOR = look.MISSING_SHAPE
-COUNT_HELD_S = 0.03  # a number box held: a note count slower than this waits for the let go ("Counting notes…")
+COUNT_HELD_S = 0.03  # seconds: a held number box waits for the let go when a count is slower
 FILL_CHOICES = [
     ("empty", tr("panel_custom.empty"), tr("panel_custom.just_the_outline_like_lines")),
     ("fill", tr("panel_custom.fill"), tr("panel_custom.one_long_note_per_key_inside")),
     ("spam", tr("panel_custom.spam"), tr("panel_custom.the_inside_filled_with_back_to")),
     ("outline_spam", tr("panel_custom.outline_spam"), tr("panel_custom.just_the_outline_chopped_into_notes")),
-    ("nested", tr("panel_custom.nested"), tr("panel_custom.nested_tip")),  # (a Fill / Spam with sh["nested"])
-    ("tiles", tr("panel_custom.tiles"), tr("panel_custom.tiles_tip")),  # (a Fill / Spam with sh["tiles"])
-    ("ripples", tr("panel_custom.ripples"), tr("panel_custom.ripples_tip")),  # (a Fill / Spam with sh["ripples"])
+    ("nested", tr("panel_custom.nested"), tr("panel_custom.nested_tip")),
+    ("tiles", tr("panel_custom.tiles"), tr("panel_custom.tiles_tip")),
+    ("ripples", tr("panel_custom.ripples"), tr("panel_custom.ripples_tip")),
 ]
-APART_FILLS = ("fill", "spam", "nested", "tiles", "ripples")  # the choices with a Normal / Outline dropdown beside them
-PATTERN_FILLS = ("nested", "tiles", "ripples")  # (shown in the panel, not stored as sh["fill"]: sh[that name])
+APART_FILLS = ("fill", "spam", "nested", "tiles", "ripples")  # fills that get the Normal / Outline dropdown
+PATTERN_FILLS = ("nested", "tiles", "ripples")  # shown as fills, stored as sh[name] flags
 CUSTOM_NAMES = {"fill": tr("panel_custom.inside_fill"), "gate": tr("panel_custom.spam_gate"),
                 "align": tr("panel_custom.spam_start"), "ends": tr("panel_custom.spam_ends"),
                 "union": tr("panel_custom.overlaps_cancel_out"),
                 "apart": tr("panel_custom.normal_outline"), "edge": tr("panel_custom.edge_undo"),
                 "borders": tr("panel_custom.borders"), "even": tr("panel_custom.even"),
-                "edge_mode": tr("panel_custom.edge_undo")}  # (History)
+                "edge_mode": tr("panel_custom.edge_undo")}  # undo step names
 APART_CHOICES = [tr("panel_custom.normal"), tr("panel_custom.outline")]
 APART_TIP = tr("panel_custom.normal_all_its_notes_together_outline")
 APART_NEEDS = tr("panel_custom.channels_isn_t_multi_channel_now")
@@ -68,29 +68,28 @@ ALIGN_CHOICES = [
 ]
 END_CHOICES = [(value, tr("panel_custom.ends_" + value)) for value in ENDS]
 EDGE_CHOICES = [(None, tr("panel_custom.edge_band")), ("sideways", tr("panel_custom.edge_sideways"))]
-HZ_TUNED_CENTS = 1.0  # Hz bass: off by more than this from the tempo it was made for = "Tempo changed"
-HZ_SHORT = 40  # Hz bass: a gate under this many ticks wobbles between its two sizes (orange: a higher PPQ fixes it)
-HZ_WRAP = 222  # its lines under the Hz bass row start further right than the panel's other notes: wrapped sooner
+HZ_TUNED_CENTS = 1.0  # cents off the tempo a Hz bass was made for: more = Tempo changed
+HZ_SHORT = 40  # ticks: shorter Hz gates wobble (orange: a higher PPQ fixes it)
+HZ_WRAP = 222  # wrap width at 100 % scale: Hz bass rows start further right
 
 
 def hz_tool(sh):
-    """A Hz bass made with the Hz bass tool (hz["own"]): a musical tool, not a shape (user): no library shape to
-    pick and no "Overlaps cancel out" for it."""
+    """True for a Hz bass made with the Hz bass tool: a musical tool, not a shape (user)."""
     return bool((sh.get("hz") or {}).get("own"))
 
 
 def layer_picks(hz, ppq):
-    """auto_picks of every layer of a Hz bass (None when the gates aren't Auto)."""
+    """auto picks of each layer, or None unless every gate is Auto."""
     got = tuple(auto_picks(l, ppq) for l in layers_of(hz))
     return None if None in got else got
 
 
 class CustomPanel:
-    """Mixed into App."""
+    """Mixed into App: the custom shape settings panel."""
 
     def _build_custom(self):
-        """Custom shape settings: which library shape, and how the inside is filled."""
-        self._templates = {}  # custom_template's library shapes read: {name in lower case: (shape_stamp, template)}
+        """Builds the custom shape settings rows."""
+        self._templates = {}  # lower-case name: (shape_stamp, template)
         box = self.custom_box = ttk.Frame(self.settings)
         row = self.custom_shape_row = ttk.Frame(box)
         row.pack(fill="x")
@@ -98,16 +97,15 @@ class CustomPanel:
         self.shape_word.pack(side="left")
         self.custom_combo = name_list(ttk.Combobox(row, textvariable=self.custom_pick, state="readonly", width=18,
                                                     postcommand=self.refresh_custom_names))
-        # (shape names can be long: widens with the panel, Drawer… after it; user 2026-11-10)
+        # long names: the box widens with the panel (user 2026-11-10)
         self.custom_combo.pack(side="left", padx=(5, 0), fill="x", expand=True)
         self.custom_combo.bind("<<ComboboxSelected>>", lambda e: self.on_custom_pick())
-        self.custom_peek = peek_dropdown(self.custom_combo, self.scale)  # (QoL I: the highlighted shape's picture)
+        self.custom_peek = peek_dropdown(self.custom_combo, self.scale)  # picture of the highlighted shape
         b = ttk.Button(row, text=tr("panel_custom.drawer"), command=self.open_drawer)
         b.pack(side="left", padx=(4, 0))
         Tooltip(b, tr("panel_custom.drawer_tip"))
         for w in (self.shape_word, self.custom_combo):
             Tooltip(w, tr("panel_custom.shape_tip"))
-        # under the Shape box while a placed shape's library shape was renamed or deleted (not_in_library)
         self.missing_note = ttk.Label(box, text=tr("panel_custom.not_in_library"), foreground=GAP_COLOR,
                                       font=look.font(8), wraplength=int(300 * self.scale), justify="left")
         row = self.custom_fill_row = ttk.Frame(box)
@@ -120,59 +118,55 @@ class CustomPanel:
         ttk.Style(self).configure("Missing.TCombobox", foreground=MISSING_COLOR)
         pick = ttk.Frame(opts)
         pick.pack(anchor="w")
-        # one dropdown (user 2026-10-18: the radio buttons grew too tall): the plain fills, a grey line, the
-        # patterns (name_list's divider). Orange = the outline has gaps Fill / Spam close (its tip says so)
+        # one dropdown (user 2026-10-18: radio buttons grew too tall); orange = outline gaps that Fill / Spam close
         self.fill_box = name_list(ttk.Combobox(pick, state="readonly", width=12))
-        self.fill_box.keep_width = False  # (texts, not names: it fits translations like other dropdowns)
+        self.fill_box.keep_width = False  # texts, not names: the width follows translations
         self.fill_box.pack(side="left")
         self.fill_box.bind("<<ComboboxSelected>>", lambda e: self.on_fill_pick())
         self.fill_tip = Tooltip(self.fill_box, "")
-        self.fill_offered = []  # the values in the dropdown now, in order (Hz bass / text leave some out)
+        self.fill_offered = []  # values now in the dropdown, in order (Hz bass / text leave some out)
         self.apart_var = tk.StringVar(value=APART_CHOICES[0])
-        # Fill / Spam / patterns: Normal, or Outline (on a channel of its own)
+        # Normal, or Outline on a channel of its own
         self.apart_box = ttk.Combobox(pick, textvariable=self.apart_var, values=APART_CHOICES, state="readonly",
                                       width=8)
         self.apart_box.bind("<<ComboboxSelected>>", lambda e: (
             self.set_custom("apart", e.widget.current() == 1), self.roll.focus_set()))
         self.apart_tip = Tooltip(self.apart_box, APART_TIP)
-        # the rows under the choices: only the ones that do something for the chosen Inside are shown, so the
-        # panel grows as options are picked (user; show_custom_rows)
+        # rows under the choices: only those the chosen Inside uses are shown (user)
         self.custom_rows, self._custom_shown = [], None
-        self._build_nested(opts)  # (Nested / Tiles: their own rows first, panel_nested.py / panel_tiles.py)
+        self._build_nested(opts)
         self._build_tiles(opts)
         self._build_ripples(opts)
-        # with "Outline" and areas coloured in the drawer: where two colours meet is outline too
+        # with Outline: where two drawer colours meet is outline too
         self.borders_var = tk.BooleanVar(value=False)
         self.borders_box = ttk.Checkbutton(opts, text=tr("panel_custom.borders"), variable=self.borders_var,
                                            command=lambda: self.set_custom("borders", self.borders_var.get()))
         self.custom_rows.append((self.borders_box, dict(anchor="w", pady=(1, 0))))
         Tooltip(self.borders_box, tr("panel_custom.borders_tip"))
-        # more colours than a shape can have (outline and own fill count): the extra ones merged into the last
+        # more colours than a shape can hold: extras merge into the last
         self.colours_warn = ttk.Label(opts, text="", foreground=GAP_COLOR, font=look.font(8),
                                       wraplength=int(HZ_WRAP * self.scale), justify="left")
         self.custom_rows.append((self.colours_warn, dict(anchor="w")))
         g = self.gate_row = ttk.Frame(opts)
         self.custom_rows.append((g, dict(anchor="w")))
         lb = ttk.Label(g, text=tr("panel_custom.gate"))
-        lb.grid(row=0, column=0, sticky="w")  # (Gate / Ends / Start: in the Nested / Tiles rows' columns, line_up)
+        lb.grid(row=0, column=0, sticky="w")  # lines up with the Nested / Tiles columns (line_up)
         self.gate_entry = ttk.Entry(g, textvariable=self.gate_var, width=7)
         self.gate_entry.grid(row=0, column=1, sticky="w", padx=4)
         unit_word(ttk.Label(g, foreground=look.HINT), self.gate_var, "unit.ticks", "unit.tick").grid(row=0, column=2,
                                                                                                    sticky="w")
         self.gate_entry.bind("<Return>", lambda e: self.on_gate())
         leave_box(self, self.gate_entry, self.gate_var, self.on_gate)
-        self._hz_ok = None  # the shapes skip_hz was OK'd for (not asked again while they stay selected)
+        self._hz_ok = None  # shapes skip_hz was OK'd for; not asked again while selected
         Scrub(self, [(self.gate_entry, self.gate_var, self.on_gate)], GATE_STEPS, 1, 10 ** 7, label=lb)
-        # with a Range on, the gate box is orange: it's the Range's first gate, and a new number here takes it off
+        # orange with a Range: a new number typed here removes the Range
         ttk.Style(self).configure("Gap.TEntry", foreground=GAP_COLOR)
         self.gate_tip = Tooltip(self.gate_entry, "")
-        # Range (gaterange.py): the gate goes from this one to a second one across the shape, along a graph. All
-        # of it is set in its own window (user: room for more options there, not in the panel)
+        # Range: gate runs from this one to a second across the shape (gaterange.py); own window (user: more room there)
         self.range_btn = ttk.Button(g, text=tr("panel_custom.range"), command=lambda: open_range_graph(self))
         self.range_btn.grid(row=0, column=3, columnspan=3, sticky="w", padx=(8, 0))
         Tooltip(self.range_btn, tr("panel_custom.range_tip"))
-        # Hz bass: the gate is one wave of a tone (custom.py). Only the switch, Notes… and the warnings here (user);
-        # the rest is in the Hz bass window
+        # gate = one wave of a tone (custom.py); the panel keeps only the switch, Notes and warnings (user)
         h = self.hz_row = ttk.Frame(opts)
         self.custom_rows.append((h, dict(anchor="w", pady=(1, 0))))
         self.hz_var = tk.BooleanVar()
@@ -182,9 +176,9 @@ class CustomPanel:
         self.hz_notes_btn = ttk.Button(h, text=tr("panel_custom.hz_notes"), command=lambda: open_hz(self))
         self.hz_notes_btn.grid(row=0, column=1, sticky="w", padx=4)
         Tooltip(self.hz_notes_btn, tr("panel_custom.hz_notes_tip"))
-        self.hz_info = ttk.Label(opts, text="", foreground=GAP_COLOR, font=look.font(8),  # (short gates)
+        self.hz_info = ttk.Label(opts, text="", foreground=GAP_COLOR, font=look.font(8),  # short-gate warnings
                                  wraplength=int(HZ_WRAP * self.scale), justify="left")
-        self.hz_stale = ttk.Frame(opts)  # the BPM changed since: its tone is off until it's updated
+        self.hz_stale = ttk.Frame(opts)  # shown after the BPM changed: the tone is off until updated
         ttk.Label(self.hz_stale, text=tr("panel_custom.hz_stale"), foreground=GAP_COLOR, font=look.font(8),
                   wraplength=int(HZ_WRAP * self.scale), justify="left").pack(anchor="w")
         b = ttk.Button(self.hz_stale, text=tr("panel_custom.hz_update"), command=self.update_hz)
@@ -211,10 +205,10 @@ class CustomPanel:
         for value, text, tip in ALIGN_CHOICES:
             b = ttk.Radiobutton(choices, text=text, value=value, variable=self.align_var,
                                 command=lambda: self.set_custom("align", self.align_var.get()))
-            b.pack(side="left", padx=(0 if self.align_buttons else 4, 0))  # (tight: room for the dark look's)
+            b.pack(side="left", padx=(0 if self.align_buttons else 4, 0))  # tight spacing: room for the dark look
             Tooltip(b, tip)
             self.align_buttons.append(b)
-        # the smallest outline gate (custom.grow_inward): thin outline notes grow into the inside
+        # outline gate: thin outline notes grow inward (custom.grow_inward)
         o = self.edge_row = ttk.Frame(opts)
         self.custom_rows.append((o, dict(anchor="w", pady=(1, 0))))
         lb = ttk.Label(o, text=tr("panel_custom.edge"))
@@ -229,9 +223,9 @@ class CustomPanel:
         m = self.edge_mode_row = ttk.Frame(opts)
         self.custom_rows.append((m, dict(anchor="w", pady=(1, 0))))
         self.edge_mode_box = ttk.Combobox(m, values=[t for _, t in EDGE_CHOICES], state="readonly", width=15)
-        self.edge_mode_box.grid(row=0, column=1, sticky="w", padx=4)  # (under the Outline gate box)
-        # one column for the boxes: Gate, Hz bass, Ends, Start, Outline gate and the Nested / Tiles / Ripples rows;
-        # the columns after it from each pattern's own rows (all three's widest together cut Tiles off)
+        self.edge_mode_box.grid(row=0, column=1, sticky="w", padx=4)
+        # one column shared by these rows; later columns come from each pattern's own rows (all three widest together
+        # cut Tiles off)
         for table in (self.nested_table, self.tiles_table, self.ripples_table):
             line_up(table)
         line_up([], labels=[g, h, e, a, o, m] + self.nested_table + self.tiles_table + self.ripples_table)
@@ -241,8 +235,7 @@ class CustomPanel:
         self.edge_entry.bind("<Return>", lambda e: self.on_edge())
         leave_box(self, self.edge_entry, self.edge_var, self.on_edge)
         Scrub(self, [(self.edge_entry, self.edge_var, self.on_edge)], GATE_STEPS, 0, 10 ** 7, label=lb)
-        # while the box is pointed at, has the keyboard or its label is dragged: a faint line on the piano roll
-        # where the outline would reach inside (roll_draw.draw_edge_preview; user)
+        # faint preview line on the piano roll while the edge box is in use (roll_draw.draw_edge_preview; user)
         self._edge_use = set()
         for w, on, off in ((lb, "<Enter>", "<Leave>"), (self.edge_entry, "<Enter>", "<Leave>"),
                            (self.edge_entry, "<FocusIn>", "<FocusOut>"), (lb, "<ButtonPress-1>", "<ButtonRelease-1>")):
@@ -260,14 +253,13 @@ class CustomPanel:
         self.custom_info.pack(fill="x", pady=(2, 0))
 
     def refresh_custom_names(self):
-        set_names(self.custom_combo, *library_choices())  # (folders = grey headings: PLAN.md stage E)
+        set_names(self.custom_combo, *library_choices())  # folders show as grey headings
 
     def custom_template(self, name):
-        """A library shape ready to place: (strokes filling the 0..1 box, width/height as drawn, its areas coloured
-        by hand moved the same way), or None."""
+        """Library shape as (strokes in the 0..1 box, drawn width and height, areas), or None."""
         if not name:
             return None
-        now = shape_stamp(name)  # (kept until its file changes: a big shape took 0.7 s to read, on every click)
+        now = shape_stamp(name)  # cached until the file changes: reading a big shape took 0.7 s on every click
         kept = self._templates.get(name.lower())
         if kept and kept[0] == now:
             return kept[1]
@@ -279,8 +271,7 @@ class CustomPanel:
         return tpl
 
     def not_in_library(self, sh):
-        """A placed shape picked from the library whose library shape has been renamed or deleted since (it keeps
-        its own drawing, the name is only where it came from). Shapes drawn on the roll go by the tool's name."""
+        """True when a placed shape's library shape was renamed or deleted (it keeps its own drawing)."""
         name = sh.get("name", "")
         made = {t.title() for t in STROKE_TOOLS} | {tr("custom.live_drawing"), tr("hz.name")}
         if sh.get("polygon") or sh.get("text") or "notes" in sh or name in made:
@@ -288,8 +279,7 @@ class CustomPanel:
         return name.lower() not in {n.lower() for n in library_names()}
 
     def new_custom(self, strokes, b0, p0, b1, p1, areas=(), drawn=None):
-        """A library shape placed in a box. drawn: its width / height as drawn (custom_template), the proportions it
-        keeps (custom.drawn_view: in its 0..1 box one v was 1 / drawn u)."""
+        """Places a library shape in a box; drawn = its width and height as drawn, kept as its proportions."""
         sh = dict(self.defaults, kind="custom", name=self.custom_shape, strokes=copy.deepcopy(strokes),
                   **custom_settings(self.custom_defaults), pts=box_frame(b0, p0, b1, p1))
         if drawn:
@@ -299,12 +289,11 @@ class CustomPanel:
         return sh
 
     def custom_targets(self):
-        """What the custom shape panel changes: the selected custom shapes, or (with nothing selected) the
-        settings for new ones."""
+        """Shapes the custom panel changes: the selected ones, or the new-shape settings when none."""
         customs = []
         for i in sorted(self.sels):
             sh = self.shapes[i]
-            if sh.get("merge"):  # (Gate sensitive merge: both shapes it's made of, merged again after: merge.refit)
+            if sh.get("merge"):  # merged shape: its parts, via merge.refit
                 customs += [p for p in sh["merge"]["parts"]
                             if p["kind"] == "custom" and "notes" not in p and not p.get("text")]
             elif sh["kind"] == "custom":
@@ -312,34 +301,33 @@ class CustomPanel:
         return customs or ([] if self.sels else [self.custom_defaults])
 
     def hz_targets(self):
-        """What the Hz bass settings (Pitch, Gates, Update) change: custom_targets and the selected funnels."""
+        """Shapes the Hz bass settings change: custom targets plus selected funnels."""
         return self.custom_targets() + [self.shapes[i] for i in sorted(self.sels) if self.shapes[i]["kind"] == "funnel"]
 
     def sync_hz_panels(self):
-        """A Hz bass changed: the custom shape and funnel panels show it."""
+        """Refreshes both panels after a Hz bass change."""
         self.sync_custom()
         self.sync_funnel()
 
     def merge_part(self, t, parts=None):
-        """t is a drawing inside a merged shape: its settings change from the panel, its outline never (user).
-        parts: merge_part_ids() worked out once for many shapes (thousands selected: slow one at a time)."""
+        """True when t is a part of a merged shape (its outline never changes, user). parts: merge_part_ids() result,
+        passed in when checking many shapes (slow per shape)."""
         return id(t) in (self.merge_part_ids() if parts is None else parts)
 
     def merge_part_ids(self):
         return {id(p) for sh in self.shapes if sh.get("merge") for p in sh["merge"]["parts"]}
 
     def even_targets(self):
-        """What the Even steps tick changes: the custom targets but a merged shape's parts (their outline
-        never changes, user) and shapes it can't be used on."""
+        """Custom targets for the Even tick, minus merged parts (their outline never changes, user) and shapes Even
+        can't use."""
         parts = self.merge_part_ids()
         return [t for t in self.custom_targets() if id(t) not in parts and even_can(t)]
 
     def sync_even(self):
-        """The Even steps tick: the panel's first row for drawn custom shapes; greyed (its tip says why) until
-        every one has an Inside fill with a gate (user 2026-11-17: it couldn't be found before)."""
+        """Shows or greys the Even tick; greyed until every target has an Inside fill with a gate (user 2026-11-17)."""
         tgts = self.custom_targets() if self._rows["custom"] else []
         if tgts and tgts[0] is self.custom_defaults and self.tool.get() in ("text", "hz"):
-            tgts = []  # (settings for new text / Hz bass: never)
+            tgts = []  # no Even tick for new text or Hz bass settings
         parts = self.merge_part_ids() if tgts else ()
         shown = bool(tgts) and all(id(t) not in parts and even_kind(t) for t in tgts)
         usable = shown and all(even_can(t) for t in tgts)
@@ -349,15 +337,15 @@ class CustomPanel:
         self._loading = False
         self.even_tick.state(["alternate" if len(ons) > 1 else "!alternate", "!disabled" if usable else "disabled"])
         self.even_tip.text = tr("panel_custom.even_tip") + ("" if usable else tr("panel_custom.even_needs"))
-        self.even_tip.why = tr("panel_custom.even_needs").strip()  # (QoL H)
+        self.even_tip.why = tr("panel_custom.even_needs").strip()
         pack_shown(self.even_tick, shown, anchor="w", before=self.vel_row, pady=(0, 3))
-        # (on for a selected shape: no Deform row, its bends would break the even steps; user)
+        # no Deform row for a selected Even shape: its bends would break the steps (user)
         pack_shown(self.deform_box, not any(even_on(self.shapes[i]) for i in self.sels), fill="x", pady=(4, 0),
                    after=self.recolour_box)
-        return usable and True in ons  # (on: the rows it replaces hidden)
+        return usable and True in ons  # True when Even steps are usable and on: the rows it replaces are hidden.
 
     def on_even(self):
-        """Even steps ticked / unticked: one undo step for every shape it changes."""
+        """Even tick changed: one undo step for all shapes it changes."""
         if self._loading:
             return
         self.even_tick.state(["!alternate"])
@@ -370,13 +358,13 @@ class CustomPanel:
         for t in tgts:
             if value:
                 t["even"] = True
-                if t is not self.custom_defaults:  # (ticking snaps it, each corner moving least: user; the
-                    t.update(ticked(t, self.ppq))  # drawing as it was kept for unticking)
+                if t is not self.custom_defaults:  # ticking snaps corners, each moving least (user)
+                    t.update(ticked(t, self.ppq))  # keeps the drawing for unticking
             elif t is self.custom_defaults:
                 t["even"] = False
             else:
-                t.pop("even", None)  # (shapes only have it when it's on)
-                back = unticked(t)  # (the drawing as it was before the tick, user)
+                t.pop("even", None)  # only set while on
+                back = unticked(t)  # drawing from before the tick (user)
                 if back:
                     t["pts"], t["strokes"] = back
                 t.pop("even_free", None)
@@ -384,14 +372,11 @@ class CustomPanel:
         self.sync_custom()
         self.roll.focus_set()
         if value:
-            self.tips.show("even_steps", wait=True)  # (the first time: how it's edited)
+            self.tips.show("even_steps", wait=True)  # first tick: explains how it's edited
 
     def even_settle(self, remake=True):
-        """A let go on the piano roll (move, resize, a point, a stroke drawn into it), a turn / flip, an Inside
-        change: selected shapes with Even steps on have their corners snapped where the notes already show
-        them (user: "let go = the corners snap there"), in that action's own undo step (hunt 2026-11-17: a turn
-        left the landing line, the next click snapped it as a "Move"). Only a box change since the tick (no stroke
-        edited) keeps unticking able to give the drawing back. remake=False: the caller makes the notes after."""
+        """Snaps selected Even shapes' corners on a let go, turn or Inside change (user), in that action's undo step.
+        Only box changes keep unticking able to restore the drawing; remake=False: the caller remakes the notes."""
         changed = False
         for i in sorted(self.sels):
             sh = self.shapes[i] if i < len(self.shapes) else None
@@ -428,13 +413,13 @@ class CustomPanel:
         tgts = self.custom_targets()
         placed = bool(tgts) and tgts[0] is not self.custom_defaults
         tool = self.tool.get()
-        # the tools that make custom shapes: Custom shape, Circle, Polygon, and with Live shape on the drawing tools
+        # tools that make custom shapes (with Live shape, the drawing tools too)
         live = self.live.get() and tool in STROKE_TOOLS
         makes_custom = tool in ("custom", "text", "hz") or tool in BOX_TOOLS or live
-        # "last note" means nothing for custom shapes and funnels
+        # no Last note row for custom shapes and funnels
         kinds = {self.shapes[i]["kind"] for i in self.sels} or {"custom" if makes_custom else tool}
         self._rows["last"] = not kinds <= {"custom", "funnel"}
-        runs = kinds <= {"gliss"}  # (Glissando runs: Last note yes, Notes by snap no: user 11-02)
+        runs = kinds <= {"gliss"}  # Glissando runs: Last note on, Notes by snap off (user 2026-11-02)
         if runs == bool(self.by_snap_rows[0].winfo_manager()):
             for row in self.by_snap_rows:
                 if runs:
@@ -443,16 +428,15 @@ class CustomPanel:
                     row.pack(fill="x", pady=(2, 0))
         self._rows["custom"] = placed or bool(tgts and makes_custom)
         self.layout_rows()
-        even = self.sync_even()  # (on: Ends, Centred, Copy angle and Turn hidden; free turn / skew too, roll)
+        even = self.sync_even()  # Even on hides Ends, Centred, Copy angle and Turn (free turn and skew on the roll too)
         return tgts, placed, tool, live, even
 
     def _sync_custom_layout(self, tgts, placed, tool):
-        # text: no library shape to pick (its letters are the shape; a Hz bass made with the Hz bass tool is a
-        # musical tool, not a shape, user: its box is only its notes)
+        # text and Hz bass tool shapes: no library shape to pick (user: its box is only its notes)
         parts = self.merge_part_ids()
         text = (all(t.get("text") or "notes" in t or hz_tool(t) or self.merge_part(t, parts) for t in tgts) if placed
                 else tool in ("text", "hz"))
-        # pasted notes: nothing to fill either (the notes are the shape)
+        # pasted notes: no fill (the notes are the shape)
         pasted = placed and all("notes" in t for t in tgts)
         if not self.custom_fill_row.winfo_manager():
             self.custom_fill_row.pack(fill="x", before=self.custom_info)
@@ -468,7 +452,7 @@ class CustomPanel:
         self.missing_note.pack_forget()
         self.custom_fill_row.pack_forget()
         own = all(t.get("own_vel") for t in tgts)
-        if all("picture" in t for t in tgts):  # placed pictures (image_window.py)
+        if all("picture" in t for t in tgts):
             n = sum(self.note_count(t) for t in tgts)
             self.custom_info.config(text=trn("image.panel", n, value=n))
             return
@@ -481,30 +465,30 @@ class CustomPanel:
         return
 
     def _sync_custom_fill(self, tgts, placed, tool, live, text, even):
-        # gaps in the outline: Fill / Spam close them with straight lines (custom.fill_plan)
+        # gaps: Fill / Spam close them with straight lines (custom.fill_plan)
         if placed:
             name, gaps = tgts[0]["name"], max(len(gap_lines(t)) for t in tgts)
-        elif tool != "custom":  # drawn on the roll: the fill settings are for what gets drawn
+        elif tool != "custom":  # drawn on the roll: fill settings apply to what gets drawn
             name, gaps = tr("custom.live_drawing") if live else tool.title(), 0
         else:
             name, tpl = self.custom_shape, self.custom_template(self.custom_shape)
             gaps = len(open_paths(tpl[0])) if tpl else 0
         fill, gate = tgts[0]["fill"], tgts[0]["gate"]
-        # (Nested / Tiles / Ripples = a Fill / Spam with its steps / tiles / rings)
-        # (never for text or the Hz bass tool: their shapes don't take them, even when new shapes have one)
+        # Nested / Tiles / Ripples are Fill / Spam with steps, tiles or rings
+        # not for text or the Hz bass tool, even if new shapes have one
         shown = (fill if text else "nested" if nested_on(tgts[0]) else "tiles" if tiles_on(tgts[0])
                  else "ripples" if ripples_on(tgts[0]) else fill)
-        missing = placed and not text and self.not_in_library(tgts[0])  # (no shape picker: nothing to miss)
+        missing = placed and not text and self.not_in_library(tgts[0])
         self.custom_combo.config(style="Missing.TCombobox" if missing else "TCombobox")
         pack_shown(self.missing_note, missing, fill="x", pady=(2, 0), after=self.custom_shape_row)
         self._loading = True
         self.custom_pick.set(MISSING_MARK + name if missing else name)
         self.fill_var.set(shown)
-        self.gate_var.set(fmt(gate_ticks(gate, self.ppq)))  # (the whole ticks the notes use, never a fraction)
+        self.gate_var.set(fmt(gate_ticks(gate, self.ppq)))  # whole ticks only, as the notes use
         self.edge_var.set(fmt(edge_gate(tgts[0], self.ppq)))
         self.edge_entry.config(style="TEntry")
         align = tgts[0].get("align", "auto")
-        self.align_var.set("auto" if even and align == "centred" else align)  # (Centred = Auto with even steps)
+        self.align_var.set("auto" if even and align == "centred" else align)  # Centred is Auto when Even steps are on
         ends = tgts[0].get("ends", "drop")
         self.ends_box.current(ENDS.index(ends) if ends in ENDS else 0)
         rg = tgts[0].get("range")
@@ -523,27 +507,27 @@ class CustomPanel:
         self.fill_box.config(style="Gap.TCombobox" if gaps and shown in APART_FILLS else "TCombobox")
         self.fill_tip.text = texts[shown][1] + ("\n\n" + gap if gap and shown in APART_FILLS else "")
         spam = fill in SPAM_FILLS
-        hz = self.sync_hz(tgts, spam, placed)  # (Hz bass: its own gate and grid, so gate / ends / start are off)
+        hz = self.sync_hz(tgts, spam, placed)  # Hz bass has its own gate and grid: gate, ends and start off
         self.gate_entry.config(state="normal" if spam and not hz else "disabled")
         self.ends_box.config(state="readonly" if spam and not hz else "disabled")
         self.range_btn.config(state="normal" if spam and not hz else "disabled")
-        # (Hz bass needs a spam fill: Empty / Fill / patterns left out until it's unticked, user; text: no patterns)
+        # Hz bass needs a spam fill: Empty / Fill / patterns left out until unticked (user); text: no patterns
         self.fill_offered = [v for v, _, _ in FILL_CHOICES
                              if v in SPAM_FILLS or not hz and not (v in PATTERN_FILLS and text)]
         set_names(self.fill_box, [texts[v][0] for v in self.fill_offered if v not in PATTERN_FILLS],
                   [texts[v][0] for v in self.fill_offered if v in PATTERN_FILLS])
         self.fill_box.set(texts[shown][0])
-        # (in the open list too: the fills that close the gaps orange, like the box)
+        # orange in the open list too, like the box
         listed = list(self.fill_box.cget("values"))
         self.fill_box.row_colours = {listed.index(texts[v][0]): GAP_COLOR for v in self.fill_offered
                                      if gaps and v in APART_FILLS}
         self.sync_nested(tgts[0])
         self.sync_tiles(tgts[0])
         self.sync_ripples(tgts[0])
-        ranged = spam and not hz and bool(rg)  # (Range: its own grid from the shape's left edge, so no ends / start)
-        for b in self.align_buttons:  # (stretched gates fill each key exactly: where they start doesn't matter)
+        ranged = spam and not hz and bool(rg)  # Range: its own grid from the left edge, so no ends or start
+        for b in self.align_buttons:  # stretched gates fill each key, so the start doesn't matter
             b.config(state="normal" if spam and not hz and (ends != "stretch" or even) else "disabled")
-        pack_shown(self.align_buttons[2], not even, side="left", padx=(4, 0))  # (Centred: Auto with even steps)
+        pack_shown(self.align_buttons[2], not even, side="left", padx=(4, 0))
         return spam, hz, ranged
 
     def _sync_custom_apart(self, tgts, text, fill, shown, spam, hz):
@@ -553,18 +537,17 @@ class CustomPanel:
         self.apart_var.set(APART_CHOICES[apart])
         self.borders_var.set(bool(tgts[0].get("borders")))
         self._loading = False
-        lonely = apart and self.channel_mode.get() != "auto"  # (Outline without Multi channel: all one channel)
+        lonely = apart and self.channel_mode.get() != "auto"  # Outline without Multi channel: all notes on one channel
         self.apart_box.config(style="Gap.TCombobox" if lonely else "TCombobox")
         self.apart_tip.text = APART_TIP + (APART_NEEDS if lonely else "")
-        pack_shown(self.apart_box, shown in APART_FILLS, side="left", padx=(8, 0))  # (only for the ones it's for)
-        outline = fill in ("empty", "outline_spam") or apart  # (Fill / Spam: only with "Outline")
+        pack_shown(self.apart_box, shown in APART_FILLS, side="left", padx=(8, 0))
+        outline = fill in ("empty", "outline_spam") or apart  # Fill / Spam: only with Outline
         self.edge_entry.config(state="normal" if outline else "disabled")
         self._loading = True
         self.edge_mode_box.current(1 if tgts[0].get("edge_mode") == "sideways" else 0)
         self._loading = False
         self.edge_mode_box.config(state="readonly" if outline and tgts[0].get("edge") else "disabled")
         self.cancel_box.config(state="normal" if fill in ("fill", "spam") and not text else "disabled")
-        # (QoL H: greyed controls say why)
         spam_why = tr("panel_custom.why_hz") if hz else tr("panel_custom.why_spam")
         for w in (self.gate_entry, self.ends_box, self.range_btn):
             greyed_why(w, spam_why)
@@ -578,7 +561,7 @@ class CustomPanel:
     def _sync_custom_shown_rows(self, tgts, placed, text, even, name, fill, shown, ends, spam, hz, ranged, apart,
                                 outline):
         ids = {id(t) for t in tgts}
-        self.stale_ok += 1  # (notes made in the background: the last count, never waited for; their take-in syncs again)
+        self.stale_ok += 1  # background notes: last count used, never waited for
         try:
             had = self.colours_wanted
         finally:
@@ -596,7 +579,7 @@ class CustomPanel:
                 self.cancel_box: fill in ("fill", "spam") and not text,
                 self.borders_box: fill in ("fill", "spam") and apart and shown not in PATTERN_FILLS
                 and self.coloured_areas(tgts, placed, name)}
-        if even:  # (Even steps: no leftover to end, no free turn of the copies)
+        if even:  # Even steps: no leftover to end, no free turn of the copies
             rows[self.ends_row] = False
         rows.update(self.nested_row_states(tgts[0], shown == "nested", even))
         rows.update(self.tiles_row_states(tgts[0], shown == "tiles"))
@@ -615,15 +598,14 @@ class CustomPanel:
         elif not placed and not self.custom_template(name):
             info = tr("panel_custom.pick_a_shape_or_make_one")
         elif placed:
-            # (a merged shape: its own notes, not its two shapes' as they were: some rows may be "Merge leftovers")
+            # merged shape: counted as it is now, not as its two parts were
             counted = ([self.shapes[i] for i in sorted(self.sels) if self.shapes[i]["kind"] == "custom"]
                        if any(self.merge_part(t, parts) for t in tgts) else tgts)
-            # (being made in the background: counted when they're in, not made twice at once here: a Nested fill held
-            # the window 1.4 s, user's file; a number box held while counting is slow: counted at the let go,
-            # scrub_let_go: 480 Nested steps made every drag step wait for the whole fill, user 2026-11-16)
+            # a drag's slow count waits for the let go; background notes come first (user 2026-11-16: every drag step
+            # waited for a slow count)
             if self._bg_notes or self.scrubbing is True and self._count_time > COUNT_HELD_S:
                 info = tr("panel_custom.counting")
-                self.count_owed = True  # (shapes_changed syncs again once they're in)
+                self.count_owed = True  # shapes_changed syncs again when they're in
             else:
                 started = time.perf_counter()
                 total = sum(self.note_count(t) for t in counted)
@@ -632,7 +614,7 @@ class CustomPanel:
             if gaps and fill in ("fill", "spam"):
                 info += (tr("panel_custom.one_gap_in_the_outline_filled") if gaps == 1 else
                          tr("panel_custom.gaps_in_the_outline_filled_as", gaps=gaps))
-            if any(t.get("areas") for t in tgts):  # (areas coloured in the drawer: areas.py)
+            if any(t.get("areas") for t in tgts):  # areas coloured in the drawer (areas.py)
                 if fill not in ("fill", "spam"):
                     info += tr("panel_custom.areas_need_fill")
                 elif self.channel_mode.get() != "auto" and any(a[2] for t in tgts for a in t.get("areas", ())):
@@ -651,7 +633,7 @@ class CustomPanel:
         self.custom_info.config(text=info)
 
     def on_custom_pick(self):
-        """A shape picked in the box: used for new custom shapes, and swapped into the selected ones."""
+        """A shape picked in the box: used for new custom shapes and swapped into the selected ones."""
         name = self.custom_pick.get()
         tpl = self.custom_template(name)
         if not tpl:
@@ -661,7 +643,7 @@ class CustomPanel:
         parts = self.merge_part_ids()
         tgts = [t for t in self.custom_targets()
                 if t is not self.custom_defaults and not t.get("text") and "notes" not in t and not hz_tool(t)
-                and not self.merge_part(t, parts)]  # (a merged shape's outline is never changed, user)
+                and not self.merge_part(t, parts)]  # a merged shape's outline is never changed (user)
         if tgts:
             self.push_undo(name=tr("panel_custom.custom_shape"))
             for t in tgts:
@@ -669,41 +651,41 @@ class CustomPanel:
                 t.pop("areas", None)
                 if tpl[2]:
                     t["areas"] = copy.deepcopy(tpl[2])
-                t.pop("round", None)  # (the proportions it was drawn in come along, like new_custom: outline gate)
+                t.pop("round", None)  # the drawn proportions come along, like new_custom (used by the outline gate)
                 if tpl[1]:
                     t["round"] = 1 / tpl[1]
-                t.pop("polygon", None)  # (a polygon becomes that shape)
-                if t.get("fit"):  # (a fitted box hugs the new drawing)
+                t.pop("polygon", None)
+                if t.get("fit"):
                     fit_upright(t)
             self.shapes_changed()
-        if self.tool.get() in BOX_TOOLS:  # Circle / Polygon: a library shape picked = back to Custom shape
+        if self.tool.get() in BOX_TOOLS:  # Circle / Polygon: a picked library shape switches back to Custom shape
             self.tool.set("custom")
         self.sync_custom()
         self.schedule_autosave()
 
     def on_fill_pick(self):
-        """An Inside fill picked in its dropdown (the grey line between plain fills and patterns picks nothing)."""
+        """An Inside fill picked in its dropdown; the grey line between plain fills and patterns picks nothing."""
         k = name_index(self.fill_box)
         if 0 <= k < len(self.fill_offered):
             self.set_custom("fill", self.fill_offered[k])
         self.roll.focus_set()
 
     def coloured_areas(self, tgts, placed, name):
-        """Some area of these shapes (or of the library shape new ones are made of) has a colour (areas.py)."""
+        """True if an area of these shapes, or of the library shape new ones use, has a colour (areas.py)."""
         if placed:
             return any(a[2] for t in tgts for a in t.get("areas", ()))
         tpl = self.custom_template(name) if self.tool.get() == "custom" else None
         return bool(tpl and any(a[2] for a in tpl[2]))
 
     def set_custom(self, key, value):
-        """A custom shape setting (fill / gate / align / the on-off CUSTOM_FLAGS) changed in the panel."""
+        """A custom shape setting changed in the panel (fill, gate, align or a CUSTOM_FLAGS switch)."""
         if self._loading:
             return
-        if key == "fill" and value == "tiles":  # (a Fill / Spam with its tiles: panel_tiles.py)
+        if key == "fill" and value == "tiles":  # Tiles fill: panel_tiles.py
             return self.pick_tiles()
-        if key == "fill" and value == "nested":  # (a Fill / Spam with its steps: panel_nested.py)
+        if key == "fill" and value == "nested":  # Nested fill: panel_nested.py
             return self.pick_nested()
-        if key == "fill" and value == "ripples":  # (a Fill / Spam with its rings: panel_ripples.py)
+        if key == "fill" and value == "ripples":  # Ripples fill: panel_ripples.py
             return self.pick_ripples()
         tgts = self.custom_targets()
 
@@ -713,9 +695,9 @@ class CustomPanel:
                        else t.get(key) == value and not (key == "fill" and (nested_on(t) or tiles_on(t) or ripples_on(t)))
                        for t in ts)
 
-        if same(tgts):  # (nothing to change: no Hz bass warning either)
+        if same(tgts):  # nothing to change: no Hz bass warning either
             return self.sync_custom()
-        if key == "gate" or key == "fill" and value not in SPAM_FILLS:  # (a Hz bass's gate is its tone's)
+        if key == "gate" or key == "fill" and value not in SPAM_FILLS:  # a Hz bass's gate is its tone's
             tgts = self.skip_hz(tgts)
             if not tgts or same(tgts):
                 return self.sync_custom()
@@ -725,37 +707,36 @@ class CustomPanel:
         if placed:
             self.push_undo(name=CUSTOM_NAMES.get(key, key))
         for t in tgts:
-            was = dict(t)  # (as it was: a Range's bent outline is read with its own gate)
+            was = dict(t)  # as it was: a Range's bent outline is read with its own gate
             if key == "gate" and t is not self.custom_defaults and even_on(t) and not t.get("range"):
-                t["pts"], t["strokes"] = gate_stretched(t, value, self.ppq)  # (Even steps: the shape
-                # stretches, every step the same number of gates; user)
-                if t.get("even_free"):  # (unticking still gives the drawing back, stretched too)
+                t["pts"], t["strokes"] = gate_stretched(t, value, self.ppq)  # Even steps: the shape stretches, every
+                # step the same number of gates (user)
+                if t.get("even_free"):  # unticking gives the drawing back, stretched too
                     t["even_free"] = remarked(t, t["strokes"])
             t[key] = value
-            if key == "fill":  # (another Inside fill picked: no Nested steps / tiles / rings, kept for later)
+            if key == "fill":  # another fill: Nested steps, tiles and rings are shelved for later
                 shelve_patterns(t)
-            if key == "gate" and t.get("range"):  # (a new gate typed in the panel = one flat gate again, user;
-                t["range_kept"] = t.pop("range")  # kept for the Range window to bring back)
-                if t is not self.custom_defaults and even_on(t):  # (Even steps: a bent outline straight)
+            if key == "gate" and t.get("range"):  # a new gate typed in the panel = one flat gate again (user)
+                t["range_kept"] = t.pop("range")  # kept for the Range window to bring back
+                if t is not self.custom_defaults and even_on(t):  # Even steps: a bent outline goes straight
                     t["pts"], t["strokes"], free = range_restored(was, t, self.ppq)
                     if free:
                         t["even_free"] = free
             if not value and (key in ("edge", "edge_mode") or key in CUSTOM_FLAGS and t is not self.custom_defaults):
-                t.pop(key, None)  # (shapes only have them when they're on)
-        if key == "fill":  # (Spam again on a shape with Even steps ticked: snapped in this step)
+                t.pop(key, None)  # shapes only keep these keys when on
+        if key == "fill":  # Spam again with Even steps ticked: snapped in this step
             self.even_settle(remake=False)
         self.shapes_changed()
         self.sync_custom()
-        if key == "fill":  # (Colours' "Each key row" is greyed or not by the fill)
+        if key == "fill":  # Colours' "Each key row" is greyed or not by the fill
             self.sync_colours()
         if key == "fill" and value != "empty":
             self.tips.show("fill", wait=True)
 
     def skip_hz(self, tgts):
-        """Spam shapes and a Hz bass picked together: a gate / Range / Fill or Empty change leaves the Hz bass as it
-        is (user: they don't mix), after an OK / Cancel warning. [] = Cancel (or only Hz bass). Asked once (user: it
-        came at every step of a gate drag): OK holds while the same shapes stay selected, Cancel for the rest of
-        that drag / arrow-key stepping."""
+        """Returns the shapes a gate / Range / fill change goes to. Hz bass is left out after an OK / Cancel warning ([]
+        on Cancel, which holds for the rest of the drag); asked once per selection, not at every drag step (user: they
+        don't mix)."""
         rest = [t for t in tgts if not t.get("hz")]
         if len(rest) == len(tgts) or not rest:
             return rest
@@ -773,8 +754,8 @@ class CustomPanel:
         return rest if ok else []
 
     def on_gate(self, left=False):
-        """The Gate box entered (whole ticks: a fraction is rounded, user). left: the box was only left, so nothing
-        happens unless its number was changed (several shapes with different gates all got the first one's)."""
+        """The Gate box entered, in whole ticks (a fraction is rounded, user). left: only on leaving, and only if the
+        number changed (else every shape gets the first one's gate)."""
         if (self._loading or str(self.gate_entry.cget("state")) == "disabled"
                 or left and unchanged(self.gate_entry)):
             return
@@ -786,21 +767,21 @@ class CustomPanel:
             bad(self.gate_entry)
             return
         self.set_custom("gate", math.floor(ticks + 0.5) / self.ppq)
-        good(self.gate_entry)  # (after: the box shows the whole ticks now)
+        good(self.gate_entry)  # the box then shows the whole ticks
 
     def commit_typing(self):
-        """A number typed in a side panel box but not entered goes to the shapes it was typed for, before the
-        selection changes (user: a click on the piano roll lost it, or gave it to new shapes; widgets.leave_box)."""
+        """A number typed but not entered goes to its shapes before the selection changes (user: a click on the piano
+        roll lost it, or gave it to new shapes)."""
         try:
             w = self.focus_get()
-        except KeyError:  # (a dropdown's list has the keyboard)
+        except KeyError:  # a dropdown's list has the keyboard
             return
         if w in self.leave_boxes:
             self.leave_boxes[w]()
 
     def edge_using(self, why, on):
-        """The outline gate box started / stopped being used (why: which way; None = its number changed): the
-        preview line on the piano roll follows what's in the box while it's valid."""
+        """The outline gate box started or stopped being used (why = which way; None = its number changed): the piano
+        roll's preview line follows the box while it's valid."""
         if why is not None:
             (self._edge_use.add if on else self._edge_use.discard)(why)
         g = None
@@ -816,7 +797,7 @@ class CustomPanel:
             self.roll.request_redraw()
 
     def on_edge(self, left=False):
-        """The smallest outline gate box (whole ticks; 0 = off). left: like on_gate's."""
+        """The smallest outline gate box in whole ticks (0 = off). left: as on_gate's."""
         if (self._loading or str(self.edge_entry.cget("state")) == "disabled"
                 or left and unchanged(self.edge_entry)):
             return
@@ -841,24 +822,22 @@ class CustomPanel:
         return bpm if 4 <= bpm <= 100000 else None
 
     def hz_span(self, sh, hz):
-        """(left edge, end) in song beats of where a Hz bass shape sounds: its box and its notes' falls."""
+        """(left edge, end) in beats where a Hz bass shape sounds: its box and its notes' falls."""
         left = left_edge(sh)
         return left, max([right_edge(sh)] + [left + sound_span(l) for l in layers_of(hz) if l.get("tones")])
 
     def hz_tempo_now(self, sh, hz=None, ppq=None):
-        """(BPM at its left edge, tempo line or None) heard under a Hz bass shape now (user 2026-10-23: it follows
-        the Conductor pane's tempo where it sits; tempo_file.heard_tempo = what plays, Keep timing parts at the tempo
-        heard before them), over its box and its notes' falls (hz: its settings, default sh["hz"]); None while the
-        BPM box holds no number. New shapes' settings (no place): the BPM box's. ppq: read at that PPQ (default the
-        project's; a glide's steps fall elsewhere at another)."""
+        """(BPM at its left edge, tempo line or None) heard under the shape now (user 2026-10-23: it follows the
+        Conductor pane's tempo). None while the BPM box holds no number; ppq: the project's by default, another PPQ
+        moves a glide's steps."""
         base = self.current_bpm()
         if base is None or sh is self.custom_defaults or not sh.get("pts") and sh.get("kind") != "funnel":
             return None if base is None else (base, None)
         left, end = self.hz_span(sh, hz or sh.get("hz") or {})
         ppq = ppq or self.ppq
         key = (tempo_key(self.tempo), base, ppq, left, end)
-        memo = self.__dict__.setdefault("_hz_now", {})  # (every redraw of the Hz window asks: thousands of steps
-        if key not in memo:                              # under a glide, worked out once)
+        memo = self.__dict__.setdefault("_hz_now", {})  # redraws ask for thousands of steps: cached
+        if key not in memo:  # worked out once, not per step
             if len(memo) > 32:
                 memo.clear()
             memo[key] = self._hz_tempo_now(base, left, end, ppq)
@@ -870,7 +849,7 @@ class CustomPanel:
             return base, None
         own = round(60_000_000 / base)
 
-        def bpm_of(us):  # (the BPM box's number where it's that tempo: an old Hz bass made at it matches exactly)
+        def bpm_of(us):  # the BPM box's number where it's that tempo (an old Hz bass made at it matches exactly)
             return base if us == own else 60_000_000 / us
         a, e = left * ppq, end * ppq
         first = [us for t, us in runs if t <= a + 1e-9][-1:] or [runs[0][1]]
@@ -879,21 +858,21 @@ class CustomPanel:
         return (steps[0][1], steps) if steps else (bpm_of(first[0]), None)
 
     def hz_retimed(self, sh, hz):
-        """hz made for the tempo heard under sh now (its "bpm" and "tempo"; a steady one: "bpm" alone)."""
+        """hz made for the tempo heard under sh now ("bpm", plus "tempo" when it moves)."""
         now = self.hz_tempo_now(sh, hz)
         if now is None:
             return hz
         out = {k: v for k, v in hz.items() if k not in ("tempo", "tempo_ppq")}
         out["bpm"] = float(now[0])
         if now[1]:
-            out["tempo"], out["tempo_ppq"] = [list(p) for p in now[1]], self.ppq  # (a copy: now is remembered)
+            out["tempo"], out["tempo_ppq"] = [list(p) for p in now[1]], self.ppq  # copy: now is cached
         return out
 
     def hz_reached(self, old, new):
-        """new's Hz settings after a Hz window edit of old: where its notes now sound past where old's did, made for
-        the tempo heard there; where old's did, the tempo it was made for (so a tempo edit there still warns)."""
+        """new's Hz settings after a Hz window edit of old: past where old sounded, made for the tempo heard there;
+        where old sounded, the tempo it was made for (so a later tempo edit still warns)."""
         hz = new["hz"]
-        ppq = hz.get("tempo_ppq") or self.ppq  # (all of it read at the PPQ its line was made at)
+        ppq = hz.get("tempo_ppq") or self.ppq  # read at the PPQ its line was made at
         now = self.hz_tempo_now(new, hz, ppq)
         if now is None or not old.get("hz"):
             return hz
@@ -901,7 +880,7 @@ class CustomPanel:
         nl, ne = self.hz_span(new, hz)
         if nl >= ol - 1e-9 and ne <= oe + 1e-9:
             return hz
-        a, e = ol - nl, oe - nl  # (where old sounded, from new's left edge)
+        a, e = ol - nl, oe - nl  # where old sounded, from new's left edge
         heard = {"tempo": now[1], "bpm": now[0]}
         at = sorted({0.0, max(a, 0.0), e, *(b for b, _ in hz.get("tempo") or () if a < b < e),
                      *(b for b, _ in now[1] or () if not a <= b < e)})
@@ -914,16 +893,15 @@ class CustomPanel:
         return out
 
     def hz_out_of_tune(self, sh):
-        """True when the tempo under a Hz bass shape isn't the one it was made for (tempo edited, or moved onto
-        another): it's out of tune until updated (not remade by itself, user)."""
+        """True when the tempo under a Hz bass shape isn't the one it was made for; stays out of tune until updated (not
+        remade by itself, user)."""
         hz = sh.get("hz")
-        # (the tempo read at the PPQ its line was made at: at another, a glide's steps and a jump's tick fall
-        # elsewhere, which is no tempo change, hunt 2026-10-23)
+        # read at the PPQ its line was made at: another PPQ moves a glide's steps, which is no tempo change
         now = self.hz_tempo_now(sh, hz, hz.get("tempo_ppq")) if hz else None
         if now is None:
             return False
-        # (compared BY SOUND where it plays now: steps left past its notes don't count, nor a step ending on another
-        # spot by a hair after a move)
+        # compared by sound where it plays now: steps past its notes don't count, nor a step ending a hair off after a
+        # move.
         left, end = self.hz_span(sh, hz)
         line = now[1] or [[0.0, now[0]]]
         cuts = sorted({0.0, *(b for b, _ in hz.get("tempo") or () if 0 < b < end - left),
@@ -939,24 +917,23 @@ class CustomPanel:
         return None if now is None else min([now[0]] + [v for _, v in now[1] or ()])
 
     def sync_hz(self, tgts, spam, placed):
-        """The Hz bass row shows tgts' settings, and the warnings (short gates, BPM changed). Returns True if Hz
-        bass is on (and the fill is a spam one)."""
-        # (new shapes never start with Hz bass, custom_settings: for them the box is off, except for the Hz bass
-        # tool, whose new notes use these settings)
+        """The Hz bass row shows tgts' settings and warnings (short gates, BPM changed). Returns True if Hz bass is on
+        (and the fill is a spam one)."""
+        # new shapes start with Hz bass off, except with the Hz bass tool
         new_off = not placed and self.tool.get() != "hz"
         hz = None if new_off else tgts[0].get("hz")
         self._loading = True
         self.hz_var.set(bool(hz))
         self._loading = False
         on = bool(hz) and spam
-        # (one made with the Hz bass tool is nothing but its notes: no switching it off, it's deleted instead)
+        # a Hz bass tool shape is only its notes: it can't be switched off, so it's deleted instead
         tool_made = placed and any(hz_tool(t) for t in tgts)
-        parts = self.merge_part_ids()  # (its Notes… window can't reach the shapes in a merged one)
+        parts = self.merge_part_ids()  # the Notes window can't reach the shapes in a merged one
         merged = placed and any(self.merge_part(t, parts) for t in tgts)
         self.hz_check.config(state="normal" if spam and not new_off and not tool_made and not merged else "disabled")
         self.hz_check_tip.text = tr("panel_custom.hz_tip") + (tr("panel_custom.hz_not_merged") if merged else "")
         self.hz_check_tip.why = (tr("panel_custom.hz_not_merged").strip() if merged else tr("panel_custom.why_hz_tool")
-                                 if tool_made else tr("panel_custom.why_spam"))  # (QoL H)
+                                 if tool_made else tr("panel_custom.why_spam"))
         self.hz_stale_on = on and any(t.get("hz") and self.hz_out_of_tune(t) for t in tgts if t is not self.custom_defaults)
         slow = self.hz_slowest(tgts[0]) if on else None
         self.hz_short_on = on and shortest_gate(dict(hz, bpm=slow or hz["bpm"]), self.ppq) < HZ_SHORT
@@ -966,7 +943,7 @@ class CustomPanel:
         return on
 
     def show_custom_rows(self, want):
-        """Shows only the rows under the Inside choices that are in want (in their own order)."""
+        """Shows only the rows under the Inside choices that are in want, in their own order."""
         shown = [w for w, _ in self.custom_rows if w in want]
         if shown == self._custom_shown:
             return
@@ -997,7 +974,7 @@ class CustomPanel:
             self.push_undo(name=tr("panel_custom.hz_bass"))
         for t, h in zip(tgts, new):
             t["hz"] = h
-            if t is not self.custom_defaults:  # (new spam shapes keep their own gate)
+            if t is not self.custom_defaults:  # new spam shapes keep their own gate
                 t["gate"] = hz_gate(h, h["bpm"])
         self.shapes_changed()
         self.sync_hz_panels()
@@ -1006,24 +983,23 @@ class CustomPanel:
         self.schedule_autosave()
 
     def set_hz(self, hz, tgts=None):
-        """Hz bass on (hz = {"key", "cents"}: the gate is worked out for the BPM now) or off (None) for the custom
-        shape panel's targets (tgts: these instead, the funnel panel's). A shape's placed tones, fixed gates and grow
-        stay as they are."""
+        """Hz bass on (hz = {"key", "cents"}; gate from the BPM now) or off (None) for tgts (default: the custom panel's
+        targets). Placed tones, fixed gates and grow stay."""
         tgts, bpm = tgts or self.custom_targets(), self.current_bpm()
         if hz and bpm is None:
             return self.sync_hz_panels()
 
         def changed(t):
-            # (Nested / Tiles / Ripples don't mix with Hz bass: switched on, they're taken off, settings kept)
+            # Nested / Tiles / Ripples don't mix with Hz bass: taken off when it's on, settings kept
             no_pattern = PATTERN_FILLS if hz else ()
             new_ones = t is self.custom_defaults
             if hz:
                 t = dict(t)
                 shelve_patterns(t)
-            if new_ones:  # (shared with the Hz bass tool: new spam shapes keep their own gate and
-                rest = {k: v for k, v in t.items() if k not in ("hz", "before_hz") + no_pattern}  # Range, user)
+            if new_ones:  # shared with the Hz bass tool: new spam shapes keep their gate
+                rest = {k: v for k, v in t.items() if k not in ("hz", "before_hz") + no_pattern}  # and Range too (user)
                 return dict(rest, hz=dict(t.get("hz") or {"auto": AUTO}, bpm=float(bpm), **hz)) if hz else rest
-            if not hz:  # (off: the spam gate and Range it had before come back, user)
+            if not hz:  # off: the spam gate and Range it had come back (user)
                 rest = {k: v for k, v in t.items() if k not in ("hz", "before_hz")}
                 was = t.get("before_hz") if t.get("hz") else None
                 if was:
@@ -1032,12 +1008,12 @@ class CustomPanel:
                         rest["range"] = rest.pop("range_kept")
                 return rest
             rest = {k: v for k, v in t.items() if k not in ("hz",) + no_pattern}
-            # (a new one: Auto gates, user; made for the tempo heard under it now)
+            # a new one: Auto gates (user); made for the tempo heard under it now
             made = self.hz_retimed(t, dict(t.get("hz") or {"auto": AUTO}, bpm=float(bpm), **hz))
             new = dict(rest, hz=made, gate=hz_gate(made, made["bpm"]))
-            if not t.get("hz"):  # (switched on: what it had is kept; a Range doesn't work with Hz bass, user)
+            if not t.get("hz"):  # switched on: its gate is kept; Range doesn't work with Hz bass (user)
                 new["before_hz"] = {"gate": t["gate"]}
-                new.pop("gate_flip", None)  # (no gate aware flip on a Hz bass: hidden it couldn't be switched off)
+                new.pop("gate_flip", None)  # no gate-aware flip on a Hz bass: once hidden it couldn't be switched off
                 if new.get("range"):
                     new["range_kept"] = new.pop("range")
                     new["before_hz"]["range"] = True
@@ -1064,9 +1040,9 @@ class CustomPanel:
         self.schedule_autosave()
 
     def set_hz_gates(self, mode, limit=None, every=False):
-        """The gates dropdown: "mixed" (exact tone), "fixed" (every gate a whole tick) or "auto" (fixed for a tone
-        held still when that's at most limit cents off, else mixed; limit None = the threshold box's, or AUTO).
-        every: the notes' own gates go too, so all of them get these (the Hz bass window's dropdown, user)."""
+        """The gates dropdown: "mixed" (exact tone), "fixed" (whole ticks) or "auto" (fixed for a tone held still within
+        limit cents, else mixed; None = the box's, or AUTO). every: notes' own gates go too (the Hz bass window's
+        dropdown, user)."""
         if mode == "auto" and limit is None:
             limit = AUTO
         want = {"fixed": True} if mode == "fixed" else {"auto": float(limit)} if mode == "auto" else {}
@@ -1088,8 +1064,7 @@ class CustomPanel:
             if own(t["hz"]):
                 t["hz"] = each_layer(t["hz"], lambda l: dict(l, tones=[{k: v for k, v in n.items() if k != "gate"}
                                                                        for n in l["tones"]]) if l.get("tones") else l)
-        # (a new threshold that gives every note the same gates as before leaves the notes as they are: nothing
-        # to make again, and the preview keeps its sound)
+        # a threshold that gives the same gates leaves the notes and their preview as they are
         if None in before or before != [layer_picks(t["hz"], self.ppq) for t in tgts]:
             self.shapes_changed()
         self.sync_hz_panels()
@@ -1126,8 +1101,8 @@ class CustomPanel:
             self.drawer.open_shape(name, strokes, areas)
 
     def save_to_library(self, sh):
-        """A custom shape's drawing (e.g. drawn live) into the shape library, under a name asked for. It keeps the
-        proportions it has on screen now."""
+        """Saves a custom shape's drawing to the shape library under a name asked for, keeping its on-screen
+        proportions."""
         live = sh["name"] == tr("custom.live_drawing")
         name = clean_name(simpledialog.askstring(tr("panel_custom.spiderweb"),
                                                  tr("panel_custom.save_the_drawing_to_the_shape"),
@@ -1138,8 +1113,8 @@ class CustomPanel:
                 tr("panel_custom.spiderweb"), tr("panel_custom.is_already_in_the_library_replace",
                                                  name=name), parent=self):
             return
-        held, held_areas, ((b0, p0), (b1, p1), (b2, p2)) = drawing_in_box(sh)  # (a fitted box: as shown in it)
-        w = math.hypot((b1 - b0) * self.roll.sx, (p1 - p0) * self.roll.sy)  # the box on screen
+        held, held_areas, ((b0, p0), (b1, p1), (b2, p2)) = drawing_in_box(sh)  # a fitted box: drawing as shown in it
+        w = math.hypot((b1 - b0) * self.roll.sx, (p1 - p0) * self.roll.sy)  # box size on screen
         h = math.hypot((b2 - b0) * self.roll.sx, (p2 - p0) * self.roll.sy)
         if w > 1e-9 and h > 1e-9:
             su, sv = (1.0, h / w) if w >= h else (w / h, 1.0)
@@ -1161,7 +1136,7 @@ class CustomPanel:
         self.status.config(text=tr("panel_custom.saved_to_the_shape_library", name=name))
 
     def use_custom(self, name):
-        """The drawer's "Use on the piano roll": new custom shapes are made of this one."""
+        """Drawer's "Use on the piano roll": the shape new custom shapes are made of."""
         self.custom_shape = name
         self.refresh_custom_names()
         self.select(None)

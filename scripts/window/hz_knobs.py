@@ -36,19 +36,18 @@ from notes.hzbass import (ARP, ARP_PATTERNS, BLEND, CHORDS, FAST, GLIDE_CURVE, G
                           TREMOLO, TREMOLO_DEPTH, VIBRATO_RATE, WAVES, FILTER_START, adsr_line, filter_line,
                           clean_extra, clean_steps, group_count, line_at, HEIGHT_FROM, height_times, height_value)
 from roll.roll_shared import NOTE_NAMES
-from window.hz_dials import COUNTS, KINDS, PERCENTS, UPDOWN, Dial, UpDown, knob_of, shown, value_of  # (moved)
+from window.hz_dials import COUNTS, KINDS, PERCENTS, UPDOWN, Dial, UpDown, knob_of, shown, value_of
 from window.hz_effects import AMOUNT, FX_COLOR
 from window.hz_steps import StepEditor
 from window.synth_look import DIM, EDGE, ENTRY, MID, PIC, Box, bright, dark_list
 from window.widgets import Scrub, Tooltip, grid_shown, read_number, unit_word
 
-PLURAL_UNITS = ("hz.synth_beats", "hz.synth_keys", "hz.synth_cents")  # (their "_one" key: for 1)
-# the LFO boxes' Rate knobs that can move by note lengths (Timing dropdown; hzbass.TIMINGS), and how a timing's rates
-# are to the plain note lengths' (1/4 = 1 a beat)
+PLURAL_UNITS = ("hz.synth_beats", "hz.synth_keys", "hz.synth_cents")  # the _one key is picked at 1
+# timing factors vs plain note lengths (1/4 = 1 beat)
 TIMED = {"vibrato_rate": "vibrato_timing", "tremolo_rate": "tremolo_timing"}
 TIMING_TIMES = {"straight": 1.0, "triplet": 1.5, "dotted": 2 / 3}
-NOTE_RATES = tuple(2.0 ** i for i in range(-4, 7))  # (times a beat: 4 bars' notes .. 1/256 notes)
-# the Wave box's modes (hzbass.MODES): their knobs (knob = mode_setting) and kinds; only the picked mode's are shown
+NOTE_RATES = tuple(2.0 ** i for i in range(-4, 7))  # rates in beats: 4 bars' notes to 1/256 notes
+# knob = mode_setting; only the picked mode's are shown
 MODE_KNOBS = {"fm": (("fm_depth", "percent"), ("fm_ratio", "ratio"), ("fm_time", "time")),
               "pulse": (("pulse_width", "width"), ("pulse_rate", "vib_rate")),
               "sync": (("sync_amount", "sync"), ("sync_time", "time")),
@@ -56,13 +55,13 @@ MODE_KNOBS = {"fm": (("fm_depth", "percent"), ("fm_ratio", "ratio"), ("fm_time",
               "crush": (("crush_amount", "percent"),)}
 MODE_NAMES = ("off",) + tuple(MODE_KNOBS)
 OSC2_KNOBS = (("shape", "percent"), ("octave", "osc_octave"), ("semi", "keys"), ("fine", "fine"), ("level", "percent"))
-# the boxes and their knobs: (knob, kind, value at the start / a middle-click); rows of boxes
+# (knob, kind, start value; a middle-click goes back to it)
 BOXES = {"volume": (("attack", "time", 0.0), ("decay", "time", 0.0), ("sustain", "percent", 1.0),
                     ("release", "time", 0.0), ("volume_boost", "percent", 0.0)),
          "wave": (("shape", "percent", 1.0), ("octave", "percent", 0.0))
          + tuple((key, kind, MODES[m][key.split("_", 1)[1]][2]) for m, knobs in MODE_KNOBS.items() for key, kind in knobs),
          "pitch": (("amount", "pitch", 0.0), ("time", "time", 0.25), ("bend_range", "range", PITCH)),
-         # (vibrato_delay is its Rise: it was called Delay first; vibrato_wait is its Delay)
+         # vibrato_delay is the Rise; vibrato_wait is the Delay
          "vibrato": (("vibrato_rate", "vib_rate", VIBRATO_RATE), ("vibrato_depth", "percent", 0.0),
                      ("vibrato_wait", "time", 0.0), ("vibrato_delay", "time", 0.0)),
          "tremolo": (("tremolo_rate", "trem_rate", 0.0), ("tremolo_depth", "percent", TREMOLO_DEPTH),
@@ -77,12 +76,12 @@ BOXES = {"volume": (("attack", "time", 0.0), ("decay", "time", 0.0), ("sustain",
          "voice": (("voices", "voices", 1.0), ("detune", "cents", 20.0), ("blend", "percent", BLEND),
                    ("random", "percent", 0.0), ("glide", "time", 0.0), ("curve", "bend", GLIDE_CURVE)),
          "arp": tuple((f"arp_{k}", k, start) for k, (_, _, start) in ARP.items()),
-         # (OSC B: its knobs, then its own Mode's, named osc2_ + OSC A's)
+         # OSC B's knobs, then its Mode's (osc2_ + OSC A's names)
          "osc2": tuple((f"osc2_{k}", kind, OSC2[k][2]) for k, kind in OSC2_KNOBS)
          + tuple((f"osc2_{key}", kind, MODES[m][key.split("_", 1)[1]][2]) for m, knobs in MODE_KNOBS.items()
                  for key, kind in knobs)}
 ROWS = (("volume", "wave", "osc2", "pitch"), ("vibrato", "tremolo", "tone", "filter", "character"), ("voice", "arp"))
-# the Effects tab's effects (hzbass.RACK, window/hz_rack.py): their knobs (knob = effect_setting) and kinds
+# knob = effect_setting, with its kind
 RACK_KNOBS = {"chorus": (("chorus_depth", "cents"), ("chorus_rate", "vib_rate")),
               "flanger": (("flanger_rate", "vib_rate"), ("flanger_depth", "percent"), ("flanger_mix", "percent")),
               "echo": (("echo_time", "time"), ("echo_repeats", "repeats"), ("echo_fade", "percent")),
@@ -97,26 +96,25 @@ COLOURS = {k: bright(v) for k, v in {
     "volume": FX_COLOR["volume"], "wave": FX_COLOR["sine"], "pitch": FX_COLOR["pitch"], "vibrato": FX_COLOR["vibrato"],
     "tremolo": FX_COLOR["tremolo"], "tone": FX_COLOR["sweep"], "character": FX_COLOR["slant"], "voice": "#3a6ee0",
     "arp": "#c0398a", "osc2": "#2f9e6e", "filter": FX_COLOR["cc_cutoff"]}.items()}
-# the lines each box writes (its header light is lit while one of them changes the sound) and its own setting
+# lines each box writes; its light is lit while one changes the sound
 BOX_LINES = {"volume": ("volume",), "wave": tuple(WAVES) + ("octave",), "pitch": ("pitch",), "vibrato": ("vibrato",),
              "tremolo": ("tremolo",), "tone": ("sweep", "wah"), "filter": ("cc_cutoff",),
              "character": ("slant", "offpitch", "noisy", "groups", "height", "height_rand")}
 BOX_EXTRA = {"wave": "mode", "voice": "voice", "arp": "arp", "osc2": "osc2"}
-# the boxes a click on the light / name switches off and on (Bypass: the lines in hz["off"], the own setting moved to
-# hz["bypass"]; the Arpeggio's click is its On instead)
+# boxes a click on the light / name switches off: lines to hz["off"], setting to hz["bypass"]; Arpeggio's click = its On
 BYPASS = OFF_BOXES
 PICTURES = {"volume": (260, 90), "wave": (200, 90), "pitch": (150, 90), "vibrato": (230, 60), "tremolo": (150, 60),
             "tone": (200, 90), "filter": (230, 90), "character": (220, 60), "voice": (230, 60), "arp": (260, 60), "osc2": (200, 90)}
-CHARACTER = ("slant", "offpitch", "noisy")  # (the Character box's lines that are just their value; Groups is counted)
+CHARACTER = ("slant", "offpitch", "noisy")  # lines that are just a value; Groups is counted, not a line
 WAVE_NAMES = ("none",) + tuple(WAVES)
-# every knob and choice where it starts; those that do nothing right now are kept in hz["kept"] (hzbass.clean_kept)
+# every knob and choice at its start; unused ones kept in hz["kept"]
 START = dict({key: start for key, (_, _, start) in KNOBS.items()}, wave="none", sweep=False, same=False,
              touching=False, legato=False, mode="off", rack=(), rack_off=(), arp_on=False, arp_pattern="up",
              arp_chord="placed", arp_scale="off", arp_root=0, vibrato_timing="free", tremolo_timing="free",
              osc2_on=False, osc2_wave="none", osc2_split=False, osc2_mode="off", osc2_a_off=False, height_from="middle",
              arp_steps=[dict(s) for s in START_STEPS], arp_count=START_COUNT)
-ARP_CHOICES = ("pattern", "chord", "scale", "root")  # (the Arpeggio box's dropdowns)
-ARP_KEYS = ARP_CHOICES + tuple(ARP) + ("steps", "count")  # (all it has)
+ARP_CHOICES = ("pattern", "chord", "scale", "root")
+ARP_KEYS = ARP_CHOICES + tuple(ARP) + ("steps", "count")
 KEEP = (tuple(KNOBS) + ("same", "touching", "osc2_split", "osc2_a_off") + tuple(f"arp_{w}" for w in ARP_CHOICES)
         + ("osc2_wave", "osc2_mode", "arp_steps", "arp_count"))
 CHOICES = {"arp_pattern": ARP_PATTERNS, "arp_chord": tuple(CHORDS), "arp_scale": ("off",) + tuple(SCALES),
@@ -125,17 +123,17 @@ CHOICES = {"arp_pattern": ARP_PATTERNS, "arp_chord": tuple(CHORDS), "arp_scale":
 
 
 def text_key(key):
-    """The knob whose name and tip a knob shows: OSC B's Mode knobs are OSC A's (osc2_fm_depth: fm_depth)."""
+    """Knob key -> the key its name and tip come from (OSC B's Mode knobs use OSC A's)."""
     return key[5:] if key.startswith("osc2_") and key.split("_")[1] in MODE_KNOBS else key
 
 
 def kept_value(key, v):
-    """A kept knob's value checked against its knob (None: no good)."""
-    if key == "arp_root":  # (a key name's number: kept as 5.0)
+    """Kept value checked for its knob; None when it doesn't fit."""
+    if key == "arp_root":
         return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v in range(12) else None
     if key == "arp_steps":
         return clean_steps(v) if isinstance(v, list) and v else None
-    if key == "arp_count":  # (a count: kept as 5.0)
+    if key == "arp_count":
         return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v in range(1, STEPS + 1) else None
     if key in CHOICES:
         return v if v in CHOICES[key] else None
@@ -149,14 +147,13 @@ def kept_value(key, v):
 
 
 def set_range(keys):
-    """The Pitch box's Amount knob turns up to `keys` (its Range) each way."""
+    """Set the Pitch Amount range to keys each way."""
     unit, _, _, steps, most = KINDS["pitch"]
     KINDS["pitch"] = (unit, -keys, keys, steps, most)
 
 
 def pitch_line(amount, time, keys=PITCH):
-    """The Pitch line from `amount` keys off (up or down) to the note's tone in `time` beats, fast first (like the
-    ready-made Drop), with the line's top `keys` up (the Range): (points, length)."""
+    """The Pitch line from `amount` keys off to the tone over `time` beats: (points, length)."""
     start = min(1.0, max(0.0, 0.5 + amount / (2 * keys)))
     if time <= 0:
         return [[0.0, 0.5]], LOOP[0]
@@ -164,19 +161,19 @@ def pitch_line(amount, time, keys=PITCH):
 
 
 def written(key):
-    """What a knob turned writes again (SynthKnobs.write): its box, or only the Range (the Pitch line kept)."""
+    """Box a turned knob writes to; bend_range means only the Range."""
     return "bend_range" if key == "bend_range" else KNOBS[key][0]
 
 
 def same_line(a, b):
-    """Two lines' points the same (to a millionth)."""
+    """Whether two lines' points match (to a millionth)."""
     def same(x, y):
         return x == y if isinstance(x, str) or isinstance(y, str) else abs(x - y) < 1e-6
     return len(a) == len(b) and all(len(p) == len(q) and all(map(same, p, q)) for p, q in zip(a, b))
 
 
 def flat(win, name):
-    """An effect's line the same all along (no amount line changing it): its value, else None."""
+    """An effect's flat value, else None (no amount line changes it)."""
     pts = win.fxl.get(name)
     if not pts or name + AMOUNT in win.fxl or max(p[1] for p in pts) - min(p[1] for p in pts) > 1e-9:
         return None
@@ -184,8 +181,7 @@ def flat(win, name):
 
 
 def read_volume(win, was):
-    """The Volume box for the lines: ({attack, decay, sustain, release}, True) when the knobs could have made them
-    (or there's no Volume line: full all along), else (about where they are, False)."""
+    """The Volume box from the lines: (knobs, made); made is False when the knobs couldn't draw them."""
     plain = {"attack": 0.0, "decay": 0.0, "sustain": 1.0, "release": 0.0}
     pts = win.fxl.get("volume")
     if not pts:
@@ -193,24 +189,23 @@ def read_volume(win, was):
     every, at = win.loops.get("volume"), win.sustains.get("volume")
     if not every or win.froms.get("volume") != "note" or at is None or "volume" in win.fits:
         return plain, False
-    # as the knobs make it: a rise from 0 first = Attack up to the next point; a fall = up to the last point
+    # a rise from 0 is Attack; a fall ends at the last point
     attack = pts[1][0] if len(pts) > 1 and pts[0][1] == 0.0 and pts[0][2:] == [-FAST] else 0.0
     attack = min(max(0.0, attack), at)
     got = {"attack": attack, "decay": at - attack, "sustain": float(line_at(pts, at)),
            "release": pts[-1][0] - at if pts[-1][0] > at + 1e-9 else 0.0}
     if same_line(adsr_line(**got)[0], pts) and "volume:amount" not in win.fxl:
         return got, True
-    top = max((p for p in pts if p[0] <= at + 1e-9), key=lambda p: p[1], default=pts[0])  # (the first highest)
+    top = max((p for p in pts if p[0] <= at + 1e-9), key=lambda p: p[1], default=pts[0])
     got = {"attack": max(0.0, top[0]), "decay": max(0.0, at - top[0]), "sustain": float(line_at(pts, at)),
            "release": max(0.0, every - at)}
-    if got["release"] <= LOOP[0] + 1e-9 and pts[-1][0] <= at + 1e-9:  # (no fall)
+    if got["release"] <= LOOP[0] + 1e-9 and pts[-1][0] <= at + 1e-9:  # no fall = no Release
         got["release"] = 0.0
     return got, same_line(adsr_line(**got)[0], pts) and "volume:amount" not in win.fxl
 
 
 def read_wave(win, was):
-    """The Wave box: ({wave, shape, octave}, made) as read_volume. No waveform = the plain tone (Shape kept as it
-    was); several, or one changing, = drawn by hand."""
+    """The Wave box: (knobs, made); no waveform = plain tone, several or changing = drawn by hand."""
     names = [n for n in WAVES if n in win.fxl]
     got = {"wave": names[0] if names else "none", "shape": was["shape"], "octave": 0.0}
     made = len(names) <= 1
@@ -222,7 +217,7 @@ def read_wave(win, was):
         v = flat(win, "octave")
         made = made and v is not None
         got["octave"] = v if v is not None else max(p[1] for p in win.fxl["octave"])
-    mode = win.extra.get("mode") or win.extra.get("bypass", {}).get("mode")  # (no mode: its knobs kept as they were)
+    mode = win.extra.get("mode") or win.extra.get("bypass", {}).get("mode")  # no mode: its knobs kept as they were
     got["mode"] = mode["kind"] if mode else "off"
     for key, _ in MODE_KNOBS.get(got["mode"], ()):
         got[key] = mode[key.split("_", 1)[1]]
@@ -230,8 +225,7 @@ def read_wave(win, was):
 
 
 def read_pitch(win, was):
-    """The Pitch box: ({amount, time, bend_range}, made) as read_volume (no Pitch line: Time kept as it was, and
-    Amount too while Time is 0: no line then either)."""
+    """The Pitch box: (knobs, made); no Pitch line keeps Time (and Amount while Time is 0)."""
     keys = win.lfo.get("bend_range", PITCH)
     pts = win.fxl.get("pitch")
     if not pts:
@@ -245,8 +239,7 @@ def read_pitch(win, was):
 
 
 def vibrato_line(depth, rise, wait=0.0):
-    """The Vibrato line: (points, length; None = all along): none for `wait` beats from each note's start, then
-    coming in over `rise` beats."""
+    """The Vibrato line for depth, wait and rise: (points, length); None = all along."""
     if rise <= 0 and wait <= 0:
         return [[0.0, depth]], None
     pts = [[0.0, 0.0]] + ([[wait, 0.0]] if wait > 0 else []) + [[wait + rise, depth]]
@@ -254,31 +247,30 @@ def vibrato_line(depth, rise, wait=0.0):
 
 
 def coming_in(b, wait, rise):
-    """How much of an LFO there is at beats b from a note's start: none for `wait` beats, then up to all of it over
-    `rise` beats (as the notes have it: the Vibrato line, hzbass's tremolo)."""
+    """LFO amount at beat b of a note: none for wait beats, then rises over rise beats; must match the notes (Vibrato
+    line, hzbass's tremolo)."""
     if rise > 0:
         return np.clip((b - wait) / rise, 0.0, 1.0)
     return (b >= wait - 1e-9).astype(float)
 
 
 def timed_rates(timing, hi):
-    """The rates (times a beat) a Rate knob moves to with a Timing other than Free, up to hi."""
+    """Rates (times a beat) a note-length Timing moves to, up to hi."""
     return [r * TIMING_TIMES[timing] for r in NOTE_RATES if r * TIMING_TIMES[timing] <= hi + 1e-9]
 
 
 def snap_rate(v, timing, hi):
-    """A rate moved to the nearest note length of its Timing (0 = off stays 0; Free: as it is)."""
+    """Rate snapped to the nearest note length (0 and Free stay)."""
     if timing == "free" or v <= 0:
         return v
     return min(timed_rates(timing, hi), key=lambda r: abs(math.log(r / v)))
 
 
 def note_name(v, timing):
-    """A rate's note length, as many MIDI programs write it: 1/4 = once a beat, 1/8T a triplet eighth, 1/8D a
-    dotted one ("" for Free or one that's no note length)."""
+    """Note-length name (1/4, 1/8T, 1/8D); empty for Free or none."""
     if timing == "free" or v <= 0:
         return ""
-    q = 4 * v / TIMING_TIMES[timing]  # (1/q of a bar)
+    q = 4 * v / TIMING_TIMES[timing]  # 1/q of a bar
     if abs(q - round(q)) < 1e-6 and round(q) >= 1:
         name = f"1/{round(q)}"
     elif abs(1 / q - round(1 / q)) < 1e-6:
@@ -289,8 +281,7 @@ def note_name(v, timing):
 
 
 def read_vibrato(win, was):
-    """The Vibrato box: ({vibrato_rate, vibrato_timing, vibrato_depth, vibrato_wait, vibrato_delay (its Rise)},
-    made) as read_volume (no Vibrato line: Delay and Rise kept as they were)."""
+    """The Vibrato box: (knobs, made); no Vibrato line keeps Delay and Rise."""
     rate = win.lfo.get("vibrato_rate", VIBRATO_RATE)
     timing = win.lfo.get("vibrato_timing", "free")
     pts = win.fxl.get("vibrato")
@@ -300,8 +291,8 @@ def read_vibrato(win, was):
     every = win.loops.get("vibrato")
     wait = rise = 0.0
     if every and win.froms.get("vibrato") == "note":
-        # (from the points, not the length: a line is never shorter than LOOP[0], so a tiny Delay made it longer)
-        if len(pts) == 3 and pts[0][1] == 0.0 and pts[1][1] == 0.0:  # (none first, then coming in)
+        # read from the points: the length is padded to LOOP[0]
+        if len(pts) == 3 and pts[0][1] == 0.0 and pts[1][1] == 0.0:  # none, then coming in
             wait, rise = pts[1][0], pts[2][0] - pts[1][0]
         elif len(pts) == 2:
             rise = pts[1][0]
@@ -316,8 +307,7 @@ def read_vibrato(win, was):
 
 
 def read_tremolo(win, was):
-    """The Tremolo box: ({tremolo_rate, tremolo_timing, tremolo_depth, tremolo_wait, tremolo_rise}, made) as
-    read_volume (no Tremolo line: Rate 0, steady)."""
+    """The Tremolo box: (knobs, made); no Tremolo line = Rate 0 (steady)."""
     lfo = win.lfo
     got = {"tremolo_rate": 0.0, "tremolo_timing": lfo.get("tremolo_timing", "free"),
            "tremolo_depth": lfo.get("tremolo_depth", TREMOLO_DEPTH), "tremolo_wait": lfo.get("tremolo_wait", 0.0),
@@ -330,19 +320,17 @@ def read_tremolo(win, was):
 
 
 def sweep_line(start, end, time):
-    """The Sweep line: (points, length; None = all along): from Start to End in `time` beats from each note's start,
-    fast first like the envelopes (or staying at Start)."""
+    """Sweep line from start to end over time beats: (points, length); length None = flat."""
     if time <= 0 or abs(start - end) < 1e-9:
         return [[0.0, start]], None
     return [[0.0, start, FAST], [time, end]], max(LOOP[0], time)
 
 
 def read_tone(win, was):
-    """The Tone box: ({sweep, sweep_start, sweep_end, sweep_time, sweep_track, wah}, made) as read_volume (no Sweep
-    line: off, its knobs kept as they were; Key track is hz["lfo"]'s)."""
+    """The Tone box: (knobs, made); no Sweep line = off, knobs kept. Key track comes from hz["lfo"]."""
     got = {"sweep": False, "sweep_start": was["sweep_start"], "sweep_end": was["sweep_end"],
            "sweep_time": was["sweep_time"], "sweep_track": win.lfo.get("sweep_track", was["sweep_track"]), "wah": 0.0}
-    made = True  # (Key track: as the sound has it even without a Sweep line, e.g. one deleted on the Draw tab)
+    made = True  # Key track counts even without a Sweep line (one deleted on the Draw tab).
     pts = win.fxl.get("sweep")
     if pts:
         got["sweep"], got["sweep_track"] = True, win.lfo.get("sweep_track", 0.0)
@@ -363,14 +351,13 @@ def read_tone(win, was):
 
 
 def filter_vals(v):
-    """The Filter box's knobs (filter_amount...) as hz["filter"] keeps them (amount...)."""
+    """Filter knobs (filter_amount...) as hz["filter"] keys them (amount...)."""
     return {k: v[k if k == "cutoff" else f"filter_{k}"] for k in FILTER_START}
 
 
 def read_filter(win, was):
-    """The Filter box: ({cutoff, filter_amount, filter_attack...}, made) as read_volume. Its knobs as it wrote the
-    Cutoff line (hz["filter"]), else as they were when they could have made it; a flat line = Cutoff alone; none =
-    the middle (no CC sent)."""
+    """The Filter box: (knobs, made); knobs from hz["filter"], else as they were; flat line = Cutoff only; no line =
+    middle."""
     keys = [k for k, _, _ in BOXES["filter"]]
     kept = win.extra.get("filter")
     got = {k: was[k] for k in keys} if kept is None else {k if k == "cutoff" else f"filter_{k}": v
@@ -386,11 +373,11 @@ def read_filter(win, was):
     v = flat(win, "cc_cutoff")
     if v is not None and not win.loops.get("cc_cutoff"):
         return dict(got, cutoff=v, filter_amount=0.0), True
-    return got, False  # (drawn by hand: the knobs stay as they were)
+    return got, False  # drawn by hand: knobs kept as they were
 
 
 def read_character(win, was):
-    """The Character box: ({slant, groups (how many), offpitch, noisy}, made) as read_volume."""
+    """The Character box: (knobs, made); Groups is a count."""
     got, made = {"slant": 0.0, "groups": 1.0, "offpitch": 0.0, "noisy": 0.0}, True
     for name in CHARACTER + ("groups",):
         if name in win.fxl:
@@ -410,9 +397,7 @@ def read_character(win, was):
 
 
 def read_voice(win, was):
-    """The Voice box: ({voices, detune, same, blend, random, glide, curve, touching, legato}, True): its own
-    settings, not lines (one voice: Detune, Voices on and Blend kept as they were; no glide: Curve and Only notes
-    that touch too)."""
+    """The Voice box: (its settings, True); not lines. Unused settings keep their old values."""
     v = win.extra.get("voice") or win.extra.get("bypass", {}).get("voice", {})
     n = v.get("voices", 1)
     got = {"voices": float(n), "detune": v["detune"] if n > 1 else was["detune"],
@@ -426,9 +411,7 @@ def read_voice(win, was):
 
 
 def read_arp(win, was):
-    """The Arpeggio box: ({arp_on, arp_pattern, arp_chord, arp_scale, arp_root, arp_speed, arp_octaves, arp_gate,
-    arp_swing, arp_steps}, True) (off: its settings kept as they were; no scale: its Root too; not the Steps
-    pattern: its steps too)."""
+    """The Arpeggio box: (settings, True); off keeps them; no scale keeps Root; not Steps keeps the steps."""
     arp = win.extra.get("arp")
     if not arp:
         return {"arp_on": False}, True
@@ -438,8 +421,7 @@ def read_arp(win, was):
 
 
 def read_osc2(win, was):
-    """The OSC B box: ({osc2_on, osc2_wave, osc2_split, osc2_mode, its knobs and its mode's}, True) (off: its
-    settings kept as they were; no mode: the modes' knobs too)."""
+    """The OSC B box: (settings, True); off keeps them; no mode leaves out the mode knobs."""
     b = win.extra.get("osc2")
     if not b:
         return {"osc2_on": False}, True
@@ -452,8 +434,7 @@ def read_osc2(win, was):
 
 
 def read_rack(win, was):
-    """The Effects tab: {rack: its effects in order, rack_off: those switched off, each one's knobs} (an effect not
-    there: its knobs kept as they were)."""
+    """The Effects tab as a dict: rack, rack_off, knobs; an effect not there keeps its knobs."""
     rack = win.extra.get("rack", ())
     got = {"rack": tuple(e["kind"] for e in rack), "rack_off": tuple(e["kind"] for e in rack if e.get("off"))}
     for e in rack:
@@ -463,7 +444,7 @@ def read_rack(win, was):
 
 
 def read_boost(read, name):
-    """A box's reading with its CC boost knob (hz["boost"]: kept as it is, whatever the lines are)."""
+    """Adds the box's boost knob (hz["boost"]), kept whatever the lines are."""
     def got(win, was):
         vals, made = read(win, was)
         return dict(vals, **{f"{name}_boost": (win.extra.get("boost") or {}).get(name, 0.0)}), made
@@ -476,27 +457,28 @@ READ = {"volume": read_boost(read_volume, "volume"), "wave": read_wave, "pitch":
         "arp": read_arp, "osc2": read_osc2}
 
 
-# (the pictures' mixin: it needs the names above, so it is imported here)
+# needs the names above, so imported here
 from window.hz_knob_pics import SynthKnobPics  # noqa: E402  (moved)
 
 
 class SynthKnobs(SynthKnobPics):
-    """The Knobs tab of SynthWindow (needs its fx pane, fxl / loops / ..., redraw, commit_fx, live, page)."""
+    """The Knobs tab of SynthWindow; needs its fx pane (fxl, loops, redraw, commit_fx, live, page)."""
 
     def build_knobs(self, page):
         s = self.s
-        self.turning = None  # while a knob is turned: the lines from before (FxPane.state)
-        self.vals = dict(START)  # (rack / rack_off: the Effects tab's effects in order, those switched off)
-        self.mode_cells = {}  # OSC A's (wave) / B's box -> mode -> its knobs' cells (only the picked mode's shown)
-        self.mode_col, self.mode_picks, self.mode_shown = {}, {}, {}  # (... where they start, the Mode dropdowns)
+        self.turning = None  # the lines from before the turn (FxPane.state)
+        self.vals = dict(START)  # rack: effects in order; rack_off: those switched off
+        self.mode_cells = {}  # box -> mode -> knob cells (only the picked mode's shown)
+        self.mode_col, self.mode_picks, self.mode_shown = {}, {}, {}  # per box: first knob column, Mode dropdown, shown
+        # mode
         self.dials, self.dial_vars, self.dial_boxes, self.box_says, self.pics = {}, {}, {}, {}, {}
-        self.scrubs = {}  # (each knob's box's Up / Down / drag)
-        self.unit_labels, self.timing_picks = {}, {}  # (each knob's unit beside its box; the LFO boxes' Timing)
-        self.pic_for = {}  # what each picture was drawn for
-        self.box_text = {}  # what each knob's box was last given to show (different = typed there)
-        self.dot_at = None  # where the envelope picture's moving dot is drawn
-        self.lines = [ttk.Frame(page, style="Synth.TFrame") for _ in BOXES]  # (made before the boxes, so the boxes
-        self.boxes, self.laid = {}, None  # show on top of them)
+        self.scrubs = {}  # each knob's Up / Down / drag
+        self.unit_labels, self.timing_picks = {}, {}  # each knob's unit label; the LFO boxes' Timing dropdown
+        self.pic_for = {}  # what each picture was last drawn for
+        self.box_text = {}  # text last set in each box (different = typed in)
+        self.dot_at = None  # where the envelope's moving dot is drawn
+        self.lines = [ttk.Frame(page, style="Synth.TFrame") for _ in BOXES]  # made first so the boxes draw on top
+        self.boxes, self.laid = {}, None
         for name, knobs in BOXES.items():
             outer = self.boxes[name] = Box(page, s, tr(f"hz.synth_{name}"), COLOURS[name])
             Tooltip(outer.lamp, tr({"arp": "hz.synth_tip_arp_on", "osc2": "hz.synth_tip_osc2_on"}.get(
@@ -532,8 +514,9 @@ class SynthKnobs(SynthKnobPics):
                 col = 1
             for key, kind, start in knobs:
                 mode = text_key(key).split("_")[0]
-                if name in ("wave", "osc2") and mode in MODE_KNOBS:  # (Mode after Octave below / Level, then the
-                    if name not in self.mode_cells:  # picked mode's knobs)
+                if name in ("wave", "osc2") and mode in MODE_KNOBS:  # Mode after Octave / Level, then the picked mode's
+                # knobs
+                    if name not in self.mode_cells:
                         self.mode_cell(box, col, name)
                         self.mode_col[name] = col + 1
                     at = self.mode_col[name] + [k for k, _ in MODE_KNOBS[mode]].index(text_key(key))
@@ -544,17 +527,17 @@ class SynthKnobs(SynthKnobPics):
                     continue
                 self.dial_cell(box, col, key, kind, start, COLOURS[name])
                 col += 1
-                if key in ("random", "curve"):  # (Voices on after the copies' knobs, the tick boxes after Glide's)
+                if key in ("random", "curve"):  # Voices on after Random; Only notes that touch after Curve.
                     self.voice_cell(box, col, key)
                     col += 1
-                if key == "curve":  # (then the CC lines' channels)
+                if key == "curve":  # then the CC lines' channels
                     self.cc_cell(box, col)
                     col += 1
-                if key == "height_rand":  # (Height's Grows from after its knobs)
+                if key == "height_rand":  # Grows after Height's knobs
                     self.grows_cell(box, col)
                     col += 1
             if name == "arp":
-                for what in ARP_CHOICES[1:]:  # (Chord, Scale, Root after the knobs)
+                for what in ARP_CHOICES[1:]:  # Chord, Scale, Root dropdowns after the knobs
                     self.arp_choice(box, col, what, CHOICES[f"arp_{what}"])
                     col += 1
             size = PICTURES[name]
@@ -564,15 +547,15 @@ class SynthKnobs(SynthKnobPics):
             says = self.box_says[name] = ttk.Label(box, text="", style="Synth.Box.Warn.TLabel",
                                                    wraplength=round(size[0] * s))
             says.grid(row=2, column=0, columnspan=col, sticky="w", pady=(6, 0))
-            if name == "arp":  # (the Steps pattern's own steps, under the picture: shown while it's picked)
+            if name == "arp":  # Steps pattern's steps under the picture, shown while Steps is picked
                 self.step_edit = StepEditor(box, s, self.app, COLOURS["arp"], self.on_steps)
                 self.step_edit.frame.grid(row=3, column=0, columnspan=col, sticky="w", pady=(8, 0))
                 self.step_edit.frame.grid_remove()
             pic.bind("<Configure>", lambda e, says=says: (says.config(wraplength=e.width), self.draw_pics()))
-        self.lay_boxes(math.inf)  # (as wide as they need: the window's size is set from that; then as wide as it is)
+        self.lay_boxes(math.inf)  # as wide as they need (sets the window's size)
 
     def lay_boxes(self, room):
-        """The boxes in their rows (ROWS); a row too wide for the window goes on in a new row below (user)."""
+        """Lays the boxes in ROWS; a row too wide for room wraps below (user)."""
         laid = []
         for names in ROWS:
             line, used = [], 0
@@ -584,10 +567,10 @@ class SynthKnobs(SynthKnobPics):
                 line.append(name)
                 used += w
             laid.append(line)
-        if laid == self.laid:  # (only when it changes: no flashing)
+        if laid == self.laid:  # only repack when the layout changed (no flashing)
             return
         self.laid = laid
-        for f in self.lines + list(self.boxes.values()):  # (all again: each in its row's order)
+        for f in self.lines + list(self.boxes.values()):
             f.pack_forget()
         for i, names in enumerate(laid):
             self.lines[i].pack(fill="x", anchor="w", pady=(0, 8) if i < len(laid) - 1 else 0)
@@ -595,8 +578,8 @@ class SynthKnobs(SynthKnobPics):
                 self.boxes[name].pack(in_=self.lines[i], side="left", anchor="n", padx=(0, 10))
 
     def voice_cell(self, box, col, after):
-        """The Voice box's Voices on dropdown (after Detune) or its Only notes that touch and Legato tick boxes
-        (after Glide and its Curve)."""
+        """Voice cell: the Voices dropdown after Random, or the Touching and Legato ticks after Curve (after = the knob
+        it follows)."""
         if after == "random":
             self.same_names = [tr("hz.synth_voices_split"), tr("hz.synth_voices_same")]
             self.same_var, _ = self.choice_cell(box, col, tr("hz.synth_voices_on"), self.same_names,
@@ -620,16 +603,14 @@ class SynthKnobs(SynthKnobPics):
             Tooltip(cb, tr("hz.synth_tip_legato"))
 
     def cc_cell(self, box, col):
-        """The Voice box's CC dropdown (user 2026-10-21): One channel / Own channel per note (hz["cc_own"], the whole
-        Hz bass's, every layer: not a sound a preset carries; hz_cc.voices)."""
+        """CC dropdown: One channel or Own channel per note, for the whole Hz bass (hz["cc_own"]; user 2026-10-21)."""
         self.cc_names = [tr("hz.synth_cc_one"), tr("hz.synth_cc_own")]
         self.cc_var, _ = self.choice_cell(box, col, tr("hz.synth_cc"), self.cc_names,
                                           lambda i: self.set_cc_own(i == 1), tr("hz.synth_tip_cc"), 18)
 
     def choice_cell(self, box, col, label, names, picked, tip, width):
-        """A dropdown with its name (label) over it in column col of a box's top row (names = its items, the first
-        shown; picked(the item's place) when one is picked, then the keyboard back to the window; tip = its tip's
-        text): (its StringVar, it)."""
+        """A dropdown with its label above it in a box's top row; picked(index) runs on a pick. Returns (StringVar,
+        combobox)."""
         cell = ttk.Frame(box, style="Synth.Box.TFrame")
         cell.grid(row=0, column=col, padx=6, sticky="n")
         ttk.Label(cell, text=label, style="Synth.Box.TLabel").pack()
@@ -642,16 +623,16 @@ class SynthKnobs(SynthKnobPics):
         return var, cb
 
     def set_cc_own(self, on):
-        """The CC dropdown picked: one undo step (none when it's as it was)."""
+        """CC dropdown picked: one undo step, none if unchanged."""
         self.hz.put_lengths(tr("hz.step_cc_own"), cc_own=True if on else None)
 
     def dial_cell(self, box, col, key, kind, start, colour):
-        """A knob with its name over it and its value's box under it."""
+        """A knob with its name above and its value box below."""
         cell = ttk.Frame(box, style="Synth.Box.TFrame")
         cell.grid(row=0, column=col, padx=6)
         ttk.Label(cell, text=tr(f"hz.synth_{text_key(key)}"), style="Synth.Box.TLabel").pack()
         changed = lambda v, done: self.on_dial(key, v, done)
-        if kind in UPDOWN:  # (up or down: 0 in the middle)
+        if kind in UPDOWN:  # up/down knob: 0 in the middle
             k = UpDown(cell, self.s, changed, colour, size=46, start=knob_of(kind, start))
         else:
             k = Dial(cell, self.s, changed, colour, size=46, start=knob_of(kind, start))
@@ -665,21 +646,21 @@ class SynthKnobs(SynthKnobPics):
         unit, lo, hi, steps, _ = KINDS[kind]
         if unit:
             self.unit_labels[key] = ttk.Label(row, text=tr(unit), style="Synth.Box.Dim.TLabel")
-            if unit in PLURAL_UNITS:  # ("1 beat" while the box holds 1; others like "a beat" keep their text)
+            if unit in PLURAL_UNITS:  # plural units: "1 beat" when the box holds 1
                 unit_word(self.unit_labels[key], var, unit)
             self.unit_labels[key].pack(side="left", padx=(2, 0))
         e.bind("<Return>", lambda ev: (self.on_box(key), self.keyboard_back(e), "break")[2])
         e.bind("<FocusOut>", lambda ev: self.on_box(key))
         self.scrubs[key] = Scrub(self.app, [(e, var, lambda: self.on_box(key, stepped=True))], steps, lo, hi)
         tip = tr(f"hz.synth_tip_{text_key(key)}")
-        if text_key(key) != key:  # (OSC B's Mode knobs)
+        if text_key(key) != key:
             tip = tr("hz.synth_tip_osc2_mode") + "\n" + tip
         for w in (k, e):
             Tooltip(w, tip + "\n" + tr("hz.synth_tip_knob"))
         return cell
 
     def grows_cell(self, box, col):
-        """The Character box's Grows from dropdown: the key row that stays put while Height changes."""
+        """Character box's Grows from dropdown: the key row that stays put as Height changes."""
         def make():
             return [tr(f"hz.synth_height_{w}") for w in HEIGHT_FROM]
         names = make()
@@ -689,7 +670,7 @@ class SynthKnobs(SynthKnobPics):
         self.grows_pick = (var, names)
 
     def on_grows(self, where):
-        """Grows from picked: only that setting changes, one undo step (the box's lines stay as drawn, user)."""
+        """Grows from picked: only that setting changes, one undo step; drawn lines stay as they are (user)."""
         before = self.fx.state()
         self.vals["height_from"] = where
         self.set_extra("height_from", where)
@@ -700,8 +681,7 @@ class SynthKnobs(SynthKnobPics):
             self.commit_fx(before)
 
     def timing_cell(self, box, name):
-        """An LFO box's Timing dropdown (column 0): Free, or its Rate only at note lengths (straight, triplets,
-        dotted)."""
+        """LFO box's Timing dropdown: Free, or Rate at straight, triplet or dotted note lengths."""
         def make():
             return [tr(f"hz.synth_timing_{t}") for t in TIMINGS]
         names = make()
@@ -710,9 +690,8 @@ class SynthKnobs(SynthKnobPics):
         self.timing_picks[name] = (var, names)
 
     def on_timing(self, name, timing):
-        """An LFO box's Timing picked: its Rate moved to the nearest note length of it, one undo step. Only the
-        rate changes: a line drawn by hand stays (the Vibrato's rate isn't in its line; the Tremolo's line is
-        written again only when its rate moved)."""
+        """LFO Timing picked: its Rate snaps to the nearest note length, one undo step. A hand-drawn line stays, but the
+        Tremolo's line is rewritten when its rate moved."""
         if timing == self.vals[f"{name}_timing"]:
             return
         before = self.fx.state()
@@ -720,7 +699,7 @@ class SynthKnobs(SynthKnobPics):
         rate = snap_rate(self.vals[key], timing, KINDS[KNOBS[key][1]][2])
         moved = abs(rate - self.vals[key]) > 1e-9
         self.vals[f"{name}_timing"], self.vals[key] = timing, rate
-        linked = key in self.linked()  # (a macro adds to it: the sum snapped to the timing too, hunt)
+        linked = key in self.linked()  # a macro adds to the rate: the sum snaps too
         if name == "tremolo" and (moved or linked):
             self.write(name)
         else:
@@ -735,7 +714,7 @@ class SynthKnobs(SynthKnobPics):
             self.commit_fx(before)
 
     def mode_cell(self, box, col, name):
-        """OSC A's (the Wave box's) or OSC B's Mode dropdown (Off, FM, Pulse width, Sync, Growl, Bitcrush)."""
+        """OSC A's or OSC B's Mode dropdown."""
         names = [tr(f"hz.synth_mode_{m}") for m in MODE_NAMES]
         key = "mode" if name == "wave" else "osc2_mode"
         var, _ = self.choice_cell(box, col, tr("hz.synth_mode"), names,
@@ -746,8 +725,7 @@ class SynthKnobs(SynthKnobPics):
         self.mode_picks[name] = (var, names, key)
 
     def osc2_cells(self, outer):
-        """The OSC B box's On (the light on its header, or its name: a click switches it) and, in column 0, its
-        Waveform and Plays on dropdowns: the next free column."""
+        """OSC B's On light and its Waveform and Plays dropdowns; returns the columns used (1)."""
         def switch(e):
             self.change("osc2", "osc2_on", not self.vals["osc2_on"])
         for w in (outer.lamp, outer.title):
@@ -774,7 +752,7 @@ class SynthKnobs(SynthKnobPics):
     # ------------------------------------------------------------ changes
 
     def on_dial(self, key, k, done):
-        """A knob turned (done: let go / one step of the wheel or the keys = one undo step)."""
+        """A knob turned; done = let go or one wheel/key step, which is one undo step."""
         if self.turning is None:
             self.turning, self.turn_vals = self.fx.state(), dict(self.vals)
         self.vals[key] = self.whole_step(key, self.timed(key, value_of(KNOBS[key][1], k), self.dials[key].stepping))
@@ -786,9 +764,8 @@ class SynthKnobs(SynthKnobPics):
                 self.commit_fx(before)
 
     def on_steps(self, steps, count, done):
-        """The Arpeggio's steps (all of them) and how many play set in the step editor (done: let go / one click =
-        one undo step); it puts the arpeggio on."""
-        if self.turning is None:  # (from the press on: held, so Ctrl+Z calls the drag off, hunt)
+        """Arpeggio steps and play count set in the step editor; done = one undo step; turns the arpeggio on."""
+        if self.turning is None:  # from the press on, so Ctrl+Z can cancel the drag
             self.turning, self.turn_vals = self.fx.state(), dict(self.vals)
         if steps != self.vals["arp_steps"] or count != self.vals["arp_count"]:
             self.vals["arp_steps"], self.vals["arp_count"] = [dict(s) for s in steps], count
@@ -800,8 +777,8 @@ class SynthKnobs(SynthKnobPics):
                 self.commit_fx(before)
 
     def timed(self, key, v, step=0):
-        """A Rate knob's value at its box's Timing (the nearest note length; Free: as it is), others as they are.
-        step = a wheel / arrow / box step's way (+ / -): at least one note length that way, as a synced Rate moves."""
+        """A Rate knob's value snapped to its Timing's note length (Free: unchanged); step (+/-) moves at least one note
+        length."""
         timing = self.vals.get(TIMED.get(key), "free")
         if key not in TIMED or timing == "free":
             return v
@@ -816,8 +793,8 @@ class SynthKnobs(SynthKnobPics):
         return got
 
     def whole_step(self, key, v):
-        """A wheel / arrow step on a knob of whole numbers (Octave, Semi, Groups, Voices...): at least one whole
-        number that way (a step of the knob's turn alone can round back to where it was)."""
+        """A wheel or arrow step on a whole-number knob moves at least one whole number (a rounded turn can land
+        back)."""
         step, kind = self.dials[key].stepping, KNOBS[key][1]
         if not step or kind not in COUNTS + ("keys", "pitch") or abs(v - self.vals[key]) > 1e-9:
             return v
@@ -825,14 +802,12 @@ class SynthKnobs(SynthKnobPics):
         return float(min(hi, max(lo, self.vals[key] + (1 if step > 0 else -1))))
 
     def keyboard_back(self, w):
-        """A wave picked / a value typed with Enter: the keyboard back to the window (no blue box left), so the
-        letters play the keys again (user)."""
+        """After a pick or Enter: focus back to the window so the letters play keys again (user)."""
         w.selection_clear()
         self.focus_set()
 
     def cancel_turn(self):
-        """Ctrl+Z while a knob is held: it goes back to where it was at the press, no undo step (the mouse still
-        held turns nothing)."""
+        """Ctrl+Z while a knob is held: back to the press's values, no undo step."""
         hz = self.hz
         hz.fxl, hz.loops, hz.off, hz.froms, hz.fits, hz.sustains, hz.lfo, hz.extra = self.turning
         self.vals, self.turning = self.turn_vals, None
@@ -845,30 +820,30 @@ class SynthKnobs(SynthKnobPics):
         return True
 
     def on_box(self, key, stepped=False):
-        """A value typed (or stepped: Up / Down, the wheel, a drag) in the box under a knob."""
+        """A value typed or stepped in the box under a knob."""
         e, var = self.dial_boxes[key], self.dial_vars[key]
         box, kind, _ = KNOBS[key]
         lo, hi = KINDS[kind][1:3]
-        if var.get() == self.box_text.get(key):  # (nothing typed: the box shows the sound as it is)
+        if var.get() == self.box_text.get(key):
             return e.config(style=ENTRY)
         v = read_number(var.get(), lo, hi)
-        if v is None:  # (not a number, or out of range: back to the last good value, user)
+        if v is None:  # not a number or out of range: back to the last good value (user)
             var.set(self.box_text.get(key, ""))
             e.config(style=ENTRY)
             return
         e.config(style=ENTRY)
-        self.box_text[key] = var.get()  # (taken: from now on the box shows the sound again)
+        self.box_text[key] = var.get()
         v = v / 100 if kind in PERCENTS else float(round(v)) if kind in COUNTS else v
         v = self.timed(key, v, (v > self.vals[key]) - (v < self.vals[key]) if stepped else 0)
         if abs(v - self.vals[key]) > 1e-9:
             self.sweep_on(key)
             self.change(written(key), key, v)
-        else:  # (as the knob has it: rounded to whole groups)
+        else:
             var.set(fmt(shown(kind, v)))
             self.box_text[key] = var.get()
 
     def sweep_on(self, key):
-        """Turning one of Sweep's knobs puts it on (its On box ticked); the Arpeggio's and OSC B's the same."""
+        """A Sweep, Arpeggio or OSC B knob turned switches that box on."""
         if key.startswith("sweep_"):
             self.vals["sweep"] = True
         if key.startswith("arp_"):
@@ -877,8 +852,7 @@ class SynthKnobs(SynthKnobPics):
             self.vals["osc2_on"] = True
 
     def arp_cells(self, outer):
-        """The Arpeggio box's On (the light on its header, or its name: a click switches it) and Pattern dropdown
-        (column 0): the next free column."""
+        """Arpeggio box: On light and Pattern dropdown; returns the columns used (1)."""
         self.arp_var = tk.BooleanVar(value=False)
 
         def switch(e):
@@ -891,9 +865,9 @@ class SynthKnobs(SynthKnobPics):
         return 1
 
     def arp_choice(self, box, col, what, ids):
-        """One of the Arpeggio box's dropdowns (Pattern / Chord / Scale / Root): picking one puts the arpeggio on."""
+        """An Arpeggio dropdown (Pattern, Chord, Scale, Root); a pick turns the arpeggio on."""
         def make():
-            return ([NOTE_NAMES[i] for i in ids] if what == "root"  # (C, C#...: as on the piano roll's keys)
+            return ([NOTE_NAMES[i] for i in ids] if what == "root"  # same names as the piano roll keys
                     else [tr(f"hz.synth_arp_{what}_{i}") for i in ids])
         names = make()
         var, _ = self.choice_cell(box, col, tr(f"hz.synth_arp_{what}"), names,
@@ -902,10 +876,10 @@ class SynthKnobs(SynthKnobPics):
         setattr(self, f"arp_{what}_pick", (var, names, ids))
 
     def on_wave(self):
-        self.change("wave", "wave", WAVE_NAMES[self.wave_pick.current()])  # (the place: names alike stay apart)
+        self.change("wave", "wave", WAVE_NAMES[self.wave_pick.current()])  # pick by index: names may repeat
 
     def change(self, box, key, value):
-        """One knob's value set: one undo step."""
+        """One knob's value set, one undo step."""
         before = self.fx.state()
         self.vals[key] = value
         self.write(box)
@@ -913,12 +887,12 @@ class SynthKnobs(SynthKnobPics):
             self.commit_fx(before)
 
     def write(self, box, show=True):
-        """The lines made from a box's knobs (a box switched off stays off: its knobs turn while it's silent), with
-        what the macros add to them; show=False: nothing shown yet (more boxes coming: a macro turned)."""
+        """Makes a box's lines from its knobs plus the macros; a box switched off stays off while its knobs turn;
+        show=False: no redraw yet (more boxes coming)."""
         self.keep_bases()
         v, fx = self.macro_vals(), self.fx
         was_off = box in BYPASS and self.box_off(box)
-        if was_off and box in BOX_EXTRA:  # (its kept setting is written anew below)
+        if was_off and box in BOX_EXTRA:  # its setting is written again below
             self.set_extra("bypass", {k: s for k, s in self.extra.get("bypass", {}).items() if k != BOX_EXTRA[box]})
         if box == "volume":
             pts, at, every = adsr_line(v["attack"], v["decay"], v["sustain"], v["release"])
@@ -943,7 +917,7 @@ class SynthKnobs(SynthKnobPics):
                 pts, every = pitch_line(v["amount"], v["time"], v["bend_range"])
                 self.fxl["pitch"] = pts
                 self.loops["pitch"], self.froms["pitch"] = every, "note"
-        elif box == "bend_range":  # (only the Range: the Pitch line stays, bending that much further, as a synth's)
+        elif box == "bend_range":  # only the Range: the Pitch line stays and bends further
             self.set_range(v["bend_range"])
         elif box == "vibrato":
             fx.drop("vibrato")
@@ -974,7 +948,8 @@ class SynthKnobs(SynthKnobPics):
                 self.fxl["sweep"] = pts
                 if every:
                     self.loops["sweep"], self.froms["sweep"] = every, "note"
-            self.set_lfo("sweep_track", v["sweep_track"] if v["sweep"] else 0.0, 0.0)  # (off: kept in hz["kept"])
+            self.set_lfo("sweep_track", v["sweep_track"] if v["sweep"] else 0.0, 0.0)  # off: the value is kept in
+            # hz["kept"]
             fx.drop("wah")
             if v["wah"] > 0:
                 self.fxl["wah"] = [[0.0, v["wah"]]]
@@ -984,9 +959,10 @@ class SynthKnobs(SynthKnobPics):
             if every is not None:
                 self.fxl["cc_cutoff"] = pts
                 self.loops["cc_cutoff"], self.froms["cc_cutoff"], self.sustains["cc_cutoff"] = every, "note", at
-            elif abs(pts[0][1] - 0.5) > 1e-9:  # (the middle all along: no CC sent)
+            elif abs(pts[0][1] - 0.5) > 1e-9:  # a flat middle line sends no CC
                 self.fxl["cc_cutoff"] = pts
-            # (the knobs kept with it: the MOD tab moves Amount / the envelope from them, hz_modulate.knob_filter)
+            # knobs kept with the filter: the MOD tab moves Amount and the envelope from them (see
+            # hz_modulate.knob_filter)
             self.set_extra("filter", filter_vals(v) if "cc_cutoff" in self.fxl else None)
         elif box == "arp":
             self.set_extra("arp", {k: v[f"arp_{k}"] for k in ARP_KEYS} if v["arp_on"] else None)
@@ -1008,7 +984,7 @@ class SynthKnobs(SynthKnobPics):
             if v["groups"] > 1:
                 self.fxl["groups"] = [[0.0, (v["groups"] - 1) / (GROUPS - 1)]]
             fx.drop("height")
-            if abs(v["height"] - 1.0) > 1e-9:  # (100 %: as drawn, no line)
+            if abs(v["height"] - 1.0) > 1e-9:  # 100 %: as drawn, no line
                 self.fxl["height"] = [[0.0, height_value(v["height"])]]
             fx.drop("height_rand")
             if v["height_rand"] > 0:
@@ -1016,8 +992,9 @@ class SynthKnobs(SynthKnobPics):
             self.set_extra("height_from", v["height_from"])
         if was_off:
             self.switch_box(box, True)
-        elif box in self.extra.get("bypass", {}).get("boxes", ()):  # (switched on elsewhere, e.g. its lines on the
-            kept = dict(self.extra["bypass"])  # Lines tab: no longer named as off)
+        elif box in self.extra.get("bypass", {}).get("boxes", ()):  # switched on elsewhere (e.g. the Lines tab): no
+        # longer named as off
+            kept = dict(self.extra["bypass"])
             kept["boxes"] = [b for b in kept["boxes"] if b != box]
             self.set_extra("bypass", kept)
         if show:
@@ -1026,18 +1003,18 @@ class SynthKnobs(SynthKnobPics):
             self.show_knobs()
 
     def keep_vals(self):
-        """The knobs that do nothing right now (the sound as it is doesn't show them) kept in hz["kept"], so they're
-        there again after the window is closed, in a saved project and a preset (user: as in a synth)."""
+        """Knobs that do nothing now, kept in hz["kept"]: they come back after the window closes, in a saved project and
+        a preset (user: as in a synth)."""
         got = dict(START)
         for read in READ.values():
             got.update(read(self, START)[0])
         got.update(read_rack(self, START))
-        v, linked = self.vals, self.linked()  # (a knob a macro moves: its own value is in hz["macro"])
+        v, linked = self.vals, self.linked()  # a macro-moved knob keeps its value in hz["macro"]
         self.set_extra("kept", {k: v[k] for k in KEEP if k not in linked and v[k] != got[k]
                                 and not (isinstance(v[k], float) and abs(v[k] - got[k]) < 1e-9)})
 
     def kept_vals(self):
-        """Every knob and choice as the sound keeps them: where it starts, or as kept in hz["kept"]."""
+        """Every knob and choice as kept: its start value or the hz["kept"] value."""
         out = dict(START)
         for k, v in self.extra.get("kept", {}).items():
             if k in KEEP and kept_value(k, v) is not None:
@@ -1045,22 +1022,22 @@ class SynthKnobs(SynthKnobPics):
         return out
 
     def box_parts(self, name):
-        """A box's lines that are there (the Volume line full all along doesn't count) and its own setting's name."""
+        """A box's lines in use (a flat full Volume line doesn't count) and its own setting's name."""
         lines = [n for n in BOX_LINES.get(name, ()) if n in self.fxl]
         if lines == ["volume"] and flat(self, "volume") == 1.0:
             lines = []
         return lines, BOX_EXTRA.get(name)
 
     def box_linked(self, name):
-        """A MOD tab source moves one of the box's effects (it changes the sound, even with its knob at 0)."""
+        """A MOD tab source moves one of the box's effects, even with its knob at 0."""
         return any(MOD_BOXES[link["to"]] == name for link in (self.extra.get("mod") or {}).get("links", ())
-                   if link["to"] in MOD_BOXES  # (a knob that makes no line: its box has its setting already)
+                   if link["to"] in MOD_BOXES  # a knob with no line: its setting is enough
                    and (link["to"] not in MOD_NEED_LINE or link["to"] in self.fxl)
                    or link["to"] == "wave" and any(w in self.fxl for w in WAVES))
 
     def box_off(self, name):
-        """The box is switched off (Bypass): all it has is off, or it has nothing and was switched off (it stays off
-        while its knobs do nothing, user)."""
+        """Box switched off (Bypass): all its lines are off, or it has none and was switched off; it stays off while its
+        knobs do nothing (user)."""
         lines, extra = self.box_parts(name)
         if extra in self.extra or any(n not in self.off for n in lines):
             return False
@@ -1068,8 +1045,8 @@ class SynthKnobs(SynthKnobPics):
         return bool(lines) or extra in kept or name in kept.get("boxes", ())
 
     def switch_box(self, name, off):
-        """A box switched off / on: its lines in / out of hz["off"], its own setting moved to / from hz["bypass"],
-        its name in / out of the boxes switched off there."""
+        """Switches a box off or on: lines into hz["off"], its setting into hz["bypass"], its name in the switched-off
+        boxes."""
         lines, extra = self.box_parts(name)
         self.off = [n for n in self.off if n not in lines] + (lines if off else [])
         now, kept = dict(self.extra), dict(self.extra.get("bypass", {}))
@@ -1082,9 +1059,8 @@ class SynthKnobs(SynthKnobPics):
         self.extra = clean_extra(now)
 
     def bypass_click(self, name):
-        """A box's light or name clicked: the box switched off (kept, silent) or back on, one undo step; a box that
-        does nothing has nothing to switch (a ding). OSC A's while OSC B is on: OSC A's notes off / on (as a synth's
-        oscillator switch)."""
+        """Click on a box's light or name: switch it off or on, one undo step; a box with nothing to switch dings. OSC
+        A's switch cuts its notes while OSC B is on."""
         if name == "wave" and self.vals["osc2_on"]:
             return self.change("osc2", "osc2_a_off", not self.vals["osc2_a_off"])
         off = self.box_off(name)
@@ -1099,35 +1075,35 @@ class SynthKnobs(SynthKnobPics):
             self.commit_fx(before)
 
     def set_extra(self, name, value):
-        """One of the Hz bass's own settings (hzbass.EXTRAS) set, checked (left out when it does nothing)."""
+        """Sets one Hz bass setting (hzbass.EXTRAS); left out when it does nothing."""
         extra = dict(self.extra)
         extra[name] = value
         self.extra = clean_extra(extra)
 
     def set_boost(self, name, value):
-        """A box's CC boost knob into hz["boost"] (0 = left out)."""
+        """A box's CC boost into hz["boost"]; 0 = left out."""
         self.set_extra("boost", dict(self.extra.get("boost") or {}, **{name: value}))
 
     def set_lfo(self, key, value, plain):
-        """A setting of hz["lfo"] (left out when it's what the Hz bass does without one)."""
+        """Sets hz["lfo"]; left out at the plain value."""
         if abs(value - plain) < 1e-9:
             self.lfo.pop(key, None)
         else:
             self.lfo[key] = value
 
     def set_range(self, keys):
-        """The Pitch box's Range in hz["lfo"] (left out at PITCH), the Amount knob and its box turning that far."""
+        """Pitch Range into hz["lfo"] (left out at PITCH); Amount follows."""
         self.set_lfo("bend_range", keys, PITCH)
         self.show_range()
 
     def show_range(self):
-        """The Amount knob and its box turn as far as the sound's Range."""
+        """Amount knob and box follow the Range."""
         keys = self.lfo.get("bend_range", PITCH)
         set_range(keys)
         self.scrubs["amount"].lo, self.scrubs["amount"].hi = -keys, keys
 
     def set_timing(self, key, timing):
-        """An LFO box's Timing in hz["lfo"] (left out while Free)."""
+        """LFO Timing into hz["lfo"]; left out while Free."""
         if timing == "free":
             self.lfo.pop(key, None)
         else:
@@ -1136,12 +1112,11 @@ class SynthKnobs(SynthKnobPics):
     # ------------------------------------------------------------ showing them
 
     def show_knobs(self):
-        """The knobs, their boxes and the pictures show the lines (not while a knob is turned: it shows what's
-        turned)."""
+        """Refresh the knobs, boxes and pictures from the lines; skipped while a knob is turned."""
         self.show_range()
         if self.turning is None:
-            was = self.kept_vals()  # (the knobs the sound doesn't show: as kept, else where they start)
-            was.update(self.bases())  # (... and those a macro moves: their own values, e.g. Pitch Time at 0)
+            was = self.kept_vals()  # knobs the sound doesn't show: as kept, else where they start
+            was.update(self.bases())  # and macro-moved knobs: their own values (Pitch Time at 0)
             self.vals.update({k: was[k] for k in KEEP})
             for box, read in READ.items():
                 got, made = read(self, was)
@@ -1150,8 +1125,8 @@ class SynthKnobs(SynthKnobPics):
                 if self.box_says[box].cget("text") != says:
                     self.box_says[box].config(text=says)
             self.vals.update(read_rack(self, was))
-            self.vals.update(self.bases_read(self.vals))  # (a knob a macro moves shows its own value, the lines
-            # have the sum)
+            self.vals.update(self.bases_read(self.vals))  # a macro-moved knob shows its own value; the lines have the
+            # sum
         for key, (box, kind, _) in KNOBS.items():
             v = self.vals[key]
             k = knob_of(kind, v)
@@ -1159,7 +1134,7 @@ class SynthKnobs(SynthKnobPics):
                 self.dials[key].set(k)
             text = fmt(shown(kind, v))
             e, var = self.dial_boxes[key], self.dial_vars[key]
-            typing = self.focus_get() is e and var.get() != self.box_text.get(key)  # (left as typed)
+            typing = self.focus_get() is e and var.get() != self.box_text.get(key)  # left as typed
             if var.get() != text and not typing:
                 var.set(text)
                 e.config(style=ENTRY)
@@ -1178,7 +1153,7 @@ class SynthKnobs(SynthKnobPics):
             if var.get() != name:
                 var.set(name)
         frame = self.step_edit.frame
-        if bool(frame.winfo_manager()) != (self.vals["arp_pattern"] == "steps"):  # (the box changes height)
+        if bool(frame.winfo_manager()) != (self.vals["arp_pattern"] == "steps"):
             grid_shown(frame, self.vals["arp_pattern"] == "steps")
             self.after_idle(self.fit_knobs)
         self.step_edit.show(self.vals["arp_steps"], self.vals["arp_count"], self.vals["arp_on"])
@@ -1186,7 +1161,7 @@ class SynthKnobs(SynthKnobPics):
             mode = self.vals[key]
             if var.get() != names[MODE_NAMES.index(mode)]:
                 var.set(names[MODE_NAMES.index(mode)])
-            if self.mode_shown.get(box) != mode:  # (the box changes width: rows laid again)
+            if self.mode_shown.get(box) != mode:
                 self.mode_shown[box] = mode
                 for m, cells in self.mode_cells[box].items():
                     for cell in cells:
@@ -1204,7 +1179,7 @@ class SynthKnobs(SynthKnobPics):
             timing = self.vals[f"{box}_timing"]
             if var.get() != names[TIMINGS.index(timing)]:
                 var.set(names[TIMINGS.index(timing)])
-            note = note_name(self.vals[f"{box}_rate"], timing)  # (beside the Rate's box: its note length)
+            note = note_name(self.vals[f"{box}_rate"], timing)
             text = tr("hz.synth_a_beat_note", note=note) if note else tr("hz.synth_a_beat")
             if self.unit_labels[f"{box}_rate"].cget("text") != text:
                 self.unit_labels[f"{box}_rate"].config(text=text)
@@ -1227,15 +1202,15 @@ class SynthKnobs(SynthKnobPics):
         self.meter_later()
 
     def light_boxes(self):
-        """Each box's header light: lit while the box changes the sound (Arpeggio: while it's on); a box switched off
-        has a grey name."""
+        """Light each box's header lamp when it changes the sound; grey its name when switched off."""
         for name, outer in self.boxes.items():
             lines = [n for n in BOX_LINES.get(name, ()) if n in self.fxl and n not in self.off]
-            if lines == ["volume"] and flat(self, "volume") == 1.0:  # (the Volume line full all along)
+            if lines == ["volume"] and flat(self, "volume") == 1.0:  # a Volume line that stays full doesn't light the
+            # box
                 lines = []
             lit = (bool(lines) or BOX_EXTRA.get(name) in self.extra
                    or self.box_linked(name) and not (name in BYPASS and self.box_off(name)))
-            if name == "wave" and self.vals["osc2_on"]:  # (OSC A's light = its notes on while OSC B is on)
+            if name == "wave" and self.vals["osc2_on"]:  # with OSC B on, OSC A's light = its notes on
                 lit = not self.vals["osc2_a_off"]
             outer.lamp.light(lit)
             grey = name in BYPASS and self.box_off(name) or name == "wave" and self.a_silent()
@@ -1244,9 +1219,9 @@ class SynthKnobs(SynthKnobPics):
                 outer.title.config(foreground=colour)
 
     def a_silent(self):
-        """OSC A's notes switched off (OSC B on, alone)."""
+        """True when OSC A's notes are off and OSC B is on."""
         return self.vals["osc2_on"] and self.vals["osc2_a_off"]
 
     def pic_colour(self, name):
-        """A box's colour in its picture: grey while the box is switched off."""
+        """A box's colour in its picture: grey while switched off."""
         return MID if name in BYPASS and self.box_off(name) else COLOURS[name]

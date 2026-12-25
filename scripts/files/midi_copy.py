@@ -18,15 +18,15 @@ from files.midi_read import (BIGGEST_EVENT, M_RMID, PIECE, SCAN_WORKERS, Cancell
                              TrackHash)
 from files.own_tracks import PART, key_track
 
-NAME = 0x03  # a track name's meta event type (Track Properties' new name goes in its place)
-PORT = 0x21  # a track's port meta event type (... its new port)
+NAME = 0x03
+PORT = 0x21  # meta type 0x21 = MIDI port
 
-ROOM_SPARE = 64 << 20  # free disk space wanted on top of the file's size
-HELD_TRACK = 64 << 20  # a track written event by event up to this size is made in memory (else counted first)
-CHECKS_HELD = 256 << 20  # copied bytes waiting for their check at most (the copy waits for the checks past it)
-AHEAD = 8  # pieces read ahead of the writing at most
-CHECK_APART = 256 << 10  # tracks from this size checked on other cores (smaller ones on the reading thread)
-SEND_LEAST = 1 << 20  # small pieces joined up to this before they go to the writer
+ROOM_SPARE = 64 << 20  # free disk space needed beyond the file's size
+HELD_TRACK = 64 << 20  # up to this size a track is built in memory; bigger ones are counted first
+CHECKS_HELD = 256 << 20  # copy waits for the checks once this many bytes wait
+AHEAD = 8
+CHECK_APART = 256 << 10  # tracks this big or bigger get their check on another core
+SEND_LEAST = 1 << 20  # small pieces are joined up to this size before sending
 
 
 def same_file(a, b):
@@ -41,22 +41,15 @@ def same_file(a, b):
 
 def copy_through(mf, dst, walk=False, progress=None, cancel=None, retime=None, added=None, hidden=None, order=None,
                  props=None):
-    """Writes mf (a scanned MidiFile) to dst unchanged. walk = every readable track written event by event (what a
-    changed track goes through) instead of copied: the result must be the very same bytes. progress(bytes done,
-    bytes in all); cancel() True = Cancelled (dst untouched). retime (Retime): a changed tempo's tracks written
-    again (old tempo events out, the new list in, ticks moved by Keep timing); the rest copied as it is. added
-    (Added): Spiderweb's own tracks put after the file's last track. hidden(track number) = its events left out
-    (Extract: sorted byte places, midi_scan), written again without them. order: the track numbers in the order
-    they're written (dragged in the track list, D4; None = the file's): each track's place in the file takes the
-    one order puts there, anything between tracks stays where it is; tracks left out of it aren't written (removed,
-    group E). props: {track number: {"name": its new name or None, "ch": its new channel 0-15 or None, "port": its
-    new port 0-15 or None}} (Track Properties, group E): those tracks written again, the name / port in place of
-    theirs at tick 0, every channel event on that channel. PARTS (PLAN #11 D): order may hold own_tracks.part_key entries = that track written again; props
-    of an entry may hold "keep" (channel bits written) and "meta" 0 (no meta / SysEx: a part's)."""
+    """Writes scanned mf to dst with the edits below; returns bytes written. walk: every track written event by event.
+    progress(done, all); cancel() True = stop. retime: changed-tempo tracks written again. added: own tracks put after
+    the last. hidden(track no.): events left out. order: track numbers in written order; left-out tracks removed. props:
+    {track: {name, ch, port, keep, meta}} edits."""
     if not mf.scanned:
         raise ValueError("scan() the file first")
-    if same_file(mf.path, dst) or same_file(mf.path, dst + ".tmp"):  # (safefile's temp file: writing it would
-        raise MidiError("midi.same_file")  # empty the source, then delete it)
+    if same_file(mf.path, dst) or same_file(mf.path, dst + ".tmp"):  # safefile's temp file (writing it would empty the
+    # source)
+        raise MidiError("midi.same_file")
     folder = os.path.dirname(os.path.abspath(dst))
     try:
         free = shutil.disk_usage(folder).free
@@ -67,7 +60,7 @@ def copy_through(mf, dst, walk=False, progress=None, cancel=None, retime=None, a
     if free < need:
         raise MidiError("midi.no_room", need=-(-need // 2 ** 20), free=free // 2 ** 20)
     work = _Work(mf, walk, progress, cancel, retime, added, hidden, order, props)
-    if M_RMID in mf.marks and work.changes():  # (its RIFF sizes and header place aren't rewritten: copied only)
+    if M_RMID in mf.marks and work.changes():  # RMID files: RIFF sizes are not rewritten, so only copies are allowed
         raise MidiError("midi.rmi_changed")
     try:
         safefile.write_bytes(dst, work.pieces())
@@ -83,7 +76,7 @@ class _Work:
         tracks = [what[0] for kind, *what in mf.pieces if kind == "track"]
         by = {t.number: t for t in tracks}
         props = dict(props or {})
-        if order is not None:  # (a damaged track's parts: never written, the track copied whole)
+        if order is not None:  # damaged track's parts dropped; the track is copied whole
             broken = {k for k in order if k >= PART and (key_track(k) not in by or not by[key_track(k)].whole)}
             order = [k for k in order if k not in broken]
             for k in broken:
@@ -92,9 +85,9 @@ class _Work:
                     props[key_track(k)] = {x: v for x, v in props[key_track(k)].items() if x != "keep"}
         if order is not None and (len(set(order)) != len(order) or not {key_track(k) for k in order} <= set(by)
                                   or list(order) == [t.number for t in tracks]):
-            order = None  # (not some of these tracks once each / the file's own: copied as it is)
-        # (tracks left out of order = removed in the track list, group E: not written, the header counts the rest;
-        # a part (PLAN #11 D) = its track written again with only its channels: (track, its order entry))
+            order = None  # order not valid (repeats, unknown tracks, or the file's own order): copied as it is
+        # tracks left out of order are removed: not written; a part = its track with only its channels, as (track, order
+        # entry)
         self.order = None if order is None else [(by[key_track(k)], k) for k in order]
         self.hidden = hidden or (lambda n: NO_SKIP)
         self.props = props
@@ -103,7 +96,7 @@ class _Work:
         self.out = None
 
     def changes(self):
-        """True = it comes out different from the file (a track written again, moved, left out, or tracks added)."""
+        """True = the output differs from the file."""
         return (self.retime is not None or self.added is not None or self.order is not None or bool(self.props)
                 or any(len(self.hidden(t.number)) for t in self.mf.tracks))
 
@@ -115,8 +108,7 @@ class _Work:
             self.progress(self.done, self.mf.size)
 
     def pieces(self):
-        """The bytes to write, read AHEAD on a thread of their own (reading and writing side by side: the copy took
-        read + write time one after the other)."""
+        """The bytes to write; read ahead on their own thread, so reading and writing overlap."""
         q, stop = queue.Queue(AHEAD), threading.Event()
 
         def send(item):
@@ -132,7 +124,7 @@ class _Work:
             pieces, small, size = self._all(), [], 0
             try:
                 for piece in pieces:
-                    if len(piece) < SEND_LEAST:  # (tens of thousands of tiny tracks: one hand-over each was slow)
+                    if len(piece) < SEND_LEAST:  # one hand-over per tiny track was slow (tens of thousands of them)
                         small.append(piece)
                         size += len(piece)
                         if size < SEND_LEAST:
@@ -163,16 +155,16 @@ class _Work:
                     return
                 yield piece
         finally:
-            stop.set()  # (the writer stopped early: the reading ends at its next piece)
+            stop.set()  # writer stopped early: reading ends at its next piece
             th.join()
 
     def _all(self):
         mf = self.mf
         self.watch = mf.watch()
-        rest = TrackHash()  # (everything but the tracks' events, as read: = mf.raw_hash)
+        rest = TrackHash()  # everything but the tracks' events; equals mf.raw_hash
         added = self.added
         last = max(i for i, (kind, *_) in enumerate(mf.pieces) if kind == "track")
-        if self.order is not None:  # (tracks written in another order: the hash goes in the file's, read first)
+        if self.order is not None:  # other order: the hash is worked out from the file first
             self.rest_in_order(mf, rest)
         checks = _Checks(min(SCAN_WORKERS, os.cpu_count() or 1))
         try:
@@ -182,12 +174,12 @@ class _Work:
             checks.stop()
         if bad:
             raise MidiError("midi.check_failed", track=bad[0] + 1)
-        if rest.hexdigest() != mf.raw_hash:  # (the header etc. changed since it was read)
+        if rest.hexdigest() != mf.raw_hash:  # header etc. changed since loading
             raise FileChanged()
         mf.same()
 
     def rest_in_order(self, mf, rest):
-        """rest (mf.raw_hash's) worked out from the file in its own order: everything but the tracks' events."""
+        """Fills rest from the file in its own order: everything but the tracks' events."""
         with open(mf.path, "rb") as f:
             for kind, *what in mf.pieces:
                 if kind == "track":
@@ -198,7 +190,7 @@ class _Work:
                     rest.update(self.read_exact(f, at, min(PIECE, start + size - at)))
 
     def _pieces(self, mf, rest, added, last, checks):
-        pos = -1  # (the place among the tracks: the order's track goes there)
+        pos = -1  # place among the tracks; the order's track goes there
         with open(mf.path, "rb") as f:
             for i, (kind, *what) in enumerate(mf.pieces):
                 if i == last + 1 and added is not None:
@@ -208,21 +200,21 @@ class _Work:
                     written = len(mf.tracks) if self.order is None else len(self.order)
                     for k, piece in enumerate(self.raw(f, start, size)):
                         rest.update(piece)
-                        if start == 0 and k == 0:  # (the header)
+                        if start == 0 and k == 0:
                             if added is not None:
                                 piece = added.header(piece, written)
-                            elif written != len(mf.tracks):  # (more than one: format 1, a split format 0 too)
+                            elif written != len(mf.tracks):  # more than one track: format 1 (a format 0 split too)
                                 fmt = piece[8:10] if written < 2 or piece[8:10] != b"\x00\x00" else b"\x00\x01"
                                 piece = piece[:8] + fmt + written.to_bytes(2, "big") + piece[12:]
                         yield piece
                     continue
                 pos += 1
-                # (the order's entries past the file's track count, parts: after its last track)
+                # order entries past the file's track count (parts) go after its last track
                 for at in range(pos, max(pos + 1, len(self.order)) if self.order is not None and i == last
                                 else pos + 1):
-                    if added is not None and at in added.before:  # (your tracks placed before the at-th one)
+                    if added is not None and at in added.before:  # your tracks placed before this track
                         yield from self.own(added.before[at])
-                    if self.order is not None and at >= len(self.order):  # (tracks removed: fewer written)
+                    if self.order is not None and at >= len(self.order):  # removed tracks: nothing written here
                         continue
                     t, key = (what[0], what[0].number) if self.order is None else self.order[at]
                     if not (yield from self._track(f, t, key, rest, checks)):
@@ -231,35 +223,35 @@ class _Work:
                 yield from self.own(added.chunks)
 
     def _track(self, f, t, key, rest, checks):
-        """Track t written (key: its order entry, a part's own); False = a check failed (stop)."""
+        """Writes track t (key: its order entry); False = a check failed, stop."""
         head = self.read_exact(f, t.head, 8)
         rest.update(head)
         rt = self.retime
         changed = t.whole and ((rt is not None and (rt.bp is not None or t.number in rt.tracks))
                                or len(self.hidden(t.number)) > 0 or key in self.props)
         if (self.walk or changed) and t.whole:
-            # a changed track: its bytes READ are checked (it comes out different); else what's written
+            # changed track: the bytes read are checked; otherwise the bytes written
             h = TrackHash()
             hin = h if changed else None
-            if t.size <= HELD_TRACK:  # (written into memory once: its length known)
+            if t.size <= HELD_TRACK:  # built in memory once, so its length is known
                 pieces = list(self.rewritten(f, t, key, None if changed else h, hin))
                 yield b"MTrk" + sum(len(p) for p in pieces).to_bytes(4, "big")
                 self.written += 8
                 yield from pieces
-            else:  # (a big track: once to count its bytes, once to write them)
+            else:  # big track: counted first, then written
                 size = self.rewritten(f, t, key, None, None, count=True)
                 yield b"MTrk" + size.to_bytes(4, "big")
                 self.written += 8
                 yield from self.rewritten(f, t, key, None if changed else h, hin)
-            if changed and h.hexdigest() != t.hash:  # (read differently than when loaded)
+            if changed and h.hexdigest() != t.hash:  # read differently than at load: file changed
                 raise FileChanged()
             if h.hexdigest() != t.hash:
                 raise MidiError("midi.check_failed", track=t.number + 1)
             return True
-        # (a damaged track is only ever copied, its length as the file has it)
+        # damaged track: copied only, length as the file has it
         yield head
         self.written += 8
-        if t.size < CHECK_APART:  # (handing a tiny track over costs more than its hash)
+        if t.size < CHECK_APART:  # tiny track: handing it to a check costs more than hashing it
             h = TrackHash()
             for piece in self.raw(f, t.start, t.size):
                 h.update(piece)
@@ -267,12 +259,12 @@ class _Work:
             if h.hexdigest() != t.hash:
                 raise MidiError("midi.check_failed", track=t.number + 1)
             return True
-        job = checks.start(t)  # (checked on another core while the copy goes on)
+        job = checks.start(t)  # checked on another core while copying
         for piece in self.raw(f, t.start, t.size):
             checks.put(job, piece)
             yield piece
         checks.end(job)
-        return not checks.bad  # (stopped at the next track, like before)
+        return not checks.bad  # a failed check stops at the next track
 
     def own(self, chunks):
         for piece in chunks:
@@ -300,8 +292,8 @@ class _Work:
             yield piece
 
     def rewritten(self, f, t, key, h, hin, count=False):
-        """count: how many bytes t comes to (an int); else a generator of its bytes, each put into h too (when
-        given), the bytes read into hin."""
+        """count: returns the byte total; else yields t's bytes. h gets the written bytes, hin the bytes read (when
+        given)."""
         if count:
             return sum(len(p) for p in self._rewrite(f, t, key, False, None))
         return self._hashed(self._rewrite(f, t, key, True, hin), h)
@@ -314,9 +306,7 @@ class _Work:
             yield p
 
     def out_for(self, n):
-        """The write buffer for n bytes read (kept: made anew only when bigger is needed). Any one event read fits:
-        it grows by 10 at most (a 1-byte gap -> up to 10 bytes, + a status byte); a full buffer = written out and
-        the rewrite goes on where it stopped."""
+        """Write buffer for n bytes read, reused when big enough; one event grows by 10 bytes at most."""
         need = n + 64
         if self.out is None or len(self.out) < need:
             self.out = bytearray(need)
@@ -331,15 +321,15 @@ class _Work:
         use_map = rt is not None and rt.bp is not None
         drop = rt.drop if rt is not None else np.zeros(128, np.uint8)
         ins_t, ins_at, ins_b = (rt.inserts.get(t.number) if rt is not None else None) or NO_INSERTS
-        prop = self.props.get(key) or {}  # (its order entry: a part has its own)
+        prop = self.props.get(key) or {}  # a part has its own entry
         keep, meta = int(prop.get("keep", 0xFFFF)), int(prop.get("meta", 1))
         chan = -1 if prop.get("ch") is None else int(prop["ch"])
-        if (keep != 0xFFFF or not meta) and len(ins_t):  # (a part: only the events put in on its channels)
+        if (keep != 0xFFFF or not meta) and len(ins_t):  # part: only inserts on its channels
             ins_t, ins_at, ins_b = keep_inserts(ins_t, ins_at, ins_b, keep, meta)
-        # (its name / port events out, the new ones first; a part's own name)
+        # name / port events dropped; the new ones go first
         for kind, ev in ((PORT, bytes([0xFF, PORT, 1, prop["port"]]) if prop.get("port") is not None else None),
                          (NAME, name_event(prop["name"])[1:] if prop.get("name") is not None else None)):
-            if ev is None:  # (ev without its time: put in at tick 0)
+            if ev is None:  # new event goes in at tick 0
                 continue
             drop = drop.copy()
             drop[kind] = 1
@@ -348,7 +338,7 @@ class _Work:
             ins_b = np.concatenate([np.frombuffer(ev, np.uint8), np.asarray(ins_b, np.uint8)])
         skip =np.ascontiguousarray(self.hidden(t.number), np.int64)
         buf = self.buf
-        out = self.out_for(min(len(buf), t.size) + len(ins_b))  # (a new name / tempo put in must fit whole)
+        out = self.out_for(min(len(buf), t.size) + len(ins_b))  # a new name / tempo must fit whole
         st = np.zeros(midi_scan.RW_SIZE, np.int64)
         reader = self.mf.pieces_of(f, t.start, t.size, buf, self.watch)
         filled, final = next(reader)
@@ -370,7 +360,7 @@ class _Work:
             taken += used
             if final and used >= filled:
                 break
-            if used == 0 and o == 0:  # (an event bigger than the buffer: it ends inside the track, a whole one)
+            if used == 0 and o == 0:  # event bigger than the buffer: buffer grows (up to BIGGEST_EVENT)
                 grow = min(len(buf), t.size - taken - len(buf))
                 if final or len(buf) >= BIGGEST_EVENT or grow <= 0:
                     raise MidiError("midi.check_failed", track=t.number + 1)
@@ -381,7 +371,7 @@ class _Work:
             except StopIteration:
                 break
         k = int(st[midi_scan.RW_INS])
-        if k < len(ins_t):  # (a track without End of Track: what's left to put in goes at its end)
+        if k < len(ins_t):  # no End of Track: leftover inserts go at the end
             done, tail = int(st[midi_scan.RW_DONE]), bytearray()
             for j in range(k, len(ins_t)):
                 ev = bytearray(ins_b[ins_at[j]:ins_at[j + 1]])
@@ -393,9 +383,8 @@ class _Work:
 
 
 class _Checks:
-    """Each copied track's hash worked out on DAEMON threads while the copy goes on (zlib / hashlib let go of the GIL:
-    one core did ~850 MB/s, most of a plain export's time). The very bytes written are hashed, in order, one
-    thread per track; bad = numbers of the tracks that came out different."""
+    """Hashes each copied track on daemon threads while copying (zlib frees the GIL, ~850 MB/s a core). bad = numbers of
+    tracks that came out different."""
 
     def __init__(self, n):
         self.jobs, self.bad, self.held, self.open = queue.Queue(), [], 0, None
@@ -441,7 +430,7 @@ class _Checks:
                     self.cv.notify_all()
 
     def finish(self):
-        """Waits for every check; the bad tracks' numbers, smallest first."""
+        """Waits for all checks; bad tracks' numbers, sorted."""
         for _ in self.threads:
             self.jobs.put(None)
         for th in self.threads:
@@ -449,7 +438,7 @@ class _Checks:
         return sorted(self.bad)
 
     def stop(self):
-        """(Cancelled / failed: the threads end without waiting for them.) The track still being copied is ended."""
+        """Cancelled / failed: ends the open track; threads end without waiting."""
         if self.open is not None:
             self.end(self.open)
         for _ in self.threads:
@@ -457,7 +446,7 @@ class _Checks:
 
 
 def keep_inserts(ins_t, ins_at, ins_b, keep, meta):
-    """Events put in (rewrite's ins_*) left with only those on keep's channels (+ the rest when meta)."""
+    """Keeps only the inserts on keep's channels (and the non-channel ones when meta)."""
     ins_t, ins_at, ins_b = (np.asarray(a, np.int64 if k < 2 else np.uint8) for k, a in enumerate((ins_t, ins_at,
                                                                                                     ins_b)))
     s = ins_b[ins_at[:-1]].astype(np.int64)
@@ -468,11 +457,9 @@ def keep_inserts(ins_t, ins_at, ins_b, keep, meta):
 
 
 class Added:
-    """Spiderweb's own tracks put after a loaded MIDI's last track (its shapes drawn on top, plan step 10):
-    chunks = whole MTrk chunks (bytes, made as they're written), count = how many (before's too), size = about how
-    many bytes; before = {k: [whole MTrk chunks]} put just before the k-th file track written (tracks of yours
-    placed among the file's, group D; k = its place in copy_through's order). The header then says format 1 (a format 0 file has one track) and the new
-    track count."""
+    """Spiderweb's own tracks added to a loaded MIDI. chunks: whole MTrk chunks; count: how many; size: about how many
+    bytes; before: {k: chunks} put before the k-th written track (k = place in the written order, not the file's track
+    number)."""
 
     def __init__(self, chunks, count, size=0, before=None):
         self.chunks, self.count, self.size = chunks, count, size
@@ -494,10 +481,9 @@ NO_INSERTS = (np.zeros(0, np.int64), np.zeros(1, np.int64), np.zeros(0, np.uint8
 
 
 class Retime:
-    """What a changed tempo does to a loaded MIDI's export: bp = (anchors, their new ticks) when Keep timing moves
-    events (int64 arrays, midi_scan.rewrite's map; None = every event on its tick), drop[type] = 1 for the meta
-    events left out everywhere (tempo, and time / key signatures when they changed), inserts = {track number:
-    [(tick, event bytes)]} the new ones (ticks as written), tracks = the ones written again (every one with a map)."""
+    """A changed tempo's effect on the export. bp: (anchors, new ticks) for Keep timing; None = events stay on their
+    tick. drop: meta types left out everywhere. inserts: {track: [(tick, bytes)]} new events. tracks: tracks written
+    again."""
 
     def __init__(self, bp, drop_types, inserts, tracks):
         self.bp = None if bp is None else tuple(np.ascontiguousarray(a, np.int64) for a in bp)
@@ -506,8 +492,8 @@ class Retime:
             self.drop[k] = 1
         self.inserts = {}
         for n, events in inserts.items():
-            if isinstance(events, tuple):  # (already (ticks, starts, bytes) in time order: loaded.retime_for's
-                self.inserts[n] = (np.ascontiguousarray(events[0], np.int64),  # arrays for many events)
+            if isinstance(events, tuple):  # already (ticks, starts, bytes) arrays in time order, from loaded.retime_for
+                self.inserts[n] = (np.ascontiguousarray(events[0], np.int64),
                                    np.ascontiguousarray(events[1], np.int64), np.ascontiguousarray(events[2], np.uint8))
                 continue
             events = sorted(events, key=lambda e: e[0])
@@ -518,9 +504,7 @@ class Retime:
         self.tracks = set(tracks) | set(inserts)
 
     def add(self, extra):
-        """More events put in (group D: notes of shapes drawn into the file's tracks): {track number: (ticks, starts,
-        bytes)} like self.inserts' (midi_out.note_inserts), merged in time order with what's there (those first on
-        a shared tick)."""
+        """Merges more inserts {track: (ticks, starts, bytes)} in time order; existing ones first on a shared tick."""
         for n, (t, at, b) in extra.items():
             if n in self.inserts:
                 t0, at0, b0 = self.inserts[n]

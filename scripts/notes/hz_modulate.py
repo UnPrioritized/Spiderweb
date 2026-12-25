@@ -15,9 +15,9 @@ from notes.hz_glide import cached, note_beats, note_span, pitch
 
 
 def rack_tail(hz):
-    """Beats the Effects tab's echo and reverb make the sound go on for after the notes."""
+    """Beats the Effects tab's echo and reverb ring on after the notes."""
     echo, reverb = rack_on(hz, "echo"), rack_on(hz, "reverb")
-    linked = {link["to"] for link in (hz.get("mod") or {}).get("links", ())}  # (moved: as long as they can get)
+    linked = {link["to"] for link in (hz.get("mod") or {}).get("links", ())}
     time = setting_most(hz, "echo_time", echo["time"]) if echo and "echo_time" in linked else echo and echo["time"]
     length = (setting_most(hz, "reverb_length", reverb["length"]) if reverb and "reverb_length" in linked
               else reverb and reverb["length"])
@@ -25,13 +25,10 @@ def rack_tail(hz):
 
 
 def fx_at(hz, name, beat, tone=None, sources=None):
-    """The value of an effect at beat (an array, from the shape's left edge; 0 when there's no such line).
-    Before the first point and after the last one the line stays flat, unless it repeats (hz["loop"]); a repeating
-    one is made stronger or weaker by its amount line (hz["amount"]). One counted from each note (hz["from"]):
-    tone = the tone it's for (each note has its own), else from the latest note start (note_beats); with a sustain
-    point: sustained. The MOD tab's links to it (hz["mod"]) then move it by their sources (mod_value), kept within
-    0..1 (one to an effect with no line: live gave it one where it does nothing, see MOD_NEED_LINE). sources = a
-    dict keeping each source's values for this beat and tone (the same run's effects share them)."""
+    """Effect line's value at beat (array from the shape's left edge), 0 with no line (links to it do nothing, as in
+    live). Flat before / after its points unless it repeats (hz["loop"], scaled by hz["amount"]). tone: for a line
+    counted from each note (none = the latest note start). MOD links then move it, kept in 0..1; sources = shared source
+    values."""
     pts = (hz.get("fx") or {}).get(name)
     if not pts:
         return np.zeros(np.shape(beat))
@@ -40,12 +37,12 @@ def fx_at(hz, name, beat, tone=None, sources=None):
     at = (hz.get("sustain") or {}).get(name) if mode == "note" else None
     span = note_span(hz, np.asarray(beat, float), tone) if at is not None else None
     timed = timed_line(hz, name, beat, tone)
-    if timed is not None:  # (its time knobs moved by the MOD tab)
+    if timed is not None:
         v = timed
     elif span is not None:
         s0, end = span
         v = sustained(pts, every, at, np.asarray(beat, float) - s0, np.asarray(end) - s0)
-    else:  # (the line's points as arrays once per run of note making: asked for again and again)
+    else:  # Points as arrays, built once per note-making run (asked for at every beat).
         ev = (every if mode == "restart" else None) if mode else every
         arrays = cached(hz, ("line", name, ev), lambda: line_arrays(pts, ev))
         v = line_at(pts, note_beats(hz, name, beat, tone) if mode else beat, ev, arrays)
@@ -59,8 +56,8 @@ def fx_at(hz, name, beat, tone=None, sources=None):
 
 
 def mod_turn(hz, targets, beat, tone=None, sources=None, start=0.0):
-    """start moved by the MOD tab's links to these targets at beat (an array) for tone's note: amount x source
-    added on, link by link (both ways: round the middle), or None when none is linked. sources = as fx_at's."""
+    """start moved by each MOD link to these targets (amount x source; bipolar links centred on 0.5); None if none
+    linked."""
     turn = None
     for link in (hz.get("mod") or {}).get("links", ()):
         if link["to"] in targets:
@@ -73,27 +70,24 @@ def mod_turn(hz, targets, beat, tone=None, sources=None, start=0.0):
 
 
 def setting_base(hz, target):
-    """Where a knob of MOD_SETTINGS is set (its own value, before the MOD tab moves it), or None while it does
-    nothing: no Tremolo / Sweep line (Depth, Key track), under 3 voices (Blend), OSC B off or with no waveform
-    (Shape), another Mode or the oscillator off (a Mode's knobs), the Voice box off (Glide, Curve); a time knob
-    whose line was drawn otherwise."""
+    """A MOD_SETTINGS knob's own value before its links move it; None while the knob does nothing."""
     boxes_off = (hz.get("bypass") or {}).get("boxes", ())
     if target in ADSR_KNOBS and "volume" in boxes_off or target in FILTER_KNOBS and "filter" in boxes_off:
-        return None  # (its box off)
-    if target in TIMED_KNOBS:  # (a time knob: while its line is as the knobs make it)
+        return None
+    if target in TIMED_KNOBS:  # only while the line is as its knobs make it
         got = TIMED[TIMED_KNOBS[target]][1](hz)
         return got[target] if got else None
     return plain_base(hz, target)
 
 
 def plain_base(hz, target):
-    """setting_base of a knob read as it's set (not from a line)."""
+    """setting_base for a knob read straight from its settings, not a line."""
     fx, lfo, osc = hz.get("fx") or {}, hz.get("lfo") or {}, hz.get("osc2") or {}
-    if target in MOD_RACK:  # (an Effects tab effect's: while it's there and on)
+    if target in MOD_RACK:
         kind, key = MOD_RACK[target]
         e = rack_on(hz, kind)
         return e[key] if e else None
-    if target in ("glide", "curve"):  # (a glide is worked out once, at the note's start: tone_runs)
+    if target in ("glide", "curve"):  # glide and curve: worked out at each note's start (tone_runs)
         if "voice" in (hz.get("bypass") or {}).get("boxes", ()):
             return None
         return (hz.get("voice") or {}).get(target, 0.0 if target == "glide" else GLIDE_CURVE)
@@ -103,7 +97,7 @@ def plain_base(hz, target):
         return lfo.get("tremolo_depth", TREMOLO_DEPTH) if "tremolo" in fx else None
     if target == "vibrato_rate":
         return lfo.get("vibrato_rate", VIBRATO_RATE) if "vibrato" in fx else None
-    if target in ARP_KNOBS:  # (while the Arpeggio is on)
+    if target in ARP_KNOBS:
         arp = hz.get("arp") or {}
         return arp.get(target[4:], 0.0) if arp else None
     if target in LFO_RATES:
@@ -113,7 +107,7 @@ def plain_base(hz, target):
     if target == "blend":
         voice = hz.get("voice") or {}
         return voice.get("blend", BLEND) if voice.get("voices", 1) >= 3 else None
-    if target in ("detune", "random"):  # (Detune: 2 voices or more)
+    if target in ("detune", "random"):
         voice = hz.get("voice") or {}
         if "voice" in (hz.get("bypass") or {}).get("boxes", ()):
             return None
@@ -134,8 +128,7 @@ def plain_base(hz, target):
 
 
 def setting_at(hz, target, base, beat, tone=None, sources=None):
-    """A MOD_SETTINGS knob's value at beat (an array) for tone's note: base (setting_base) moved by the links to it,
-    along the knob's turn (as the lines: amount 1 = the whole turn), kept within its ends."""
+    """A MOD_SETTINGS knob's value at beat (array): base moved by its links, kept within its ends."""
     turn = mod_turn(hz, (target,), beat, tone, sources)
     if turn is None:
         return np.full(np.shape(beat), float(base))
@@ -143,9 +136,9 @@ def setting_at(hz, target, base, beat, tone=None, sources=None):
 
 
 def turned_setting(target, base, turn):
-    """A MOD_SETTINGS knob set at base, turned that much more (0..1 = its whole turn), kept within its ends."""
+    """base turned by turn (1 = the knob's whole range), kept within its ends."""
     lo, hi, most = MOD_SETTINGS[target]
-    if most:  # (a curved knob: points at the square root of how far up it is)
+    if most:  # curved knob: turned on the square root of its position
         v = most * np.maximum(0.0, math.sqrt(max(0.0, base) / most) + turn) ** 2
     else:
         v = base + turn * (hi - lo)
@@ -153,8 +146,7 @@ def turned_setting(target, base, turn):
 
 
 def knob_adsr(hz):
-    """The Volume line as the Volume box's knobs make it (adsr_line, once per note with its sustain point):
-    {attack, decay, sustain, release}; full all along (or none) = (0, 0, 1, 0); None when it was drawn otherwise."""
+    """The Volume line as its ADSR knobs make it: {attack, decay, sustain, release}, or None when drawn otherwise."""
     plain = {"attack": 0.0, "decay": 0.0, "sustain": 1.0, "release": 0.0}
     pts = (hz.get("fx") or {}).get("volume")
     if not pts or "volume" not in (hz.get("loop") or {}) and all(p[1] == 1.0 for p in pts):
@@ -171,22 +163,20 @@ def knob_adsr(hz):
 
 
 def stage_sums(length, dt):
-    """For a stage whose length (beats) is read at every step of a grid dt apart: how far through a stage of that
-    length the time from the grid's start has come (adding dt / length step by step: a length moving while the
-    stage runs makes it go faster or slower). A length of 0 = done at once."""
+    """Progress through a stage whose length is read at each grid step dt apart (sum of dt / length); length 0 = done at
+    once."""
     step = dt / np.maximum(np.asarray(length, float), 1e-12)
     return np.concatenate([[0.0], np.cumsum(step[:-1])])
 
 
 def stage_end(sums, g, t0):
-    """When a stage starting at t0 ends (sums = stage_sums over the grid g), inf when it never does."""
+    """When a stage starting at t0 ends (sums from stage_sums over grid g); inf if never."""
     want = float(np.interp(t0, g, sums)) + 1.0
     return float(np.interp(want, sums, g)) if want <= sums[-1] else math.inf
 
 
 def knob_bend(hz, name, key):
-    """The Pitch / Sweep line as its box's knobs make it (pitch_line, sweep_line: from `start` to `end`, fast first, in
-    `key` beats, once per note): {key, start, end}, or None (no such line, drawn otherwise)."""
+    """The Pitch or Sweep line as its knobs make it: {key in beats, start, end}, or None when drawn otherwise."""
     pts = (hz.get("fx") or {}).get(name)
     if (not pts or len(pts) != 2 or list(pts[0][2:]) != [FAST] or len(pts[1]) > 2 or pts[0][0] != 0.0
             or (hz.get("from") or {}).get(name) != "note" or name in (hz.get("fit") or ())
@@ -197,14 +187,14 @@ def knob_bend(hz, name, key):
 
 
 def knob_vibrato(hz):
-    """The Vibrato line as its knobs make it (none for Delay = vibrato_wait beats from each note's start, then coming
-    in over Rise = vibrato_delay beats, linear): {vibrato_wait, vibrato_delay, depth}, or None (drawn otherwise)."""
+    """The Vibrato line as its knobs make it: {vibrato_wait, vibrato_delay, depth} (beats before it starts, beats to
+    come in, depth), or None when drawn otherwise."""
     pts = (hz.get("fx") or {}).get("vibrato")
     every = (hz.get("loop") or {}).get("vibrato")
     if (not pts or any(len(p) > 2 for p in pts) or name_bent(hz, "vibrato")
             or (every is not None) == (len(pts) == 1)):
         return None
-    if len(pts) == 1:  # (all along)
+    if len(pts) == 1:
         return {"vibrato_wait": 0.0, "vibrato_delay": 0.0, "depth": pts[0][1]}
     if ((hz.get("from") or {}).get("vibrato") != "note" or list(pts[0]) != [0.0, 0.0]
             or abs(every - max(LOOP[0], pts[-1][0])) > 1e-9):
@@ -217,8 +207,8 @@ def knob_vibrato(hz):
 
 
 def knob_filter(hz):
-    """The Cutoff line as the Filter box made it (hz["filter"], filter_line; none written = as the box starts):
-    {cutoff, filter_amount, filter_attack, ...}, or None (no Cutoff line, drawn otherwise)."""
+    """The Cutoff line as the Filter box made it (no saved filter: FILTER_START): {cutoff, filter_*}, or None when drawn
+    otherwise."""
     f = hz.get("filter") or FILTER_START
     pts = (hz.get("fx") or {}).get("cc_cutoff")
     want, at, every = filter_line(**f)
@@ -231,13 +221,13 @@ def knob_filter(hz):
 
 
 def name_bent(hz, name):
-    """An effect's line stretched over each note, with a sustain point or an amount line (no knob makes those)."""
+    """True when a line is fitted per note, or has a sustain point or amount line (no knob makes those)."""
     return (name in (hz.get("fit") or ()) or name in (hz.get("sustain") or {})
             or name in (hz.get("amount") or {}))
 
 
 def knobs_set(*knobs):
-    """A TIMED reader for knobs read as they're set: {knob: value}, or None while one does nothing (plain_base)."""
+    """TIMED reader: {knob: value} from plain_base, or None while any of them does nothing."""
     def read(hz):
         got = {k: plain_base(hz, k) for k in knobs}
         return None if None in got.values() else got
@@ -253,7 +243,7 @@ TIMED = {"volume": (TIMED_NAMES["volume"], knob_adsr),
 
 
 def osc2_most(hz):
-    """OSC B's tone from the note's, in keys, at the highest the MOD tab's links can take it."""
+    """OSC B's tone shift in keys, at the highest the MOD links can take it."""
     osc = dict(hz["osc2"])
     for name in OSC2_TUNE:
         if any(link["to"] == name for link in (hz.get("mod") or {}).get("links", ())):
@@ -263,8 +253,7 @@ def osc2_most(hz):
 
 
 def longest_fall(hz):
-    """Beats the sound goes on after a note at most (the falls of the lines with a sustain point; a Volume Release
-    the MOD tab moves: as long as it can get)."""
+    """Most beats a note's sound goes on after it ends (sustain-point falls, or the Release if MOD moves it)."""
     fall = max((hz["loop"][name] - at for name, at in (hz.get("sustain") or {}).items()), default=0.0)
     if any(link["to"] == "release" for link in (hz.get("mod") or {}).get("links", ())) and setting_base(hz, "release")\
             is not None:
@@ -273,11 +262,8 @@ def longest_fall(hz):
 
 
 def timed_line(hz, name, beat, tone):
-    """An effect's line played once per note whose time knobs the MOD tab moves (TIMED: the Volume box's ADSR, Pitch
-    Time, Sweep Time, Vibrato Delay / Rise), at beat (an array) for tone's note, or None (nothing moves them; drawn
-    otherwise; no tone: as drawn). Worked out on a grid from the note's start: each stage as long as its knob says at
-    every step (as a synth's envelope, a running stage gets shorter or longer). A CC line with no tone (one channel
-    for the whole Hz bass) follows the newest note, as mod_value does."""
+    """An effect line whose time knobs the MOD tab moves, at beat (array) for tone's note; None when nothing moves them,
+    or with no tone unless CC (newest note). Worked out per note on a grid: running stages speed up or slow down."""
     if name not in TIMED or tone is None and name not in CC_FX:
         return None
     knobs, read = TIMED[name]
@@ -302,11 +288,11 @@ def timed_line(hz, name, beat, tone):
 
 
 def timed_grid(hz, name, e, linked, tone):
-    """timed_line's (grid beats, the line's value there), from the note's start past its longest fall."""
+    """Grid beats and the line's values there, from the note's start past its longest fall."""
     s0, end = note_span(hz, 0.0, tone)
     s0, end = float(s0), float(end)
     fall = cached(hz, "fall", lambda: longest_fall(hz))
-    if name == "cc_cutoff":  # (the Filter's own Release, as long as the MOD tab can make it)
+    if name == "cc_cutoff":  # The Filter's Release counts toward the fall (its most, if MOD moves it).
         r = e["filter_release"]
         fall = max(fall, setting_most(hz, "filter_release", r) if "filter_release" in linked else r)
     span = end - s0 + fall + 2 * TIME_STEP
@@ -315,8 +301,8 @@ def timed_grid(hz, name, e, linked, tone):
     sources = {}
 
     def stage(key, t0, stays=False):
-        """A stage of knob `key` starting at t0: (how far through it, 0..1 at each step; when it ends). A length of 0
-        = over at once, or (stays: FM's Time) never moving."""
+        """A knob's stage from t0: (progress 0..1 per step, end time). Length 0 = over at once; stays = never ends (FM
+        Time)."""
         if e[key] <= 0 and key not in linked or t0 == math.inf:
             return ((g < -math.inf) if stays else (g >= t0)).astype(float), (math.inf if stays else t0)
         length = setting_at(hz, key, e[key], g, tone, sources) if key in linked else np.full(len(g), e[key])
@@ -325,37 +311,35 @@ def timed_grid(hz, name, e, linked, tone):
         sums = stage_sums(length, dt)
         return np.clip(sums - np.interp(min(t0, g[-1]), g, sums), 0.0, 1.0), stage_end(sums, g, t0)
 
-    if name.endswith("_in"):  # (KeyGrid's: how far through, 0..1)
-        if name == "tremolo_in":  # (none for Delay, then coming in over Rise)
+    if name.endswith("_in"):
+        if name == "tremolo_in":
             _, tw = stage("tremolo_wait", s0)
             return g, stage("tremolo_rise", tw)[0]
         return g, stage(TIMED[name][0][0], s0, stays=name.endswith("fm_in"))[0]
-    if name in ("pitch", "sweep"):  # (from start to end, fast first)
+    if name in ("pitch", "sweep"):  # fast first
         p, _ = stage(next(iter(TIMED[name][0])), s0)
         return g, e["start"] + (e["end"] - e["start"]) * (1.0 - (1.0 - p) ** 2)
-    if name == "vibrato":  # (none, then coming in)
+    if name == "vibrato":
         _, tw = stage("vibrato_wait", s0)
         p, _ = stage("vibrato_delay", tw)
         return g, e["depth"] * p
-    if name == "cc_cutoff":  # (the Filter box: Cutoff + Amount x its ADSR; Amount / Sustain read at every step)
+    if name == "cc_cutoff":  # Cutoff + Amount x the Filter's ADSR; Amount and Sustain read at each step.
         def knob(key):
             return setting_at(hz, key, e[key], g, tone, sources) if key in linked else e[key]
         env = adsr_grid(g, stage, ("filter_attack", "filter_decay", "filter_release"), knob("filter_sustain"),
                         e["filter_decay"] > 0 or "filter_decay" in linked, s0, end)
         return g, np.clip(e["cutoff"] + knob("filter_amount") * env, 0.0, 1.0)
-    # (the Volume: ADSR)
     return g, adsr_grid(g, stage, ADSR_KNOBS, e["sustain"], e["decay"] > 0 or "decay" in linked, s0, end)
 
 
 def adsr_grid(g, stage, keys, s, decayed, s0, end):
-    """An ADSR envelope on timed_grid's grid g: stages of the (attack, decay, release) knobs `keys` (timed_grid's
-    stage), sustain level s (a number or one for each step); decayed = it has a decay (else the rise goes straight to
-    the sustain). The release starts at end from wherever it got."""
+    """ADSR envelope on grid g from stage(); s = sustain level (number or one per step); decayed = has a decay. Release
+    starts at end."""
     top = 1.0 if decayed else s
     pa, ta = stage(keys[0], s0)
     pd, td = stage(keys[1], ta)
     held = np.where(g < ta, top * pa ** 2, np.where(g < td, 1.0 + (s - 1.0) * (1.0 - (1.0 - pd) ** 2), s))
-    left = float(np.interp(end, g, held))  # (where it got when the note ends: the fall starts from there)
+    left = float(np.interp(end, g, held))  # the level when the note ends: the release falls from it
     pr, _ = stage(keys[2], end)
     s_end = float(np.interp(end, g, np.broadcast_to(s, g.shape)))
     fell = np.clip(s_end * (1.0 - pr) ** 2 + (left - s_end) * (1.0 - pr), 0.0, 1.0)
@@ -363,33 +347,33 @@ def adsr_grid(g, stage, keys, s, decayed, s0, end):
 
 
 def setting_most(hz, target, base):
-    """The highest a MOD_SETTINGS knob set at base can be taken by its links (every source at its fullest; a link
-    turning it down only adds nothing, one both ways its upward half)."""
+    """The highest a knob at base can be taken by its links (every source at its fullest; a one-way link turning it
+    down adds nothing, a both-ways one counts its upward half)."""
     reach = sum(abs(link["amount"]) if link.get("bipolar") else max(0.0, link["amount"])
                 for link in (hz.get("mod") or {}).get("links", ()) if link["to"] == target)
     return float(turned_setting(target, base, reach))
 
 
 def mod_value(hz, src, beat, tone=None):
-    """A MOD tab source's value at beat (an array, from the shape's left edge), 0..1 (see MOD_SOURCES): those counted
-    from each note go by tone's note (chain of slides), or (tone None) the latest one to start (note_span)."""
+    """A MOD source's value at beat (array), 0..1; per-note sources use tone's note, or the latest note to start when
+    tone is None."""
     beat = np.asarray(beat, float)
     mod = hz["mod"]
     if src in ("velocity", "note"):
         def of(n):
-            # (velocity: the note's loudness line where it starts, as a synth reads it at the key press)
+            # velocity: the loudness line where the note starts, as a synth reads it at the key press.
             return (n.get("level", 1.0) * (float(note_vel(n, n["t"])) / 127.0 if n.get("vel") else 1.0)
                     if src == "velocity"
                     else min(1.0, max(0.0, n.get("played", pitch(n)) / 127.0)))
         if tone is not None:
             return np.full(beat.shape, float(of(tone)))
-        def made():  # (every note's start and value, once per note making: 200,000 notes took ~90 ms a call)
+        def made():  # every note's start and value, built once per note making (200,000 notes: ~90 ms a call)
             tones = sorted(hz.get("tones") or (), key=lambda n: (n["t"], n["len"]))
             return np.array([n["t"] for n in tones]), np.array([float(of(n)) for n in tones])
         starts, values = cached(hz, ("mod_src", src), made)
         if not len(starts):
             return np.full(beat.shape, 1.0 if src == "velocity" else hz.get("key", HZ_DEFAULTS["key"]) / 127.0)
-        # (no tone: the newest note's, as a synth's effects after its voices; together: the longest)
+        # no tone: the newest note's value
         i = np.searchsorted(starts, beat, side="right") - 1
         return values[np.clip(i, 0, len(starts) - 1)]
     span = note_span(hz, beat, tone)
@@ -399,21 +383,19 @@ def mod_value(hz, src, beat, tone=None):
     lfo = mod["lfo"][MOD_LFOS.index(src)]
     if any(link["to"] == f"{src}_rate" for link in mod.get("links", ())):
         return moved_lfo(hz, src, beat, tone, s0)
-    if lfo["rate"] <= 0:  # (stopped: where a wave starts)
+    if lfo["rate"] <= 0:  # stopped: where the wave starts
         return np.full(beat.shape, float(line_at(loop_shape(lfo["shape"], 1.0, seed=MOD_LFOS.index(src)), 0.0)))
     every = 1.0 / lfo["rate"]
     pts = cached(hz, ("mod", src), lambda: loop_shape(lfo["shape"], every, seed=MOD_LFOS.index(src)))
-    if lfo["mode"] == "free":  # (counted late by "phase": the shape's left edge moved, the song's beats kept)
+    if lfo["mode"] == "free":  # free: counted late by the phase, so the song's beats stay put.
         return line_at(pts, beat - mod.get("phase", 0.0), every)
     u = np.maximum(0.0, beat - s0)
     return line_at(pts, u, every) if lfo["mode"] == "restart" else line_at(pts, np.minimum(u, every))
 
 
 def moved_lfo(hz, src, beat, tone, s0):
-    """mod_value of an LFO whose Rate the MOD tab moves: its waves added up step by step from its note's start (s0;
-    no tone: from the shape's start), so a Rate moving makes it go faster or slower from where it is, never jump.
-    Free: as if it ran at the Rate it starts with until then. The Rate's sources are read with no LFO Rate moved (two
-    LFOs can't move each other round and round)."""
+    """mod_value of an LFO whose Rate the MOD tab moves: its waves summed step by step from s0, so a moving Rate never
+    jumps. Rate sources are read with no LFO Rate moved (no LFO-to-LFO loops)."""
     mod = hz["mod"]
     i = MOD_LFOS.index(src)
     lfo = mod["lfo"][i]
@@ -428,7 +410,7 @@ def moved_lfo(hz, src, beat, tone, s0):
     rate = setting_at(hz, f"{src}_rate", lfo["rate"], g, tone, sources)
     turns = np.concatenate([[0.0], np.cumsum(rate[:-1] * dt)])
     at = np.interp(beat, g, turns)
-    if lfo["mode"] == "free":  # (counted late by "phase", as mod_value's)
+    if lfo["mode"] == "free":
         at = at + rate[0] * (start - mod.get("phase", 0.0))
     else:
         at = np.maximum(0.0, at - np.interp(s0, g, turns))

@@ -33,17 +33,17 @@ from notes.paths import spans
 SHAPES = ("triangle", "square", "circle", "parabola")
 SIDES = ("alt", "left", "right", "random")
 WRAPS = ("simple", "wrap")
-LINE_KINDS = ("line", "poly", "free", "curve", "arc")  # the shapes that can have tumours
+LINE_KINDS = ("line", "poly", "free", "curve", "arc")
 MAX_TUMOURS = 20000
-GRAPH_KEYS = ("size", "length", "dist", "rot", "slant")  # the settings that can follow a graph
-GRAPH_LIMIT = 10.0  # graph values from -1000 % to 1000 %
+GRAPH_KEYS = ("size", "length", "dist", "rot", "slant")
+GRAPH_LIMIT = 10.0  # graph values' limit: 10 = 1000 %
 TUMOUR_DEFAULTS = {"on": True, "shape": "triangle", "size": 3.0, "length": 0.125, "dist": 0.125, "side": "alt",
                    "wrap": "simple", "start": 0.0, "end": 1.0, "ease": 0.0, "rot": 0.0, "slant": 0.0, "fit": False, "seed": 1, "mirror": False,
                    "k": 0.25}
 
 
 def clean_tumour(tm):
-    """Tumour settings from a file (None if there are none)."""
+    """Tumour settings from a file with defaults filled in; None if not a dict."""
     if not isinstance(tm, dict):
         return None
     out = dict(TUMOUR_DEFAULTS)
@@ -73,8 +73,7 @@ def clean_tumour(tm):
 
 
 def clean_graph(g):
-    """A graph from a file: [[u, f], ...] from u = 0 to u = 1, u never going back (None if it's unusable or flat
-    at 100 %)."""
+    """A graph from a file ([[u, f], ...]); None if unusable or flat at 100 %."""
     try:
         pts = [[min(1.0, max(0.0, float(u))), min(GRAPH_LIMIT, max(-GRAPH_LIMIT, float(f)))] for u, f in g]
     except (TypeError, ValueError):
@@ -88,8 +87,7 @@ def clean_graph(g):
 
 
 def graph_fn(tm, key, total):
-    """The setting's graph as a function of distances along the line (array or number in, multipliers out),
-    None when it has none."""
+    """Graph for a setting as a function of distance along the line; None if it has none."""
     g = (tm.get("graphs") or {}).get(key)
     if not g:
         return None
@@ -98,9 +96,7 @@ def graph_fn(tm, key, total):
 
 
 def graph_starts(dg, lo, hi, dist, fit, even):
-    """Where the bumps start when the distance follows the graph dg: counting bumps along the range (1 / distance
-    per unit of length), bump i starts where the count reaches i. fit: the count is stretched so a whole number of
-    steps fits the range (even: an even number). Also returns how much that stretched the distance (1 = not)."""
+    """Bump starts along the range when the distance follows graph dg; also the Fit stretch (1 = none)."""
     if hi - lo < 1e-9:
         return [lo], 1.0
     d = np.linspace(lo, hi, 4097)
@@ -113,14 +109,13 @@ def graph_starts(dg, lo, hi, dist, fit, even):
         marks = np.linspace(0.0, total, n + 1)
         stretch = total / n
     else:
-        # (a bump within a thousandth of a step of the end still counts: after a split, the half whose Fit was
-        # turned off must still get the one Fit put right on the end)
+        # within a thousandth of a step of the end still counts (a split half keeps its end bump)
         marks = np.arange(min(math.floor(total + 1e-3), MAX_TUMOURS - 1) + 1, dtype=float)
     return np.interp(marks, count, d).tolist(), stretch
 
 
 def template(shape, length, size, slant=0.0):
-    """The bump as (x along the line, y sideways) points from (0, 0) to (length, 0)."""
+    """Bump points (along, sideways) from (0, 0) to (length, 0)."""
     if shape == "triangle":
         return [(0.0, 0.0), (length / 2, size), (length, 0.0)]
     if shape == "square":
@@ -130,12 +125,12 @@ def template(shape, length, size, slant=0.0):
         return [(length * t / 16, size * 4 * (t / 16) * (1 - t / 16)) for t in range(17)]
     if abs(size) < 1e-12:
         return [(0.0, 0.0), (length, 0.0)]
-    # circle: a round bump through its top (a point every 10 degrees is plenty for a bump)
+    # circle: round bump through its top, a point per 10 degrees
     return arc_points([(0.0, 0.0), (length / 2, size), (length, 0.0)], step=math.radians(10))
 
 
 def cut(pts, x_end):
-    """The template's points up to x_end along (a bump cut short where the next one starts / the range ends)."""
+    """Bump points up to x_end (cut short where the next bump or the range's end is)."""
     if x_end >= pts[-1][0] - 1e-12 and all(x <= x_end + 1e-12 for x, _ in pts):
         return pts
     out = [pts[0]]
@@ -151,7 +146,7 @@ def cut(pts, x_end):
 
 
 class Walk:
-    """A path (on-screen units) measured along its length: the point and direction at any distance."""
+    """A path measured along its length (on-screen units)."""
 
     def __init__(self, pts):
         self.pts = pts
@@ -172,13 +167,13 @@ class Walk:
         return a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u
 
     def direction(self, d):
-        """Unit direction at distance d (at a corner: half way between its two sides)."""
+        """Unit direction at distance d; at a corner, halfway between its two sides."""
         i = self.seg(d)
         v, before = self._dir(i), None
         if abs(d - self.cum[i]) < 1e-12:
             before = i - 1 if i > 0 else len(self.pts) - 2 if self.closed else None
         if self.closed and d >= self.total - 1e-12:
-            # a closed loop's start / end is a corner too: between its last and first sides
+            # a loop's start / end is a corner too
             v, before = self._dir(0), len(self.pts) - 2
         if before is not None:
             w = self._dir(before)
@@ -203,7 +198,7 @@ class Walk:
         return np.clip(np.searchsorted(self._arrays()[1], d, "right") - 1, 0, len(self.pts) - 2)
 
     def at_many(self, d):
-        """at for a whole array of distances: (x array, y array)."""
+        """Points for an array of distances: (x array, y array)."""
         p, cum = self._arrays()
         i = self._segs(d)
         n = cum[i + 1] - cum[i]
@@ -213,7 +208,7 @@ class Walk:
         return a[:, 0] + (b[:, 0] - a[:, 0]) * u, a[:, 1] + (b[:, 1] - a[:, 1]) * u
 
     def directions(self, d):
-        """direction for a whole array of distances: (x array, y array)."""
+        """Unit directions for an array of distances: (x array, y array)."""
         cum = self._arrays()[1]
         i = self._segs(d)
         v = self._dirs[i]
@@ -226,7 +221,7 @@ class Walk:
             before[end] = len(self.pts) - 2
             corner |= end
         j = np.nonzero(corner)[0]
-        if len(j):  # half way between the two sides (as in direction)
+        if len(j):  # corners: as in direction()
             s = v[j] + self._dirs[before[j]]
             n = np.hypot(s[:, 0], s[:, 1])
             ok = n > 1e-9
@@ -235,20 +230,19 @@ class Walk:
 
 
 def bump_starts(w, tm):
-    """Where the bumps start along the Walk w (on-screen units): (range start, range end, whether it's a closed loop
-    with bumps all the way round, the starts, how much Fit stretched the distance (1 = not at all))."""
+    """Returns (range start, range end, closed-loop flag, bump starts, Fit stretch (1 = none)) for Walk w."""
     k = tm["k"]
     lo, hi = min(tm["start"], tm["end"]) * w.total, max(tm["start"], tm["end"]) * w.total
     dist = max(tm["dist"] / k, (hi - lo) / MAX_TUMOURS, 1e-9)
-    # a closed loop (e.g. a full circle) with bumps all the way round: its end is its start again
+    # loop: bumps all the way round, its end is its start
     loop = w.closed and lo < 1e-9 and hi > w.total - 1e-9
     dg = graph_fn(tm, "dist", w.total)
     stretch = 1.0
     if dg is not None:
         starts, stretch = graph_starts(dg, lo, hi, dist, tm.get("fit"), loop and tm["side"] == "alt")
     elif tm.get("fit") and hi - lo > 1e-9:
-        # a whole number of steps fits the range, so the last one lands right on its end; round a loop with
-        # alternating sides, an even number, so the sides keep alternating where it meets up
+        # whole steps fit the range; a loop with alternating sides gets an even count so the sides keep alternating
+        # where it meets
         n = max(1, round((hi - lo) / dist))
         if loop and tm["side"] == "alt":
             n = max(2, 2 * round((hi - lo) / dist / 2))
@@ -273,17 +267,15 @@ def _walk(path, k):
 
 
 def sub_graph(g, a, b):
-    """The part of a graph from u = a to u = b, stretched to 0..1."""
+    """Part of graph g from u = a to u = b, stretched to 0..1."""
     us, fs = [p[0] for p in g], [p[1] for p in g]
     inner = [[(u - a) / (b - a), f] for u, f in g if a + 1e-12 < u < b - 1e-12]
     return [[0.0, float(np.interp(a, us, fs))]] + inner + [[1.0, float(np.interp(b, us, fs))]]
 
 
 def split_tumour(tm, left, right):
-    """Tumour settings for the two halves of a line cut in two (left, right: their (beat, pitch) points, both with
-    the cut point), so the bumps stay where they were: each half gets its own part of the range and graphs, Fit is
-    turned off (keeping the distance it had worked out) and the right half starts at the first bump after the cut
-    (a bump across the cut is cut off there). Random sides are picked again; Lead in works at each half's ends."""
+    """Two halves' tumour settings for a line cut at one point (left, right: their (beat, pitch) points); Fit off, bumps
+    stay put."""
     if not tm:
         return tm, tm
     copy = json.loads(json.dumps(tm))
@@ -299,7 +291,7 @@ def split_tumour(tm, left, right):
         length = b - a
         out["start"] = min(1.0, max(0.0, (r0 - a) / length))
         out["end"] = min(1.0, max(0.0, (r1 - a) / length))
-        if r1 - r0 < 1e-9:  # (no bumps left on this half)
+        if r1 - r0 < 1e-9:
             out["on"] = False
         graphs = {key: g2 for key, g in (tm.get("graphs") or {}).items()
                   if (g2 := clean_graph(sub_graph(g, a / w.total, b / w.total)))}
@@ -310,13 +302,13 @@ def split_tumour(tm, left, right):
     first = half(0.0, cut, lo, min(hi, cut))
     nxt = next(((i, s) for i, s in enumerate(starts) if s >= cut - 1e-9), None)
     second = half(cut, w.total, nxt[1] if nxt else hi, hi if nxt else hi)
-    if nxt and tm["side"] == "alt" and nxt[0] % 2:  # (alternating: it has to start on the other side)
+    if nxt and tm["side"] == "alt" and nxt[0] % 2:  # alternating: the second half starts on the other side
         second["mirror"] = not second.get("mirror", False)
     return first, second
 
 
 def tumour_path(path, tm):
-    """The path (beat, pitch points) with the tumours on it."""
+    """Path (beat, pitch points) with its tumours added."""
     k = tm["k"]
     pts = []
     for b, p in path:
@@ -343,22 +335,22 @@ def tumour_path(path, tm):
         sides.append(flip * (side if side is not None else rnd.choice((1, -1))))
     fit_loop = loop and tm.get("fit")
     if fit_loop:
-        sides[-1] = sides[0]  # the last one is the first one again
+        sides[-1] = sides[0]  # a fitted loop's last bump is the first again (same side)
 
     def base(d0, d1):
-        """The path's own points strictly between distances d0 and d1."""
+        """Path points strictly between distances d0 and d1."""
         return w.pts[bisect.bisect_right(w.cum, d0 + 1e-9):bisect.bisect_left(w.cum, d1 - 1e-9)]
 
     ease = tm.get("ease", 0.0) / k
 
     def grow(d):
-        """How much of the full size a bump has at distance d (less near the range's ends when easing)."""
+        """Share of full size at distance d (eased near the range's ends)."""
         if ease < 1e-12:
             return 1.0
         return max(0.0, min(1.0, (d - lo) / ease, (hi - d) / ease))
 
     def eased(bump, s):
-        """The bump's points with the easing applied (extra points where it's easing, so the change is smooth)."""
+        """Bump points with easing applied (extra points while easing)."""
         if ease < 1e-12 or not (s < lo + ease or s + bump[-1][0] > hi - ease):
             return bump
         step = ease / 16
@@ -368,33 +360,32 @@ def tumour_path(path, tm):
             n = min(64, int(abs(xb - xa) / step))
             us = sorted({j / (n + 1) for j in range(1, n + 1)} | {u for u in marks if 1e-9 < u < 1 - 1e-9})
             pts += [(xa + (xb - xa) * u, ya + (yb - ya) * u) for u in us] + [(xb, yb)]
-        # (a round bump folding back past the range's end is flat there: kept inside it, not along the line past it)
+        # kept inside the range: a round bump folding past its end stays flat
         return [(min(max(x, lo - s), hi - s), y * grow(s + x)) for x, y in pts]
 
     def grows(d):
-        """grow for a whole array of distances."""
+        """grow for an array of distances."""
         if ease < 1e-12:
             return 1.0
         return np.maximum(0.0, np.minimum(np.minimum(1.0, (d - lo) / ease), (hi - d) / ease))
 
     def normals(d):
         ux, uy = w.directions(d)
-        return -uy, ux  # to the left of the way the line runs
+        return -uy, ux  # left of the line's direction
 
-    # Points that need working out one by one (few per bump) go in as they are; the many points along the bumps
-    # are collected as blocks and worked out on whole arrays at the end.
+    # single points go in as they are; bump points come as blocks, worked out as arrays at the end
     out = Out()
     if starts[0] > 1e-9:
         out.add([w.pts[0]] + base(0.0, starts[0]))
-    if length < 1e-12:  # spikes: one point pushed sideways each, straight from one to the next
-        if not out.n and not fit_loop:  # (round a loop it goes from spike to spike only, first = last)
+    if length < 1e-12:  # spikes (length 0): one point per bump, pushed sideways
+        if not out.n and not fit_loop:  # a loop: spike to spike only, first = last
             out.add([w.pts[0]])
         s, side = np.array(starts), np.array(sides, float)
         (x, y), (nx, ny) = w.at_many(s), normals(s)
         h = size * grows(s)
         if zg is not None:
             h = h * zg(s)
-        if lean:  # tilted: part of the push goes along the line
+        if lean:  # tilted: part of the push runs along the line
             ux, uy = ny, -nx
             if rg is not None:
                 r = rot * rg(s)
@@ -413,7 +404,7 @@ def tumour_path(path, tm):
             room = min(hi, starts[i + 1] if i + 1 < len(starts) else math.inf)
             li = length if lg is None else max(0.0, length * float(lg(s)))
             e = min(s + li, room)
-            if li < 1e-9 < room - s:  # the length graph at 0 here: a spike, as a bump this thin would be (user)
+            if li < 1e-9 < room - s:  # length graph at 0 here: a spike, as a bump this thin would be (user)
                 a = w.at(s)
                 ux, uy = w.direction(s)
                 h = size * grow(s) * (1.0 if zg is None else float(zg(s)))
@@ -422,19 +413,18 @@ def tumour_path(path, tm):
                 out.add([a, (a[0] - uy * out_ + ux * along, a[1] + ux * out_ + uy * along), a])
                 out.add(base(s, starts[i + 1] if i + 1 < len(starts) else w.total))
                 continue
-            if e - s < 1e-9:  # no room left (it would start right on the end of the range)
+            if e - s < 1e-9:  # no room left: it would start on the range's end
                 out.add([w.at(s)])
                 out.add(base(e, starts[i + 1] if i + 1 < len(starts) else w.total))
                 continue
-            # (cut only where the next bump or the range's end is in the way: a round bump taller than half its
-            # length bulges out past its own ends, and that part is kept when there's room)
+            # cut only where the next bump or the range's end is in the way (a round bump can bulge past its ends)
             bump = cut(shape or template(tm["shape"], li, size, slant if sg is None else
                                          min(1.0, max(-1.0, slant * float(sg(s))))), room - s)
             r = rot if rg is None else rot * float(rg(s + li / 2))
             sn, cs = (sin, cos) if rg is None else (math.sin(r), math.cos(r))
-            if zg is not None and tm["wrap"] == "simple":  # (points for the size to change along)
+            if zg is not None and tm["wrap"] == "simple":  # points for the size graph to follow
                 bump = subdivide(bump, sorted({(e - s) * j / 16 for j in range(17)}))
-            if tm["wrap"] == "simple":  # on the straight line from where it starts to where it ends
+            if tm["wrap"] == "simple":  # simple wrap: on the straight line from start to end
                 a, b = w.at(s), w.at(e)
                 ux, uy = b[0] - a[0], b[1] - a[1]
                 n = math.hypot(ux, uy)
@@ -445,13 +435,13 @@ def tumour_path(path, tm):
                 per_bump.append((a[0], a[1], ux, uy, stretch, side, s, sn, cs))
                 sizes.append(len(bump))
                 out.block(len(bump))
-            else:  # bending with the line: every point sideways from where it is along the line, with extra
-                # points where the line bends and along long sides, so the bump follows the line's shape
+            else:  # wrap: each point sideways from its place along the line
+                # extra points at bends and long sides
                 x0, x1 = s + min(x for x, _ in bump), s + max(x for x, _ in bump)
                 xs = sorted({c - s for c in w.cum[bisect.bisect_right(w.cum, x0):bisect.bisect_left(w.cum, x1)]} |
-                            # (a circle's outline already has a point every 10 degrees)
+                            # a circle already has a point per 10 degrees
                             ({(e - s) * j / 16 for j in range(17)} if tm["shape"] != "circle" else set()) |
-                            # (the points easing adds, so the bump grows smoothly)
+                            # easing's points, so the bump grows smoothly
                             ({x for x, _ in eb} if (eb := eased(bump, s)) is not bump else set()))
                 bump = subdivide(bump, xs)
                 pts += bump
@@ -459,7 +449,7 @@ def tumour_path(path, tm):
                 sizes.append(len(bump))
                 out.block(len(bump))
             nxt = starts[i + 1] if i + 1 < len(starts) else w.total
-            if e >= hi - 1e-12 and nxt > e + 1e-12:  # cut off by the range's end: down onto the line there
+            if e >= hi - 1e-12 and nxt > e + 1e-12:  # cut off by the range's end: down to the line there
                 out.add([w.at(e)])
             out.add(base(e, nxt))
         out.add([w.pts[-1]])
@@ -484,11 +474,11 @@ def tumour_path(path, tm):
                 if lean:
                     x, y = x + y * par[:, 2], y * par[:, 3]
                 d = s + x
-                if w.closed:  # a round bump bulging past a loop's start / end: round the loop
+                if w.closed:  # loop: a bump past its start / end wraps round
                     d = np.mod(d, w.total)
                 dc = np.minimum(np.maximum(d, 0.0), w.total)
                 (px, py), (nx, ny) = w.at_many(dc), normals(dc)
-                over = d - dc  # past the line's start / end: straight on the way it runs there
+                over = d - dc  # past the line's ends: straight on along the line
                 px, py = px + ny * over, py - nx * over
                 out.fill(np.column_stack([px + nx * y * side, py + ny * y * side]))
     res = out.result()
@@ -499,8 +489,7 @@ def tumour_path(path, tm):
 
 
 class Out:
-    """The tumour path's points in order: points added as they are, and blocks whose points come later as one
-    array (fill)."""
+    """Path points in order: single points as they are, blocks filled later as one array."""
 
     def __init__(self):
         self.lit, self.lit_at, self.blocks, self.arrays, self.n = [], [], [], [], 0
@@ -511,7 +500,7 @@ class Out:
         self.n += len(pts)
 
     def block(self, pts):
-        """A block of points: an array of them, or how many (their array comes with fill)."""
+        """A block of points: an array, or a count filled later."""
         n = pts if isinstance(pts, int) else len(pts)
         if not isinstance(pts, int):
             self.arrays.append(pts)
@@ -532,9 +521,7 @@ class Out:
 
 
 def subdivide(bump, xs):
-    """The bump's points in order, plus a point wherever one of its sides passes one of xs (sorted), so a bump
-    bending with the line follows it. In order, not one height per x, so a round bump that folds back keeps its
-    whole outline."""
+    """Bump points plus one wherever a side crosses an x in xs (sorted); keeps folded-back outlines."""
     out = [bump[0]]
     for (xa, ya), (xb, yb) in zip(bump, bump[1:]):
         if abs(xb - xa) > 1e-12:

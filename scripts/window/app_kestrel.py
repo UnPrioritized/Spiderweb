@@ -18,21 +18,19 @@ from window.app_playback import _same_opts, fonts_sig, kestrel_voices_top
 from window.hz_preview import font_list
 from window.widgets import bad, centre_over, good, read_number
 
-RING_KEYS = (24, 36, 48, 60, 72, 84)  # keys whose ring is measured for Auto's CC run-on (the longest counts)
-SLOW_START_S = 15.0  # Kestrel still starting after this: "Use Built-in BASSMIDI" / "Keep waiting" (user 2026-10-28:
-# 60 s nobody waits for; its normal start 6-11 s with two soundfonts)
-STUCK_START_S = 60.0  # ... after this, with no answer, the start is given up (the backstop)
-SHOW_START_MS = 300  # Kestrel's "Starting" window only after this (soundfonts kept loaded: a start is ~20 ms)
-AGAIN_WAIT_MS = 400  # (a Kestrel number box stepped while playing: started again once the steps stop this long)
+RING_KEYS = (24, 36, 48, 60, 72, 84)  # keys measured for Auto's CC run-on (the longest counts)
+SLOW_START_S = 15.0  # Use Built-in / Keep waiting offered after this (user 2026-10-28: 60 s nobody waits for; a normal
+# start is 6-11 s with two soundfonts)
+STUCK_START_S = 60.0  # start given up after this, with no answer
+SHOW_START_MS = 300  # "Starting" window shows only after this; kept soundfonts start in ~20 ms
+AGAIN_WAIT_MS = 400  # Kestrel number-box steps: restart once they stop this long
 
 
 class KestrelSetup:
-    """Mixed into App."""
+    """Kestrel (GPU) start and settings; mixed into App."""
 
     def make_kestrel(self):
-        """(MidiOut.open) Kestrel (GPU) started with the shared soundfonts (each overrides the ones above it, as
-        in Built-in BASSMIDI), playing through BASS's sound device. Raises SynthError (font_failed: as make_live).
-        Its own settings (Settings → Sound) come later: Kestrel's defaults, "Lower it by itself" on."""
+        """Kestrel (GPU) out on the shared soundfonts, on BASS's sound device. Raises SynthError."""
         from files import kestrel
         from files.kestrel import KestrelOut
         self.font_failed = None
@@ -40,25 +38,24 @@ class KestrelSetup:
         if not fonts:
             raise SynthError("synth.no_font")
         made, self._kestrel_made = self._kestrel_made, None
-        if made is not None:  # (started by kestrel_first)
+        if made is not None:
             out, err, for_fonts = made
             if for_fonts == fonts and (out is None or _same_opts(out.opts, self.kestrel_opts)):
                 if err is not None:
                     raise err
                 errors.note("Kestrel (GPU)", f"{len(fonts)} soundfont(s)")
-                # (Lower it by itself changed while it started: it opened with the old one, hunt 2026-10-28)
+                # Lower it by itself may have changed while it started
                 out.k.set_lower(self.kestrel_opts["lower"])
                 out.opts["lower"] = self.kestrel_opts["lower"]
                 return out
-            if out is not None:  # (the soundfonts / settings changed meanwhile: started again with them)
+            if out is not None:  # soundfonts or settings changed meanwhile: started again
                 out.close()
-        if kestrel.start_blocked():  # (stuck in the drivers: opening here would wait on the card queue for good.
-            # Only Play says it in a box; an Hz note's sound = the status line, never a box a note, hunt 2026-11-29)
+        if kestrel.start_blocked():  # stuck in the drivers: opening would wait forever. Play shows a box; an Hz note
+            # only the status line.
             self.status.config(text=tr("ks.blocked_status"))
             raise SynthError("ks.blocked_status")
         loaded = kestrel.kept_for(fonts, self.kestrel_opts["card"])
-        if loaded is None:  # (it would read for seconds: never on the window's thread, e.g. an Hz window key; hunt
-            # 2026-10-29: it froze the window and read beside a start already on its way)
+        if loaded is None:  # reading takes seconds: never on the window's thread
             if self._kestrel_job is None:
                 self.kestrel_first(False, play=False)
             raise SynthError("ks.still_starting")
@@ -68,7 +65,7 @@ class KestrelSetup:
                 self.synth = Synth()
             top = loaded.voices_top(self.kestrel_opts["block"])
             if top is not None and top < self.kestrel_opts["voices"]:
-                self.kestrel_lowered(top)  # (before opening: never a refused open first)
+                self.kestrel_lowered(top)  # before opening: never a refused open first
             try:
                 out = KestrelOut(self.synth, fonts, loaded=loaded, **self.kestrel_opts)
             except SynthError as e:
@@ -78,10 +75,9 @@ class KestrelSetup:
                 self.kestrel_lowered(top)
                 out = KestrelOut(self.synth, fonts, loaded=loaded, **self.kestrel_opts)
             errors.note("Kestrel (GPU)", f"{len(fonts)} soundfont(s)")
-            self.kestrel_ok = True  # (it works on this PC: its read-ahead may start)
+            self.kestrel_ok = True  # it works here: read-ahead may start
             return out
-        except kestrel.QueueBusy:  # (a card check / piece holds the card queue: opened on a thread, never waited for
-            # here; freeze hunt 2026-11-29)
+        except kestrel.QueueBusy:  # a card check or piece holds the queue: never waited for here
             if self._kestrel_job is None:
                 self.kestrel_first(False, play=False)
             raise SynthError("ks.still_starting") from None
@@ -89,16 +85,15 @@ class KestrelSetup:
             self.busy(None)
 
     def card_news(self, job):
-        """A start played on Kestrel's own pick instead of the picked graphics card: missing = the setting back to
-        Automatic; failed = kept (tried again at the next Spiderweb start), said on the status line."""
+        """Start played on Kestrel's own card: missing = setting back to Automatic; failed = kept, said on the status
+        line."""
         if job.get("card_gone") and self.kestrel_opts["card"] == job["card_gone"]:
             self.kestrel_card_gone(job["card_gone"])
         elif job.get("card_failed") and self.kestrel_opts["card"] == job["card_failed"]:
             self.status.config(text=tr("ks.card_failed", card=job["card_failed"].partition(":")[2]))
 
     def kestrel_card_gone(self, card):
-        """The graphics card picked in Settings → Sound isn't on this PC now (another PC, a laptop's card turned off):
-        Kestrel played on its own pick, the setting back to Automatic, said on the status line."""
+        """The picked graphics card is gone: setting back to Automatic, said on the status line."""
         self.kestrel_opts["card"] = ""
         self.kestrel_vars["card"].set("")
         self.kestrel_top = None
@@ -106,27 +101,24 @@ class KestrelSetup:
         self.schedule_autosave()
 
     def kestrel_lowered(self, top):
-        """Max voices past what this graphics card takes: lowered to its top and said plainly (it showed Kestrel's
-        command-line text every Play, hunt 2026-10-28)."""
+        """Max voices above what this card takes: lowered to its top, with a message."""
         self.kestrel_top = top
         self.kestrel_vars["voices"].set(str(top))
         self.on_kestrel_opt("voices")
         messagebox.showinfo(tr("app.spiderweb_2"), tr("ks.voices_lowered", n=f"{top:,}"), parent=self)
 
     def kestrel_first(self, keep, play=True):
-        """Kestrel (GPU) started on a thread for a play, a small window saying so meanwhile (user 2026-10-27: the
-        first Play froze the window for seconds, the status line was easy to miss); it closes and playing starts
-        once Kestrel is ready (play False: only opened). Play again / the window's X while it starts = that play is
-        off (Kestrel still starts, kept for the next one; a new start waits for it: files.kestrel one at a time)."""
+        """Start Kestrel on a thread, playing when ready (play False: only open). Small window meanwhile (user
+        2026-10-27: the first Play froze the window for seconds)."""
         import tkinter as tk
         from tkinter import ttk
         from files import kestrel
         from files.kestrel import KestrelOut
         job = self._kestrel_job
-        if job is not None:  # (Play again while it starts = its X: no play, the start given up)
+        if job is not None:  # Play again while it starts = its X: no play, start given up
             job["close"]()
             return
-        if kestrel.start_blocked():  # (stuck in the drivers: waiting can't help, user 2026-11-29)
+        if kestrel.start_blocked():  # stuck in the drivers: waiting can't help (user 2026-11-29)
             self.kestrel_blocked(play, keep)
             return
         fonts = font_list(self.hz_preview)
@@ -152,7 +144,7 @@ class KestrelSetup:
         job = self._kestrel_job = {"play": play, "win": win, "out": None, "err": None, "gone": False,
                                    "began": time.perf_counter()}
 
-        def closed():  # (X = this start given up: Play starts another; it never swallowed every later Play, hunt)
+        def closed():  # X = this start given up; Play starts another
             job["play"] = False
             job["gone"] = True
             if self._kestrel_job is job:
@@ -161,7 +153,7 @@ class KestrelSetup:
                 win.destroy()
         job["close"] = closed
         win.protocol("WM_DELETE_WINDOW", closed)
-        slow = ttk.Frame(box)  # (shown after SLOW_START_S: the user picks, never made to wait for a limit)
+        slow = ttk.Frame(box)  # shown after SLOW_START_S: the user picks, never waits on a limit
         ttk.Label(slow, text=tr("ks.slow_start")).pack(anchor="w", pady=(10, 4))
         buttons = ttk.Frame(slow)
         buttons.pack(anchor="e")
@@ -171,34 +163,35 @@ class KestrelSetup:
             self.midi_device.set(BUILTIN)
             self.start_play(keep)
         ttk.Button(buttons, text=tr("ks.use_builtin"), command=use_builtin).pack(side="left", padx=(0, 6))
-        def keep_waiting():  # (an answer: no "timed out" later, hunt 2026-10-29)
+        def keep_waiting():  # an answer given: no "timed out" later
             job["waiting"] = True
             slow.pack_forget()
         ttk.Button(buttons, text=tr("ks.keep_waiting"), command=keep_waiting).pack(side="left")
         centre_over(win, self)
 
-        def show():  # (only when it takes a while: on kept soundfonts a start is ~20 ms, no flash)
+        def show():  # shown only when it takes a while (no flash on kept soundfonts)
             if not job["gone"] and self._kestrel_job is job and win.winfo_exists():
                 win.deiconify()
         self.after(SHOW_START_MS, show)
 
         def work():
             try:
-                # (kept loaded: only soundfonts not read yet are read; a broken one is named by its reading)
+                # kept soundfonts are not read again; a broken one is named by its reading
                 loaded = kestrel.loaded_for(fonts, opts["card"])
-                if loaded.card_why == "missing":  # (the picked graphics card isn't there now: Kestrel's own pick)
+                if loaded.card_why == "missing":  # picked card gone: Kestrel's own pick
                     job["card_gone"] = opts["card"]
                     opts["card"] = loaded.card
-                elif loaded.card_why == "failed" and loaded.card_wanted == opts["card"]:  # (there, can't start: its
-                    job["card_failed"] = opts["card"]  # own pick this run, the setting kept, said once)
+                elif loaded.card_why == "failed" and loaded.card_wanted == opts["card"]:  # the card can't start:
+                # Kestrel's own pick this run, the setting kept, said once
+                    job["card_failed"] = opts["card"]
                 top = loaded.voices_top(opts["block"])
-                if top is not None and top < opts["voices"]:  # (lowered first: never a refused open)
+                if top is not None and top < opts["voices"]:  # lowered first: never a refused open
                     job["top"] = top
                     return
                 job["out"] = KestrelOut(synth, fonts, loaded=loaded, **opts)
             except SynthError as e:
                 job["err"] = e
-            except Exception as e:  # (anything else: said like a failed start)
+            except Exception as e:  # anything else: said like a failed start
                 job["err"] = SynthError("playback.kestrel_failed", err=e)
         thread = threading.Thread(target=work, daemon=True)
         thread.start()
@@ -206,74 +199,72 @@ class KestrelSetup:
         def done():
             waited = time.perf_counter() - job["began"]
             if thread.is_alive() and not job["gone"]:
-                if kestrel.start_blocked():  # (this start or an earlier one stuck in the drivers)
+                if kestrel.start_blocked():  # this start or an earlier one stuck in the drivers
                     play_was = job["play"]
                     closed()
                     self.kestrel_blocked(play_was, keep)
-                    self.after(500, done)  # (its synth closed if it ever comes)
+                    self.after(500, done)  # its synth closed if it comes later
                     return
                 if waited > SLOW_START_S and not job.get("slow") and win.winfo_exists():
                     job["slow"] = True
                     slow.pack(fill="x")
-                if waited > STUCK_START_S and not job.get("waiting"):  # (the backstop: nobody answered, given up)
+                if waited > STUCK_START_S and not job.get("waiting"):  # backstop: nobody answered, given up
                     closed()
                     self.kestrel_failed(SynthError("playback.kestrel_failed", err="timed out"), play=False)
-                    self.after(500, done)  # (its synth closed when it comes: never left running unseen)
+                    self.after(500, done)  # its synth closed when it comes
                     return
                 self.after(30, done)
                 return
-            if job["gone"]:  # (given up: a start still on its way is closed when it ends)
+            if job["gone"]:  # given up: a start still on its way is closed when it ends
                 if thread.is_alive():
                     self.after(500, done)
                     return
                 if job["out"] is not None:
                     job["out"].close()
-                if self.midi_device.get() != KESTREL:  # (Use Built-in BASSMIDI / another out: what it loaded too)
+                if self.midi_device.get() != KESTREL:  # another out picked: frees what Kestrel loaded
                     kestrel.let_go()
-                self.card_news(job)  # (said even so: else the next start sends the soundfonts again, hunt 10-29)
+                self.card_news(job)  # said anyway: else the next start sends the soundfonts again
                 return
             self._kestrel_job = None
             if win.winfo_exists():
                 win.destroy()
             self.card_news(job)
-            if self.midi_device.get() != KESTREL or not self.winfo_exists():  # (another MIDI out picked meanwhile)
+            if self.midi_device.get() != KESTREL or not self.winfo_exists():
                 if job["out"] is not None:
                     job["out"].close()
-                kestrel.let_go()  # (what it loaded meanwhile too)
+                kestrel.let_go()
                 return
             if job["err"] is not None and (getattr(job["err"], "cancelled", False)
                                            or font_list(self.hz_preview) != fonts):
-                # (the soundfonts changed while it started, it gave up: started again with the new ones)
+                # soundfonts changed while it started: started again with the new ones
                 if job["play"]:
                     self.kestrel_first(keep)
                 return
             if job["out"] is not None and self.out.handle is not None and self.out.name == KESTREL:
-                job["out"].close()  # (opened meanwhile another way: one Kestrel, never a second one left open)
+                job["out"].close()  # opened another way meanwhile: only one Kestrel may stay open
                 if job["play"] and not self.player.running:
                     self.start_play(keep)
                 return
             top = job.get("top") or kestrel_voices_top(job["err"])
             if top is not None and top < self.kestrel_opts["voices"]:
-                self.kestrel_lowered(top)  # (then started again: on the kept soundfonts, in a moment)
+                self.kestrel_lowered(top)  # started again on the kept soundfonts
                 if job["play"]:
                     self.kestrel_first(keep)
                 return
-            if job["err"] is not None:  # (said in plain words with a way on, hunt 2026-10-28)
+            if job["err"] is not None:  # said in plain words, with a way on
                 self.kestrel_failed(job["err"], play=job["play"], keep=keep)
                 return
-            self.kestrel_ok = True  # (it works on this PC: its read-ahead may start)
+            self.kestrel_ok = True  # it works here: read-ahead may start
             self.read_ahead()
             self._kestrel_made = (job["out"], job["err"], fonts)
             if job["play"] and not self.player.running:
                 self.start_play(keep)
-            elif job["err"] is None:  # (no play: opened as after one, the next Play starts at once)
+            elif job["err"] is None:  # no play: opened as after one, so the next Play starts at once
                 self.out.open(KESTREL)
         self.after(30, done)
 
     def kestrel_blocked(self, play, keep):
-        """Kestrel stuck in the graphics drivers (kestrel.start_blocked): a Play = the "restart Spiderweb" box with
-        its ways on; an open without a Play (an Hz window note) = the status line only (hunt 2026-11-29: a box at
-        every note)."""
+        """Kestrel stuck in the drivers: a Play gets the restart box; a note without a Play only the status line."""
         from files import kestrel
         if play:
             self.kestrel_failed(SynthError("playback.kestrel_failed", err=kestrel.BLOCKED_ERR), play=True, keep=keep)
@@ -281,18 +272,15 @@ class KestrelSetup:
             self.status.config(text=tr("ks.blocked_status"))
 
     def kestrel_failed(self, err, play=False, keep=False, during=False):
-        """Kestrel couldn't start / stopped while playing (hunt 2026-10-28, user: old graphics cards and drivers are
-        common, never fail silently): the reason in plain words + a way on. Use Built-in BASSMIDI = the MIDI out
-        switched (and playing, when a play was asked for); Pick another MIDI out… = Settings → Sound; Cancel = as
-        it was (the next Play tries Kestrel again). A soundfont it can't read = Built-in's "pick another" question."""
+        """Kestrel failed or stopped: plain reason and the ways on (user 2026-10-28: old graphics cards and drivers are
+        common, never fail silently)."""
         from files.kestrel import drop_loaded_soon, plain_reason
         from window.load_midi import ask_choice
-        # (the graphics card's part made again at the next try; the soundfonts stay read. Never waits: the "timed
-        # out" backstop comes while the start is still stuck)
+        # card part made again at the next try; soundfonts stay read. Never waits.
         drop_loaded_soon()
         why = plain_reason(err)
         errors.note("Kestrel (GPU)", f"{'stopped' if during else 'failed'}: {err}")
-        self.drop_read_ahead()  # (nothing read ahead for a Kestrel that doesn't play)
+        self.drop_read_ahead()  # nothing read ahead for a Kestrel that doesn't play
         path = getattr(err, "path", None)
         if why == "ks.why_font" and path and not during:
             text = tr("ks.why_font") + "\n" + os.path.basename(path) + "\n\n" + tr("synth.pick_other")
@@ -314,9 +302,7 @@ class KestrelSetup:
             open_settings(self, "sound")
 
     def ask_soundfont(self, parent, title, replace=None):
-        """The soundfont file picker (shared soundfonts: Built-in BASSMIDI and the Hz bass preview), over parent with
-        the title text key: the one picked takes the place of replace (a soundfont in the list that couldn't be
-        read), else of the top one. True = one was picked."""
+        """Soundfont file picker over parent; the one picked replaces replace (else the top one). True = one picked."""
         cfg = self.hz_preview
         fonts = font_list(cfg)
         at = fonts.index(replace) if replace in fonts else 0
@@ -332,38 +318,35 @@ class KestrelSetup:
         return True
 
     def set_soundfonts(self, paths, again=False, added=(), remake=True):
-        """The soundfonts list changed (font_list.FontList, a pick): saved, Built-in BASSMIDI opens them at the next
-        note, the Hz bass preview makes its sound again (remake). again = open the ones still listed anew too
-        (one was picked again); added = the new ones (an .sfz among them is checked)."""
+        """Soundfont list changed: saves it and applies it. again: reopen all; added: new files (.sfz checked); remake:
+        remake the Hz preview."""
         cfg = self.hz_preview
-        paths = font_list({"font": "", "more_fonts": list(paths)})  # (each file once, whatever its spelling)
+        paths = font_list({"font": "", "more_fonts": list(paths)})  # each file once, whatever its spelling
         cfg["font"], cfg["more_fonts"] = (paths[0] if paths else ""), paths[1:]
         self.schedule_autosave()
-        self.soundfont_changed(again, added)  # (Settings → Sound shows the new names)
+        self.soundfont_changed(again, added)  # Settings → Sound shows the new names
         if remake:
             self.remake_preview()
-        if not self.player.running:  # (Rendered ahead's making while stopped: with the new soundfonts)
+        if not self.player.running:  # stopped: Rendered ahead is redone with the new soundfonts
             self.ahead_play.mark_dirty()
             self.kick_ahead()
 
     def pick_soundfont(self, replace=None):
-        """Pick a soundfont (shared by Built-in BASSMIDI and the Hz bass preview): in place of replace, else of the
-        top one. True = one was picked."""
+        """Pick a soundfont in place of replace (else the top one). True = one picked."""
         if not self.ask_soundfont(self, "app.pick_soundfont_title", replace):
             return False
         self.remake_preview()
         return True
 
     def remake_preview(self):
-        """The Hz bass preview makes its sound again with the soundfonts set now (none left = it goes off quietly,
-        hunt 2026-10-25: Remove on the last one gave a "Pick a soundfont first" popup)."""
+        """Hz preview remade with the soundfonts now set; none left = it goes off quietly."""
         hz = self.hz_window
         if hz is not None and not font_list(self.hz_preview):
             if hz.preview_on.get():
                 hz.preview_on.set(False)
                 hz.on_preview()
             return
-        if hz is not None:  # (the preview makes its sound again with it)
+        if hz is not None:
             if hz.settings_window and hz.settings_window.winfo_exists():
                 hz.settings_window.remake()
             elif hz.preview_on.get():
@@ -372,9 +355,8 @@ class KestrelSetup:
                     hz.preview_failed(err)
 
     def ring_check(self, quiet=False):
-        """Auto's CC run-on (hz_cc.auto_ring) for the soundfont picked: the time remembered for it, else measured in
-        the background once the synth has it open (Hz preview, Built-in BASSMIDI); 3 seconds (hz_cc.RING) until
-        then. quiet: only set (the settings being read at the start: the notes are made after)."""
+        """Set Auto's CC run-on for the picked soundfont: remembered time, else measured in the background; 3 s until
+        known. quiet: set only (settings read at start)."""
         cfg = self.hz_preview
         fonts = font_list(cfg)
         sig = fonts_sig(fonts)
@@ -382,7 +364,7 @@ class KestrelSetup:
             self.auto_ring_is(cfg["ring"], quiet)
             return
         self.auto_ring_is(None, quiet)
-        synth = getattr(self, "synth", None)  # (none yet while the settings are read at the start)
+        synth = getattr(self, "synth", None)  # none yet while the settings are read at the start
         if (sig is None or synth is None or not synth.font_paths
                 or [os.path.normpath(p) for p in synth.font_paths] != [os.path.normpath(p) for p in fonts]
                 or synth.stale or getattr(self, "_ring_job", None) == sig):
@@ -403,27 +385,24 @@ class KestrelSetup:
                 return
             self._ring_job = None
             if result and fonts_sig(font_list(cfg)) == sig and self.winfo_exists():
-                cfg["ring"], cfg["ring_font"] = math.ceil(result[0] * 10 - 1e-9) / 10, sig  # (up to a tenth)
+                cfg["ring"], cfg["ring_font"] = math.ceil(result[0] * 10 - 1e-9) / 10, sig  # rounded up to a tenth
                 self.schedule_autosave()
                 self.auto_ring_is(cfg["ring"])
         self.after(200, done)
 
     def auto_ring_is(self, seconds, quiet=False):
-        """Auto's CC run-on is this now (None: not known): Hz basses sending CC on Auto made again."""
+        """Auto's CC run-on is now this (None: unknown); Hz basses sending CC on Auto are remade."""
         if not set_auto_ring(seconds) or quiet:
             return
         if any(has_cc(sh.get("hz") or {}) and typed_ring(sh["hz"]) is None for sh in self.shapes):
-            self.shapes_changed()  # (the Hz window's CC warning too)
+            self.shapes_changed()  # also the Hz window's CC warning
         win = getattr(self, "hz_window", None)
-        if win and win.settings_window:  # (only its run-on box: a whole sync mid-drag put the note dragged back)
+        if win and win.settings_window:  # only its run-on box: a full sync mid-drag put the dragged note back
             win.settings_window.show_ring(win.target())
 
     def check_samples(self, paths):
-        """(The .sfz files just picked / added, one after another) their sound files checked in the background:
-        missing ones or ones in a format the synth can't read = one warning each, as the synth opens such a
-        soundfont without a word and those sounds are missing. A soundfont the synth refuses altogether: nothing
-        here, its "couldn't be read" lists them. Only the newest pick's check speaks (another pick meanwhile, even
-        of the same file, stops this one)."""
+        """Checks the sound files of picked .sfz fonts in the background; one warning per font with missing or
+        unreadable samples. Only the newest pick speaks."""
         self._sample_check = getattr(self, "_sample_check", 0) + 1
         paths = [p for p in paths if p and p.lower().endswith(".sfz")]
         if not paths:
@@ -432,7 +411,7 @@ class KestrelSetup:
             if self.synth is None:
                 self.synth = Synth()
         except SynthError:
-            return  # (said when the synth is used)
+            return  # said when the synth is used
         synth, result, me = self.synth, [], self._sample_check
 
         def work():
@@ -440,7 +419,7 @@ class KestrelSetup:
                 try:
                     result.append((path, synth.silent_samples(path, cancel=lambda: self._sample_check != me)))
                 except OSError:
-                    pass  # (the soundfont itself unreadable: the synth says so when it opens it)
+                    pass  # soundfont itself unreadable: the synth says so on opening
         job = threading.Thread(target=work, daemon=True)
         job.start()
 
@@ -454,7 +433,7 @@ class KestrelSetup:
                 try:
                     focus = self.focus_get()
                 except KeyError:
-                    focus = None  # (a dropdown's list open: Tk's own widget, unknown here)
+                    focus = None  # a dropdown's list open: a Tk widget, unknown here
                 messagebox.showwarning(
                     tr("synth.silent_title"),
                     trn("synth.silent", len(bad), name=os.path.basename(path), n=f"{len(bad):,}")
@@ -463,22 +442,21 @@ class KestrelSetup:
         self.after(200, done)
 
     def on_kestrel_opt(self, key):
-        """A Kestrel (GPU) row in Settings → Sound changed (app.kestrel_vars[key]): Lower it by itself is heard at
-        once, the others from the next Play (Kestrel opened again with them: fresh_builtin). Max voices typed wrong
-        = back to the one in use."""
+        """A Kestrel row in Settings → Sound changed: checked and saved; Lower it by itself applies at once, the rest at
+        the next Play."""
         from files.kestrel import BLOCKS, CHOICES, DECIMALS, RANGES, VOICES_RANGE, read_voices
         var = self.kestrel_vars[key]
         if key == "voices":
             e = getattr(self, "kestrel_voices_entry", None)
             try:
                 try:
-                    v = read_voices(var.get())  # ("300k", "1m")
+                    v = read_voices(var.get())  # e.g. "300k", "1m"
                 except ValueError:
                     v = int(round(float(calc(var.get()))))
-                # (not past this graphics card's top once known: kestrel_voices_top)
+                # not past the card's top once known
                 if not VOICES_RANGE[0] <= v <= min(VOICES_RANGE[1], getattr(self, "kestrel_top", None) or 1 << 62):
                     raise ValueError
-            except (ValueError, ZeroDivisionError, OverflowError):  # (overflow: a huge pasted number, hunt 10-28)
+            except (ValueError, ZeroDivisionError, OverflowError):  # overflow: a huge pasted number
                 if e is not None and e.winfo_exists():
                     bad(e)
                 return
@@ -487,7 +465,7 @@ class KestrelSetup:
             var.set(str(v))
         elif key == "block":
             v = BLOCKS[max(0, min(len(BLOCKS) - 1, int(var.get())))]
-        elif key in RANGES:  # (13g number boxes: whole numbers in their range, else back to the one in use)
+        elif key in RANGES:  # number boxes: whole numbers in range, else back to the one in use
             e = getattr(self, "kestrel_entries", {}).get(key)
             lo, hi = RANGES[key]
             v = read_number(var.get(), lo, hi, whole=True)
@@ -498,11 +476,11 @@ class KestrelSetup:
             if e is not None and e.winfo_exists():
                 good(e)
             var.set(str(v))
-        elif key in DECIMALS:  # (Ceiling: tenths, minus taken: "-1", "-0.5"; else back to the one in use)
+        elif key in DECIMALS:  # tenths, minus allowed ("-1", "-0.5"); else back to the one in use
             e = getattr(self, "kestrel_entries", {}).get(key)
             lo, hi = DECIMALS[key]
             try:
-                v = round(float(calc(var.get())), 1) + 0.0  # (+ 0.0: -0.0 shown as 0)
+                v = round(float(calc(var.get())), 1) + 0.0  # + 0.0: -0.0 shown as 0
                 if not lo <= v <= hi:
                     raise ValueError
             except (ValueError, ZeroDivisionError, OverflowError):
@@ -521,7 +499,7 @@ class KestrelSetup:
         if v == self.kestrel_opts[key]:
             return
         self.kestrel_opts[key] = v
-        if key == "card":  # (the old card's most voices doesn't hold for this one: learned again, hunt 2026-10-29)
+        if key == "card":  # the old card's top doesn't hold for this one: learned again
             self.kestrel_top = None
         if key == "lower":
             self.lower_changed()
@@ -533,9 +511,8 @@ class KestrelSetup:
         self.schedule_autosave()
 
     def kestrel_again(self, wait=False):
-        """A Kestrel row changed while it plays (hunt 2026-10-28, user: they never took effect until the next Play):
-        playing started again from the line, Kestrel opened with the new settings (its small window, a few seconds).
-        A number box's label drag: once it's let go (else a restart at every step)."""
+        """A Kestrel row changed while playing restarts playing with the new settings (user 2026-10-28: they never took
+        effect until the next Play)."""
         job = getattr(self, "_again_job", None)
         if job is not None:
             self.after_cancel(job)
@@ -543,7 +520,7 @@ class KestrelSetup:
         if getattr(self, "scrubbing", False) or getattr(self, "held_scrub", None) is not None:
             self._again_job = self.after(150, self.kestrel_again)
             return
-        if wait:  # (a number box's Up / Down / wheel step: once the steps stop, hunt 2026-10-29)
+        if wait:  # a number box's Up / Down / wheel steps: wait until they stop
             self._again_job = self.after(AGAIN_WAIT_MS, self.kestrel_again)
             return
         if self.out.name != KESTREL or not self.player.running:
@@ -556,11 +533,12 @@ class KestrelSetup:
         self.start_play(keep=True)
 
     def take_kestrel_opts(self, opts):
-        """The saved Kestrel settings (autosave window / settings.ini), each checked; wrong ones = defaults."""
+        """The saved Kestrel settings, each checked; wrong ones = defaults."""
         from files.kestrel import BLOCKS, CHOICES, DECIMALS, KESTREL_DEFAULTS, RANGES, VOICES_RANGE
         for k, d in KESTREL_DEFAULTS.items():
             v = opts.get(k)
-            if k == "limiter" and isinstance(v, bool):  # (the old tick, before 1.4.0: on = Balanced now, off stays off)
+            if k == "limiter" and isinstance(v, bool):  # old on/off tick saved before 1.4.0: on = Balanced, off stays
+            # off
                 v = 2 if v else 0
             whole = isinstance(v, int) and not isinstance(v, bool)
             if k in DECIMALS:

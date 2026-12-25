@@ -18,30 +18,29 @@ ending there (its edges far zoomed out: notes/loaded.py edge_levels)."""
 
 import numpy as np
 
-# ix: one track's state, kept across its pieces
+# one track's state (ix), kept across its pieces
 (X_TICK, X_RUN, X_STOP, X_USED, X_FREE, X_NOPEN, X_NOTES, X_ZERO, X_ORPHAN, X_HANG, X_LASTCP, X_NCP, X_NENT,
  X_KLO, X_KHI, X_FIRST, X_END, X_NMETA, X_GLO, X_GHI, X_EOT, X_LONG, X_NCC, X_CCOVER) = range(24)
 X_SIZE = 24
-# what index() needs when it stops early (Python makes it room and calls it again from where it stopped)
+# index() stops early: Python makes room and calls it again from where it stopped
 GO, MORE_POOL, MORE_CP, MORE_ENT, MORE_META, MORE_GRID, MORE_KEYS, MORE_CC = range(8)
-# CC-type events (user 2026-10-29: a loaded MIDI's own shown on the ruler / track list): kept in memory, tick +
-# code = the status byte (with its channel) | data 1 << 8 | data 2 << 16; counted per channel x kind (CC_KINDS:
-# controllers 0-127, then instrument, bend, channel pressure, key pressure) always
+# CC-type events kept as tick + code (status byte, data 1 << 8, data 2 << 16); counted per channel x kind (0-127
+# controllers, then program, bend, pressure, poly). user 2026-10-29: shown on the ruler / track list
 CC_KINDS = 132
 K_PROGRAM, K_BEND, K_PRESSURE, K_POLY = 128, 129, 130, 131
-CC_MOST = 20_000_000  # events kept at most for the whole MIDI (~240 MB; Hypernova has 4 M): past it none are kept
+CC_MOST = 20_000_000  # events kept at most for the whole MIDI (~240 MB at 20 M; loaded.py counts all tracks); past it
+# none are kept
 CP_LEAST = 64 << 10  # bytes between checkpoints at least
-CP_PER_KEY = 4 << 10  # ... and this many more for each channel + key sounding there (their entries' cost)
-META_KEEP = 64  # bytes kept of each kept meta event's data
-QS = 16 * 256  # channel x key (keys up to 255: 256 keys MIDIs)
-GRID_MOST = 1 << 18  # the overview's buckets at most (16,384 beats; notes past it are left out of it, drawn exactly)
+CP_PER_KEY = 4 << 10  # extra bytes per channel + key sounding there (their entries' cost)
+META_KEEP = 64  # bytes kept of each meta event's data
+QS = 16 * 256  # channel x key (16 channels x 256 keys)
+GRID_MOST = 1 << 18  # overview buckets at most (16,384 beats); notes past it are left out of the overview
 FAR = 1 << 62
 
 
 class SlotTicks:
-    """Every track's checkpoint ticks as ONE sorted list searched for (track place, tick) at once, like keys
-    place x BIG + tick but never too big for 64 bits (huge-tick MIDIs: ticks up to midi_scan.MOST_TICK, 65,535
-    tracks): each tick stands in by its rank among all of them. place: non-decreasing; ticks sorted within each."""
+    """Checkpoint ticks of all tracks in one sorted list, searched by (track place, tick) at once; each tick is replaced
+    by its rank so the key fits 64 bits (place non-decreasing, ticks sorted within each)."""
 
     def __init__(self, place, tick):
         self.u = np.unique(tick)
@@ -52,8 +51,8 @@ class SlotTicks:
         return len(self.key)
 
     def find(self, place, t, side="left"):
-        """Where (place, t) goes in the list, as np.searchsorted(place x BIG + tick, place x BIG + t, side) would:
-        "left" = the place's first checkpoint at or past t, "right" = its first past t."""
+        """Where (place, t) goes in the list, like np.searchsorted: "left" = first checkpoint at or past t, "right" =
+        first past t."""
         return np.searchsorted(self.key, np.asarray(place, np.int64) * self.n + np.searchsorted(self.u, t, side),
                                "left")
 
@@ -72,11 +71,9 @@ def new_state():
 
 def index(b, p, end, at, G, ix, q_hd, q_tl, q_rl, q_pos, q_vel, opened, pt, pn, pw, cp_off, cp_tick, cp_run, cp_ent,
           e_q, e_cnt, e_end, e_vel, e_nx, cov, edg, chn, m_tick, m_type, m_len, m_data, c_tick, c_code, ccn):
-    """Reads the whole events in b[p:end] (bytes midi_scan.walk found good; b[0] = the track's byte at) into the
-    index. Returns (GO or what it needs more room for, where it stopped). q_vel / e_vel = the velocity of the note
-    that began a key's sounding (cover's colour for it, the same wherever a read starts). edg (cov's size) = 1 in
-    each bucket where a note starts or has its last tick (the overview's note edges). CC-type events: kept in
-    c_tick / c_code (CC_MOST at most, then X_CCOVER), counted in ccn[channel * CC_KINDS + kind]."""
+    """Reads b[p:end] into ix and the lists; returns (GO or what it needs room for, where it stopped). q_vel, e_vel:
+    velocity of a key's first note; edg: 1 at each note edge; c_tick, c_code: CC-type events; ccn: counts per channel x
+    kind."""
     tick = ix[X_TICK]
     run = ix[X_RUN]
     nk = cov.shape[0]
@@ -153,7 +150,7 @@ def index(b, p, end, at, G, ix, q_hd, q_tl, q_rl, q_pos, q_vel, opened, pt, pn, 
                     break
                 if hi == 0x9 and v > 0:
                     g = t // G
-                    far = g >= GRID_MOST - 1  # (past the overview's end: left out of it)
+                    far = g >= GRID_MOST - 1  # past the overview's end: left out of it
                     if not far and g >= ng:
                         status = MORE_GRID
                         break
@@ -233,8 +230,8 @@ def index(b, p, end, at, G, ix, q_hd, q_tl, q_rl, q_pos, q_vel, opened, pt, pn, 
                         q_pos[qq] = -1
                         ix[X_NOPEN] = nopen - 1
             else:
-                kind = np.int64(b[q] & 0x7F) if hi == 0xB else (  # (& 0x7F: a damaged file's controller
-                    # number of 128+ counted past its row: crashed on channel 16)
+                kind = np.int64(b[q] & 0x7F) if hi == 0xB else (  # & 0x7F: a damaged file's controller 128+ would count
+                    # past its row (crashed on channel 16)
                     K_PROGRAM if hi == 0xC else K_BEND if hi == 0xE else K_PRESSURE if hi == 0xD else K_POLY)
                 c = ix[X_NCC]
                 if c < CC_MOST:
@@ -296,7 +293,7 @@ def index(b, p, end, at, G, ix, q_hd, q_tl, q_rl, q_pos, q_vel, opened, pt, pn, 
 
 
 def close(ix, G, q_hd, q_rl, opened, pt, pn, pw, e_end, e_nx, cov, edg):
-    """The track's end: notes never let go end at its last tick (cov must reach that bucket)."""
+    """Ends a track: notes still sounding end at its last tick (cov must reach that bucket)."""
     t = ix[X_TICK]
     for j in range(ix[X_NOPEN]):
         qq = opened[j]
@@ -326,9 +323,7 @@ def close(ix, G, q_hd, q_rl, opened, pt, pn, pw, e_end, e_nx, cov, edg):
 
 
 def grid(cov, edg, glo, ghi, klo, khi, cnt, top, etop, track, pic, pf):
-    """A finished track's notes into the overview: sounding counts added to cnt, track to top where it's the
-    highest, to etop where it's the highest with a note edge there (edg), its own small picture (keys klo..khi x
-    buckets glo.. in steps of pf) marked; cov + edg cleared."""
+    """Adds a finished track to the overview (cnt, top, etop, pic) and clears cov + edg."""
     most = 2147483647
     for k in range(klo, khi + 1):
         c = 0
@@ -347,26 +342,18 @@ def grid(cov, edg, glo, ghi, klo, khi, cnt, top, etop, track, pic, pf):
                 pic[k - klo, (g - glo) // pf] = 1
 
 
-# cover(): st = [tick, running status, stopped (1 = past t1, 2 = can't be read on), spans waiting, place in skip]
+# st = [tick, running status, stop (1 = past t1, 2 = unreadable), spans waiting, skip place]
 C_TICK, C_RUN, C_STOP, C_SPANS, C_SKIP = range(5)
 C_SIZE = 5
 
 
 def cover(b, p, end, base, skip, st, cnt_q, first_q, vel_q, t1, close_at, ax, bx, W, k_lo, colour, tab, nx, filled,
           marks, sq, sa, sb, sv, bd):
-    """One track's notes painted onto a key x pixel table, reading its events in b[p:end] (from a checkpoint:
-    cnt_q = notes sounding per channel + key there, first_q = since when, vel_q = the velocity of the one that
-    began it). A key sounds while any note on it does (first on, first off doesn't change that), so a key's spans
-    are painted, not its notes: tab[key - k_lo, x] = colour[channel, velocity // 4] where no track above painted
-    yet (tracks go from the top one down; nx = each row's next free pixel, so every pixel is painted once).
-    marks: 1 = a note starts at that pixel, 2 = a span ends there, 4 = a hidden note starts / ends there (under a
-    track above, or one of a stack ending while the key sounds on). Pixel x of tick t = round(t * ax + bx).
-    Reads up to tick t1; close_at >= 0 = the end: what still sounds is painted up to that tick. b[0] = the track's
-    byte base; skip = its hidden events (Extract, midi_scan). Returns where it stopped in b. A colour < 0 = that
-    channel's spans left out (not painted, not covering anything).
-    bd (not empty: a loaded MIDI whose ticks were moved by Change visual time signature, notes/loaded_view.py):
-    bd[c] = the first file tick on pixel c or later, so a tick's pixel = the last c with bd[c] <= tick (-1 before the
-    first), instead of round(t * ax + bx); t1 is then a file tick too. Empty = as before."""
+    """Paints one track's key spans (not notes) onto tab up to tick t1; returns where it stopped. A key sounds while any
+    note on it does. b, base: the track's bytes; skip: its hidden events; cnt_q, first_q, vel_q: notes sounding per
+    channel + key; marks: 1 = note starts, 2 = span ends, 4 = hidden note starts / ends; colour < 0: channel left out;
+    bd: moved ticks per pixel (Change visual time signature; empty = plain scale); close_at: end tick, -1 = not the
+    end."""
     nbd = len(bd)
     tick = st[C_TICK]
     run = st[C_RUN]
@@ -435,7 +422,7 @@ def cover(b, p, end, base, skip, st, cnt_q, first_q, vel_q, t1, close_at, ax, bx
                             sb[n] = t
                             sv[n] = vel_q[qq]
                             n += 1
-                        else:  # (one of a stack ends, the key sounds on: hidden)
+                        else:  # one of a stack ends, the key sounds on: hidden
                             kk = k - k_lo
                             if nbd:
                                 x = np.int64(np.searchsorted(bd, t, "right")) - 1
@@ -471,7 +458,7 @@ def cover(b, p, end, base, skip, st, cnt_q, first_q, vel_q, t1, close_at, ax, bx
             tick = t
             p = q
         full = n >= room
-        if not full and close_at >= 0 and (p >= end or st[C_STOP] != 0):  # (the end: what still sounds, up to it)
+        if not full and close_at >= 0 and (p >= end or st[C_STOP] != 0):  # the end: what still sounds, painted up to it
             for qq in range(len(cnt_q)):
                 if cnt_q[qq] > 0:
                     if n >= room:
@@ -498,13 +485,13 @@ def cover(b, p, end, base, skip, st, cnt_q, first_q, vel_q, t1, close_at, ax, bx
                 xb = xa + 1
             if xb <= 0 or xa >= W:
                 continue
-            ends = sb[i] <= t1 and xb <= W  # (its real end, in the table: not closed past the read stretch)
+            ends = sb[i] <= t1 and xb <= W  # its real end, not closed past the read stretch
             if xa < 0:
                 xa = 0
             if xb > W:
                 xb = W
             code = colour[qq >> 8, min(sv[i], 127) // 4]
-            if code < 0:  # (a channel left out: one channel of a track read alone, the track list's sub-rows)
+            if code < 0:  # a channel left out: the track list's sub-rows read one channel alone
                 continue
             x = xa
             last = -1
@@ -526,7 +513,7 @@ def cover(b, p, end, base, skip, st, cnt_q, first_q, vel_q, t1, close_at, ax, bx
                 x += 1
             if ends and last == xb - 1:
                 marks[kk, last] |= 2
-            elif ends:  # (its end under a track above)
+            elif ends:  # its end under a track above
                 marks[kk, xb - 1] |= 4
         n = 0
         if not full:
@@ -539,12 +526,8 @@ def cover(b, p, end, base, skip, st, cnt_q, first_q, vel_q, t1, close_at, ax, bx
 
 
 def merge_loud(tab, marks, ttab, tmarks, tnx, tfilled, ghost):
-    """"Louder notes on top" (user 2026-10-25): one track's own table (ttab / tmarks, painted alone by cover) merged
-    into the picture: a pixel goes to the louder note (velocity shade = colour number & 31; equal = the one there,
-    tracks go from the top one down), a start / end that loses = marks 4 under the winner, the old winner's
-    starts / ends under a new one too. Colour numbers >= ghost (faint tracks picked behind) never win over a full
-    one (hunt 2026-10-25: they covered the highlighted track). The track's tables are made empty again (only rows
-    it painted)."""
+    """Louder notes on top (user 2026-10-25): merges one track's table into the picture; the louder pixel wins, equal
+    ones keep the track above. Colours >= ghost (faint tracks) never beat a full one. Emptied after."""
     nk, W = tab.shape
     for k in range(nk):
         if tfilled[k] == 0:
@@ -574,7 +557,7 @@ def merge_loud(tab, marks, ttab, tmarks, tnx, tfilled, ghost):
 
 
 def halve(cnt, top, cnt2, top2):
-    """The next overview level: two buckets -> one (most sounding, highest track)."""
+    """Two buckets in, one out: the larger count and the higher top track."""
     n = cnt.shape[1]
     for k in range(cnt.shape[0]):
         for g in range(cnt2.shape[1]):

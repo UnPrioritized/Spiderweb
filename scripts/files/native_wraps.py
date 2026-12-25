@@ -5,8 +5,8 @@ NEEDS: each loop's extension functions (a library without them: fastloops' own l
 
 import numpy as np
 
-NO_LONG = np.zeros(0, np.int64)  # (order_screen / order_rects without long notes set aside)
-NO_ROWS = np.zeros((0, 5), np.int64)  # (rides_walk: counting only)
+NO_LONG = np.zeros(0, np.int64)
+NO_ROWS = np.zeros((0, 5), np.int64)  # counting pass only: no room for rows
 
 NEEDS = {
     "paint_order": ("paint_order",), "order_screen": ("screen_count", "order_screen"),
@@ -44,18 +44,17 @@ NEEDS = {
     "piece_runs_merge": ("piece_runs_merge",), "piece_counted_track": ("piece_counted_track",),
     "piece_order_ok": ("piece_order_ok",), "piece_open_at": ("piece_open_at",),
 }
-NOT_IN_ORDER = -10  # (note_stretches: the notes aren't in key / start order; Numba's -1)
-BIG_GAPS = 4096  # (gap_ticks: anchors past this = written into arrays made in Python)
-FACES_MANY = 2048  # (face_build: lines from which its slabs are shared out on half the cores)
-BLOCK_MANY = 20000  # (block_notes: notes from which they're shared out on half the cores)
-ROWS_MANY = 20000  # (row_bounds / key_wrap: notes from which they're shared out on half the cores)
-HOME_SLICE = 32768  # (stir_home: points a call, so other loops get the pool's threads in between; past the
-# library's 20,000 from which a call is shared out on the cores: smaller slices ran on one core, 7x slower)
+NOT_IN_ORDER = -10  # note_stretches: notes not in key / start order (Numba's -1)
+BIG_GAPS = 4096  # gap_ticks: anchors past this go into arrays made in Python
+FACES_MANY = 2048  # face_build: lines from which its slabs are shared out over half the cores
+BLOCK_MANY = 20000  # block_notes: notes from which the work is shared out over half the cores
+ROWS_MANY = 20000  # row_bounds / key_wrap: notes from which the work is shared out over half the cores
+HOME_SLICE = 32768  # stir_home: points per call; smaller slices ran on one core, 7x slower
 
 
 def rows_of(out, m):
-    """The first m of each row of out as separate arrays: views of out when little room is left unused (copying
-    them costs as much as the loop on big pictures), else copies so a big mostly-empty out isn't kept alive."""
+    """First m of each row of out: views when little is unused (copies cost as much as the loop on big pictures), else
+    copies so a big out isn't kept alive."""
     if out.shape[1] - m <= max(out.shape[1] >> 3, 65536):
         return tuple(out[r, :m] for r in range(out.shape[0]))
     o = out[:, :m].copy()
@@ -63,7 +62,7 @@ def rows_of(out, m):
 
 
 class Wraps:
-    """native.Loops' loops (self.x = the extension module, self.base = fastloops, self._again = the second try)."""
+    """native.Loops' loops: self.x = the extension module, self.base = fastloops."""
 
     # ---- the piano roll's note pictures (roll_draw)
 
@@ -82,8 +81,8 @@ class Wraps:
         got = self.x.screen_count(*args)
         return got if got >= 0 else self._again("screen_count", got, args)
 
-    # long, t_short: roll_draw.long_notes' places, and before t_short only those are looked at (the others there
-    # end too early to show: the same pictures; left out (recorded calls) = all looked at). The twins look at all.
+    # long, t_short: before t_short only long notes are looked at (the rest end too early to show); after, all. Twins:
+    # all.
     def order_screen(self, s, e, key, color, first, b0, b1, t_lo, t_hi, ax, bx, kb, w, shown, clip, c0, c2,
                      long=NO_LONG, t_short=-np.inf):
         cnt = self._count(s, first, b0, b1, t_lo, t_hi, long, t_short)
@@ -110,7 +109,7 @@ class Wraps:
                                      left, right, keys, row0, row1, long, t_short)
 
     def last_on_pixels(self, x0, x1, key, color, left, right, keys, row0, row1, out=None):
-        kept = out is not None and out.shape[0] == 5 and out.shape[1] >= len(x0)  # (the caller's room, used again)
+        kept = out is not None and out.shape[0] == 5 and out.shape[1] >= len(x0)  # out: the caller's room, reused
         if not kept:
             out = np.empty((5, len(x0)), np.int64)
         args = (x0, x1, key, color, left, right, keys, row0, row1, out)
@@ -125,7 +124,7 @@ class Wraps:
         m = self.x.vel_bars(*args)
         if m >= 0 or (m := self._again("vel_bars", m, args)) >= 0:
             return rows_of(out, m)
-        return self.base.vel_bars(s, e, vel, layer, ax, bx, iw, ys, n, half, top)  # (top's minimums: the same again)
+        return self.base.vel_bars(s, e, vel, layer, ax, bx, iw, ys, n, half, top)
 
     def near_grid(self, p, ab, ln, key, seg, q, qc, g, w, cell, best_i, best_f):
         args = (p, ab, ln, key, seg, q, qc, g, w, cell, best_i, best_f)
@@ -134,7 +133,7 @@ class Wraps:
             self.base.near_grid(*args)
 
     def liquify_rects(self, on, slot, rank, colour, x0, x1, key, vq, out=None):
-        n = len(on)  # (out: room (4, at least n) to use again, the caller's; fresh memory faults in page by page)
+        n = len(on)  # out: the caller's room (4, at least n), reused; fresh memory is slow to fault in
         if out is None or out.shape[0] != 4 or out.shape[1] < n:
             out = np.empty((4, n), np.int64)
         args = (on, slot, rank, colour, x0, x1, key, vq, out)
@@ -208,7 +207,7 @@ class Wraps:
             e = np.zeros(0, np.int64)
             return e, e, False
         pa, pb = np.empty(got >> 1, np.int64), np.empty(got >> 1, np.int64)
-        if self.x.take2(pa, pb) < 0:  # (never handed over: pa / pb would be whatever was in that memory)
+        if self.x.take2(pa, pb) < 0:  # take2 failed: pa / pb would hold junk
             return self.base.clash_pairs(items, n, most)
         return pa, pb, True
 
@@ -247,8 +246,8 @@ class Wraps:
 
     # ---- Recolour / Stir / Liquify (recolour.py, liquify.py): each spot on its own, the _one ones on one core
 
-    def _run(self, name, args, fallback):  # (fallback: the fastloops name)
-        """An in-place loop: the extension's name(*args), else (it didn't run) fallback(*args[:-1])."""
+    def _run(self, name, args, fallback):
+        """In-place loop: the extension's name(*args), else fallback(*args[:-1])."""
         got = getattr(self.x, name)(*args)
         if got < 0 and self._again(name, got, args) < 0:
             getattr(self.base, fallback)(*args[:-1])
@@ -274,8 +273,8 @@ class Wraps:
         self._run("stir_bounce", (keys, a, b, mid, key, out, False), "stir_bounce_one")
 
     def stir_home(self, qx, qy, fp, ip, steps, eps):
-        """shape_bend.StirBend's way back for every point (its guess + solve's Newton steps): (x, y, how far each
-        still is from home), or None = not run (that NumPy code, the twin). Not in NEEDS."""
+        """Each point's way home as (x, y, distance left), or None = not run (NumPy twin in shape_bend). Not in
+        NEEDS."""
         f = getattr(self.x, "stir_home", None)
         if f is None:
             return None
@@ -283,11 +282,10 @@ class Wraps:
         n = len(qx)
         ox, oy, err = np.empty(n), np.empty(n), np.empty(n)
         steps, eps = int(steps), float(eps)
-        # (in slices: the piano roll's painting shares the pool's threads and gets its turn between them; one call
-        # for a strong stir on a big shape held it up for seconds. Each point on its own: the very same numbers)
+        # slices let the piano roll's painting get the pool's threads between them; same numbers
         a = 0
         while True:
-            b = a + HOME_SLICE if n - a >= 2 * HOME_SLICE else n  # (the rest joins the last slice: never a small one)
+            b = a + HOME_SLICE if n - a >= 2 * HOME_SLICE else n  # the rest joins the last slice, so none is small
             if f(qx[a:b], qy[a:b], fp, ip, steps, eps, ox[a:b], oy[a:b], err[a:b], True) < 0:
                 return None
             if b >= n:
@@ -336,12 +334,12 @@ class Wraps:
     # ---- MIDI bytes (midi_out), Image to notes (picture), areas (faces), Nested fill
 
     def _bytes(self, name, args):
-        """A loop whose bytes the library keeps until asked: -> them, or None (it didn't run)."""
+        """Bytes the library keeps until asked, as an array; None = it didn't run."""
         n = getattr(self.x, name)(*args)
         if n < 0 and (n := self._again(name, n, args)) < 0:
             return None
         out = np.empty(n, np.uint8)
-        return out if self.x.take_bytes(out) >= 0 else None  # (never handed over: whatever was in that memory)
+        return out if self.x.take_bytes(out) >= 0 else None  # take_bytes failed: the array would hold junk
 
     def midi_events(self, notes, rows, order, ch, most):
         out = self._bytes("midi_events", (notes, rows, order, ch, most))
@@ -374,43 +372,40 @@ class Wraps:
         return out
 
     def face_build(self, x0, y0, x1, y1, levels, hy, hx0, hx1, eps):
-        """None = not run: faces.py's NumPy build (far quicker than the plain twin; so not in NEEDS, which would put
-        the plain twin here when the library hasn't got it)."""
+        """Area faces' build, or None = not run (faces.py's NumPy build). Not in NEEDS."""
         if not hasattr(self.x, "face_build"):
             return None
         return self._tuple("face_build", (x0, y0, x1, y1, levels, hy, hx0, hx1, eps, len(x0) >= FACES_MANY))
 
     def clip_walk(self, body):
-        """domino_clip.read_notes' walk of one copied track's items: (usual notes as rows (tick, gate, key,
-        velocity, place), every other item as rows (tag, place, length)), or None = not run (read_notes' own walk).
-        Not in NEEDS (that walk is the twin)."""
+        """Copied track's items -> (notes as (tick, gate, key, velocity, place) rows, other items as (tag, place,
+        length) rows), or None = not run. Not in NEEDS (the plain twin would run without it)."""
         if not hasattr(self.x, "clip_walk"):
             return None
         got = self.x.clip_walk(np.frombuffer(body, np.uint8))
         return None if got.__class__ is int else got
 
     def rides_walk(self, raw):
-        """passengers.rides_of's walk of the packed CCs: rows (tick, track, tag, body start, body length), or None =
-        not run / cut off (rides_of's own walk). Not in NEEDS."""
+        """Packed CCs -> rows (tick, track, tag, body start, body length), or None = not run / cut off. Not in NEEDS
+        (the plain twin would run without it)."""
         if not hasattr(self.x, "rides_walk"):
             return None
         b = np.frombuffer(raw, np.uint8)
-        n = self.x.rides_walk(b, NO_ROWS)  # (counted first: room for exactly these, hunt 2026-12-18)
+        n = self.x.rides_walk(b, NO_ROWS)  # counted first, so the room fits exactly
         if n < 0:
             return None
         rows = np.empty((n, 5), np.int64)
         return rows if self.x.rides_walk(b, rows) == n else None
 
     def byte_runs(self, src, start, length, out):
-        """domino_clip.with_cc's runs of src into out one after another -> True, or None = not run (with_cc's own
-        way). Not in NEEDS."""
+        """src's runs written into out one after another; True, or None = not run. Not in NEEDS (the plain twin would
+        run without it)."""
         if not hasattr(self.x, "byte_runs"):
             return None
         return True if self.x.byte_runs(src, start, length, out) >= 0 else None
 
     def row_bounds(self, k, a, b, d):
-        """recolour.Rows' (keys, np.minimum.at of a, np.maximum.at of b, np.minimum.at of d per key row), or None =
-        not run (Rows' NumPy way, the same numbers). Not in NEEDS (NumPy's way is the twin)."""
+        """Per key row: (keys, min of a, max of b, min of d), or None = not run."""
         if not hasattr(self.x, "row_bounds"):
             return None
         got = self.x.row_bounds(np.ascontiguousarray(k, np.int64), np.ascontiguousarray(a, np.float64),
@@ -419,8 +414,7 @@ class Wraps:
         return None if got.__class__ is int else got
 
     def unique_keep(self, a, kc):
-        """engine.unique_index for whole-number note rows (kc = the key column): the rows kept, or None = not run
-        (its NumPy way, the same rows)."""
+        """Note rows (kc = key column) -> indices of the rows kept, or None = not run."""
         if not hasattr(self.x, "unique_keep"):
             return None
         a = np.ascontiguousarray(a, np.int64)
@@ -431,8 +425,7 @@ class Wraps:
         return np.arange(len(a)) if got == len(a) else np.flatnonzero(keep)
 
     def repeat_rows(self, k, s, e, keys, starts, ends):
-        """recolour.repeat_ends' (bw, lo, hi, lo2, hi2) rows as one (5, rows) array, or None = not run (its NumPy
-        way, the same numbers)."""
+        """Five rows (bw, lo, hi, lo2, hi2) as one (5, rows) array, or None = not run."""
         if not hasattr(self.x, "repeat_rows") or not len(keys):
             return None
         f = np.float64
@@ -444,8 +437,8 @@ class Wraps:
         return out if got >= 0 else None
 
     def chop_cut(self, a, origin, k0, reps, ps, pe, vk, vmode, keep, cycle, out):
-        """chop._pieces for every note at once into out -> how many pieces, or None = not run (its NumPy way, the
-        same notes). Not in NEEDS (NumPy's way is the twin)."""
+        """chop._pieces for all notes at once, into out -> piece count, or None = not run. Not in NEEDS (the plain twin
+        would run without it)."""
         if not hasattr(self.x, "chop_cut"):
             return None
         f, i = np.float64, np.int64
@@ -457,8 +450,8 @@ class Wraps:
     # ---- Fit bar lines on long songs (bars.rs; tempo_file's own Python is the twin: not in NEEDS)
 
     def fit_bars(self, ms, dk, kk, tt, bars, lengths, nudge, most, state):
-        """tempo_file._fit_bar_lines' walk over one piece of gaps -> each gap's nudge (ticks, in ms' order), or None
-        = not run. state = [carry, last bar] (int64 array of 2) from the piece before, handed on in place."""
+        """One piece of gaps -> each gap's nudge in ticks (ms order), or None = not run. state [carry, last bar] is
+        handed on in place."""
         if not hasattr(self.x, "fit_bars_from"):
             return None
         i, n = np.int64, len(ms)
@@ -470,7 +463,7 @@ class Wraps:
         return share if got >= 0 else None
 
     def written_lines(self, fl, lengths, carry_most):
-        """tempo_file._written_lines -> (written lines, moved, unfit) or None = not run."""
+        """(written lines, moved, unfit), or None = not run."""
         if not hasattr(self.x, "written_lines"):
             return None
         i = np.int64
@@ -481,8 +474,8 @@ class Wraps:
         return w, moved[:counts[0]].tolist(), unfit[:counts[1]].tolist()
 
     def bar_sigs(self, lines, bars, stop, own_s, own_top, own_pow, ppq, longest, prev=None):
-        """tempo_file._signatures' walk over bars 0..stop, from prev (the signature written before them, None =
-        none) -> (rows (n, 3), unfit ticks, (prev top, prev power) or None) or None."""
+        """Bars 0..stop from prev signature (None = none) -> (rows (n, 3), unfit ticks, new prev or None), or None = not
+        run."""
         f = getattr(self.x, "bar_sigs_from", None)
         if f is None:
             return None
@@ -497,7 +490,7 @@ class Wraps:
         return out[:3 * counts[0]].reshape(-1, 3).copy(), unfit[:counts[1]].copy(), prev
 
     def flat_gaps(self, j, last, total, k, least, curved, reach, safe_reach, lens, vals):
-        """tempo_file._long_gaps' flat gaps from j (k changed in place) -> (j, last, runs written), or None."""
+        """Flat gaps from j (k changed in place) -> (j, last, runs written), or None = not run."""
         f = getattr(self.x, "flat_gaps", None)
         if f is None:
             return None
@@ -507,8 +500,7 @@ class Wraps:
         return int(res[0]), int(res[1]), int(res[2])
 
     def outline_notes(self, pts, offs, closed, ppq):
-        """custom.paths_outline's notes before keep_longest ((n, 3) rows), or None = not run (its NumPy way, the
-        same notes). Not in NEEDS (NumPy's way is the twin)."""
+        """Outline notes before keep_longest as (n, 3) rows, or None = not run. Not in NEEDS."""
         if not hasattr(self.x, "outline_notes"):
             return None
         got = self._tuple("outline_notes", (np.ascontiguousarray(pts, np.float64).reshape(-1),
@@ -517,8 +509,7 @@ class Wraps:
         return None if got is None else got[0].reshape(-1, 3)
 
     def row_gaps(self, notes, order):
-        """sustain.row_order's gaps (+ gateflip's exact copies: 1 = same start, end, key as the note before in
-        order), or None = not run (the NumPy way)."""
+        """Gaps in row order, plus dup = 1 for exact copies of the note before, or None = not run."""
         if not hasattr(self.x, "row_gaps"):
             return None
         gap, dup = np.empty(len(order), np.int64), np.empty(len(order), np.uint8)
@@ -526,7 +517,7 @@ class Wraps:
         return (gap, dup.view(bool)) if got >= 0 else None
 
     def run_mirror(self, notes, order, gap, dup, usual, carry):
-        """gateflip.mirrored_runs' notes, or None = not run (its NumPy way, the same notes)."""
+        """gateflip.mirrored_runs' notes, or None = not run."""
         if not hasattr(self.x, "run_mirror"):
             return None
         notes = np.ascontiguousarray(notes, np.int64)
@@ -536,7 +527,7 @@ class Wraps:
         return out if got >= 0 else None
 
     def key_wrap(self, key, base, h):
-        """recolour.Rows.key_wrapped's numbers, or None = not run (its NumPy way)."""
+        """Rows.key_wrapped's numbers, or None = not run."""
         if not hasattr(self.x, "key_wrap"):
             return None
         key = np.ascontiguousarray(key, np.float64)
@@ -544,9 +535,8 @@ class Wraps:
         return out if self.x.key_wrap(key, float(base), float(h), out, len(key) >= ROWS_MANY) >= 0 else None
 
     def block_notes(self, rows, g):
-        """custom.block_notes' pieces of (start, end, key, velocity, track) rows in the box g -> (pieces, 5) rows, or
-        None = not run (odd input, or a library without it): custom.py's NumPy way, the same notes. Not in NEEDS
-        (no plain twin: NumPy's way is the twin)."""
+        """(start, end, key, velocity, track) rows cut to the box g -> (pieces, 5) rows, or None = not run. Not in
+        NEEDS."""
         if not hasattr(self.x, "block_fill"):
             return None
         rows = np.ascontiguousarray(rows, np.int64)
@@ -611,8 +601,8 @@ class Wraps:
         return m
 
     def pen_rows(self, edges, clips, ys, first, n):
-        """notes/pen.py band_rows' loop: (row, lo, hi) of the joined stretches, or None = not run (pen.py's NumPy
-        way, _pen_rows_np: the same numbers). Not in NEEDS (NumPy's way is the twin)."""
+        """Joined (row, lo, hi) stretches; None if not run (the NumPy twin gives the same). Not in NEEDS (checked
+        here)."""
         if not hasattr(self.x, "pen_rows"):
             return None
         total = int(n.sum())
@@ -639,7 +629,7 @@ class Wraps:
     # ---- Hz bass (hzbass, hz_grid.KeyGrid.made_fast)
 
     def _tuple(self, name, args):
-        """A loop handing back new arrays: its tuple, or None (it didn't run)."""
+        """Loop returning new arrays: their tuple, or None if it didn't run."""
         got = getattr(self.x, name)(*args)
         if got.__class__ is int:
             got = self._again(name, got, args)
@@ -693,8 +683,7 @@ class Wraps:
     def gap_ticks(self, a, e, ts, bs, drawn, was, u, most):
         args = (a, e, ts, bs, drawn, was, u, most)
         if len(ts) + len(bs) > BIG_GAPS and (room := self.x.gap_room(a, e, ts, bs)) > BIG_GAPS:
-            # (a big part: written straight into arrays made here, as Numba does; copying them out afterwards cost
-            # 1.3x Numba's time)
+            # arrays filled in place: copying them out cost 1.3x Numba's time
             n, total, k, dense = (np.empty(room, np.int64), np.empty(room - 1, np.int64),
                                   np.empty(room - 1, np.int64), np.empty(room - 1, np.int64))
             got = self.x.gap_ticks_into(*args, n, total, k, dense)
@@ -707,7 +696,7 @@ class Wraps:
     def gap_plan(self, j, last, a, n, total, k, drawn, pref, every, most, safe_reach, pair_reach, lens, vals, pos,
                  got):
         args = (j, last, a, n, total, k, drawn, pref, every, most, safe_reach, pair_reach, lens, vals, pos, got)
-        r = self.x.gap_plan(*args)  # (-> (gaps, last, pos), made in Rust: no array a call)
+        r = self.x.gap_plan(*args)  # -> (gaps, last, pos), built in Rust: no array per call
         if r.__class__ is int:
             r = self._again("gap_plan", r, args)
             if r.__class__ is int:
@@ -715,8 +704,8 @@ class Wraps:
         return r
 
     def carry_blocks(self, wl, ll, m, safe_reach):
-        """tempo_safe.fit_block_runs' carry loop over the first m blocks -> (values list, their ticks x us), or None
-        = not run (that Python loop, the twin: the same values). Not in NEEDS."""
+        """tempo_safe.fit_block_runs' carry loop over the first m blocks: (values, ticks x us), or None if not run. Not
+        in NEEDS (its Python twin gives the same values)."""
         if not hasattr(self.x, "carry_blocks"):
             return None
         vals, res = np.empty(m, np.int64), np.zeros(2, np.int64)
@@ -725,8 +714,8 @@ class Wraps:
         return (vals.tolist(), int(res[1]) << 62 | int(res[0])) if got >= 0 else None
 
     def nearest_safe(self, x, safe_reach):
-        """tempo_safe.nearest_safe of a float64 array (any shape), or None = not run (that NumPy function, the
-        twin). Not in NEEDS."""
+        """nearest_safe for a float64 array of any shape; None if not run. Not in NEEDS (its NumPy twin gives the
+        same)."""
         f = getattr(self.x, "nearest_safe_arr", None)
         if f is None:
             return None
@@ -735,21 +724,21 @@ class Wraps:
         return out.reshape(np.shape(x)) if f(flat, int(safe_reach), out) >= 0 else None
 
     def pair_runs(self, n, target, reach, safe_reach, out):
-        """tempo_safe.flat_pair_runs (n < 2^39, target < 2^53) into out[:3] -> 0 / 1 (None), or negative = not run
-        (that Python function, the twin). Not in NEEDS."""
+        """flat_pair_runs for n < 2^39 and target < 2^53; writes out[:3], returns 0 / 1 (None), negative if not run. Not
+        in NEEDS (its Python twin gives the same)."""
         f = getattr(self.x, "pair_runs", None)
         return -1 if f is None else f(n, target, reach, safe_reach, out)
 
     # ---- Load MIDI's byte loops (midi_scan): -> where each stopped
 
     def _at(self, name, args):
-        """A loop returning a place: it, or None (it didn't run)."""
+        """Loop returning a place; None if it didn't run."""
         got = getattr(self.x, name)(*args)
         if got < 0 and (got := self._again(name, got, args)) < 0:
             return None
         return got
 
-    def midi_walk(self, b, p, end, final, rest, st, cnt):  # (straight: small calls, the helper cost ~0.1 us)
+    def midi_walk(self, b, p, end, final, rest, st, cnt):  # called direct: a helper call costs ~0.1 us
         got = self.x.midi_walk(b, p, end, final, rest, st, cnt)
         if got < 0 and (got := self._again("midi_walk", got, (b, p, end, final, rest, st, cnt))) < 0:
             return self.base.midi_walk(b, p, end, final, rest, st, cnt)
@@ -787,7 +776,7 @@ class Wraps:
     # ---- Load MIDI's index and pictures (midi_index, roll_loaded, track_list)
 
     def _do(self, name, args):
-        """An in-place loop: True when it ran (else the caller uses fastloops')."""
+        """In-place loop: True when it ran; else the caller falls back to fastloops."""
         got = getattr(self.x, name)(*args)
         return got >= 0 or self._again(name, got, args) >= 0
 
@@ -907,7 +896,7 @@ class Wraps:
                        dry, head, tail, val, nxt, st):
         args = (ts, ms, trs, cps, t0, i0, i1, mt, ms_, mspt, base, rate, least, fr, out, tr, cp, counts, dry, head,
                 tail, val, nxt, st)
-        # (a read-ahead part's copies: 2 bytes when all fit, else 4, play_dense.Part; 2026-11-25)
+        # copies: 2 bytes each when all fit, else 4 (play_dense.Part)
         name = "play_stamp_pre16" if cps.dtype == np.uint16 else "play_stamp_pre"
         got = getattr(self.x, name)(*args)
         if got < 0 and (got := self._again(name, got, args)) < 0:

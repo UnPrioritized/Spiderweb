@@ -29,26 +29,26 @@ from notes.hz_settings import clean_trace
 from notes.hzbass import (FULL_LENGTH, HZ_DEFAULTS, START_TRACE, TRACE_POINTS, clean_extra, hz_gate,
                           key_range, length_ticks, trace_hits, trace_line)
 from roll.roll_shared import SLOT_COLORS
-from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
+from window.widgets import bind_double
 from window import look
 from window.hz_gates import LENGTH_UNITS
 from window.hz_layers import layer_colour
 from window.widgets import Scrub, Tooltip, long_line, menu_click, popup_menu, name_list, no_spaces, remember_place, set_names
 
-GRID = 16  # grid lines each way (snapped to)
-PAD = 14  # px round the drawing area (x scale)
-GRAB = 7  # px: how near a point / the line a press takes it
-ROWS_SHOWN = 64  # more key rows than this: only some drawn (every key still hits)
-MAX_BARS = 3000  # ... more note bars than this: fewer rows drawn (hunt: 33000 took 1.4 s to draw)
-QUICK_BARS = 600  # ... more than this while a point is dragged: drawn once the mouse rests (rest_draw)
-STRIP_H = 110  # px: the preview strips under the drawing (x scale; user 2026-10-13: how it looks low and high)
-STRIP_ROWS = 32  # ... more key rows than this: only some drawn
-STRIP_GAP = 6  # ... px between two (x scale)
-STRIP_WAVES = 48  # ... the most waves the highest shows
-STRIP_WAIT = 120  # ms: while the mouse holds something, the strips drawn again once it rests this long
-FIXED_STRIPS = (21, 33, 45, 57)  # ... their keys while the Hz bass has no notes (an octave apart; no names shown)
-# the starting shapes of the Shapes ▾ menu (my picks): a saw = each key once, the others each key twice a wave
-SHAPES = {"straight": [list(p) for p in START_TRACE],  # (as it starts: shown after Reset, hunt)
+GRID = 16  # grid cells each way
+PAD = 14  # px round the drawing, times the UI scale
+GRAB = 7  # px: how near a press grabs a point or the line (times the UI scale)
+ROWS_SHOWN = 64  # more key rows than this: some drawn (every nth); the rest still hit
+MAX_BARS = 3000  # bars drawn stay under this; more bars means fewer rows drawn
+QUICK_BARS = 600  # more bars than this while dragging: drawn once the mouse rests (rest_draw)
+STRIP_H = 110  # px tall, the preview strips (times the UI scale; user 2026-10-13: how it looks low and high)
+STRIP_ROWS = 32  # key rows per strip drawn at most this many; the rest skipped
+STRIP_GAP = 6  # px between strips (times the UI scale)
+STRIP_WAVES = 48  # most waves the highest strip shows
+STRIP_WAIT = 120  # ms: strips drawn again once the mouse rests this long while it holds something
+FIXED_STRIPS = (21, 33, 45, 57)  # keys shown while the Hz bass has no notes (an octave apart)
+# starting shapes of the Shapes ▾ menu (my picks): the saw hits each key once a wave, the others twice
+SHAPES = {"straight": [list(p) for p in START_TRACE],  # as it starts; Reset shows it
           "saw": [[0.0, 0.0], [1.0, 1.0]],
           "triangle": [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]],
           "sine": [[i / 32, round(0.5 - 0.5 * math.cos(2 * math.pi * i / 32), 6)] for i in range(33)],
@@ -56,9 +56,8 @@ SHAPES = {"straight": [list(p) for p in START_TRACE],  # (as it starts: shown af
 
 
 def read_named(folder, clean_points):
-    """The named lines [{"name", "points", "path"}] of a presets folder (window/preset_files.py), oldest first.
-    clean_points(an item's points) = the points kept, or nothing usable: that file is left out. (The Hz shape
-    window's saved lines and the LFO window's shape bank; one file each since 2026-11-24, "path" = its file.)"""
+    """Saved lines [{name, points, path}] of a presets folder, oldest first, one file each. Also the LFO shape bank.
+    clean_points gives the kept points or None (file left out)."""
     def clean(s):
         name, pts = clean_shape_name(str(s["name"])), clean_points(s["points"])
         return name and pts and {"name": name, "points": pts}
@@ -66,20 +65,19 @@ def read_named(folder, clean_points):
 
 
 def add_named(folder, name, points):
-    """A new saved line: the name made free (" (2)"... when taken, free_shape_name), written as the newest. Returns
-    the name it got. OSError when it can't be written."""
-    name = free_shape_name(name, [s for _, s in folder.found(lambda s: s)])  # (every file's name, usable or not)
+    """Saves a new line as the newest, its name made free; returns that name. OSError if it can't be written."""
+    name = free_shape_name(name, [s for _, s in folder.found(lambda s: s)])  # every file's name, usable or not
     folder.save({"name": name, "points": points})
     return name
 
 
 def trace_points(raw):
-    """A saved line's points cleaned (cleaned to [] = as it starts, or nothing usable)."""
+    """Cleaned points of a saved line; the start shape if it holds that; else None."""
     return clean_trace(raw) or ([list(p) for p in START_TRACE] if raw == [list(p) for p in START_TRACE] else None)
 
 
 def load_shapes():
-    """The user's saved lines [{"name", "points", "path"}], newest last (user/presets/Hz shape lines/)."""
+    """Saved lines (read_named), newest last, from user/presets/Hz shape lines/."""
     from window import preset_files
     return read_named(preset_files.HZ_LINES, trace_points)
 
@@ -90,14 +88,13 @@ def clean_shape_name(name):
 
 
 def built_in_name(name):
-    """The name is one of the ready-made shapes' (as shown or its id; capitals or not)."""
+    """True if the name is a ready-made shape's: its id or shown name, any capitals."""
     low = name.casefold()
     return any(low in (k.casefold(), tr("hz.trace_" + k).casefold()) for k in SHAPES)
 
 
 def free_shape_name(name, items):
-    """name, or "name (2)", "name (3)"... when a saved line already has it (capitals or not); the name cut so the
-    whole fits NAME_MAX letters (hunt: a long name came back cut to the one it copied)."""
+    """name, or "name (2)", "(3)"... when taken (any capitals); cut to fit NAME_MAX."""
     from window.drawer import NAME_MAX
     used = {s["name"].casefold() for s in items}
     out, k = name, 2
@@ -108,8 +105,8 @@ def free_shape_name(name, items):
 
 
 def length_box(app, parent, var, apply, label=None):
-    """A Note length box ("[100] [% of a wave ▾]"): a frame (not placed) with .entry, .unit (the dropdown:
-    LENGTH_UNITS) and .scrub. apply() on Enter, leaving the box, each step of the number and a unit picked."""
+    """Note length box frame (not placed): .entry, .unit (LENGTH_UNITS dropdown), .scrub. apply() on Enter, focus out,
+    scrub steps and unit picks."""
     f = ttk.Frame(parent)
     f.entry = ttk.Entry(f, textvariable=var, width=7)
     f.entry.pack(side="left", padx=(0, 4))
@@ -122,9 +119,9 @@ def length_box(app, parent, var, apply, label=None):
     f.entry.bind("<FocusOut>", lambda e: no_spaces(var) or apply())
     f.scrub = Scrub(app, [(f.entry, var, apply)], (1, 10, 1), 1, 100, label=label)
     wave = lambda: LENGTH_UNITS[max(0, f.unit.current())] == "wave"
-    f.scrub.read = lambda text: wave_percent(text) if wave() else calc(text)  # (a typed 1/8 steps from 12.5, hunt)
+    f.scrub.read = lambda text: wave_percent(text) if wave() else calc(text)  # a typed 1/8 = 12.5 % of a wave
 
-    def step_for(value, n, state):  # (% of a wave: 0.1 steps at 1 % and under, so 0.1..1 % can be reached, hunt)
+    def step_for(value, n, state):  # % of a wave: 0.1 steps at 1 % and under, so 0.1..1 % can be reached
         step = f.scrub.step_size(state)
         return 0.1 if wave() and (value < 1 - 1e-9 or (value <= 1 + 1e-9 and n < 0)) else step
     f.scrub.step_for = step_for
@@ -134,15 +131,14 @@ def length_box(app, parent, var, apply, label=None):
 
 
 def wave_percent(text):
-    """A "% of a wave" box's text as %: a fraction of at most 1 ("1/8") = that share of a wave (12.5)."""
+    """A "% of a wave" text as %: a fraction up to 1 ("1/8") is its share (12.5)."""
     v = float(calc(text))
     return v * 100 if "/" in text and 0 < v <= 1 else v
 
 
 def note_share(length, gap, wave, ppq, whole=False):
-    """How long notes last with this Note length (as hzbass.note_lengths makes them): gap = until the next hit on
-    their key (as made), wave = one wave of their tone, both ticks (arrays or numbers). whole: in whole ticks, at
-    least 1."""
+    """Note length in ticks, as hzbass.note_lengths makes them: gap = to the key's next hit, wave = one wave; whole:
+    whole ticks, at least 1."""
     if "beats" in length:
         new = np.minimum(length_ticks(length, ppq), gap)
     elif "wave" in length:
@@ -153,23 +149,20 @@ def note_share(length, gap, wave, ppq, whole=False):
 
 
 def row_hits(line, n):
-    """Where each of n key rows hits in a wave (0..1, the lowest row first): as the drawing shows them (hits at the same
-    moment = one note)."""
+    """Hits of each of n key rows in a wave (0..1), lowest row first; same-moment hits merge."""
     return [sorted({round(x, 9) for x in trace_hits(line, (k + 0.5) / n)}) for k in range(n)]
 
 
 def gaps(hits):
-    """For each hit of a key row (0..1 of a wave): how far (waves) it is to the row's next hit, in the next wave too
-    (a hit at the wave's end and one at its start are one note: no gap)."""
+    """Distance (waves) from each hit to its row's next hit, wrapping; a hit at 0 and one at 1 count as one."""
     at = sorted({round(x % 1.0, 9) for x in hits})
     to = {x: (at[(i + 1) % len(at)] - x) % 1.0 or 1.0 for i, x in enumerate(at)}
     return [to[round(x % 1.0, 9)] for x in hits]
 
 
 def row_notes(hits, wave, span, length, ppq):
-    """A key row's notes over `span` ticks with a tone whose wave is `wave` ticks (hits: where in each wave it hits,
-    0..1): arrays of start and end ticks, each note as long as the Note length makes it (the wave before the stretch
-    too: a note still sounding at its start begins before 0)."""
+    """Start and end ticks of a key row's notes over span (hits 0..1 per wave, wave in ticks). Starts can be below 0:
+    notes from the wave before still sound."""
     n = np.arange(-1, int(span / wave) + 3)
     s = np.unique(np.round((n[:, None] + np.asarray(hits, float)[None, :]) * wave).astype(np.int64).ravel())
     s, gap = s[:-1], np.diff(s)
@@ -179,9 +172,9 @@ def row_notes(hits, wave, span, length, ppq):
 
 
 def open_trace(hz):
-    """Hz bass window → Settings… → Hz shape…: the window shown (it's made with the Hz bass window, hidden)."""
+    """Shows the Hz shape window (made hidden with the Hz bass window); returns it."""
     if hz.trace_win is not None and hz.trace_win.winfo_exists():
-        hz.sync()  # (its Note length rows as the Hz bass shown has them)
+        hz.sync()  # so its Note length rows match the Hz bass
         hz.trace_win.deiconify()
         hz.trace_win.lift()
     else:
@@ -191,20 +184,19 @@ def open_trace(hz):
 
 
 def own_trace(pts):
-    """The line drawn as kept before a Hz bass holds it: none when it's as it starts."""
+    """The line to keep on its own: None when it is the start shape."""
     pts = [list(p) for p in pts]
     return None if pts == [list(p) for p in START_TRACE] else pts
 
 
 def shown_trace(extra, hz=None):
-    """The wave shape the layer picked plays: its own (extra), else the Hz bass's main one (hz), else as it starts:
-    a list of [x, y]."""
+    """The wave shape to play: extra's own, else the Hz bass's main one, else the start shape; a list of [x, y]."""
     return [list(p) for p in extra.get("trace") or (hz or {}).get("main_trace") or START_TRACE]
 
 
 class TraceWindow(tk.Toplevel):
     def __init__(self, hz, hidden=False):
-        """hidden: made with the Hz bass window, shown by Hz shape… (open_trace)."""
+        """hidden: made with the Hz bass window; open_trace shows it."""
         super().__init__(hz)
         if hidden:
             self.withdraw()
@@ -213,19 +205,19 @@ class TraceWindow(tk.Toplevel):
         self.title(tr("hz.trace_title"))
         self.transient(hz)
         self.geometry(f"{round(460 * s)}x{round(660 * s)}")
-        self.minsize(round(360 * s), round(640 * s))  # (the drawing kept usable, ~200 px, under the strips, hunt)
+        self.minsize(round(360 * s), round(640 * s))  # keeps the drawing ~200 px tall under the strips
         self.pts = shown_trace(hz.extra, (hz.target() or {}).get("hz"))
-        self.drag = None  # {"i": point number, "was": points, "before": fx state, ...} while the mouse holds one
-        self.bar = None  # while a note's end is dragged: {"x": press x, "from": its length (waves), "pct": now, ...}
-        self.ends = []  # each note's end drawn: (px x, px y, its length in waves) (bar_at)
-        self.strips_timer = None  # (draw: the strips waiting for the mouse to rest)
-        self.resting = False  # (rest_draw: the mouse rests holding a point, everything drawn)
-        self.placed = False  # (the last press put a new point in)
-        self.local, self.local_redo = [], []  # the shapes before / after changes no Hz bass held (local_step)
-        self.local_for = None  # (what they were made for: waiting_for())
-        self.drawn = None  # (what the drawing shows: look_now())
+        self.drag = None  # {"i": point, "was": old points, "before": fx state} while a point is held
+        self.bar = None  # while a note end is dragged: {"x": press x, "from": length in waves, "pct": now}
+        self.ends = []  # each note end drawn: (x, y, length in waves)
+        self.strips_timer = None
+        self.resting = False  # True while rest_draw draws everything
+        self.placed = False  # last press added a point
+        self.local, self.local_redo = [], []  # undo / redo shapes for changes no Hz bass held (local_step)
+        self.local_for = None  # what the local undo was made for (waiting_for)
+        self.drawn = None  # what the drawing shows (look_now)
         hint = ttk.Label(self, text=tr("hz.trace_hint"), foreground=look.HINT, padding=(8, 0, 8, 8))
-        hint.pack(side="bottom", fill="x")  # (the rows under the drawing first: they always show)
+        hint.pack(side="bottom", fill="x")  # packed first: they stay visible when the window is small
         hint.bind("<Configure>", lambda e: hint.config(wraplength=max(1, e.width - round(16 * s))))
         self.length_rows(hz)
         f = self.own_row(self, "trace", hz.on_trace_all, hz.on_trace_back)
@@ -236,8 +228,8 @@ class TraceWindow(tk.Toplevel):
         b = ttk.Button(bar, text=tr("hz.trace_reset"), command=self.reset, takefocus=False)
         b.pack(side="left")
         Tooltip(b, tr("hz.trace_reset_tip"))
-        self.saved = []  # the saved lines as the box lists them (newest first; fill_shapes)
-        self.pick = None  # the box's pick: ("ready", id) / ("saved", its place in self.saved) / None (show_pick)
+        self.saved = []  # saved lines as the box lists them, newest first (fill_shapes)
+        self.pick = None  # the box's pick: ("ready", id), ("saved", index in saved), or None (show_pick)
         box = self.shapes_box = name_list(ttk.Combobox(bar, state="readonly", width=14, takefocus=False,
                                                        postcommand=self.fill_shapes))
         box.pack(side="left", padx=(6, 0))
@@ -249,8 +241,9 @@ class TraceWindow(tk.Toplevel):
         b = self.delete_btn = ttk.Button(bar, text=tr("hz.trace_delete"), command=self.delete_shape, takefocus=False)
         b.pack(side="left", padx=(6, 0))
         Tooltip(b, tr("hz.trace_delete_tip"))
-        self.says = ttk.Label(self, text="", foreground=look.INFO, padding=(8, 0, 8, 0))  # (its own line: the bar
-        self.says.pack(side="bottom", fill="x")  # is full with the shapes box, Save… and Delete)
+        self.says = ttk.Label(self, text="", foreground=look.INFO, padding=(8, 0, 8, 0))  # own line: the bar is full
+        # with the shapes box, Save… and Delete
+        self.says.pack(side="bottom", fill="x")
         self.fill_shapes()
         st = self.strips = tk.Canvas(self, background=look.CHART_BG, highlightthickness=0, height=round(STRIP_H * s))
         st.pack(side="bottom", fill="x", padx=8, pady=(0, 4))
@@ -266,16 +259,15 @@ class TraceWindow(tk.Toplevel):
         c.bind("<ButtonPress-3>", self.on_right)
         c.bind("<Motion>", self.on_motion)
         c.bind("<Escape>", lambda e: self.cancel_drag())
-        self.bind("<F1>", lambda e: (self.app.open_help("hz_shape"), "break")[1])  # (its page: the hint is short)
+        self.bind("<F1>", lambda e: (self.app.open_help("hz_shape"), "break")[1])  # its help page; the hint is short
         self.protocol("WM_DELETE_WINDOW", self.close)
-        remember_place(self, "hz_shape")  # (not "hz_trace": the window grew for the strips, an old size would squash)
+        remember_place(self, "hz_shape")  # not hz_trace: the window grew for the strips, and an old size would squash
+        # it
 
     def length_rows(self, hz):
-        """Note length (moved here from Settings…, user 2026-10-13): ONE box = what the layer picked plays (2+
-        layers: changing it gives that layer its own, user 2026-10-14; a line under it says whose it is, Use for all
-        layers / Back to the main length), the last note sticking out. The widgets are the Hz bass window's
-        (hz.length_row...; hz_gates show_length / on_length): this window is made with it and only hidden when
-        closed, so they're always there. Changes are undo steps of the Hz bass window, like the drawing's."""
+        """Note length box and its own row (user 2026-10-13: moved here from Settings; user 2026-10-14: a layer can have
+        its own). Widgets are the Hz bass window's, kept alive because the window is only hidden when closed; changes
+        are its undo steps."""
         app = self.app
         box = ttk.Frame(self, padding=(8, 0, 8, 6))
         box.pack(side="bottom", fill="x")
@@ -294,9 +286,8 @@ class TraceWindow(tk.Toplevel):
         hz.stick_tip = Tooltip(hz.stick_box, tr("hz.stick_tip"))
 
     def own_row(self, parent, what, every, back):
-        """The line under the shapes bar / the Note length box with layers (hz_gates.show_own): whose the setting
-        is, Use for all layers, Back to the main ... (what = "length" / "trace"). ALWAYS as tall as a button, also
-        empty, so nothing in the window moves when its buttons come and go (user 2026-10-14)."""
+        """Layer line under the bar / Note length box: whose setting it is, Use for all layers, Back to the main (what =
+        "length" or "trace"). Always button-tall so nothing moves (user 2026-10-14)."""
         f = ttk.Frame(parent)
         mark = ttk.Label(f, text="")
         Tooltip(mark, tr(f"hz.{what}_layer_tip"))
@@ -312,7 +303,7 @@ class TraceWindow(tk.Toplevel):
     # ------------------------------------------------------------ where things are
 
     def area(self):
-        """The drawing area on the canvas: (left, top, width, height) px."""
+        """Drawing area (left, top, width, height) in px."""
         pad = PAD * self.s
         w, h = max(1, self.canvas.winfo_width()), max(1, self.canvas.winfo_height())
         return pad, pad, max(1.0, w - 2 * pad), max(1.0, h - 2 * pad)
@@ -322,7 +313,7 @@ class TraceWindow(tk.Toplevel):
         return x0 + p[0] * w, y0 + (1.0 - p[1]) * h
 
     def point_at(self, e, snap=True):
-        """The spot under the mouse as [x, y] 0..1, snapped to the grid unless Shift is held."""
+        """Mouse spot as [x, y] in 0..1, snapped to the grid unless Shift is held."""
         x0, y0, w, h = self.area()
         x, y = (e.x - x0) / w, 1.0 - (e.y - y0) / h
         if snap and not e.state & 0x1:
@@ -330,7 +321,7 @@ class TraceWindow(tk.Toplevel):
         return [min(1.0, max(0.0, x)), min(1.0, max(0.0, y))]
 
     def grabbed(self, e):
-        """The point under the mouse (its number), or None."""
+        """Number of the point under the mouse, or None."""
         best, near = None, GRAB * self.s
         for i, p in enumerate(self.pts):
             x, y = self.xy(p)
@@ -340,14 +331,13 @@ class TraceWindow(tk.Toplevel):
         return best
 
     def middle(self, i):
-        """The middle of the piece coming to point i (its round dot): halfway, moved by its bend."""
+        """Where piece i's round dot sits: halfway, moved by its bend."""
         a, b = self.pts[i - 1], self.pts[i]
         bx, by = (b[2], b[3]) if len(b) >= 4 else (0.0, 0.0)
         return [(a[0] + b[0]) / 2 + bx, (a[1] + b[1]) / 2 + by]
 
     def dots(self):
-        """The pieces showing a round dot (the numbers of the points they go to): bent ones, and straight ones long
-        enough on screen for it not to crowd their ends (a Sine's many short pieces have none)."""
+        """Numbers of the pieces that get a dot: bent ones, and straight ones long enough on screen."""
         out = []
         for i in range(1, len(self.pts)):
             (ax, ay), (bx, by) = self.xy(self.pts[i - 1]), self.xy(self.pts[i])
@@ -356,7 +346,7 @@ class TraceWindow(tk.Toplevel):
         return out
 
     def bend_at(self, e):
-        """The round dot under the mouse (the number of the point its piece goes to), or None."""
+        """Number of the piece whose dot is under the mouse, or None."""
         best, near = None, GRAB * self.s
         for i in self.dots():
             x, y = self.xy(self.middle(i))
@@ -366,8 +356,7 @@ class TraceWindow(tk.Toplevel):
         return best
 
     def on_line(self, e):
-        """The piece of the line under the mouse: (the number of the point it goes to, how far along it 0..1), or
-        None."""
+        """(point number, 0..1 along the piece) under the mouse, or None."""
         best, near = None, GRAB * self.s
         for i in range(1, len(self.pts)):
             line = [self.xy(p) for p in trace_line([self.pts[i - 1], self.pts[i]])]
@@ -380,14 +369,13 @@ class TraceWindow(tk.Toplevel):
         return best
 
     def split(self, i, t, p):
-        """A new point p put in the piece coming to point i, t of the way along it: a bent piece stays the same
-        curve on both sides (cut at t), only moved to p."""
+        """Puts point p into piece i at t along it; a bent piece keeps its curve on both sides."""
         a, b = self.pts[i - 1], self.pts[i]
         if len(b) < 4:
             self.pts.insert(i, p)
             return
-        cx, cy = 2 * b[2] + (a[0] + b[0]) / 2, 2 * b[3] + (a[1] + b[1]) / 2  # (the curve's pull point)
-        l = [a[0] + t * (cx - a[0]), a[1] + t * (cy - a[1])]  # (each half's pull point)
+        cx, cy = 2 * b[2] + (a[0] + b[0]) / 2, 2 * b[3] + (a[1] + b[1]) / 2  # the curve's pull point
+        l = [a[0] + t * (cx - a[0]), a[1] + t * (cy - a[1])]  # pull points of the left and right halves
         r = [cx + t * (b[0] - cx), cy + t * (b[1] - cy)]
         self.pts[i] = [b[0], b[1], (r[0] - (p[0] + b[0]) / 2) / 2, (r[1] - (p[1] + b[1]) / 2) / 2]
         self.pts.insert(i, [p[0], p[1], (l[0] - (a[0] + p[0]) / 2) / 2, (l[1] - (a[1] + p[1]) / 2) / 2])
@@ -395,7 +383,7 @@ class TraceWindow(tk.Toplevel):
         self.pull_in(i + 1)
 
     def rows(self):
-        """How many key rows the Hz bass shown has (its box's keys; the keys it will have before its first note)."""
+        """Key rows of the shown Hz bass: its keys, or the default range when it has none."""
         sh = self.hz.target()
         if sh is not None and sh["kind"] in ("custom", "funnel") and sh.get("pts"):
             lo, hi = key_range(sh)
@@ -404,8 +392,8 @@ class TraceWindow(tk.Toplevel):
         return max(1, hi - lo + 1)
 
     def length_now(self):
-        """The Note length the notes shown have: the layer picked's own, else the Hz bass's (100 % with none); while
-        a note's end is dragged, that % of a wave."""
+        """Note length shown: the layer's own, else the Hz bass's (100 % if none); while an end is dragged, that % of a
+        wave."""
         if self.bar is not None and self.bar["pct"] is not None:
             return {"wave": self.bar["pct"] / 100.0}
         sh = self.hz.length_target()
@@ -418,30 +406,28 @@ class TraceWindow(tk.Toplevel):
         return (sh["hz"]["bpm"] if sh is not None and sh.get("hz") else None) or self.app.current_bpm() or 120.0
 
     def main_wave(self):
-        """One wave of the Hz bass's own tone (its Pitch box's key; ticks): the drawing's notes in ticks are that long
-        a wave."""
+        """One wave of the Hz bass's own tone, in ticks (from its Pitch key)."""
         sh = self.hz.target()
         hz = sh["hz"] if sh is not None and sh.get("hz") else HZ_DEFAULTS
         return hz_gate(hz, self.bpm()) * self.app.ppq
 
     def strip_keys(self):
-        """The pitches the preview strips show, low to high (keys, not whole): the lowest, middle and highest of the
-        layer shown's notes (fewer when they're the same), or FIXED_STRIPS with no notes."""
+        """Pitches for the strips, low to high: lowest, middle and highest note of the shown layer; FIXED_STRIPS if
+        none."""
         ps = sorted({round(t["key"] + t.get("cents", 0.0) / 100.0, 6) for t in self.hz.tones or []})
         if not ps:
             return FIXED_STRIPS
         return tuple(sorted({ps[0], ps[len(ps) // 2], ps[-1]}))
 
     def note_colour(self):
-        """(fill, edge) of the notes in the strips: the layer picked's colour, as in the Hz window."""
+        """(fill, edge) colours of the strips' notes: the shown layer's."""
         hz = (self.hz.target() or {}).get("hz") or {}
         return layer_colour(hz, hz.get("layer", 0)) if hz.get("layers") else SLOT_COLORS[0]
 
     # ------------------------------------------------------------ drawing
 
     def refresh(self):
-        """The shape from the Hz bass window (another Hz bass shown, undo...), unless the mouse holds a point. Drawn
-        again only when something it shows changed (the Hz bass window redraws often: dragging, scrolling)."""
+        """Takes the shape from the Hz bass window unless a point is held; redraws only when what it shows changed."""
         if self.drag is None:
             self.pts = shown_trace(self.hz.extra, (self.hz.target() or {}).get("hz"))
         if self.drawn != self.look_now():
@@ -449,18 +435,17 @@ class TraceWindow(tk.Toplevel):
         sh = self.hz.target()
         hz = (sh or {}).get("hz") or {}
         title = (tr("hz.trace_title_layer", layer=self.hz.layers.name_of(hz, hz.get("layer", 0)))
-                 if hz.get("layers") else tr("hz.trace_title"))  # (the layer picked, user 2026-10-14)
+                 if hz.get("layers") else tr("hz.trace_title"))  # layer name in the title (user 2026-10-14)
         if self.title() != title:
             self.title(title)
 
     def check_local(self):
-        """This window's own undo steps are forgotten once the shape they were made for changed: a Hz bass holds
-        the line now (its steps count), another shape shown, or the one shown gone."""
+        """Forgets its own undo steps when their shape changed or a Hz bass now holds the line."""
         if self.local_for != self.waiting_for() or (self.hz.target() or {}).get("hz"):
             self.local, self.local_redo = [], []
 
     def look_now(self):
-        """What the drawing shows (draw: nothing changed = not drawn again)."""
+        """What the drawing shows; refresh() skips draw() when this is unchanged."""
         return ([list(p) for p in self.pts], self.rows(), self.canvas.winfo_width(), self.canvas.winfo_height(),
                 self.length_now(), self.main_wave(), self.app.ppq, self.strip_keys(), self.note_colour())
 
@@ -469,27 +454,27 @@ class TraceWindow(tk.Toplevel):
         c.delete("all")
         self.drawn = self.look_now()
         x0, y0, w, h = self.area()
-        for i in range(GRID + 1):  # (the grid: quarters stronger)
+        for i in range(GRID + 1):  # quarter lines stronger
             colour = look.CHART_GRID_STRONG if i % (GRID // 4) == 0 else look.CHART_GRID
             c.create_line(x0 + i * w / GRID, y0, x0 + i * w / GRID, y0 + h, fill=colour)
             c.create_line(x0, y0 + i * h / GRID, x0 + w, y0 + i * h / GRID, fill=colour)
         line = trace_line(self.pts)
         lo, hi = min(p[1] for p in line), max(p[1] for p in line)
-        for a, b in ((hi, 1.0), (0.0, lo)):  # (outside the line's height: no keys there, it's stretched to them)
+        for a, b in ((hi, 1.0), (0.0, lo)):  # bands outside the line's height: no keys there
             if b - a > 1e-9:
                 c.create_rectangle(x0, y0 + (1 - b) * h, x0 + w, y0 + (1 - a) * h, fill=look.CHART_BAND, outline="",
                                    stipple="gray50")
         n = self.rows()
-        hits_of = row_hits(line, n)  # (hits at the same moment: one note, as made)
+        hits_of = row_hits(line, n)  # same-moment hits: one note
         total = sum(map(len, hits_of))
         every = max(1, -(-n // ROWS_SHOWN))
-        while every < n and sum(len(x) for x in hits_of[::every]) > MAX_BARS:  # (fewer rows: hunt, 33000 bars
-            every += 1  # took 1.4 s a mouse move)
-        # a point held over many bars: only the line while the mouse moves, bars and dots once it rests (hunt)
+        while every < n and sum(len(x) for x in hits_of[::every]) > MAX_BARS:  # fewer rows until under MAX_BARS
+            every += 1
+        # while a point is held over many bars: only the line until the mouse rests
         quick = self.drag is not None and not self.resting and sum(len(x) for x in hits_of[::every]) > QUICK_BARS
         r = 2.5 * s
         length, wave, ppq = self.length_now(), self.main_wave(), self.app.ppq
-        bh = max(2.0, min(8 * s, 0.6 * every * (hi - lo) * h / n))  # (a note bar's height: under its row's room)
+        bh = max(2.0, min(8 * s, 0.6 * every * (hi - lo) * h / n))  # bar height, within its row's room
         self.ends = []
         dots = []
         for k, hits in enumerate(hits_of):
@@ -499,21 +484,21 @@ class TraceWindow(tk.Toplevel):
             py = y0 + (1 - (lo + y * (hi - lo))) * h if hi - lo > 1e-12 else y0 + (1 - lo) * h
             if hi - lo > 1e-12:
                 c.create_line(x0, py, x0 + w, py, fill=look.CHART_BAND)
-            for x, gap in zip(hits, gaps(hits)):  # (each note faint, from its hit to its end: wraps past the right)
+            for x, gap in zip(hits, gaps(hits)):  # each note faint, from its hit to its end; wraps past the right edge
                 size = float(note_share(length, gap * wave, wave, ppq)) / wave
                 end = x + size
                 for a, b in ((x, min(end, 1.0)), (0.0, end - 1.0)):
                     if b - a > 1e-9:
                         c.create_rectangle(x0 + a * w, py - bh / 2, x0 + b * w, py + bh / 2, fill=look.HZ_NOTE_BAR,
-                                           outline=look.HZ_NOTE_BAR_EDGE)  # (edged: touching notes stay apart, user)
+                                           outline=look.HZ_NOTE_BAR_EDGE)  # edged: touching notes stay apart (user)
                 self.ends.append((x0 + (end if end <= 1.0 + 1e-9 else end - 1.0) * w, py, size, size >= gap - 1e-9))
                 dots.append((x0 + x * w, py))
-        for px, py in dots:  # (on top of every bar)
+        for px, py in dots:  # on top of the bars
             c.create_oval(px - r, py - r, px + r, py + r, fill=look.HZ_GREEN, outline="")
         c.create_rectangle(x0, y0, x0 + w, y0 + h, outline=look.CHART_FRAME)
         long_line(c, [v for p in line for v in self.xy(p)], fill=look.CHART_LINE, width=max(1, round(2 * s)))
         q = 3.5 * s
-        for i in self.dots():  # (each piece's round dot: drag it to bend the piece)
+        for i in self.dots():  # each piece's round dot: drag to bend the piece
             x, y = self.xy(self.middle(i))
             c.create_oval(x - q, y - q, x + q, y + q, fill=look.CHART_POINT if len(self.pts[i]) < 4 else look.CHART_LINE,
                           outline=look.CHART_LINE)
@@ -530,13 +515,14 @@ class TraceWindow(tk.Toplevel):
         if self.strips_timer:
             self.after_cancel(self.strips_timer)
             self.strips_timer = None
-        if (self.drag is not None or self.bar is not None) and not self.resting:  # (held: drawn once the mouse
-            self.strips_timer = self.after(STRIP_WAIT, self.rest_draw if quick else self.draw_strips)  # rests, hunt)
+        if (self.drag is not None or self.bar is not None) and not self.resting:  # held: strips, and bars if quick,
+        # drawn once the mouse rests
+            self.strips_timer = self.after(STRIP_WAIT, self.rest_draw if quick else self.draw_strips)
         else:
             self.draw_strips()
 
     def rest_draw(self):
-        """The mouse rests holding a point: the bars and dots drawn too (draw left them out while it moved)."""
+        """Mouse rests holding a point: draws the bars and dots left out while it moved."""
         self.strips_timer = None
         if not self.canvas.winfo_exists():
             return
@@ -547,12 +533,11 @@ class TraceWindow(tk.Toplevel):
             self.resting = False
 
     def draw_strips(self):
-        """The preview strips (user 2026-10-13): the notes the drawing makes at a few pitches from low to high, drawn
-        like the piano roll (one row per key, bottom to top; no pitch names), all over the same stretch of time, so a
-        higher pitch shows more waves. Only the drawing and the Note length: not the effects."""
+        """Preview strips (user 2026-10-13): notes at a few pitches, low to high, like the piano roll, over the same
+        time span. Only the drawing and Note length count, not effects."""
         c, s = self.strips, self.s
         self.strips_timer = None
-        if not c.winfo_exists():  # (a wait for the mouse to rest ending after the window went)
+        if not c.winfo_exists():  # a pending timer after the window closed
             return
         c.delete("all")
         cw, ch = c.winfo_width(), c.winfo_height()
@@ -560,8 +545,8 @@ class TraceWindow(tk.Toplevel):
             return
         keys, ppq, bpm = self.strip_keys(), self.app.ppq, self.bpm()
         waves = [hz_gate({"key": k, "cents": 0.0}, bpm) * ppq for k in keys]
-        span = min(4 * waves[0], STRIP_WAVES * waves[-1])  # (4 waves of the lowest, unless the highest gets crowded:
-        # then the lowest shows less than one, hunt: notes far apart drew ~1500 waves up high)
+        span = min(4 * waves[0], STRIP_WAVES * waves[-1])  # 4 waves of the lowest, or fewer when the highest would draw
+        # too many
         n = self.rows()
         every = max(1, -(-n // STRIP_ROWS))
         rows = row_hits(trace_line(self.pts), n)[::every]
@@ -582,18 +567,18 @@ class TraceWindow(tk.Toplevel):
                 b = np.maximum(a + 1, np.ceil(left + np.minimum(ends, span) / span * (sw - 1)).astype(int))
                 if not len(a):
                     continue
-                first = np.flatnonzero(np.concatenate([[True], a[1:] != a[:-1]]))  # (each note its own, edge and all,
-                a, b = a[first], np.minimum(np.maximum.reduceat(b, first), int(left + sw - 1))  # like the piano roll,
-                line = edge if rh >= 3 else ""  # user: touching ones drawn as one looked like a long note; notes in
-                for p, q in zip(a.tolist(), b.tolist()):  # one pixel: one)
+                first = np.flatnonzero(np.concatenate([[True], a[1:] != a[:-1]]))  # each note its own, edge and all
+                a, b = a[first], np.minimum(np.maximum.reduceat(b, first), int(left + sw - 1))  # like the piano roll
+                line = edge if rh >= 3 else ""  # user: touching notes drawn as one looked like a long note; edges only
+                # when rows are 3 px or taller
+                for p, q in zip(a.tolist(), b.tolist()):  # a note in one pixel: one
                     c.create_rectangle(p, top + 1, q, top + rh, fill=fill, outline=line)
             c.create_rectangle(left, 0, left + sw - 1, ch - 1, outline=look.CHART_FRAME)
 
     # ------------------------------------------------------------ the mouse
 
     def bar_at(self, e):
-        """The note's end under the mouse (its length in waves), or None (none to change: no Hz bass). A note reaching
-        its row's next hit ends on the line: the line wins there (at 100 % every end does, hunt)."""
+        """the note's end under the mouse (length in waves), or None; where an end sits on the line, the line wins"""
         if self.hz.length_target() is None:
             return None
         best, near = None, GRAB * self.s
@@ -610,8 +595,8 @@ class TraceWindow(tk.Toplevel):
         return best
 
     def box_share(self):
-        """The Note length set, as a share of a wave (where a bar drag starts from: a bar cut short by its row's next
-        hit would make a small drag jump, hunt). % of the note: that share; ticks: of the Hz bass's own wave."""
+        """the Note length as a share of a wave (where a bar drag starts from; not the drawn bar, a next hit may cut it
+        short)"""
         length = self.length_now()
         if "wave" in length:
             return length["wave"]
@@ -620,32 +605,33 @@ class TraceWindow(tk.Toplevel):
         return length["pct"] / 100.0
 
     def on_motion(self, e):
-        """Over a note's end: the sideways arrows (drag it to change every note's length)."""
+        """over a note's end: sideways arrows (drag changes every note's length)"""
         want = "sb_h_double_arrow" if self.drag is None and self.grabbed(e) is None and not self.bend_at(e) and (
             self.bar is not None or self.bar_at(e) is not None) else ""
         if str(self.canvas.cget("cursor")) != want:
             self.canvas.config(cursor=want)
 
     def length_box(self):
-        """The Note length box: (variable, row, apply) (one box: on_length knows whose length it is)."""
+        """the Note length box: (variable, row, apply)"""
         hz = self.hz
         return hz.length_var, hz.length_row, hz.on_length
 
     def on_press(self, e):
         self.canvas.focus_set()
-        if self.drag is not None or self.bar is not None or menu_click(self.canvas):  # (the click that closed the
-            return                                                                    # right-click menu: nothing)
+        if self.drag is not None or self.bar is not None or menu_click(self.canvas):  # the click that closed a menu:
+        # nothing
+            return
         was = [list(p) for p in self.pts]
         i = self.grabbed(e)
         bend = i is None and self.bend_at(e)
         if bend:
             i = bend
-        if i is None and self.bar_at(e) is not None:  # (a note's end: every note's length follows, % of a wave, user)
+        if i is None and self.bar_at(e) is not None:  # a note's end: every note's length follows (user)
             var, row, _ = self.length_box()
             self.bar = {"x": e.x, "from": self.box_share(), "pct": None, "was": (var.get(), row.unit.current())}
-            self.placed = True  # (a double click there takes nothing out)
+            self.placed = True  # a double click there takes nothing out
             return
-        self.placed = i is None  # (a double click on the point this click puts in doesn't take it out again)
+        self.placed = i is None  # a double click on the new point doesn't take it out again
         if i is None:
             if len(self.pts) >= TRACE_POINTS:
                 return self.bell()
@@ -657,7 +643,7 @@ class TraceWindow(tk.Toplevel):
                 i = got[0]
                 self.split(i, got[1], self.point_at(e))
         self.drag = {"i": i, "bend": bool(bend), "was": was, "before": self.hz.fx.state(), "at": (e.x, e.y),
-                     "moved": False, "start": [list(p) for p in self.pts]}  # (start: as at the press, new point in)
+                     "moved": False, "start": [list(p) for p in self.pts]}  # the points at the press, new point in
         self.draw()
 
     def on_drag(self, e):
@@ -667,14 +653,14 @@ class TraceWindow(tk.Toplevel):
         if d is None:
             return
         if not d["moved"] and max(abs(e.x - d["at"][0]), abs(e.y - d["at"][1])) < 3:
-            return  # (under 3 px: still a click, the point stays where it is)
+            return  # under 3 px is still a click
         d["moved"] = True
         i, p = d["i"], self.point_at(e)
-        if d["bend"]:  # (the round dot: the piece bends so its middle is there)
+        if d["bend"]:  # the round dot: the piece bends so its middle sits there
             a, b = self.pts[i - 1], self.pts[i]
             bx, by = p[0] - (a[0] + b[0]) / 2, p[1] - (a[1] + b[1]) / 2
             self.pts[i] = b[:2] + ([bx, by] if max(abs(bx), abs(by)) > 1e-9 else [])
-        else:  # (a point: the bends on both sides kept as at the press, pulled in so their dots stay inside)
+        else:  # a point: the bends on both sides kept, pulled in so their dots stay inside
             self.pts = [list(q) for q in d["start"]]
             self.pts[i] = p + self.pts[i][2:]
             for j in (i, i + 1):
@@ -682,8 +668,7 @@ class TraceWindow(tk.Toplevel):
         self.draw()
 
     def pull_in(self, i):
-        """The bend of the piece coming to point i made smaller if its round dot would be outside the drawing (it
-        couldn't be grabbed there)."""
+        """Shrinks the bend coming into point i so its round dot stays inside the drawing."""
         if not 0 < i < len(self.pts) or len(self.pts[i]) < 4:
             return
         a, b = self.pts[i - 1], self.pts[i]
@@ -692,10 +677,9 @@ class TraceWindow(tk.Toplevel):
         self.pts[i] = b[:2] + ([bx, by] if max(abs(bx), abs(by)) > 1e-9 else [])
 
     def drag_bar(self, e):
-        """A note's end dragged: every note that share of a wave long (whole %, 1..100), shown in the box at once;
-        the notes made on release."""
+        """A note's end dragged: sets every note's length in whole % of a wave (1..100); notes made on release."""
         b = self.bar
-        if abs(e.x - b["x"]) < 3:  # (under 3 px: a click; back there: as before, a typed 1/8 kept, hunt)
+        if abs(e.x - b["x"]) < 3:  # under 3 px is a click: the box goes back to what was typed
             if b["pct"] is not None:
                 var, row, _ = self.length_box()
                 var.set(b["was"][0])
@@ -716,7 +700,7 @@ class TraceWindow(tk.Toplevel):
         if self.bar is not None:
             b, self.bar = self.bar, None
             if b["pct"] is not None:
-                self.length_box()[2]()  # (one undo step, as typed in the box)
+                self.length_box()[2]()  # one undo step, as typed in the box
             self.draw()
             return
         d, self.drag = self.drag, None
@@ -727,16 +711,14 @@ class TraceWindow(tk.Toplevel):
         self.draw()
 
     def on_double(self, e):
-        """THE CONTROL SCHEME: double-click straightens a bent piece, never deletes (a point: nothing, user
-        2026-11-23)."""
+        """Double-click straightens a bent piece, never deletes (a point: nothing; user 2026-11-23)."""
         if not self.placed and self.grabbed(e) is None:
             j = self.bent_at(e)
             if j is not None:
                 self.straighten(j)
 
     def on_right(self, e):
-        """Right-click = a menu (never deletes at once): a point -> Delete point (the ends stay), a bent piece ->
-        Straight."""
+        """Right-click menu: Delete point (not the ends) on a point, Straight on a bent piece."""
         if self.drag is not None or self.bar is not None:
             return
         i = self.grabbed(e)
@@ -752,8 +734,8 @@ class TraceWindow(tk.Toplevel):
         popup_menu(m, self.canvas, e)
 
     def bent_at(self, e):
-        """The bent piece under the mouse (its round dot, or the piece itself: its dot may sit on a point, where it
-        can't be grabbed), or None."""
+        """The bent piece under the mouse (by its round dot, or the piece itself: the dot may sit on a point), or
+        None."""
         j = self.bend_at(e)
         if j is None:
             got = self.on_line(e)
@@ -761,7 +743,7 @@ class TraceWindow(tk.Toplevel):
         return j if j and len(self.pts[j]) >= 4 else None
 
     def straighten(self, j):
-        """The piece ending at point j made straight again (one undo step)."""
+        """Makes the piece ending at point j straight (one undo step)."""
         if not 0 < j < len(self.pts) or len(self.pts[j]) < 4:
             return
         was, before = [list(p) for p in self.pts], self.hz.fx.state()
@@ -770,17 +752,17 @@ class TraceWindow(tk.Toplevel):
         self.draw()
 
     def delete_point(self, i):
-        """Point i taken away (the first and last stay; the piece left there is straight; one undo step)."""
+        """Removes point i; the ends stay; one undo step."""
         if not 0 < i < len(self.pts) - 1:
             return self.bell()
         was, before = [list(p) for p in self.pts], self.hz.fx.state()
         del self.pts[i]
-        self.pts[i] = self.pts[i][:2]  # (the point after it: its piece now comes from further back, straight)
+        self.pts[i] = self.pts[i][:2]  # the next point's piece is now straight from further back
         self.save(before, was)
         self.draw()
 
     def cancel_drag(self):
-        """Ctrl+Z / Esc while a point or a note's end is held: back as at the press, no undo step."""
+        """Ctrl+Z / Esc while holding: back to the press, no undo step."""
         if self.bar is not None:
             var, row, _ = self.length_box()
             var.set(self.bar["was"][0])
@@ -793,12 +775,12 @@ class TraceWindow(tk.Toplevel):
             self.draw()
 
     def held(self):
-        """What puts back the point or note's end the mouse holds (HzMouse.held_fx), or None."""
+        """The cancel for a held point or note end (HzMouse.held_fx), or None."""
         return self.cancel_drag if self.drag is not None or self.bar is not None else None
 
     def reset(self):
-        """Back to straight up at the wave's start (every key together) and the layer's Note length back to the
-        main one (one layer: to 100 %, not sticking out; user 2026-10-14): one undo step. No Hz bass yet: the line."""
+        """Straight line at the wave's start; the layer's Note length back to the main one (one layer: 100 %; user
+        2026-10-14). One undo step."""
         if self.drag is not None or self.bar is not None:
             return
         if not self.hz.reset_shape():
@@ -806,7 +788,7 @@ class TraceWindow(tk.Toplevel):
         self.refresh()
 
     def use(self, pts):
-        """The line replaced by these points (Reset, a starting shape): one undo step (none when it's the same)."""
+        """Replaces the line with these points (one undo step; none if same)."""
         if self.drag is not None:
             return
         was, before = [list(p) for p in self.pts], self.hz.fx.state()
@@ -817,11 +799,10 @@ class TraceWindow(tk.Toplevel):
     # ------------------------------------------------------------ the shapes box (user 2026-10-14)
 
     def fill_shapes(self):
-        """The shapes box's list, read again each time it opens: the ready-made shapes, a divider, the saved lines
-        newest first (each remembers its file: "path")."""
+        """Refills the shapes box: ready-made shapes, a divider, then saved lines newest first."""
         self.saved = list(reversed(load_shapes()))
         set_names(self.shapes_box, [tr("hz.trace_" + k) for k in SHAPES], [s["name"] for s in self.saved])
-        self.pick = None if self.pick and self.pick[0] == "saved" else self.pick  # (places may have moved)
+        self.pick = None if self.pick and self.pick[0] == "saved" else self.pick  # saved pick: its place may have moved
         self.show_pick()
 
     def on_pick(self):
@@ -839,8 +820,7 @@ class TraceWindow(tk.Toplevel):
         self.show_pick()
 
     def show_pick(self):
-        """The box shows the shape the line is (the one picked while the line is still it, else the first that is
-        the same; empty when it's a line of its own); Delete only works on a saved one."""
+        """Shows the shape the line is (empty for a line of its own); Delete only on a saved shape."""
         def points(pick):
             return SHAPES[pick[1]] if pick[0] == "ready" else self.saved[pick[1]]["points"]
         now = [list(p) for p in self.pts]
@@ -858,8 +838,7 @@ class TraceWindow(tk.Toplevel):
         self.delete_btn.state(["!disabled"] if self.pick and self.pick[0] == "saved" else ["disabled"])
 
     def save_shape(self):
-        """The line drawn saved under a name (asked: empty or a ready-made shape's name = asked again; a name already
-        saved gets " (2)", " (3)"...)."""
+        """Saves the line under a name (ready-made names asked again; taken names get " (2)", " (3)"...)."""
         from window.settings_window import ask_name
         if self.drag is not None or self.bar is not None:
             return
@@ -873,13 +852,13 @@ class TraceWindow(tk.Toplevel):
         except OSError as e:
             return messagebox.showerror(tr("hz.trace_title"), tr("hz.trace_not_saved", e=e), parent=self)
         self.fill_shapes()
-        self.pick = ("saved", 0)  # (the newest: on top)
+        self.pick = ("saved", 0)  # newest, on top
         self.show_pick()
         self.says.config(text=tr("hz.trace_saved", name=name), foreground=look.INFO)
 
     def delete_shape(self):
-        """The saved line picked in the box: its file to the Recycle Bin (asked first; only that one, even when
-        another has the same name). The line drawn stays."""
+        """Sends the picked saved line's file to the Recycle Bin (asked first; only its own file, even if names match);
+        the line drawn stays."""
         from window import preset_files
         if not self.pick or self.pick[0] != "saved" or self.drag is not None or self.bar is not None:
             return
@@ -892,10 +871,9 @@ class TraceWindow(tk.Toplevel):
         self.fill_shapes()
 
     def save(self, before, was):
-        """The shape drawn becomes the Hz bass's: one undo step of the Hz bass window (was: the points before).
-        Nothing there to hold it yet (no step made): a step of this window's own (local_step)."""
+        """Puts the line into the Hz bass (one undo step there; else this window's own local_step)."""
         hz, app = self.hz, self.app
-        if hz.length_target() is not None:  # (a Hz bass holds it: its main line or the layer's own, user 2026-10-14)
+        if hz.length_target() is not None:  # a Hz bass holds it: its main line or the layer's own (user 2026-10-14)
             self.local, self.local_redo = [], []
             return hz.put_trace([list(p) for p in self.pts])
         hz.extra = clean_extra(dict(hz.extra, trace=own_trace(self.pts)))
@@ -905,7 +883,7 @@ class TraceWindow(tk.Toplevel):
         hz.fx.tidy()
         hz.commit(tr("hz.step_wave"), copy.deepcopy(hz.tones), before)
         if (app.undo_stack[-1] if app.undo_stack else None) is not top:
-            self.local, self.local_redo = [], []  # (a real step: the Hz bass holds the shape now)
+            self.local, self.local_redo = [], []  # a real step: the Hz bass holds the shape now
         else:
             if self.local_for != self.waiting_for():
                 self.local = []
@@ -913,14 +891,12 @@ class TraceWindow(tk.Toplevel):
             self.local_redo, self.local_for = [], self.waiting_for()
 
     def waiting_for(self):
-        """What changes making no undo step are for: the shape shown (a spam shape without notes), or None (a new
-        Hz bass not made yet)."""
+        """Id of the shape shown (for changes with no undo step), or None."""
         sh = self.hz.target()
         return id(sh) if sh is not None else None
 
     def local_step(self, redo=False):
-        """Ctrl+Z / Ctrl+Y in this window: a change no Hz bass held taken back / done again. False when there's
-        none (the main undo goes on)."""
+        """Ctrl+Z / Ctrl+Y here: undo / redo a change no Hz bass held; False if none (main undo goes on)."""
         self.check_local()
         src, dst = (self.local_redo, self.local) if redo else (self.local, self.local_redo)
         if not src or self.drag is not None:

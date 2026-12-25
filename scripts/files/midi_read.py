@@ -18,25 +18,23 @@ from files import midi_scan, speed
 from files.midi_scan import (AFTER_EOT, BAD, C_SIZE, CUT, NO_EOT, ST_AFTER, ST_EOT, ST_FLAGS, ST_GOOD, ST_SIZE,
                              ST_TICK)
 
-PIECE = 16 << 20  # bytes read at a time
-BIGGEST_EVENT = 1 << 30  # one meta / sysex event bigger than this = the track can't be read
+PIECE = 16 << 20
+BIGGEST_EVENT = 1 << 30  # a bigger event = the track can't be read
 SCAN_WORKERS = max(1, min(8, (os.cpu_count() or 2) // 2))  # tracks read side by side: half the threads, 8 at most
-# (the synths' rule: a 4-core / 8-thread PC used all 8 and other programs stalled)
-JOB_BYTES = 4 << 20  # small tracks read together in jobs of about this many bytes
-JOB_TRACK = 4096  # what one track costs on top of its bytes (when grouping)
-# file-level marks (MidiFile.marks)
-M_RMID = "rmid"  # a RIFF MIDI (.rmi)
+JOB_BYTES = 4 << 20
+JOB_TRACK = 4096  # extra bytes counted per track when grouping
+M_RMID = "rmid"  # RIFF MIDI (.rmi) file
 M_SMPTE = "smpte"  # time in frames, not ticks per beat
 M_FORMAT = "format"  # format not 0 / 1 (2: separate songs)
-M_COUNT = "count"  # the header's track count differs from the tracks found
-M_CUT = "cut"  # the last chunk runs past the file's end
-M_JUNK = "junk"  # bytes that aren't a chunk (kept as they are)
-M_LONG_HEAD = "long_head"  # a header longer than 6 bytes
-M_RESYNC = "resync"  # a track's length was wrong: the next track found by its "MTrk" (MidiFile.resynced)
+M_COUNT = "count"
+M_CUT = "cut"  # last chunk runs past the file's end
+M_JUNK = "junk"  # bytes that aren't a chunk (kept as is)
+M_LONG_HEAD = "long_head"
+M_RESYNC = "resync"  # a track's length was wrong: next track found by its MTrk
 
 
 class MidiError(Exception):
-    """Not a MIDI file / can't be read. key = the message's text key (lang), info = its places."""
+    """Not a MIDI file or unreadable: key = lang text key, info = its places."""
 
     def __init__(self, key, **info):
         super().__init__(key)
@@ -53,11 +51,8 @@ class Cancelled(Exception):
 
 
 class TrackHash:
-    """A track's (or the rest's) fingerprint: CRC-32 + Adler-32 + length of its bytes, like hashlib's update /
-    hexdigest. Knows a file again and checks an export's bytes; never against tampering. zlib's sums let go of the
-    GIL like hashlib (pieces over 5 KB) and ran ~30x quicker than the blake2b before it (2026-11-25: 0.9 GB/s a
-    thread, ~23 % of a big load). Hex strings start with HASH_KIND, so a project saved before it is told apart
-    (old_file_hash)."""
+    """CRC-32 + Adler-32 + length of the bytes fed in; hexdigest() gives a string starting with HASH_KIND. Finds
+    accidental changes only, never tampering."""
     __slots__ = ("c", "a", "n")
 
     def __init__(self):
@@ -72,11 +67,11 @@ class TrackHash:
         return f"{HASH_KIND}{self.c:08x}{self.a:08x}{self.n:x}"
 
 
-HASH_KIND = "z."  # (blake2b hashes before 2026-11-25 are plain hex: no ".")
+HASH_KIND = "z."  # (blake2b hashes before 2026-11-25 are plain hex, no ".")
 
 
 class _BothHash:
-    """TrackHash + the blake2b used before (MidiFile.old: a project saved before compares its MIDI by the old one)."""
+    """TrackHash + the old blake2b, for projects saved before 2026-11-25."""
     __slots__ = ("new", "old")
 
     def __init__(self):
@@ -88,25 +83,25 @@ class _BothHash:
 
 
 class Track:
-    """One MTrk chunk: where its bytes are, what reading it found."""
+    """One MTrk chunk and what reading it found."""
     __slots__ = ("number", "head", "start", "size", "declared", "flags", "counts", "last_tick", "after", "hash",
                  "old_hash")
 
     def __init__(self, number, head, start, size, declared):
         self.number = number
-        self.head = head  # (where its "MTrk" is)
-        self.start, self.size = start, size  # (its events: size = what's really there)
-        self.declared = declared  # (the length its chunk says: more than size = the file ends inside it)
+        self.head = head
+        self.start, self.size = start, size  # size: the events really there
+        self.declared = declared  # the length the chunk says; more than size = the file ends inside it
         self.flags = 0
-        self.counts = None  # (midi_scan.C_*), after scan()
+        self.counts = None  # midi_scan.C_* counts, set by scan()
         self.last_tick = 0
         self.after = 0  # bytes after End of Track
-        self.hash = None  # TrackHash of its events' bytes
-        self.old_hash = None  # (blake2b, only when MidiFile.old)
+        self.hash = None
+        self.old_hash = None  # blake2b, only when MidiFile.old
 
     @property
     def whole(self):
-        """Read to its end with nothing missing (only such a track is ever written again event by event)."""
+        """Read to its end with nothing missing; only such tracks are written event by event."""
         return not self.flags & (BAD | CUT) and self.size == self.declared
 
 
@@ -115,11 +110,11 @@ class MidiFile:
         self.path = os.path.abspath(path)
         self.marks = set()
         self.tracks = []
-        self.resynced = []  # (numbers of the tracks whose length was wrong: M_RESYNC)
-        self.pieces = []  # [("raw", start, size) / ("track", Track)] in file order
+        self.resynced = []  # numbers of tracks with a wrong length (M_RESYNC)
+        self.pieces = []  # file order: ("raw", start, size) or ("track", Track)
         self.scanned = False
-        self.raw_hash = None  # (scan(): one hash of the header, track heads and other bytes)
-        self.old = False  # (set before scan(): also the old blake2b hashes, t.old_hash / old_raw_hash)
+        self.raw_hash = None  # hash of everything except track events; set by scan()
+        self.old = False  # set before scan(): also keep the old blake2b hashes
         self.old_raw_hash = None
         try:
             stat = os.stat(self.path)
@@ -160,19 +155,19 @@ class MidiFile:
         if self.format > 1:
             self.marks.add(M_FORMAT)
         pos = base + 8 + length
-        raw_from = 0  # (everything up to here goes out as it is)
+        raw_from = 0
         while pos + 8 <= top:
             f.seek(pos)
             h = f.read(8)
-            if len(h) < 8:  # (the file got shorter while it was read)
+            if len(h) < 8:  # file got shorter while reading
                 raise FileChanged()
             kind, size = h[:4], struct.unpack(">I", h[4:8])[0]
             if not all(65 <= c <= 90 or 97 <= c <= 122 or 48 <= c <= 57 or c == 32 for c in kind):
-                if self._resync(f, top):  # (the track before had a wrong length: on from the next "MTrk")
+                if self._resync(f, top):  # wrong length before: go on from the next MTrk
                     t = self.tracks[-1]
                     raw_from, pos = t.start + t.size, t.start + t.size
                     continue
-                self.marks.add(M_JUNK)  # (no chunk here: the rest is kept as it is)
+                self.marks.add(M_JUNK)  # no chunk: the rest is kept as is
                 break
             if kind == b"MTrk":
                 if pos > raw_from:
@@ -201,24 +196,22 @@ class MidiFile:
             raise MidiError("midi.no_tracks")
 
     def _resync(self, f, top):
-        """No chunk where the last track's length says the next one starts, or that length runs past the file's
-        end: the length is wrong. The next "MTrk" after the track's own start is taken as the next track (user
-        2026-10-23: find it and warn); the track before keeps the bytes up to it (only ever copied, its length as
-        the file has it). True = found."""
+        """Last track's length is wrong: take the next "MTrk" as the next track and warn (user 2026-10-23). True =
+        found."""
         if not self.tracks:
             return False
         found = False
-        while self._resync_one(f, top):  # (a loop, not a call per track: thousands of cut tracks in a row)
+        while self._resync_one(f, top):  # a loop, not a call per track
             found = True
             n = self.tracks[-1]
             if n.size >= n.declared:
                 return True
-        if found:  # (the last track found runs past the end too)
+        if found:  # the last track found runs past the end too
             self.marks.add(M_CUT)
         return found
 
     def _resync_one(self, f, top):
-        """The next "MTrk" after the last track's own start taken as the next track; True = found."""
+        """Takes the next "MTrk" after the last track's start as a track. True = found."""
         t = self.tracks[-1]
         at = t.start
         tail = b""
@@ -250,7 +243,7 @@ class MidiFile:
         return False
 
     def _rmid(self, f):
-        """The SMF inside a RIFF MIDI's "data" chunk: (start, end)."""
+        """(start, end) of the SMF in a RIFF MIDI's data chunk."""
         pos = 12
         while pos + 8 <= self.size:
             f.seek(pos)
@@ -275,13 +268,12 @@ class MidiFile:
             raise FileChanged()
 
     def watch(self):
-        """A checker for one job of reading: the file's size + time asked at its first read and then once every
-        PIECE bytes read (not at every small track: tens of thousands of them made reading slow)."""
+        """Checks the file's size + time once per PIECE bytes read, not per track (per-track checks were slow)."""
         return _Watch(self)
 
     def pieces_of(self, f, start, size, buf, watch=None):
-        """(bytes read, final) one PIECE (or buf's size) at a time from start, size bytes in all, into buf's
-        front after what's left there (yields how much is filled; the caller says how much it used via send)."""
+        """Generator: reads size bytes from start into buf, a piece at a time; yields (filled, final); the caller sends
+        back the bytes used."""
         done, keep = 0, 0
         watch = watch or self.watch()
         while True:
@@ -300,12 +292,8 @@ class MidiFile:
                 return
 
     def scan(self, progress=None, cancel=None, workers=None, each=None):
-        """Reads every track: its events checked + counted (Track.flags / counts / last_tick), its hash. Tracks are
-        read side by side on several cores (biggest first) when the compiled loops are there. progress(bytes done,
-        bytes in all) after each piece and cancel() (True = Cancelled) are called FROM THOSE THREADS.
-        each(track) = something more done in the same read (Load MIDI's pass): an object whose .piece(bytes, used,
-        at) gets every piece's checked whole events (bytes[:used], the track's byte at the piece's start) and
-        .done() the end (also called on those threads)."""
+        """Checks, counts and hashes every track (side by side when compiled loops exist). progress, cancel and
+        each(track)'s piece() / done() are called from the reading threads: keep them thread-safe."""
         loops = speed.loops()
         walk = loops.midi_walk if loops else midi_scan.walk
         total = sum(t.size for t in self.tracks)
@@ -325,13 +313,13 @@ class MidiFile:
         jobs = scan_jobs(self.tracks)
         most = min(workers or SCAN_WORKERS, os.cpu_count() or 1)
         n = 1 if not loops else min(most, len(jobs))
-        spare = _Spare(most - n if loops and each else 0)  # (threads left over for big tracks' Load MIDI pass)
+        spare = _Spare(most - n if loops and each else 0)  # threads left for a big track's Load MIDI pass
 
         def one(job):
             watch = self.watch()
             with open(self.path, "rb") as f:
                 for t in job:
-                    step(0)  # (Cancel / another job's error: no track started after it)
+                    step(0)  # stop before each track on cancel or error
                     more = each and each(t)
                     if more is not None and t.size >= AHEAD_BYTES and spare.take():
                         more = _Ahead(more, spare)
@@ -355,7 +343,7 @@ class MidiFile:
             self._scan_one(f, t, walk, compiled, step, watch, more)
         finally:
             if isinstance(more, _Ahead):
-                more.stop()  # (an error part way: its helper thread ends too)
+                more.stop()  # ends the helper thread too on error
 
     def _scan_one(self, f, t, walk, compiled, step, watch, more):
         st = np.zeros(ST_SIZE, np.int64)
@@ -364,22 +352,23 @@ class MidiFile:
         buf = bytearray(max(1, min(PIECE, t.size)))
         reader = self.pieces_of(f, t.start, t.size, buf, watch)
         filled, final = next(reader) if t.size else (0, True)
-        hashed, taken = 0, 0  # (bytes of buf already in the hash; bytes of the track read so far)
+        hashed, taken = 0, 0  # bytes of buf already hashed; bytes of the track read so far
         while True:
             view = np.frombuffer(buf, np.uint8, filled) if compiled else memoryview(buf)[:filled]
             with memoryview(buf) as m:
                 h.update(m[hashed:filled])
             used = walk(view, 0, filled, final, t.size - taken - filled, st, cnt)
-            if more is not None and min(used, st[ST_GOOD]) > 0:  # (a damaged track: its good part only)
+            if more is not None and min(used, st[ST_GOOD]) > 0:  # damaged track: only its good part goes to each
                 more.piece(view, int(min(used, st[ST_GOOD])), taken)
-            del view  # (buf may grow next)
-            if used == 0 and not final and not st[ST_FLAGS] & BAD:  # (an event bigger than the buffer: it ends
-                grow = min(len(buf), t.size - taken - len(buf))  # inside the track, so it fits in what's left)
+            del view
+            if used == 0 and not final and not st[ST_FLAGS] & BAD:  # an event bigger than buf: grow buf (or mark BAD at
+            # the limit)
+                grow = min(len(buf), t.size - taken - len(buf))  # grow no further than the track's bytes left
                 if len(buf) >= BIGGEST_EVENT or grow <= 0:
                     st[ST_FLAGS] |= BAD
                 else:
                     buf.extend(bytes(grow))
-            if st[ST_FLAGS] & (BAD | CUT) and not final:  # (unreadable from here: the rest is only hashed)
+            if st[ST_FLAGS] & (BAD | CUT) and not final:  # unreadable from here: only hash the rest
                 reader.close()
                 step(t.size - taken)
                 h = self._hash_track(f, t, buf)
@@ -413,7 +402,7 @@ class MidiFile:
         return (h.new if isinstance(h, _BothHash) else h).hexdigest()
 
     def _hash_track(self, f, t, buf):
-        """The whole track's hash, read again through buf (a damaged track: its reading stopped part way)."""
+        """Hash of the whole track, read again (for a damaged track whose reading stopped part way)."""
         h = self._hasher()
         done = 0
         with memoryview(buf) as m:
@@ -448,14 +437,12 @@ class MidiFile:
     # ------------------------------------------------------------------ summary
 
     def fingerprint(self):
-        """What a project keeps to know the file again: path, size, time, each track's hash + one hash of all the
-        rest (header etc.)."""
+        """What a project saves to know the file again: path, size, time, track hashes, rest hash."""
         return {"path": self.path, "size": self.size, "mtime": self.mtime,
                 "tracks": [t.hash for t in self.tracks], "rest": self.raw_hash}
 
     def counts(self):
-        """All tracks' counts added (midi_scan.C_*; channels = the channels used, programs / drum kits used: as bits;
-        the per-channel states left 0)."""
+        """Sum of all tracks' counts (midi_scan.C_*): channels, programs and kits as bits."""
         out = np.zeros(C_SIZE, np.int64)
         bits = [midi_scan.C_CHANNELS, midi_scan.C_PROGS, midi_scan.C_PROGS + 1, midi_scan.C_KITS, midi_scan.C_KITS + 1]
         for t in self.tracks:
@@ -465,8 +452,7 @@ class MidiFile:
         return out
 
     def programs(self):
-        """(programs, drum kits) the file's program changes use, as sets (program 0 / kit 0 not counted unless
-        changed to)."""
+        """(programs, drum kits) used, as sets; program 0 / kit 0 counted only when set."""
         c = self.counts()
 
         def of(at):
@@ -490,8 +476,7 @@ class _Watch:
 
 
 def scan_jobs(tracks):
-    """Tracks in jobs for side-by-side reading: each big one alone (biggest first), small ones together up to
-    JOB_BYTES a job (one open file and one size check per job, not per track)."""
+    """Groups tracks into side-by-side jobs: big ones alone, small ones together up to JOB_BYTES."""
     jobs, small, size = [], [], 0
     for t in sorted(tracks, key=lambda t: -t.size):
         if t.size >= JOB_BYTES:
@@ -508,8 +493,7 @@ def scan_jobs(tracks):
 
 
 class _Spare:
-    """Threads of the reading's share (SCAN_WORKERS) not reading a track now: a big track's Load MIDI pass may take
-    one (_Ahead) and gives it back at its end; a reading thread with no job left adds its own."""
+    """Reading threads not busy with a track: a big track's Load MIDI pass may take one (_Ahead)."""
 
     def __init__(self, n):
         self.n, self.lock = n, threading.Lock()
@@ -526,19 +510,17 @@ class _Spare:
             self.n += 1
 
 
-AHEAD_BYTES = 2 * PIECE  # a track this big may have its Load MIDI pass on a thread of its own (_Ahead)
+AHEAD_BYTES = 2 * PIECE  # tracks this big may get their Load MIDI pass on a thread of their own (_Ahead)
 
 
 class _Ahead:
-    """A big track's Load MIDI pass (scan's each= object) on a thread of its own, one piece behind the reading:
-    the reading thread checks + hashes the next piece meanwhile (stage E 2026-11-25: one giant track read on one
-    core). Pieces are copied and handed over in order, so the pass sees exactly what it would have; done() waits
-    for it, then runs the pass's own done() here. An error on its thread is raised on the reading thread."""
+    """Runs a big track's Load MIDI pass on its own thread, one piece behind the reading; done() waits for it; its
+    errors re-raise on the reading thread."""
 
     def __init__(self, more, spare):
         import queue
         self.more, self.spare = more, spare
-        self.q = queue.Queue(2)  # (2 pieces waiting at most: memory stays a few PIECEs)
+        self.q = queue.Queue(2)  # 2 pieces at most: memory stays a few PIECEs
         self.error = None
         self.stopped = False
         self.th = threading.Thread(target=self._run, daemon=True, name="midi pass")
@@ -575,9 +557,7 @@ class _Ahead:
 
 
 def _side_by_side(jobs, one, n, stop, spare=None):
-    """one(job) for every job on n DAEMON threads (closing Spiderweb never waits for them). The first error stops
-    the rest (each stops at its next piece) and is raised here once the running ones have stopped. A thread with
-    no job left gives itself to spare."""
+    """Runs one(job) per job on n daemon threads; the first error stops the rest and is raised here."""
     lock, errors, left = threading.Lock(), [], list(reversed(jobs))
 
     def work():

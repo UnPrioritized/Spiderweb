@@ -37,24 +37,24 @@ import numpy as np
 from files.speed import compiled
 from notes.basics import number
 
-SCALE = 4096  # (map units per colour box: 1/4096 of the box is the finest push kept)
-MOST_PUSH = 8.0  # (a spot looks at most this many boxes away: int16 / SCALE)
-GRID_LONG = 256  # (grid points along the shape's longer side on screen when its first stroke is made)
-GRID_SHORT = 16  # (at least this many along the other side)
+SCALE = 4096  # map steps per colour box (1 / SCALE is the finest push)
+MOST_PUSH = 8.0  # boxes a spot looks away at most (int16 limit)
+GRID_LONG = 256  # grid points along the longer side at a shape's first stroke
+GRID_SHORT = 16  # grid points along the shorter side, at least
 MOST_GRID = 1024
-SAMPLE_FAST = 2000  # (spots: from this many the map is looked up by the compiled loop)
-MOST_STRENGTH = 400.0  # (user 2026-11-07: up to 400 %)
+SAMPLE_FAST = 2000  # from this many spots the compiled loop does the map lookup
+MOST_STRENGTH = 400.0  # Strength in % at most (user 2026-11-07)
 DEFAULTS = {"strength": 100.0, "on": True, "edge": "escape"}
 TOOLS = ("push", "restore", "smooth", "twirl", "pinch", "bulge", "freeze", "thaw")
 MASK_TOOLS = ("freeze", "thaw")
-OPPOSITE = {"pinch": "bulge", "bulge": "pinch", "freeze": "thaw", "thaw": "freeze"}  # (Alt held; Twirl: turns back)
+OPPOSITE = {"pinch": "bulge", "bulge": "pinch", "freeze": "thaw", "thaw": "freeze"}  # Alt held (Twirl: turns back)
 
-_DECODED = {}  # map text -> its array (read-only); the last few kept: every making of the notes reads it
-_MASKS = {}  # frozen text -> its array 0..1 (read-only)
+_DECODED = {}  # map text -> its array, read-only; the last few kept
+_MASKS = {}  # frozen text -> its array 0..1, read-only
 
 
 def decode(grid, text):
-    """The map text -> float64 array (up, across, 2) in colour box units, read-only; None when it doesn't fit."""
+    """map text -> (up, across, 2) float array in colour box units; None when it doesn't fit."""
     got = _DECODED.get(text)
     if got is not None and got.shape[:2] == (grid[1], grid[0]):
         return got
@@ -65,7 +65,7 @@ def decode(grid, text):
     gx, gy = grid
     if len(raw) == gx * gy * 4:
         kind = "<i2"
-    elif len(raw) == gx * gy * 8:  # (a wide map: encode(wide=True), Shape Liquifys)
+    elif len(raw) == gx * gy * 8:  # wide map (int32 steps, Shape Liquify)
         kind = "<i4"
     else:
         return None
@@ -77,22 +77,19 @@ def decode(grid, text):
     return a
 
 
-WIDE_MOST = 2 ** 31 - 1  # (a wide map's steps: MOST_PUSH_WIDE boxes)
+WIDE_MOST = 2 ** 31 - 1  # int32 limit of a wide map's steps
 MOST_PUSH_WIDE = WIDE_MOST / SCALE
 
 
 def _steps(a, wide=False):
-    """A map in whole 1 / SCALE steps, as saved (MOST_PUSH boxes at most: int16; wide: int32)."""
+    """map -> whole 1 / SCALE steps, clipped to int16 (int32 when wide)"""
     top = WIDE_MOST if wide else 32767
     return np.clip(np.rint(np.asarray(a, np.float64) * SCALE), -top, top)
 
 
 def encode(a, level=6, wide=False):
-    """A map array (up, across, 2) -> its text (rounded to 1 / SCALE, at most MOST_PUSH boxes). level = zlib's
-    (1 while a stroke goes on: a big map's text made every update, user 2026-11-17 "restore is stuttery"). The
-    array it stands for is kept for decode (no unpacking it straight back). wide: int32 steps (Shape maps: they
-    keep the moves divided by Strength, so 10 % stopped a push at 0.8 box; hunt 2026-11-17). decode tells the two
-    apart by length."""
+    """map array (up, across, 2) -> zlib + base64 text; wide: int32 steps (Shape maps divide moves by Strength, int16
+    clips them); level 1 during a stroke (user 2026-11-17)"""
     st = _steps(a, wide)
     text = base64.b64encode(zlib.compress(st.astype("<i4" if wide else "<i2").tobytes(), level)).decode("ascii")
     got = st / SCALE
@@ -104,12 +101,12 @@ def encode(a, level=6, wide=False):
 
 
 def rounded(a):
-    """The map a as it comes back from its text (decode(encode(a))): the brush's live colours look it up so."""
+    """map as decode(encode(a)) gives it back"""
     return _steps(a) / SCALE
 
 
 def decode_mask(grid, text):
-    """The frozen text -> float64 array (up, across) 0..1, read-only; None when it doesn't fit."""
+    """frozen text -> (up, across) float array 0..1, read-only; None when it doesn't fit."""
     got = _MASKS.get(text)
     if got is not None and got.shape == (grid[1], grid[0]):
         return got
@@ -129,7 +126,7 @@ def decode_mask(grid, text):
 
 
 def mask_steps(m):
-    """A mask as saved: whole 1 / 255 steps."""
+    """mask -> whole 1 / 255 steps, as saved"""
     return np.clip(np.rint(np.asarray(m, np.float64) * 255), 0, 255)
 
 
@@ -138,18 +135,17 @@ def encode_mask(m):
 
 
 def map_of(lq):
-    """A clean Liquify's map as an array (zeros when nothing is pushed)."""
+    """clean Liquify -> its map array (zeros when nothing is pushed)"""
     if lq.get("map"):
         return decode(lq["grid"], lq["map"])
     return empty(lq["grid"])
 
 
-_LARGEST = {}  # map text -> its largest push each way (across, up); the last few kept, like _DECODED
+_LARGEST = {}  # map text -> largest push (across, up); the last few kept
 
 
 def largest_of(lq):
-    """A clean Liquify's largest push each way, |map| at most (across, up), Strength left out: the same numbers as
-    np.abs(map_of(lq)).reshape(-1, 2).max(0), kept per map (every making of the notes asks; ~20 ms at a 1024 grid)."""
+    """clean Liquify -> largest |push| (across, up), Strength left out; cached per map"""
     text = lq.get("map")
     if not text:
         return np.zeros(2)
@@ -165,13 +161,12 @@ def largest_of(lq):
 
 
 def mask_of(lq):
-    """A clean Liquify's freeze mask (up, across) 0..1, or None (nothing frozen)."""
+    """clean Liquify -> freeze mask (up, across) 0..1, or None"""
     return decode_mask(lq["grid"], lq["frozen"]) if lq and lq.get("frozen") else None
 
 
 def with_arrays(lq, a, m, level=6):
-    """lq (a clean Liquify or {}: its settings kept) with the map a and the mask m (None = nothing frozen) -> clean
-    form, or None. level: encode's."""
+    """lq's settings with map a and mask m (None: nothing frozen) -> clean Liquify or None; level: encode's"""
     keep = {k: v for k, v in (lq or {}).items() if k not in ("grid", "map", "frozen")}
     out = dict(keep, grid=[a.shape[1], a.shape[0]])
     if np.rint(a * SCALE).any():
@@ -182,7 +177,7 @@ def with_arrays(lq, a, m, level=6):
 
 
 def clean_liquify(d):
-    """A saved rc["liquify"] -> its clean form (see the top), or None (no Liquify: nothing pushed or frozen)."""
+    """saved rc["liquify"] -> clean form, or None when nothing is pushed or frozen"""
     if not isinstance(d, dict):
         return None
     g, text, fz = d.get("grid"), d.get("map"), d.get("frozen")
@@ -208,40 +203,38 @@ def clean_liquify(d):
     from notes.recolour import STIR_EDGES
     if d.get("edge") in STIR_EDGES and d["edge"] != DEFAULTS["edge"]:
         out["edge"] = d["edge"]
-    if d.get("moves") == "shape":  # (bends the shape itself: notes/shape_bend.py, PLAN.md "Deform shapes" stage G;
-        # "bend_colours": False = Colours bend too off, only with Shape)
+    if d.get("moves") == "shape":  # bends the outline too (notes/shape_bend.py)
         out["moves"] = "shape"
         if d.get("bend_colours") is False:
             out["bend_colours"] = False
-        if d.get("chop") is False:  # (Cut notes where bent off: the outline bent, its notes laid again; user 11-17)
+        if d.get("chop") is False:  # chop False: notes not cut where the outline bends (user 2026-11-17)
             out["chop"] = False
-        # (a Shape map is a "where each point goes" one, "forward": True (PLAN.md Liquify Shape rebuild); one made
-        # before it ("where it comes from", never released) opens unbent: its map dropped, user 2026-11-17)
+        # Shape maps say where each point goes (forward); older ones open unbent (user 2026-11-17)
         if d.get("forward") is True and "map" in out:
             out["forward"] = True
         else:
             out.pop("map", None)
-            if "frozen" not in out:  # (nothing pushed or frozen)
+            if "frozen" not in out:
                 return None
     span = _clean_span(d.get("span"))
-    if span:  # (the map grown past the box: span_of)
+    if span:
         out["span"] = span
     return out
 
 
-SPAN = (0.0, 0.0, 1.0, 1.0)  # (the box the map covers, in the colour box's units: the box itself)
-MOST_SPAN = 4.0  # (a grown map reaches at most this many boxes past each side)
+SPAN = (0.0, 0.0, 1.0, 1.0)  # the colour box itself, in its units
+MOST_SPAN = 4.0  # boxes past each side a grown map reaches, at most
 
 
 def span_of(lq):
-    """(x0, y0, x1, y1): where a Liquify's map lies in the colour box's units. The box itself, unless a stroke of a
-    Liquify set to Shape reached past it and the map grew (hunt 2026-11-17, user: brush the part pushed out)."""
+    """saved span (x0, y0, x1, y1) in colour box units; the box itself unless the map grew past it (user 2026-11-17:
+    brush the part pushed out)"""
     s = (lq or {}).get("span")
     return tuple(s) if s else SPAN
 
 
 def to_map(x, y, span):
-    """Spots of the colour box -> the map's own 0..1 (the very same numbers while the map covers the box)."""
+    """box spots -> the map's own 0..1 (same numbers while the map is the box)"""
     if span == SPAN:
         return x, y
     return (np.asarray(x, np.float64) - span[0]) / (span[2] - span[0]), \
@@ -249,33 +242,30 @@ def to_map(x, y, span):
 
 
 def map_scale(span):
-    """How many colour box units one map unit is, each way (the map's PUSHES stay in the box's units: only where a
-    grid point sits changes; the brush works in the map's own units, roll_liquify divides / multiplies by this)."""
+    """span -> colour box units per map unit, (across, up); pushes stay in box units, only grid places use it"""
     return np.array([span[2] - span[0], span[3] - span[1]])
 
 
 def _clean_span(v):
-    """A saved "span" -> 4 numbers (x0 < 0 .. 1 < x1 grown at most MOST_SPAN), or None (the box: not saved)."""
+    """saved span -> 4 numbers (grown at most MOST_SPAN), or None for the box"""
     if not (isinstance(v, list) and len(v) == 4 and all(number(x) for x in v)):
         return None
-    x0, y0, x1, y1 = (float(x) for x in v)  # (never rounded: a map grown again keeps its grid points exactly where
-    # they were; 9 places moved them a hair and a row end sitting on a half tick flipped)
+    x0, y0, x1, y1 = (float(x) for x in v)  # not rounded: rounding moved grid points a hair and flipped a row end
     x0, y0 = max(min(x0, 0.0), -MOST_SPAN), max(min(y0, 0.0), -MOST_SPAN)
     x1, y1 = min(max(x1, 1.0), 1 + MOST_SPAN), min(max(y1, 1.0), 1 + MOST_SPAN)
     return None if (x0, y0, x1, y1) == SPAN else [x0, y0, x1, y1]
 
 
 def grown_span(old, want, shape):
-    """The span holding want, grown from old by WHOLE steps of the map's grid (shape: (up, across, ...)) each side,
-    so the old grid points stay grid points (regrid exact); each way at most MOST_GRID points (then as far as that
-    reaches) and MOST_SPAN past the box. -> (span, (left, down, right, up) steps added)."""
+    """span holding want, grown from old by whole grid steps (old grid points stay) -> (span, (left, down, right, up)
+    steps)"""
     gy, gx = shape[:2]
     sx, sy = (old[2] - old[0]) / (gx - 1), (old[3] - old[1]) / (gy - 1)
     lo_x = max(0, math.ceil((old[0] - max(want[0], -MOST_SPAN)) / sx - 1e-9))
     hi_x = max(0, math.ceil((min(want[2], 1 + MOST_SPAN) - old[2]) / sx - 1e-9))
     lo_y = max(0, math.ceil((old[1] - max(want[1], -MOST_SPAN)) / sy - 1e-9))
     hi_y = max(0, math.ceil((min(want[3], 1 + MOST_SPAN) - old[3]) / sy - 1e-9))
-    room_x, room_y = MOST_GRID - gx, MOST_GRID - gy  # (past MOST_GRID: shared out, the far side first cut)
+    room_x, room_y = MOST_GRID - gx, MOST_GRID - gy  # past MOST_GRID: the steps shared out, far side cut first
     if lo_x + hi_x > room_x:
         lo_x, hi_x = min(lo_x, room_x - min(hi_x, room_x // 2)), min(hi_x, room_x // 2 if lo_x else room_x)
     if lo_y + hi_y > room_y:
@@ -286,10 +276,7 @@ def grown_span(old, want, shape):
 
 
 def regrid(a, m, old, new):
-    """The map a (and freeze mask m or None) laid on the span new (grown_span's: old plus whole steps) instead of old:
-    every old grid point kept as it was, the new ones past the old span = its edge's (the map was read so past its
-    edge already), so every spot bends exactly as before. Pushes stay in the colour box's units (the same saved
-    numbers). Shape maps (sample_fwd) too."""
+    """map a (and mask m) moved onto span new: old points kept, new ones take the old edge's values"""
     gy, gx = a.shape[:2]
     sx, sy = (old[2] - old[0]) / (gx - 1), (old[3] - old[1]) / (gy - 1)
     lo_x, lo_y = int(round((old[0] - new[0]) / sx)), int(round((old[1] - new[1]) / sy))
@@ -301,12 +288,12 @@ def regrid(a, m, old, new):
 
 
 def full(lq):
-    """Every setting of a clean Liquify filled in."""
+    """clean Liquify -> with the DEFAULTS filled in"""
     return dict(DEFAULTS, **lq)
 
 
 def new_grid(width_px, height_px):
-    """[across, up] grid points for a shape this big on screen (its first stroke)."""
+    """screen size in px -> [across, up] grid points"""
     w, h = max(float(width_px), 1.0), max(float(height_px), 1.0)
     if w >= h:
         return [GRID_LONG, int(min(GRID_LONG, max(GRID_SHORT, round(GRID_LONG * h / w))))]
@@ -318,8 +305,7 @@ def empty(grid):
 
 
 def least_radius(shape, J, r):
-    """r px, or more: enough to reach one step of a grid of shape (up, across, ...) both ways (a brush between grid
-    points changes nothing)."""
+    """r px or more: reaches one grid step each way (smaller brushes change nothing)"""
     gy, gx = shape[:2]
     J = np.asarray(J, np.float64)
     ex, ey = float(np.hypot(J[0, 0], J[0, 1])), float(np.hypot(J[1, 0], J[1, 1]))
@@ -328,7 +314,7 @@ def least_radius(shape, J, r):
 
 
 def _runs(idx, gap=3):
-    """Sorted grid numbers -> [(first, last), ...] of the runs in them (numbers closer than gap = one run)."""
+    """sorted grid numbers -> (first, last) runs; numbers less than gap apart join"""
     idx = [int(v) for v in idx]
     out = []
     for v in idx:
@@ -340,10 +326,8 @@ def _runs(idx, gap=3):
 
 
 def finer(a, m, r, J, cells=2.0):
-    """The map a and mask m (None: none) on a finer grid when a brush of radius r px (J: the colour box's units per
-    screen px at its spot) reaches fewer than `cells` grid steps either way (a long shape zoomed in: the brush did
-    nothing, or a blocky bend). Each step is cut into k equal ones (at most MOST_GRID points), so the bends stay as
-    they were (a blend between grid points, cut finer, is the same blend). Not needed: a and m themselves."""
+    """map a and mask m on a finer grid when a brush of r px reaches under `cells` steps (each step cut into equal
+    parts, at most MOST_GRID points)"""
     gy, gx = a.shape[:2]
     J = np.asarray(J, np.float64)
 
@@ -365,11 +349,11 @@ def finer(a, m, r, J, cells=2.0):
 
 
 def sample(a, x, y):
-    """The map a at spots (x, y) of the colour box (0..1; past it: the edge's), blended between grid points."""
+    """map a at spots (x, y) of the box, blended between grid points; past the edge: the edge's"""
     if np.ndim(x) == 1 and len(x) >= SAMPLE_FAST and a.shape[2] == 2:
         from files.speed import loops
         fast = loops()
-        if fast:  # (the compiled twin: the same sums in the same order, files/fastloops.liquify_sample)
+        if fast:  # compiled twin: same sums, same order (files/fastloops.liquify_sample)
             out = np.empty((len(x), 2), np.float64)
             fast.liquify_sample(np.ascontiguousarray(a, np.float64), np.ascontiguousarray(x, np.float64),
                                 np.ascontiguousarray(y, np.float64), out)
@@ -385,8 +369,7 @@ def sample(a, x, y):
 
 
 def touched(a, x, y):
-    """Which spots (x, y) sit in a grid cell with something pushed at one of its corners (the rest fetch from
-    themselves: left alone, most notes of a big shape)."""
+    """spots (x, y) in a cell with a pushed corner; the rest fetch from themselves"""
     nz = (a != 0).any(2)
     cell = nz[:-1, :-1] | nz[1:, :-1] | nz[:-1, 1:] | nz[1:, 1:]
     gy, gx = a.shape[:2]
@@ -396,14 +379,13 @@ def touched(a, x, y):
 
 
 def _where(at, rc, box, own, lq=None, colours=None):
-    """liquify_from's first half: rc's Liquify settings (filled in; lq: these instead, the Warp's) and each note's
-    place (x, y) in the colour box, with what the edge rule needs later. colours: each note's colour now (Repeat
-    the colours finds the rows' repeats in them)."""
+    """first half of liquify_from: settings, each note's (x, y) in the box, edge data; colours: each note's colour
+    now"""
     from notes.recolour import BOUNCES, WRAPS, rows_of, unit_xy
     lq = lq or full(clean_liquify(rc.get("liquify")) or {})
     s, e, k = (np.asarray(at[:, c], np.float64) for c in (0, 1, 2))
     mid = (s + e) / 2
-    # ("soft": the Warp's Edges: Smooth (found): its lq says so, or rc "_soft" (a Warp drag's Live, roll_liquify))
+    # soft: Edges: Smooth of a Warp (set in lq, or rc "_soft")
     w = {"lq": lq, "edge": lq["edge"], "rows": None, "t0": 0.0, "t1": 0.0, "rep": None,
          "soft": bool(lq.get("soft") or rc.get("_soft"))}
     if w["edge"] in WRAPS or w["edge"] == "bend":
@@ -411,7 +393,7 @@ def _where(at, rc, box, own, lq=None, colours=None):
         w["t0"], w["t1"] = float(at[:, 0].min()), float(at[:, 1].max())
         if w["edge"] == "repeat" and colours is not None and len(at):
             w["rep"] = w["rows"].repeat_of(at, colours)
-        elif w["edge"] in BOUNCES and colours is not None and len(at):  # (Bounce back: lines on the colours' runs)
+        elif w["edge"] in BOUNCES and colours is not None and len(at):  # bounce: lines on the colours' runs
             w["rep"] = w["rows"].bounce_of(at, colours, w["edge"] == "bounce2")
     if w["edge"] == "bend":
         mid = w["rows"].stretched(mid, k, w["t0"], w["t1"])
@@ -420,13 +402,11 @@ def _where(at, rc, box, own, lq=None, colours=None):
 
 
 def _fetched(w, a, x, y, rc, box, own, exact=None):
-    """(middle in ticks, key) the spots (x, y) of the colour box fetch their colour from under the map a
-    (liquify_from's second half: the edge choices like stir_from's). exact: (ox, oy) a Warp's exact fetches
-    (warp.exact_offsets; NaN = the map's)."""
+    """(middle in ticks, key) of spots (x, y) fetching under map a; exact: the Warp's exact fetches (NaN = the map's)"""
     sp = span_of(w["lq"])
     if sp == SPAN:
         d = sample(a, x, y) * (w["lq"]["strength"] / 100)
-    else:  # (a map grown past the box: looked up at its own places; its pushes are in the box's units)
+    else:  # grown map: looked up in its own units; pushes stay in box units
         d = sample(a, *to_map(x, y, sp)) * (w["lq"]["strength"] / 100)
     if exact is not None:
         ox, oy = exact
@@ -436,9 +416,8 @@ def _fetched(w, a, x, y, rc, box, own, exact=None):
 
 
 def _arrows(w, at, idx, x, y, rc, box, own):
-    """(tx, ty, kx, ky, h): what each note idx (at spots (x, y)) covers, as two arrows across the box (its half
-    length h ticks along, half a key up) -> fetched at their ends; the box's units per tick / key are the same
-    everywhere (unit_xy is straight) except with Bend with the outline."""
+    """(tx, ty, kx, ky, h): each note's two arrows across the box (half length h ticks, half a key up), as box
+    offsets"""
     s, e, k = (np.asarray(at[idx, c], np.float64) for c in (0, 1, 2))
     m, h = (s + e) / 2, np.maximum((e - s) / 2, 0.5)
     if w["edge"] == "bend":
@@ -450,10 +429,10 @@ def _arrows(w, at, idx, x, y, rc, box, own):
 
 
 def _placed(w, x, y, rc, box, own):
-    """(middle in ticks, key) of the spots (x, y) of the colour box a map fetches from, after the edge choices."""
+    """spots (x, y) -> (middle in ticks, key) after the edge rule"""
     from notes.recolour import WRAPS, from_unit
     edge = w["edge"]
-    if edge in WRAPS:  # (left as it is: Rows.wrapped brings it back by the notes' own repeat, user 2026-11-10)
+    if edge in WRAPS:  # left as is: Rows.wrapped fixes it by the repeat (user 2026-11-10)
         pass
     elif edge != "escape":
         out = lambda v: (v < -1e-9) | (v > 1 + 1e-9)  # noqa: E731 (a hair past the edge stays on it)
@@ -470,38 +449,33 @@ def _placed(w, x, y, rc, box, own):
 
 
 def _unit(w, mid, k, rc, box, own):
-    """Places (middle in ticks, key) -> (x, y) of the colour box as _where counts them (Bend with the outline: the
-    row stretched first)."""
+    """(middle in ticks, key) -> box (x, y); Bend stretches the row first"""
     from notes.recolour import unit_xy
     if w["edge"] == "bend":
         mid = w["rows"].stretched(mid, k, w["t0"], w["t1"])
     return unit_xy(mid, k, rc, box, own)
 
 
-SOFT_MOST = 4  # (Edges: Smooth, a squashed spot: at most this many looks each way across what it covers)
-SOFT_SQUASHED = 1.25  # (a note covering more than this many notes' worth of the colours' AREA = squashed)
-# (Edges: Smooth, a stretched spot: looks round where it fetches from, out to SOFT_REACH keys' height (as far
-# across, in the colour box's own proportions), each weighing in; the reach grows from 0 (a cell not stretched =
-# exactly the nearest note) to full where a key of the colours shows twice as tall or more)
+SOFT_MOST = 4  # looks per side on a squashed spot
+SOFT_SQUASHED = 1.25  # squashed: covers more than this many notes' worth of the colours' area
+# looks reach SOFT_REACH key heights out, from 0 (not stretched) to full (a key twice as tall)
 SOFT_REACH = 1.0
 _RING = [(0.0, 0.0, 1.0)] + [(0.5 * np.cos(t), 0.5 * np.sin(t), 0.7) for t in np.arange(6) * np.pi / 3] + \
-    [(np.cos(t), np.sin(t), 0.35) for t in np.arange(6) * np.pi / 3 + np.pi / 6]  # (looks: across, up, weight)
-# (the compiled pick (fastloops.warp_soft) takes the same looks: look 0 the middle, 1 .. 6 the inner ring
-# (fastloops.ROUND_INNER = 7), _covered's looks for every count in one table (SOFT_MOST 4 a side there too))
+    [(np.cos(t), np.sin(t), 0.35) for t in np.arange(6) * np.pi / 3 + np.pi / 6]  # looks: across, up, weight
+# same looks for the compiled pick (fastloops.warp_soft): look 0 the middle, 1-6 the inner ring
 
 
 def _cover_looks(nt, nk):
-    """_covered's nt x nk looks (shares along the note, across its key), nearest the middle first."""
+    """nt x nk looks (shares along the note, across its key), nearest the middle first"""
     a = (np.arange(nt) + 0.5) / nt - 0.5
     b = (np.arange(nk) + 0.5) / nk - 0.5
     A, B = (v.ravel() for v in np.meshgrid(a, b))
-    order = np.argsort(np.hypot(A, B), kind="stable")  # (nearest the middle first)
+    order = np.argsort(np.hypot(A, B), kind="stable")
     return A[order], B[order]
 
 
 def _cover_table():
-    """Every look count's looks in one table for the compiled vote: (start of each (nt - 1) * SOFT_MOST + nk - 1,
-    across shares, up shares)."""
+    """every look count in one table for the compiled vote: (starts, across shares, up shares)"""
     start, ta, tb = [0], [], []
     for nt in range(1, SOFT_MOST + 1):
         for nk in range(1, SOFT_MOST + 1):
@@ -513,10 +487,7 @@ def _cover_table():
 
 
 def _place_numbers(w, rc, box, own):
-    """_placed's numbers as the compiled votes take them (fastloops._unit_back), or None: Bend with the outline (its
-    arrows differ note by note: NumPy's way). Wrap around (fp[0] 2): its key rows follow the 14 numbers (1, row count, the
-    rows' keys, first starts, repeat ends: Rows.wrapped's; a Warp on Wrap around took the slow NumPy pick, ~2 s a
-    move at 2 M notes with Smooth edges)."""
+    """_placed's numbers for the compiled votes (fastloops._unit_back); None for Bend (NumPy only)"""
     edge = w["edge"]
     if edge == "bend":
         return None
@@ -528,13 +499,12 @@ def _place_numbers(w, rc, box, own):
     fp = np.array([0 if edge == "escape" else 2 if edge in WRAPS else 1, turned, a0, a1 - a0, b0,
                    b1 - b0, b1 > b0, f[1] if turned else 1, f[2] if turned else 1, t0, max(t1 - t0, 1.0), k0,
                    k1 - k0, k1 > k0], np.float64)
-    if edge in WRAPS:  # (Repeat the colours: repeat_of's ends + the key height after them; Bounce back: 2.0 /
-        # edge twice 3.0 with its bounce lines)
+    if edge in WRAPS:  # Repeat: repeat_of's ends; bounce: 2.0, bounce2: 3.0 (with its lines)
         rows = w["rows"]
         if not len(rows.keys):
             return None
         rep = w.get("rep")
-        if edge in BOUNCES:  # (+ the lowest / highest key line after the rows' numbers)
+        if edge in BOUNCES:  # + the lowest / highest key line
             if rep is None:
                 rep = rows.bounce_of(None, None, edge == "bounce2")
             aw, bw = rep[:2]
@@ -552,29 +522,18 @@ _COVER_LOOKS = _cover_table()
 
 
 def found(w, a, at, idx, x, y, rc, box, own, now, kept=None):
-    """The notes of at (their places) the notes idx (at spots (x, y) of the box) take their colour from under the map
-    a. Sharp (the Liquify; the Warp's Edges: Sharp): the note nearest the spot the map fetches from. w["soft"] (the
-    Warp's Edges: Smooth, user 2026-11-09: stretched cells came out in big steps, squashed ones noisy; a note has ONE
-    colour, never a blend): where the note covers less than a note's worth of the colours (stretched), looks round
-    the spot it fetches from vote (_round_vote: a stretched staircase's corners round off, a slanted stripe's edge
-    comes out as a slant instead of big steps); where it covers more (squashed), up to SOFT_MOST x SOFT_MOST looks
-    across what it covers vote, the most common colour wins (the look nearest the middle on a tie). The note handed
-    back is one with the winning colour (colour sets / groups / kept_apart then as usual). Live calls it the same
-    way: the brush's live colours == let go's."""
+    """notes idx at spots (x, y) -> each takes its colour from under map a: nearest note, or Smooth's vote (user
+    2026-11-09); live and let go must match"""
     from notes.recolour import _sorted_notes, nearest
     s100 = w["lq"]["strength"] / 100
     ox = oy = None
     ends = None
-    il = None  # (the three exact fetches a spot, interleaved as warp_soft takes them, or None)
-    if w.get("exact") is not None:  # (a Warp: each spot's exact fetch where it settles, warp.exact_offsets)
+    il = None  # exact fetches, interleaved as warp_soft takes them, or None
+    if w.get("exact") is not None:  # Warp: each spot's exact fetch (warp.exact_offsets)
         from notes.warp import exact_offsets, exact3_offsets
         if w.get("soft") and len(idx):
-            # (Edges: Smooth judges what each note covers from where its two arrows' ends fetch: those EXACT too, like
-            # the middle (Warp Split hunt 2026-11-10: the middle exact but the ends from the map made ~7x the one-note
-            # slivers). Spot i's middle at 3i, its arrow ends at 3i + 1 and 3i + 2. Not Bend with the outline (arrows
-            # of their own a note): warp.exact3_offsets' quicker way, the compiled side doing the fetches and the vote
-            # in one pass (_soft_fused), whatever the count (live hands over a few notes, let go all of them: the
-            # same way both times)
+            # Smooth: the arrows' ends fetch exactly too (from the map they made slivers). Not Bend with the outline:
+            # arrows of its own. Live and let go take the same path, whatever the count.
             if w["edge"] != "bend":
                 got = _soft_fused(w, a, at, idx, x, y, rc, box, own, now, kept, s100)
                 if got is not None:
@@ -597,8 +556,8 @@ def found(w, a, at, idx, x, y, rc, box, own, now, kept=None):
             ox, oy = exact_offsets(w["exact"], a, x, y)
     fp = _place_numbers(w, rc, box, own) if len(idx) else None
     fast = compiled("warp_soft") if fp is not None else None
-    if fast:  # (the compiled pick, note by note: the very same sums as below, files/fastloops.warp_soft (Sharp too,
-        # C7: the nearest note alone); user 11-09: heavy per-note work compiled)
+    if fast:  # compiled pick, note by note: same sums as below (files/fastloops.warp_soft); user 2026-11-09: heavy work
+        # compiled
         kept = kept or _sorted_notes(at)
         to = np.ascontiguousarray
         _, _, o, _, ms, keys, first, last, line, base, top, gap = kept
@@ -608,7 +567,7 @@ def found(w, a, at, idx, x, y, rc, box, own, now, kept=None):
                       0.0 if w.get("soft") else 1.0, 0.0 if ends is None else 1.0], np.float64)
         out = np.empty(len(idx), np.int64)
         none = np.zeros(0)
-        ox_c, oy_c = il if il is not None else (ox, oy)  # (interleaved: the middle's, the two arrow ends' per spot)
+        ox_c, oy_c = il if il is not None else (ox, oy)  # interleaved: middle, then the two arrow ends, per spot
         fast.warp_soft(to(at, np.int64), to(idx, np.int64), to(x, np.float64), to(y, np.float64),
                        to(ox_c, np.float64) if ox_c is not None else none, to(oy_c, np.float64) if oy_c is not None else none,
                        to(a, np.float64), c, fp, np.asarray(_RING, np.float64), *_COVER_LOOKS, to(keys, np.int64), to(first, np.int64),
@@ -619,7 +578,7 @@ def found(w, a, at, idx, x, y, rc, box, own, now, kept=None):
     if ox is not None:
         got = ~np.isnan(ox)
         d[got, 0], d[got, 1] = ox[got], oy[got]
-    sx, sy = x + d[:, 0], y + d[:, 1]  # (where in the box each spot fetches from)
+    sx, sy = x + d[:, 0], y + d[:, 1]
     mid, key = _placed(w, sx, sy, rc, box, own)
     if not w.get("soft") or not len(idx):
         return nearest(at, mid, key, own=False, kept=kept)
@@ -632,27 +591,24 @@ def found(w, a, at, idx, x, y, rc, box, own, now, kept=None):
     else:
         m1, k1 = _fetched(w, a, x + tx, y + ty, rc, box, own)
         m3, k3 = _fetched(w, a, x + kx, y + ky, rc, box, own)
-    vt = np.stack([m1 - mid, k1 - key], 1) * 2  # (along the note's length, in ticks / keys of the colours)
-    vk = np.stack([m3 - mid, k3 - key], 1) * 2  # (across its key)
-    # (in notes' worth: time / the note's length, keys as they are. SQUASHED = the note covers more than
-    # SOFT_SQUASHED notes' AREA of the colours; a slant alone (a shear: one key up = many notes along in time, on
-    # long thin spam) covers no more area and stays with the 4-notes vote: spread looks there only gave noise)
+    vt = np.stack([m1 - mid, k1 - key], 1) * 2  # along the note, in ticks / keys
+    vk = np.stack([m3 - mid, k3 - key], 1) * 2
+    # in notes' worth (time / note length); a slant alone is not squashed (spread looks gave noise)
     ut, uk = vt[:, 0] / (2 * h), vt[:, 1]
     wt, wk = vk[:, 0] / (2 * h), vk[:, 1]
     area = np.abs(ut * wk - uk * wt)
-    # (how long each arrow is, in notes' worth; sqrt, not hypot: the compiled twin's gives the very same bits)
+    # arrow lengths in notes' worth; sqrt, not hypot (same bits as the compiled twin)
     rt, rk = np.sqrt(ut * ut + uk * uk), np.sqrt(wt * wt + wk * wk)
     out = np.empty(len(idx), np.int64)
     flat = area <= SOFT_SQUASHED
-    # (stretched: how far the looks reach, 0 where a key of the colours shows a key tall or less, SOFT_REACH keys
-    # (in the box) where it shows twice as tall or more)
+    # stretched: reach grows from 0 (a key tall or less) to SOFT_REACH keys (a key twice as tall or more)
     grow = np.clip(1.0 / np.sqrt(np.maximum(area, 1e-12)) - 1.0, 0.0, 1.0)
     f = np.flatnonzero(flat & (grow < 0.05))
     if len(f):
         out[f] = nearest(at, mid[f], key[f], own=False, kept=kept)
     f = np.flatnonzero(flat & (grow >= 0.05))
     if len(f):
-        one = np.hypot(kx, ky) * 2  # (one key's height in the box: the same everywhere, or per note with Bend)
+        one = np.hypot(kx, ky) * 2  # one key's height in the box (per note with Bend)
         r = (one[f] if np.ndim(one) else one) * SOFT_REACH * grow[f]
         out[f] = _round_vote(w, at, kept, sx[f], sy[f], r, rc, box, own, now)
     q = np.flatnonzero(~flat)
@@ -668,9 +624,8 @@ def found(w, a, at, idx, x, y, rc, box, own, now, kept=None):
 
 
 def _soft_fused(w, a, at, idx, x, y, rc, box, own, now, kept, s100):
-    """found() for a Warp's Edges: Smooth (not Bend) in one compiled pass: each note's three exact fetches
-    (warp.exact3_offsets' way) and the vote, note by note (files/fastloops.warp_soft2): no arrows, no three-a-spot
-    lists (~180 MB a move at 2 M notes). None: no compiled loop (found() then does the same sums in NumPy)."""
+    """Warp's Edges: Smooth in one compiled pass (found()'s way); no per-spot lists (~180 MB a move at 2 M notes). None
+    without the compiled loop."""
     from notes.recolour import _sorted_notes
     from notes.warp import _kind, _near_cells, STEPS, LAZY
     fp = _place_numbers(w, rc, box, own)
@@ -699,19 +654,15 @@ def _soft_fused(w, a, at, idx, x, y, rc, box, own, now, kept, s100):
 
 
 def _round_vote(w, at, kept, sx, sy, r, rc, box, own, now):
-    """Edges: Smooth on a stretched spot: looks in a round patch (radius r, box units) round where each spot fetches
-    from (sx, sy) vote, nearer ones weighing more (_RING); the colour with the most weight wins (a tie: the middle's).
-    A stripe's staircase (each key row one step) magnified by a stretch gets its corners rounded about a key wide:
-    the edge comes out as a slant. The note handed back = the look nearest the middle with the winning colour.
-    QUICK FIRST (C4, user 11-09: "quite laggy"): the middle + the outer ring first; all one colour = that colour (the
-    middle's note), the inner ring never looked at (most spots, away from a colour's edge); only the rest vote whole.
-    (Rule, not a shortcut: live and let go both go through here.)"""
+    """Edges: Smooth on a stretched spot: the looks in a round patch vote, nearer ones weighing more, so a stripe's
+    staircase comes out as a slant. The middle + outer ring first: all one colour = done (user 2026-11-09: "quite
+    laggy"). Live and let go share this path."""
     from notes.recolour import nearest
     n = len(sx)
     ring = np.asarray(_RING, np.float64)
     r = np.broadcast_to(np.asarray(r, np.float64), (n,))[:, None]
 
-    def looks(rows, which):  # (those spots' looks, all in one go: one placing + one search)
+    def looks(rows, which):
         L = ring[which]
         mid, key = _placed(w, (sx[rows, None] + L[:, 0] * r[rows]).ravel(),
                            (sy[rows, None] + L[:, 1] * r[rows]).ravel(), rc, box, own)
@@ -732,16 +683,16 @@ def _round_vote(w, at, kept, sx, sy, r, rc, box, own, now):
     rows = np.arange(n)[:, None] * K
     score = np.bincount((rows + col).ravel(), weights=np.broadcast_to(ring[:, 2], col.shape).ravel(),
                         minlength=n * K).reshape(n, K)
-    score[np.arange(n), col[:, 0]] += 1e-6  # (a tie: the middle's colour)
+    score[np.arange(n), col[:, 0]] += 1e-6  # a tie: the middle's colour
     best = np.argmax(score, 1)
-    pos = np.argmax(col == best[:, None], 1)  # (the first look (nearest the middle) with that colour)
+    pos = np.argmax(col == best[:, None], 1)  # the first look with that colour (nearest the middle)
     out[mixed] = got[np.arange(n), pos]
     return out
 
 
 def _covered(at, kept, mid, key, vt, vk, nt, nk, now):
-    """Edges: Smooth on a squashed spot: nt x nk looks spread over what the note covers (the arrows vt / vk round
-    (mid, key)) vote; the most common colour wins (a tie: the one looked at nearest the middle); its look's note."""
+    """Edges: Smooth on a squashed spot: nt x nk looks over the covered area vote; most common colour wins, a tie to the
+    one nearest the middle."""
     from notes.recolour import nearest
     A, B = _cover_looks(nt, nk)
     n, s = len(mid), len(A)
@@ -750,20 +701,19 @@ def _covered(at, kept, mid, key, vt, vk, nt, nk, now):
     got = nearest(at, pm.ravel(), pk.ravel(), own=False, kept=kept).reshape(n, s)
     if s == 1:
         return got[:, 0]
-    col = now[got]  # (colours are small whole numbers: counted per note by bincount)
+    col = now[got]  # colours are small whole numbers (bincount)
     K = int(col.max()) + 1
     rows = np.arange(n)[:, None] * K
     count = np.bincount((rows + col).ravel(), minlength=n * K).reshape(n, K)
     first = np.zeros((n, K), np.int64)
-    for j in range(s - 1, -1, -1):  # (each colour's first look, nearest the middle: written last)
+    for j in range(s - 1, -1, -1):  # backwards, so each colour's first look is written last
         first[np.arange(n), col[:, j]] = j
-    best = np.argmax(count * (s + 1) - first, 1)  # (the most common; a tie: the one looked at nearest the middle)
+    best = np.argmax(count * (s + 1) - first, 1)  # most common colour; a tie: nearest the middle
     return got[np.arange(n), first[np.arange(n), best]]
 
 
 def liquify_from(at, rc, box, own, colours=None):
-    """(the notes moved (their places in at), middle in ticks, key) each one's colour comes from under rc's Liquify
-    (stir_from's way: the edge choices alike). Notes where nothing was pushed are left out."""
+    """(places in at, middle in ticks, key) of the notes rc's Liquify moves; unmoved notes left out."""
     lq = full(clean_liquify(rc.get("liquify")))
     a = map_of(lq)
     w = _where(at, rc, box, own, colours=colours)
@@ -773,8 +723,8 @@ def liquify_from(at, rc, box, own, colours=None):
 
 
 def _taken(now, idx, src, pals, rc):
-    """The colours notes idx take from the notes src found: theirs, or with 2+ colour sets the same place in the
-    note's own block of channels (Stir's "stay"; a colour its block lacks: the found one itself)."""
+    """Colours idx take from the found notes src: theirs, or with 2+ colour sets the same place in the note's block
+    (Stir's "stay")."""
     if len(pals) < 2:
         return now[src]
     from notes.recolour import MOST
@@ -787,8 +737,8 @@ def _taken(now, idx, src, pals, rc):
 
 
 def _apart(notes, low, new, pals, pick):
-    """new with two notes on a key sounding together kept apart (recolour.kept_apart), each colour set on its own
-    with 2+ sets (a note's set: the one its new colour is in). new itself may be changed."""
+    """New colours with notes sounding together on a key kept apart per colour set (recolour.kept_apart); new may be
+    changed."""
     from notes.recolour import kept_apart
     if len(pals) < 2:
         return kept_apart(notes, low, new, pals[0], pick) if len(pals[0]) >= 2 else new
@@ -804,9 +754,8 @@ def _apart(notes, low, new, pals, pick):
 
 
 def shown_places(notes, at, rc):
-    """The places the map is brushed on and fetches from: where each note is SHOWN (flipped back only with the
-    shape's flip, as the brush's spot is: roll_liquify.liquify_unit), not where a gate flip had it before (at): a gate
-    flipped shape bent on the other side of each key row, user 2026-11-07. rc["_gate"]: recolour sets it."""
+    """Places the map acts on: where notes show, not their gate-flipped places (user 2026-11-07: a gate-flipped shape
+    bent on the wrong side)."""
     if not rc.get("_gate"):
         return at
     from notes.recolour import box_of, places_of
@@ -814,17 +763,15 @@ def shown_places(notes, at, rc):
 
 
 def liquified(notes, at, low, now, rc, which, pals, pick, box, own, laps=None):
-    """The colours now after rc's Liquify: each note takes the colour of the note found where the map fetches from
-    (recolour.stirred's way: colour sets "stay", Per chord / run by the group's first note, two notes on a key kept
-    apart), its round too (laps: recolour.laps_of). Hidden (eye off) or none: now as it is. Live does the same for a
-    brush stroke, only where it changed: keep both in step."""
+    """Colours after rc's Liquify (recolour.stirred's way); now as it is when hidden or nothing pushed. Live must match
+    this."""
     from notes.recolour import carry, leaders, nearest
     lq = clean_liquify(rc.get("liquify"))
     if not lq or not lq.get("map") or lq.get("on") is False or not len(at) or not lq.get("strength", 100.0):
         return now
     lv = _LIVE_KEPT.get("live")
-    lv = lv() if lv is not None and laps is None else None  # (Live keeps no rounds: carried ones worked out whole)
-    if lv is not None:  # (the brush stroke just let go already worked these colours out: Live == liquified)
+    lv = lv() if lv is not None and laps is None else None  # Live keeps no laps: carried ones are worked out whole.
+    if lv is not None:  # Live already worked these colours out for this stroke.
         got = lv.done_colours(notes, at, now, rc, box, own, map_of(full(lq)))
         if got is not None:
             return got
@@ -832,7 +779,7 @@ def liquified(notes, at, low, now, rc, which, pals, pick, box, own, laps=None):
     idx, mid, key = liquify_from(shown, rc, box, own, now)
     if not len(idx):
         return now
-    # (own=False: the spots are only some notes'; a spot that didn't move finds its own note anyway, the nearest)
+    # own=False: spots are only some notes'; an unmoved spot finds its own note anyway.
     src = nearest(shown, mid, key, own=False)
     new = np.array(now)
     new[idx] = _taken(now, idx, src, pals, rc)
@@ -843,7 +790,7 @@ def liquified(notes, at, low, now, rc, which, pals, pick, box, own, laps=None):
     return _apart(notes, low, new, pals, pick)
 
 
-_LIVE_KEPT = {}  # "got": ((weak notes, at, now), _live_key, Live._parts) of the last shape brushed
+_LIVE_KEPT = {}  # "got": (weak refs to notes, at, now), key, parts of the last shape brushed
 
 
 def _forget_live(_ref=None):
@@ -851,24 +798,20 @@ def _forget_live(_ref=None):
 
 
 def _live_key(rc, box, own, grid):
-    """What Live's kept parts depend on besides the notes: the rule (the map itself left out) and the boxes."""
+    """Key for Live's kept parts: the rule (not its map, frozen mask or grid), the boxes, own and the grid shape."""
     lq = {k: v for k, v in (rc.get("liquify") or {}).items() if k not in ("map", "frozen", "grid")}
     rest = {k: v for k, v in rc.items() if k != "liquify"}
     return json.dumps([rest, lq], sort_keys=True, default=repr), repr(box), repr(own), tuple(grid)
 
 
 class Live:
-    """A brush stroke's colours while dragging, exactly as liquified makes them, worked out only where the map
-    changed (the brush shows the real result, like image editors; user 2026-11-07: a bent picture of the piano roll
-    looked nothing like it). Every note's colour before kept_apart is kept: a change of the map changes the notes in
-    the grid cells around it, then their Per chord / run groups, then whole bursts of notes sounding together on a
-    key (kept_apart looks at nothing else), so the colours given are the very ones the whole shape gets."""
+    """Brush stroke colours while dragging: liquified's result, worked out only where the map changed (user 2026-11-07).
+    Groups and whole bursts round a change follow (kept_apart looks at nothing else), so it equals liquified."""
 
     def __init__(self, notes, at, low, now, rc, which, pals, pick, box, own, a, exact=None):
         self.notes, self.at, self.low, self.now, self.rc = notes, at, low, now, rc
         self.pals, self.pick, self.box, self.own = pals, pick, box, own
-        # (what doesn't change while brushing: kept for the shape's next stroke too (its notes before the Liquify are
-        # kept by recolour.before_liquify: the very same arrays), stage F: a press on 7.7 M notes took ~1 s)
+        # kept for the next stroke too (a press on 7.7 M notes took ~1 s)
         key = _live_key(rc, box, own, a.shape[:2])
         got = _LIVE_KEPT.get("got")
         if got is None or any(r() is not x for r, x in zip(got[0], (notes, at, now))) or got[1] != key:
@@ -876,19 +819,18 @@ class Live:
             parts = self._parts(notes, at, now, rc, box, own, a.shape[:2])
             try:
                 _LIVE_KEPT["got"] = (tuple(weakref.ref(x, _forget_live) for x in (notes, at, now)), key, parts)
-            except TypeError:  # (a view of another array can't be linked weakly: not kept)
+            except TypeError:  # a view can't be linked weakly: not kept
                 _LIVE_KEPT.clear()
         else:
             parts = got[2]
         self.__dict__.update(parts)
-        # (a Warp drag: warp.solver of the grid now, its spots fetched exactly like warp.warped's; its own copy of w:
-        # the kept parts' is shared with the next stroke)
+        # Warp drag: own copy of w (the kept parts are shared with the next stroke)
         self.w = dict(self.w, exact=exact)
         self.at_in, self.key = at, key
-        self.out = np.array(now)  # (every note's colour as brushed so far: liquified's very result; let go uses it)
+        self.out = np.array(now)  # colours as brushed so far; let go returns these
         _LIVE_KEPT["live"] = weakref.ref(self)
         self.a = np.zeros_like(a)
-        self.F = np.array(now)  # (each note's colour taken, before groups / kept_apart)
+        self.F = np.array(now)  # colours taken, before groups / kept_apart
         self.P = self.F if self.lead is None else self.F[self.lead]
         self.ever = np.zeros(len(self.at), bool)
         self.zero = True
@@ -896,16 +838,15 @@ class Live:
 
     @classmethod
     def _parts(cls, notes, at, now, rc, box, own, grid):
-        """Live's parts that stay the same while brushing (and from stroke to stroke on the same notes)."""
+        """Live's parts that stay the same while brushing and between strokes on the same notes."""
         from notes.recolour import _sorted_notes, leaders
         p = {}
-        groups_at, at = at, shown_places(notes, at, rc)  # (groups by the places, the map by where notes show)
+        groups_at, at = at, shown_places(notes, at, rc)  # groups by the places, the map by where notes show
         p["at"] = at
         p["w"] = _where(at, rc, box, own, colours=now)
         lq = p["w"]["lq"]
         p["off"] = lq.get("on") is False or not lq.get("strength") or not len(at)
-        # (made once, every piece side by side in memory: nearest's compiled search took a copy of a key column
-        # at every update, ~4 ms at 3 M notes)
+        # kept contiguous: nearest copies a non-contiguous key column at each update (~4 ms at 3 M notes)
         p["kept"] = tuple(np.ascontiguousarray(v) if isinstance(v, np.ndarray) else v
                           for v in _sorted_notes(at)) if len(at) else None
         lead = p["lead"] = leaders(groups_at, rc["by"]) if rc.get("by") and len(at) else None
@@ -916,15 +857,14 @@ class Live:
         cx = np.minimum((np.clip(p["w"]["x"], 0.0, 1.0) * (gx - 1)).astype(np.int64), gx - 2)
         cy = np.minimum((np.clip(p["w"]["y"], 0.0, 1.0) * (gy - 1)).astype(np.int64), gy - 2)
         from files.speed import key_sort
-        p["cell_of"] = cy * (gx - 1) + cx  # (each note's cell, as touched finds it)
-        p["every_note"] = np.arange(len(cy), dtype=np.int64)  # (every note's place, C7: one list kept)
+        p["cell_of"] = cy * (gx - 1) + cx  # each note's cell, as touched() counts it
+        p["every_note"] = np.arange(len(cy), dtype=np.int64)
         p["cells"] = cells = key_sort(cy, cx) if len(cy) else np.zeros(0, np.int64)
         p["cx"] = cx[cells]
-        p["row_at"] = np.searchsorted(cy[cells], np.arange(gy))  # (each cell row's first place in cells)
+        p["row_at"] = np.searchsorted(cy[cells], np.arange(gy))  # each cell row's first place in cells
         p["bursts"] = cls._bursts(notes)
         p["grid"] = (gy, gx)
-        # (nothing pushed = liquified leaves the colours as they are, kept_apart and groups too: once something is,
-        # the notes whose group's colour differs change everywhere)
+        # notes whose group colour differs from theirs; they change once anything is pushed
         p["base"] = np.flatnonzero(now[lead] != now) if lead is not None else np.zeros(0, np.int64)
         return p
 
@@ -935,8 +875,7 @@ class Live:
 
     @staticmethod
     def _bursts(notes):
-        """(each note's burst, each burst's first place, its size, notes in key / start order) as kept_apart finds
-        them (notes on a key each overlapping one before), or None when no two notes overlap."""
+        """Bursts of overlapping notes on a key: (burst of each note, first place, size, key/start order), or None."""
         from files.speed import key_sort
         if len(notes) < 2:
             return None
@@ -954,8 +893,8 @@ class Live:
         return of, np.flatnonzero(~over), np.bincount(burst), o
 
     def update(self, a, exact=None):
-        """The map is a now: (notes whose colour may have changed, their colours) (before their round / turn), or
-        None when nothing changed. exact: a Warp drag's warp.solver for this map."""
+        """Map is now: (notes whose colour may have changed, their colours), or None. exact: Warp drag's solver for this
+        map."""
         self.w["exact"] = exact
         got = self._update(a)
         if got is not None:
@@ -963,8 +902,8 @@ class Live:
         return got
 
     def done_colours(self, notes, at, now, rc, box, own, a):
-        """liquified's result for these very notes and map when this stroke already has it (out), else None: a let go
-        on 7.7 M notes worked the whole Liquify out again (~0.4 s), stage F."""
+        """This stroke's liquified result for these notes and map, else None (a let go on 7.7 M notes took ~0.4 s to
+        redo)."""
         if (self.off or self.notes is not notes or self.at_in is not at or self.now is not now
                 or a.shape != self.a.shape or self.key != _live_key(rc, box, own, a.shape[:2])
                 or not np.array_equal(a, self.a)):
@@ -981,7 +920,7 @@ class Live:
             return None
         A = self._changed(a, diff)
         zero = not a.any()
-        if zero:  # (nothing pushed any more: every note as it was before the Liquify)
+        if zero:  # nothing pushed: every note back to its colour before the Liquify
             if self.zero:
                 return None
             self.zero = True
@@ -994,13 +933,13 @@ class Live:
         if not len(A):
             return None
         B = A
-        if self.bursts is not None:  # (every note of the bursts they're in: kept_apart's colours there change)
+        if self.bursts is not None:  # whole bursts: kept_apart changes their colours
             of, first, size, o = self.bursts
-            mark = np.zeros(len(first), bool)  # (np.unique(of[A]) without its sort, C7)
+            mark = np.zeros(len(first), bool)  # np.unique(of[A]) without the sort
             mark[of[A]] = True
             b = np.flatnonzero(mark)
             B = o[self._spread(first[b], size[b])]
-        if self.bursts is None:  # (no two notes overlap on a key: kept_apart leaves every colour as it is, C7)
+        if self.bursts is None:  # no overlaps: kept_apart changes nothing
             new = self.P[B]
         else:
             new = _apart(self.notes[B], self.low[B], self.P[B].copy(), self.pals, self.pick[B])
@@ -1008,20 +947,18 @@ class Live:
         return B, new
 
     def _changed(self, a, diff):
-        """The notes whose colour before kept_apart changed now that the map is a (changed at diff's grid points);
-        F and P brought up to date."""
+        """Notes whose colour before kept_apart changed since the map changed at diff's grid points; updates F and P."""
         gy, gx = self.grid
         none = np.zeros(0, np.int64)
         rows, cols = np.flatnonzero(diff.any(1)), np.flatnonzero(diff.any(0))
-        # (a cell looks at its 4 corners: the cells around every changed grid point. Changes in separate places (a
-        # mirrored Warp drag's twins) = a box round each, not one round them all)
+        # a cell reads its 4 corners; separate changes (a mirrored Warp drag's twins) get a box each
         boxes = [(r0, r1, c0, c1) for r0, r1 in _runs(rows) for c0, c1 in _runs(cols)
                  if diff[r0:r1 + 1, c0:c1 + 1].any()]
         spans = [(max(r0 - 1, 0), min(r1, gy - 2), max(c0 - 1, 0), min(c1, gx - 2)) for r0, r1, c0, c1 in boxes]
         reach = np.zeros((gy - 1, gx - 1), bool)
         for j0, j1, i0, i1 in spans:
             reach[j0:j1 + 1, i0:i1 + 1] = True
-        every = bool(reach.all())  # (C7: every cell (a 4-way mirrored Warp drag): the notes as they are, no lists)
+        every = bool(reach.all())  # every cell changed (4-way mirrored Warp drag): all notes, no lists
         if every:
             D = self.every_note
         else:
@@ -1033,25 +970,24 @@ class Live:
                     parts.append(self.cells[lo + int(np.searchsorted(c, i0)):
                                             lo + int(np.searchsorted(c, i1, "right"))])
             D = np.concatenate(parts) if parts else none
-            if len(boxes) > 1:  # (boxes reaching into each other: a note once; marked, then read in order =
-                # np.unique's result without its sort, C7)
+            if len(boxes) > 1:  # boxes may overlap: mark each note once, then read in order
                 mark = np.zeros(len(self.at), bool)
                 mark[D] = True
                 D = np.flatnonzero(mark)
         if not len(D):
             return none
         X, Y = (self.w["x"], self.w["y"]) if every else (self.w["x"][D], self.w["y"][D])
-        if a.shape[:2] == (gy, gx):  # (C7: each note's cell kept from the start (_parts): touched's sums, no gathers)
+        if a.shape[:2] == (gy, gx):  # cells kept from _parts: touched's sums, no gathers
             nz = (a != 0).any(2)
             cell = (nz[:-1, :-1] | nz[1:, :-1] | nz[:-1, 1:] | nz[1:, 1:]).ravel()
             hot = cell[self.cell_of if every else self.cell_of[D]]
         else:
             hot = touched(a, X, Y)
-        if hot.all():  # (every note in a pushed cell: no colour kept as it was)
+        if hot.all():  # every note in a pushed cell: none keeps its colour
             src = found(self.w, a, self.at, D, X, Y, self.rc, self.box, self.own, self.now, self.kept)
             got = _taken(self.now, D, src, self.pals, self.rc)
         else:
-            got = self.now[D]  # (a copy: D is a list of places)
+            got = self.now[D]
             if hot.any():
                 H = D[hot]
                 src = found(self.w, a, self.at, H, X[hot], Y[hot], self.rc, self.box, self.own, self.now, self.kept)
@@ -1069,7 +1005,7 @@ class Live:
             self.F[D] = got[moved]
         if self.lead is None:
             return D
-        heads = D[self.lead[D] == D]  # (a group's colour is its first note's: only first notes changing count)
+        heads = D[self.lead[D] == D]  # a group's colour is its first note's: only first notes count
         if not len(heads):
             return none
         lo = np.searchsorted(self.lead_sorted, heads)
@@ -1080,21 +1016,20 @@ class Live:
 
 
 def blend(x, y, f):
-    """Add between's step f (0 = x's end, 1 = y's) of two Liquifys (either may be None = nothing pushed: the other
-    fades in / out): the maps blended spot by spot (on the nearer end's grid), strength blended, the rest the nearer
-    end's. None when nothing is left pushed."""
+    """Liquify between two ends at step f (0 = x, 1 = y; None = nothing pushed): maps blended; None when nothing pushed
+    remains."""
     x, y = clean_liquify(x), clean_liquify(y)
     if not x and not y:
         return None
     near = (x if f < 0.5 else y) or x or y
     if x and y and (x.get("moves") == "shape") != (y.get("moves") == "shape"):
-        # (a Shape map says where points GO, a Colours one where colours come FROM: never mixed. The end of the
-        # other kind counts as nothing pushed, so its bends fade out; hunt 2026-11-17)
+        # Shape maps (where points go) and Colours maps (where colours come from) never mix: the other kind counts as
+        # nothing pushed.
         if near is x:
             y = None
         else:
             x = None
-    if x and y and span_of(x) != span_of(y):  # (maps grown differently past the box: the nearer end's, whole)
+    if x and y and span_of(x) != span_of(y):  # maps with different spans: the nearer end's, whole
         return near
     g = near["grid"]
     gx, gy = g
@@ -1106,8 +1041,7 @@ def blend(x, y, f):
             return np.zeros((gy, gx, 2))
         a = map_of(d)
         return a if d["grid"] == g else sample(a, u, v)
-    # (a hidden or 0 % end bends nothing you see: it counts as unpushed, else its bends showed up halfway; hunt
-    # 2026-11-09. Both such ends: blended as they are, the steps hidden / 0 % too)
+    # a hidden or 0 % end bends nothing: counts as unpushed, else its bends showed halfway
     def shows(d):
         return d if d and d.get("on") is not False and d.get("strength", DEFAULTS["strength"]) != 0 else None
     xs, ys = shows(x), shows(y)
@@ -1116,15 +1050,14 @@ def blend(x, y, f):
     a = on_grid(x) * (1 - f) + on_grid(y) * f
     sx = (x or y).get("strength", DEFAULTS["strength"])
     sy = (y or x).get("strength", DEFAULTS["strength"])
-    # (the freeze mask: the nearer end's, on its own grid = the one used here)
+    # freeze mask: the nearer end's
     return with_arrays(dict(near, strength=sx + (sy - sx) * f), a, mask_of(near))
 
 
 # ---- brushes ----
 
 def weight(q, density):
-    """Brush strength at q = distance / radius (0 middle, 1 rim): full up to the hard part (density %), then fading
-    smoothly to 0 at the rim; nothing past it."""
+    """Brush strength at q = distance / radius: full to the density % hard part, then smooth fade to 0 at the rim."""
     hard = min(max(density / 100.0, 0.0), 1.0)
     q = np.asarray(q, np.float64)
     if hard >= 1.0:
@@ -1134,7 +1067,7 @@ def weight(q, density):
 
 
 def _reach(shape, c, r, J):
-    """The grid points a brush of radius r px at c (colour box units) can touch: (rows slice, cols slice), or None."""
+    """Grid slices a brush of radius r px at c can touch, or None."""
     gy, gx = shape[:2]
     ex = r * float(np.hypot(J[0][0], J[0][1]))
     ey = r * float(np.hypot(J[1][0], J[1][1]))
@@ -1148,9 +1081,7 @@ def _reach(shape, c, r, J):
 
 
 def _under(shape, c, r, J, density):
-    """The grid points under a brush of radius r px at c (colour box units) on a grid of shape (up, across, ...):
-    (rows slice, cols slice, brush strength there, their spots x / y, box units from the middle x / y, screen px from
-    the middle x / y), or None (none under it)."""
+    """Grid points under the brush: (rows, cols, strength, spot x/y, offsets in box units and px), or None."""
     gy, gx = shape[:2]
     got = _reach(shape, c, r, J)
     if got is None:
@@ -1169,8 +1100,7 @@ def _under(shape, c, r, J, density):
 
 
 def mask_dab(m, c, r, J, pressure=50.0, density=50.0, freeze=True):
-    """The freeze mask m (up, across) 0..1 after one Freeze (freeze) / Thaw dab: a new array. Pressure = how much a
-    dab adds / takes away (100 % = all at once), like painting the editors' mask."""
+    """Freeze mask m after one Freeze / Thaw dab, as a new array; pressure: % a dab adds or takes away."""
     m = np.array(m, np.float64)
     got = _under(m.shape, c, r, np.asarray(J, np.float64), density)
     if got is None:
@@ -1183,11 +1113,8 @@ def mask_dab(m, c, r, J, pressure=50.0, density=50.0, freeze=True):
 
 
 def dab(a, tool, c, r, J, pressure=50.0, density=50.0, vec=(0.0, 0.0), turn=1, frozen=None):
-    """The map a after one brush dab (a new array; a itself never changed). tool: TOOLS. c = the brush middle in
-    colour box units, r = its radius in screen px, J = [[dx/dpx, dx/dpy], [dy/dpx, dy/dpy]] (colour box units per
-    screen pixel there), pressure / density in %, vec = the mouse's move in px since the last dab (Push), turn = +1 /
-    -1 (Twirl's way round: +1 turns the colours anticlockwise on screen), frozen = the freeze mask (up, across) 0..1
-    or None (frozen spots move less, fully frozen not at all)."""
+    """Map a after one brush dab (new array). tool: TOOLS; c: brush middle (box units); r: radius (px); J: px-to-box
+    matrix; pressure, density: %; vec: mouse move px (Push); turn: +1 / -1 (twirl way); frozen: freeze mask or None."""
     a = np.array(a, np.float64)
     J = np.asarray(J, np.float64)
     got = _under(a.shape, c, r, J, density)
@@ -1214,37 +1141,34 @@ def dab(a, tool, c, r, J, pressure=50.0, density=50.0, vec=(0.0, 0.0), turn=1, f
         k = w * min(p * 1.0, 1.0)
         qx, qy = px - k * vx, py - k * vy
     elif tool == "twirl":
-        ang = turn * w * 0.12 * p  # (radians a dab, most in the middle)
+        ang = turn * w * 0.12 * p  # radians a dab, most in the middle
         ca, sa = np.cos(ang), np.sin(ang)
-        rx, ry = sx * ca - sy * sa, sx * sa + sy * ca  # (turned on screen, so it stays round)
+        rx, ry = sx * ca - sy * sa, sx * sa + sy * ca  # turned on screen so the brush stays round
         qx = c[0] + J[0, 0] * rx + J[0, 1] * ry
         qy = c[1] + J[1, 0] * rx + J[1, 1] * ry
     elif tool in ("pinch", "bulge"):
         f = w * 0.06 * p
-        f = 1.0 - f if tool == "bulge" else 1.0 + f  # (bulge: the middle's colours swell out = each spot looks inward)
+        f = 1.0 - f if tool == "bulge" else 1.0 + f  # bulge: each spot looks inward
         qx, qy = c[0] + ux * f, c[1] + uy * f
     else:
         return a
-    d = sample(a, qx, qy)  # (the old map at the moved spot: a isn't changed until below)
+    d = sample(a, qx, qy)  # old map at the moved spot (a changes only below)
     a[rs, cs, 0] = qx + d[..., 0] - px
     a[rs, cs, 1] = qy + d[..., 1] - py
     return a
 
 
 # ---- the Shape brush: a "where each point goes" map (PLAN.md Liquify Shape rebuild, user 2026-11-17: "what liquify
-# does in common image editors reliably"). Grid point p shows at p + s x F(p) (s = Strength); a dab moves the points
-# that are UNDER the brush now (where they show), like an image editor's mesh. Nothing is searched for: the outline's
-# points just look up where they go (sample_fwd), so the same strokes always give the same shape, and a dab never
-# moves a point outside its circle. Between grid points: blended (a cell's inside follows its 4 corners).
+# does in common image editors reliably"). Point p shows at p + s x F(p); a dab moves the points under the brush now;
+# between grid points: blended.
 
-FOLD_SAFE = 0.5  # (a Push dab is cut into steps moving a point at most this much of the brush's slope: never a fold)
+FOLD_SAFE = 0.5  # max move of a point per Push step (share of the brush slope): no folds
 MOST_SUBSTEPS = 32
 
 
 def sample_fwd(a, x, y):
-    """A "where each point goes" map at spots (x, y) of its span (0..1), blended between grid points; past its span
-    as its edge (the outline may sit a little past the notes' box: spam ends short of the line). The edge itself
-    never moves: a stroke reaching it grows the map first (roll_liquify.liquify_grow), so past it nothing moves."""
+    """Where each point goes at (x, y) of the 0..1 span; past its edge nothing moves. The edge itself never moves: a
+    stroke reaching it grows the map first (roll_liquify.liquify_grow)."""
     return np.asarray(sample(a, np.asarray(x, np.float64), np.asarray(y, np.float64)), np.float64)
 
 
@@ -1257,10 +1181,9 @@ def _seg_dist(ax, ay, bx, by):
 
 
 def long_lines(a, J, r, strength=100.0, scale=None):
-    """The grid lines a push stretched longer than half a brush of radius r px on screen (at least one end moved):
-    (rows a, cols a, rows b, cols b). Restore / Smooth count a point whose such line runs under the brush (a long
-    push stretches a cell into a spike with no point in its middle; user 2026-11-17). Found once a stroke
-    (roll_liquify): Restore and Smooth only make lines shorter."""
+    """Grid lines a push stretched past half a brush of radius r px: (rows a, cols a, rows b, cols b). Restore / Smooth
+    count points under them (user 2026-11-17). Found once a stroke; Restore / Smooth only shorten lines, so that list
+    stays valid."""
     gy, gx = a.shape[:2]
     J = np.asarray(J, np.float64)
     try:
@@ -1285,11 +1208,8 @@ def long_lines(a, J, r, strength=100.0, scale=None):
 
 
 def _fwd_points(a, c, r, J, Ji, s, S, more=(0.0, 0.0), lines=None):
-    """The grid points a brush of radius r px at c may touch now: (rows, cols, how far each is from the brush's
-    middle in screen px). Only where they SHOW counts: the points drawn near (not moved) and the moved points showing
-    near (a far push no longer makes every dab look at the whole grid, user 2026-11-17 "restore brush is
-    stuttery"). more = map units a Push may still carry them. lines = long_lines' (Restore / Smooth): a point also
-    counts by its stretched grid lines running under the brush."""
+    """Grid points a brush at c may touch: (rows, cols, screen px from its middle); only where they show (user
+    2026-11-17)."""
     gy, gx = a.shape[:2]
     hx, hy = 1.0 / (gx - 1), 1.0 / (gy - 1)
     ex = r * float(np.hypot(J[0, 0], J[0, 1])) + abs(more[0])
@@ -1301,7 +1221,7 @@ def _fwd_points(a, c, r, J, Ji, s, S, more=(0.0, 0.0), lines=None):
     moved = np.flatnonzero((a[..., 0] != 0) | (a[..., 1] != 0))
     mj, mi = np.divmod(moved, gx)
 
-    def screen(j, i):  # (where they show, in screen px from the brush's middle)
+    def screen(j, i):
         ux = i * hx + s * a[j, i, 0] / S[0] - c[0]
         uy = j * hy + s * a[j, i, 1] / S[1] - c[1]
         return Ji[0, 0] * ux + Ji[0, 1] * uy, Ji[1, 0] * ux + Ji[1, 1] * uy
@@ -1323,7 +1243,7 @@ def _fwd_points(a, c, r, J, Ji, s, S, more=(0.0, 0.0), lines=None):
             add = np.concatenate((ja[ok] * gx + ia[ok], jb[ok] * gx + ib[ok]))
             idx = np.concatenate((idx, add))
             d = np.concatenate((d, e[ok], e[ok]))
-            o = np.lexsort((d, idx))  # (each point once, at its nearest: itself or one of its grid lines)
+            o = np.lexsort((d, idx))  # one entry per point, at its nearest.
             idx, d = idx[o], d[o]
             first = np.r_[True, idx[1:] != idx[:-1]]
             idx, d = idx[first], d[first]
@@ -1334,17 +1254,8 @@ def _fwd_points(a, c, r, J, Ji, s, S, more=(0.0, 0.0), lines=None):
 
 def dab_fwd(a, tool, c, r, J, pressure=50.0, density=50.0, vec=(0.0, 0.0), turn=1, frozen=None, strength=100.0,
             scale=None, copy=True, lines=None, info=None):
-    """A Shape map a ("where each point goes") after one brush dab. The same brushes as dab (same arguments;
-    strength = the Liquify's Strength %: the points move where they SHOW), forwards: Push carries the points under
-    the brush along the mouse's move, Twirl turns them round the middle (+1 = anticlockwise on screen, as dab turns
-    the colours), Pinch / Bulge draws them in / out, Restore takes them back toward where they were drawn (a point
-    whose grid line runs under it too), Smooth evens the moves out; frozen points move less. c, J in the map's own
-    units; a's moves in the colour box's units, scale = how many of those one map unit is (map_scale; None = the
-    same). Only the points under the brush are written (the rest keep their very numbers). copy False: a itself
-    changed (the brush's own copy: no whole-map copy each dab on a big grid) and returned. lines: the stroke's
-    long_lines (Restore / Smooth; None = found now). info (a dict): info["changed"] = whether the map changed as
-    saved (whole 1 / SCALE steps): nothing to make again otherwise (user 2026-11-17: Restore held in a busy shape's
-    middle made every note again 19 times a second)."""
+    """One brush dab on Shape map a, forwards; returns a. copy False edits a in place; info["changed"] = map changed in
+    saved steps, nothing to redo otherwise (user 2026-11-17)."""
     if info is not None:
         info["changed"] = False
     a = np.array(a, np.float64) if copy else a
@@ -1354,19 +1265,18 @@ def dab_fwd(a, tool, c, r, J, pressure=50.0, density=50.0, vec=(0.0, 0.0), turn=
         Ji = np.linalg.inv(J)
     except np.linalg.LinAlgError:
         return a
-    s = strength / 100.0 if strength > 1e-6 else 1.0  # (0 %: shows nothing; the brush works as at 100 %)
+    s = strength / 100.0 if strength > 1e-6 else 1.0  # 0 % counts as 100 %.
     if tool not in ("push", "restore", "smooth", "twirl", "pinch", "bulge"):
         return a
     p = pressure / 100.0
     n = 1
-    if tool == "push":  # (a long move cut into steps, each re-measuring who is under the brush: a steep brush edge
-        # never folds the shape over itself)
+    if tool == "push":  # Long Push moves split into steps: a steep edge never folds the map over.
         hard = min(max(density / 100.0, 0.0), 1.0)
         if hard < 1.0:
             slope = 1.5 / ((1.0 - hard) * max(r, 1e-9))
             n = int(min(MOST_SUBSTEPS, max(1, math.ceil(math.hypot(*vec) * min(p, 1.0) * slope / FOLD_SAFE))))
-    v = J @ np.asarray(vec, np.float64) * min(p, 1.0) if tool == "push" else np.zeros(2)  # (map units, whole dab)
-    # (the points it may touch: found once a dab, the whole Push's move taken in)
+    v = J @ np.asarray(vec, np.float64) * min(p, 1.0) if tool == "push" else np.zeros(2)  # map units, whole dab.
+    # Found once per dab, counting the whole Push move.
     if tool in ("restore", "smooth") and lines is None:
         lines = long_lines(a, J, r, strength, S)
     j, i, d = _fwd_points(a, c, r, J, Ji, s, S, more=tuple(v), lines=lines if tool in ("restore", "smooth") else None)
@@ -1388,11 +1298,11 @@ def dab_fwd(a, tool, c, r, J, pressure=50.0, density=50.0, vec=(0.0, 0.0), turn=
             return a
         j, i, w, before = j[on], i[on], w[on], before[on]
         old = before
-        if tool == "restore":  # (what's left under half a saved step = none: Restore really ends)
+        if tool == "restore":  # less than half a saved step left = zero.
             new = old * (1.0 - (w * min(0.25 * p, 1.0))[:, None])
             new[np.abs(new) < 0.5 / SCALE] = 0.0
             a[j, i] = new
-        else:  # (each point toward the mean of the 3 x 3 round it, the grid's edge repeated)
+        else:  # toward the 3 x 3 average round it; grid edge repeated.
             blur = sum(a[np.clip(j + dj, 0, gy - 1), np.clip(i + di, 0, gx - 1)]
                        for dj in (-1, 0, 1) for di in (-1, 0, 1)) / 9
             a[j, i] = old + (blur - old) * (w * min(0.5 * p, 1.0))[:, None]
@@ -1400,22 +1310,22 @@ def dab_fwd(a, tool, c, r, J, pressure=50.0, density=50.0, vec=(0.0, 0.0), turn=
     step = v / n
     for _ in range(n):
         old = a[j, i]
-        X, Y = px + s * old[:, 0] / S[0], py + s * old[:, 1] / S[1]  # (where they show now, map units)
+        X, Y = px + s * old[:, 0] / S[0], py + s * old[:, 1] / S[1]  # where they show now, map units.
         ux, uy = X - c[0], Y - c[1]
         sx, sy = Ji[0, 0] * ux + Ji[0, 1] * uy, Ji[1, 0] * ux + Ji[1, 1] * uy
         w = weight(np.hypot(sx, sy) / max(r, 1e-9), density) * free
-        on = w > 0  # (only the points under the brush rewritten: the rest keep their very numbers, no round-off)
+        on = w > 0  # rest keep their numbers: no round-off.
         if not on.any():
             return done()
         if tool == "push":
             NX, NY = X + w * step[0], Y + w * step[1]
-        elif tool == "twirl":  # (dab turns where the colours come FROM by +ang: they show turned by -ang)
+        elif tool == "twirl":  # dab turns the colours by +ang, so points show turned by -ang.
             ang = -turn * w * 0.12 * p
             ca, sa = np.cos(ang), np.sin(ang)
-            rx, ry = sx * ca - sy * sa, sx * sa + sy * ca  # (turned on screen, so it stays round)
+            rx, ry = sx * ca - sy * sa, sx * sa + sy * ca  # turned on screen, so it stays round.
             NX = c[0] + J[0, 0] * rx + J[0, 1] * ry
             NY = c[1] + J[1, 0] * rx + J[1, 1] * ry
-        else:  # (dab's Pinch looks (1 + f) further out: the points come in by 1 / (1 + f); Bulge the other way)
+        else:  # Pinch divides by 1 + f; Bulge divides by 1 - f.
             f = w * 0.06 * p
             g = 1.0 / (1.0 + f) if tool == "pinch" else 1.0 / np.maximum(1.0 - f, 0.05)
             NX, NY = c[0] + ux * g, c[1] + uy * g
@@ -1425,9 +1335,7 @@ def dab_fwd(a, tool, c, r, J, pressure=50.0, density=50.0, vec=(0.0, 0.0), turn=
 
 
 def mask_dab_fwd(m, a, c, r, J, pressure=50.0, density=50.0, freeze=True, strength=100.0, scale=None):
-    """mask_dab for a Shape map a: the freeze mask m (one value per grid point: it belongs to the outline's own
-    points) painted on the points SHOWING under the brush, so a pushed-out part is frozen where you see it and the
-    tint follows it (hunt 2026-11-17: the mask stayed where things were drawn). A new array."""
+    """mask_dab for a Shape map a: paints freeze mask m on the points showing under the brush; returns a new array."""
     m = np.array(m, np.float64)
     J = np.asarray(J, np.float64)
     try:
@@ -1446,8 +1354,7 @@ def mask_dab_fwd(m, a, c, r, J, pressure=50.0, density=50.0, freeze=True, streng
 
 
 def shown_mask(m, a, u, v, strength=100.0, scale=None):
-    """The freeze mask m of a Shape map a as it SHOWS at spots (u, v) of the map's own 0..1: each spot takes the
-    mask of the point bent there (looked back through the map, shape_bend.LiquifyBend.from_map)."""
+    """Freeze mask m of Shape map a as it shows at spots (u, v), 0..1."""
     from notes.shape_bend import LiquifyBend
     S = np.ones(2) if scale is None else np.asarray(scale, np.float64)
     s = strength / 100.0 if strength > 1e-6 else 1.0
@@ -1458,6 +1365,6 @@ def shown_mask(m, a, u, v, strength=100.0, scale=None):
 
 
 def straight(a, b, spacing):
-    """Dab spots from a to b (screen px) every spacing px, a left out (Shift+click: a straight stroke)."""
+    """Dab spots from a to b (screen px) every spacing px; a left out."""
     n = max(1, int(np.ceil(np.hypot(b[0] - a[0], b[1] - a[1]) / max(spacing, 1e-9))))
     return [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(1, n + 1)]

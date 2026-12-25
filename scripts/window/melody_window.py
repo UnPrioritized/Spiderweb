@@ -31,17 +31,16 @@ from window.load_extract import boxes_now
 from window.widgets import Scrub, Tooltip, centre_over, open_or_lift, read_number, remember_place, traced, unhighlight
 
 WATCH_MS = 250
-# the words round the two BPM boxes, by shape (None = one box: the second hidden)
+# words round the BPM boxes by shape; None = one BPM: the second box and its word hidden
 WORDS = {"burst": ("melody.w_from", "melody.w_to", "melody.bpm"), "jump": ("melody.w_jump", None, "melody.bpm"),
          "updown": (None, "melody.w_and", "melody.bpm"), "random": ("melody.w_between", "melody.w_and", "melody.bpm"),
-         "drawn": ("melody.w_between", "melody.w_and", "melody.bpm")}  # (its graph: lower box to higher box)
+         "drawn": ("melody.w_between", "melody.w_and", "melody.bpm")}  # its graph: from the lower box to the higher box
 PREVIEW_MOST = 500  # jumps: more = no faint preview line (each change would wait on it)
-PREVIEW_CATCH = 200  # the same for the catch-up way (each catch-up worked out, tried up to 3 times)
-MOST_LOADED = 5_000_000  # a loaded track's notes read for one area at most (a denser area: refused, said why)
-# the picks kept on the app until Spiderweb closes (app.melody_<key>) that a "use as default" holds (user 2026-11-23:
-# the default fills them at the first open after a start; the BPM boxes and "Only selected notes" never: they follow
-# the song / the selection)
-TEXTS = ("step", "step_to", "shortest", "rest", "every", "pitch_low", "hold")  # (boxes, as typed)
+PREVIEW_CATCH = 200  # same limit for catch-up (each one worked out, tried up to 3 times)
+MOST_LOADED = 5_000_000  # loaded notes read for one area at most; a denser area is refused, with the reason said
+# picks kept on the app for the session (app.melody_<key>); a saved default fills them at the first open after a start.
+# User 2026-11-23: the BPM boxes and "Only selected notes" are never kept: they follow the song and the selection.
+TEXTS = ("step", "step_to", "shortest", "rest", "every", "pitch_low", "hold")  # text boxes, saved as typed
 TICKS = ("step_on", "strength_on", "pitch_on")
 CHOICES = {"at": ("melody", "snap", "clicks"), "follow": ("track", "top"), "shape": SHAPES, "how": HOWS,
            "catch": CATCH_SHAPES, "step_scale": SCALES}
@@ -50,7 +49,7 @@ PICKS = TEXTS + TICKS + tuple(CHOICES) + GRAPHS
 
 
 def clean_picks(v):
-    """A saved default: only picks of the right kind (None: nothing usable)."""
+    """saved default in; its usable picks out, None when nothing is usable"""
     if not isinstance(v, dict):
         return None
     out = {k: v[k] for k in TEXTS if isinstance(v.get(k), str) and len(v[k]) <= 40}
@@ -89,7 +88,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return True
 
     def default_now(self):
-        self.sync()  # (the picks onto the app, as every change does)
+        self.sync()
         p = self.picks
         out = {k: copy.deepcopy(getattr(p, "melody_" + k)) for k in PICKS if hasattr(p, "melody_" + k)}
         for kind in ("shape", "strength", "step"):
@@ -98,7 +97,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return clean_picks(out)
 
     def program_own(self, mine):
-        """mine = the picks a first open with no default shows (Every step = the toolbar's Snap, as there; hunt)."""
+        """mine (the picks) in; True when they match the program's own first-open picks. Every step = the toolbar's
+        Snap."""
         snap = self.app.snap.get()
         own = {"at": "melody", "follow": "track", "step": snap if snap_name(snap) else fmt(self.app.snap_ticks()),
                "step_on": False, "step_to": "1/64", "shortest": "1/32", "rest": "1/4", "every": "1",
@@ -116,7 +116,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return ", ".join(words)
 
     def put_mine(self):
-        """The first open after a start: picks not made yet this session come from the user's default."""
+        """fills the picks not set yet this session from the user's saved default"""
         for k, v in (self.saved_default() or {}).items():
             if not hasattr(self.picks, "melody_" + k):
                 setattr(self.picks, "melody_" + k, copy.deepcopy(v))
@@ -125,14 +125,15 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         super().__init__(app)
         self.withdraw()
         self.app = app
-        if getattr(self, "picks", None) is None:  # (where the picks live: the app for the session; the "your
-            self.picks = app  # default" window keeps its own, never touching the session's: hunt)
+        if getattr(self, "picks", None) is None:  # the session's picks live on the app
+            self.picks = app  # the default window keeps its own picks, never the session's
         self.put_mine()
-        self.seen = None  # what the anchors were worked out for
-        self.runs = []  # melody_runs / snap_runs' answer for the area
-        self.lit = None  # (starts, ends, keys) in beats of the notes followed, for the piano roll; None = none
-        self.reading = None  # a loaded track's notes being read: {"key", "got", "error", "finished"}
-        self.loaded_got = None  # (key, starts, ends, keys) of the last read
+        self.seen = None  # inputs the anchors were worked out for
+        self.runs = []  # melody_runs / snap_runs result for the area
+        self.lit = None  # (starts, ends, keys) in beats for the piano roll; None = nothing lit
+        self.reading = None  # read in progress: {key, got, error, finished, chain}
+        self.loaded_got = None  # last read: (key, starts, ends, keys, cover); cover = notes still sounding where the
+        # read began
         setattr(app, self.ATTR, self)
         self.title(tr("melody.title"))
         self.transient(app)
@@ -146,7 +147,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.at_melody = ttk.Radiobutton(box, text=tr("melody.at_melody"), value="melody", variable=self.at,
                                          command=self.sync)
         self.at_melody.pack(anchor="w", padx=(10, 0))
-        # what it follows (user 2026-10-29): the highlighted track, or the top note of every track's notes
+        # what it follows: the highlighted track, or the top note of every track (user 2026-10-29)
         row = ttk.Frame(box)
         row.pack(anchor="w", padx=(30, 0))
         ttk.Label(row, text=tr("melody.follows_word")).pack(side="left")
@@ -163,7 +164,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.only_tick = ttk.Checkbutton(box, text=tr("melody.only_selected"), variable=self.only_sel,
                                          command=self.sync)
         self.only_tick.pack(anchor="w", padx=(30, 0))
-        # every snap step: its own step (user 2026-10-29), a note length or ticks, from the toolbar's Snap to start
+        # every snap step: its own step (user 2026-10-29), a note length or ticks; starts from the toolbar's Snap
         row = ttk.Frame(box)
         row.pack(anchor="w", padx=(10, 0), pady=(4, 0))
         self.at_snap = ttk.Radiobutton(row, text=tr("melody.at_every"), value="snap", variable=self.at,
@@ -172,7 +173,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         snap = app.snap.get()
         start = snap if snap_name(snap) else fmt(app.snap_ticks())
         self.step = self.length_box(row, getattr(self.picks, "melody_step", start))
-        # the step changing over the area (user 2026-10-29): a tick, the step it changes to, its graph
+        # the step changing over the area (user 2026-10-29): a tick, the step it goes to, its graph
         row = ttk.Frame(box)
         row.pack(anchor="w", padx=(30, 0), pady=(2, 0))
         self.step_on = tk.BooleanVar(value=getattr(self.picks, "melody_step_on", False))
@@ -181,15 +182,15 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.step_to = self.length_box(row, getattr(self.picks, "melody_step_to", "1/64"))
         self.step_button = ttk.Button(row, text=tr("path.graph"), command=lambda: self.open_graph("step"))
         self.step_button.pack(side="left", padx=(6, 0))
-        # Jump areas (group C): each click in the pane an edge, two neighbouring edges an area (window/jump_areas.py)
+        # each click in the pane is an edge; two neighbouring edges make an area (window/jump_areas.py)
         self.at_clicks = ttk.Radiobutton(box, text=tr("melody.at_clicks"), value="clicks", variable=self.at,
                                          command=self.sync)
         self.at_clicks.pack(anchor="w", padx=(10, 0), pady=(4, 0))
-        self.chain = None  # the click chain being made (JumpChain), None = none
-        self.preview_seed = random.randrange(1 << 30)  # (Random's picks: the preview's = what Fill makes)
-        self.hide_next, self.hidden_for = False, None  # (no preview right after Fill: sync)
-        self.snap_starts = np.zeros(0)  # the melody's note starts in beats (sorted): edges go onto them
-        self.rules = []  # (label, box) of the melody's rules: greyed with Every snap step
+        self.chain = None  # the click chain being made (JumpChain); None when none
+        self.preview_seed = random.randrange(1 << 30)  # seed for Random's preview: the same as what Fill makes
+        self.hide_next, self.hidden_for = False, None  # no preview right after Fill
+        self.snap_starts = np.zeros(0)  # the melody's note starts in beats (sorted); edges snap to them
+        self.rules = []  # (label, box) pairs greyed out with Every snap step
         self.shortest = self.length_row(box, "melody.shortest", getattr(self.picks, "melody_shortest", "1/32"))
         self.rest = self.length_row(box, "melody.rest", getattr(self.picks, "melody_rest", "1/4"))
         # only every n-th note jumps (user 2026-10-29), counted again after each rest
@@ -205,29 +206,28 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.rules += [(lb, e), (unit, e)]
         traced(self, self.every, lambda *_: self.sync())
         Scrub(app, [(e, self.every, None)], (1, 10, 1), 1, None, no_undo=True)
-        # the tempo made (group B): shape between jumps, its BPMs (the words round the boxes by the shape), how the
-        # timing is kept
+        # tempo between jumps: shape, BPM boxes, how the timing is kept
         ttk.Label(box, text=tr("melody.between")).pack(anchor="w", pady=(10, 2))
         row = ttk.Frame(box)
         row.pack(anchor="w", padx=(10, 0))
         self.shape = self.dropdown(row, SHAPES, "melody.shape_", getattr(self.picks, "melody_shape", "burst"))
         self.shape.pack(side="left")
         normal = self.normal()
-        self.lo = tk.StringVar(value=fmt(round(normal * 2, 2)))  # (the first box: Burst's "from", the jump's BPM)
+        self.lo = tk.StringVar(value=fmt(round(normal * 2, 2)))  # first box: Burst's "from", or Jump's BPM
         self.hi = tk.StringVar(value=fmt(round(normal / 2, 2)))
         self.bpm_words = [ttk.Label(row) for _ in range(3)]
         self.bpm_boxes = [ttk.Entry(row, textvariable=var, width=8) for var in (self.lo, self.hi)]
         self.bpm_row = [self.bpm_words[0], self.bpm_boxes[0], self.bpm_words[1], self.bpm_boxes[1], self.bpm_words[2]]
         for w in self.bpm_row:
             w.pack(side="left", padx=(4, 0))
-        self.graphs = {}  # the small graph windows open (window/jump_graph.py): {"shape" / "strength": JumpGraph}
+        self.graphs = {}  # open graph windows (window/jump_graph.py) by "shape" / "strength"
         self.shape_graph = ttk.Button(row, text=tr("path.graph"), command=lambda: self.open_graph("shape"))
         self.about = ttk.Label(box, foreground=look.HINT, wraplength=int(420 * app.scale), justify="left")
         self.about.pack(anchor="w", padx=(10, 0), pady=(2, 0))  # (what the shape does: user found them unclear)
-        # how far each jump goes, over the area (user 2026-10-29): 0 % = the normal tempo, 100 % = the whole jump
+        # how far each jump goes over the area (user 2026-10-29): 0 % = normal tempo, 100 % = the whole jump
         row = ttk.Frame(box)
         row.pack(anchor="w", padx=(10, 0), pady=(6, 0))
-        # (a tick switches it on, user 2026-10-29; off = every jump whole, its graph kept for later)
+        # tick switches it on (user 2026-10-29); off = whole jumps, graph kept
         self.strength_on = tk.BooleanVar(value=getattr(self.picks, "melody_strength_on", False))
         ttk.Checkbutton(row, text=tr("melody.strength"), variable=self.strength_on,
                         command=self.sync).pack(side="left")
@@ -235,7 +235,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.strength_button.pack(side="left", padx=(6, 0))
         self.strength_text = ttk.Label(row, foreground=look.HINT)
         self.strength_text.pack(side="left", padx=(6, 0))
-        # the melody's pitch sets each jump's size (user 2026-10-29): highest note 100 %, lowest the box's %
+        # pitch sets each jump's size (user 2026-10-29): highest note 100 %, lowest = the box's %
         row = ttk.Frame(box)
         row.pack(anchor="w", padx=(10, 0), pady=(4, 0))
         self.pitch_on = tk.BooleanVar(value=getattr(self.picks, "melody_pitch_on", False))
@@ -247,11 +247,11 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         ttk.Label(row, text="%").pack(side="left", padx=(4, 0))
         traced(self, self.pitch_low, lambda *_: self.sync())
         Scrub(app, [(self.pitch_box, self.pitch_low, None)], (1, 10, 0.1), 0, 100, no_undo=True)
-        self.sizes = None  # the jumps' pitch shares (melody.pitch_sizes), None = whole
+        self.sizes = None  # each jump's pitch share (melody.pitch_sizes); None = whole jumps
         for var in (self.lo, self.hi):
             traced(self, var, lambda *_: self.sync())
-        # (the boxes themselves drag sideways, user 2026-10-29: 1 BPM, Shift 10, Ctrl 0.1; no undo step; the word
-        # before them and the one between move both, gap kept, user 2026-11-23)
+        # boxes drag sideways (user 2026-10-29): 1 BPM, Shift 10, Ctrl 0.1; no undo step. The words before and between
+        # move too, gap kept (user 2026-11-23).
         Scrub(app, [(e, var, None) for e, var in zip(self.bpm_boxes, (self.lo, self.hi))], (1, 10, 0.1),
               round(MIN_BPM, 3), MAX_BPM, label=self.bpm_words[:2], no_undo=True)
         Tooltip(self.bpm_words[1], tr("pair.grip_tip"))
@@ -290,7 +290,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.bind("<F1>", lambda e: (app.open_help("fill_tempo"), "break")[1])
         self.protocol("WM_DELETE_WINDOW", self.close)
         sels = [i for i in app.sels if i < len(app.shapes)]
-        self.only_sel.set(bool(sels) or bool(app.roll.kept_box()))  # (something selected: only that, to start with)
+        self.only_sel.set(bool(sels) or bool(app.roll.kept_box()))  # something selected: only that, to start with
         self.sync()
         centre_over(self, app)
         remember_place(self, "melody")
@@ -298,7 +298,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.watch = self.after(WATCH_MS, self.watching)
 
     def length_row(self, parent, key, start):
-        """A rule row: words + a length box (length_box)."""
+        """Rule row: words + length box; returns the box's variable."""
         row = ttk.Frame(parent)
         row.pack(anchor="w", pady=(6, 0))
         lb = ttk.Label(row, text=tr(key))
@@ -308,21 +308,20 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return var
 
     def length_box(self, row, start):
-        """A box taking ticks or a note length ("1/32", like the Snap list), "ticks" after a number; the box drags
-        sideways in ticks (1, Shift 10). Returns its variable (.entry = the box)."""
+        """Ticks or note-length box (like Snap's list); drags in ticks; returns its variable (.entry = the box)."""
         var = tk.StringVar(value=start)
         e = var.entry = ttk.Entry(row, textvariable=var, width=7)
         e.pack(side="left", padx=(6, 0))
         unit = ttk.Label(row, foreground=look.HINT)
         unit.pack(side="left", padx=(4, 0))
 
-        def put_unit(*_):  # ("ticks" after a number, nothing after a note length)
+        def put_unit(*_):
             unit.config(text="" if snap_name(var.get()) else tr("melody.ticks"))
             self.sync()
         traced(self, var, put_unit)
         unit.config(text="" if snap_name(start) else tr("melody.ticks"))
         scrub = Scrub(self.app, [(e, var, None)], (1, 10, 1), 0, None, no_undo=True)
-        # (dragging / Up / Down from a note length: from its ticks)
+        # dragging and Up / Down start from a note length's ticks
         scrub.read = lambda text: snap_name_beats(snap_name(text)) * self.app.ppq if snap_name(text) else calc(text)
         return var
 
@@ -344,13 +343,9 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return float(drawn_bpm(self.app.tempo, pane.base(), [max(0.0, a - 1e-6)])[0])
 
     def normal_at(self, a, tempo, heard):
-        """The drawn line's BPM at beat a itself: a ramp crossing the area's start stays one ramp there (a point off
-        its value by a hair made a jump, and a ramp ending at a jump spreads its steps differently: notes before
-        the area moved, hunt 2026-10-29); a plain single point on a = a real tempo change the area starts with, its
-        own BPM (hunt 2026-10-29). An earlier fill's jump on a (a Keep timing point there, or a jump pair): the tempo
-        HEARD there (heard: heard_points), which a Keep the audio fill keeps as it was (user 2026-10-29: filling a
-        filled area again took its old 330 jump as normal, Strength pulled every jump to 330; the tempo arriving
-        wasn't right either, the fill had replaced the change it started on)."""
+        """BPM of the drawn line at beat a. A ramp through a stays one ramp; a single point on a is a real change, with
+        its own BPM. An earlier fill's jump on a gives the tempo heard there, which a Keep the audio fill keeps as it
+        was (user 2026-10-29: refilling a filled area took its old 330 jump as normal)."""
         pane = self.app.tempo_pane
         on_a = [p for p in tempo["points"] if abs(p[0] - a) < 1e-9]
         if a > 0 and (len(on_a) > 1 or any(len(p) > 5 and p[5] for p in on_a)) and heard:
@@ -358,9 +353,9 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return float(drawn_bpm(tempo, pane.base(), [max(0.0, a)])[0])
 
     def fill_area(self, box, tempo=None):
-        """((first, last beat) the fill covers, moved) for the kept box (first, last): a start inside an earlier
-        catch-up's teal area moves to where it ends (hunt 2026-10-29: the fill cut it short, it turned red); None
-        when nothing is left. tempo: the line it goes on (the project's)."""
+        """Kept box (first, last) -> ((first, last) or None if nothing is left, moved). A start inside an earlier
+        catch-up's teal area moves to where it ends, else the fill is cut short and turns red. tempo: the line to use
+        (default: the project's)."""
         a, b = box
         moved = False
         pane = self.app.tempo_pane
@@ -374,9 +369,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return ((a, b) if b - a > 1e-9 else None), moved
 
     def step_ticks(self, var=None):
-        """Every [step] (var: another such box, the "to" one): whole ticks, at least 1 (a note length: its ticks at
-        this PPQ, rounded); None when it can't be (hunt 2026-10-29: "0.5" made half-tick jumps, a tiny number an
-        error)."""
+        """Every [step] box (var: another, e.g. the "to" one) -> whole ticks, at least 1; None when it can't be ("0.5"
+        would make half-tick jumps). A note length gives its ticks at this PPQ, rounded."""
         var = self.step if var is None else var
         name = snap_name(var.get().strip())
         if name:
@@ -386,15 +380,15 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return int(v) if v is not None and v == int(v) else None
 
     def made_key(self):
-        """Everything that changes the tempo a fill / the chain makes from the same jumps: shape, BPM boxes, way,
-        hold, catch-up shape, the graphs, Strength's tick, the pane's BPM snap (Random's picks: hunt 2026-10-29)."""
+        """Everything that changes the tempo a fill or chain makes from the same jumps: shape, BPM boxes, way, hold,
+        catch-up shape, graphs, Strength's tick, the pane's BPM snap."""
         app = self.app
         return (self.shape.get(), self.lo.get(), self.hi.get(), self.how.get(), self.hold.get(),
                 self.catch_shape.get(), str(graph_pts(self.picks, "shape")), str(graph_pts(self.picks, "strength")),
                 self.strength_on.get(), app.tempo_pane.box.bpm_snap())
 
     def step_scale(self):
-        """The step graph's Linear / Exponential ("lin" / "exp"), picked in its window."""
+        """Step graph's scale: "lin" or "exp", set in its window."""
         return getattr(self.picks, "melody_step_scale", "exp")
 
     def step_range(self):
@@ -410,9 +404,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return int(v) if v is not None and v == int(v) else None
 
     def top_of(self, s, e, k, area, shortest, cover=None):
-        """(starts, ends, keys) of the top notes (melody.top_notes) among the notes that can hide one starting in
-        area: those sounding there, short ones left out (they don't count as melody). cover: (starts, ends, keys) of
-        a loaded MIDI's notes still sounding where its read began (hunt 2026-10-29): they hide, never count."""
+        """(starts, ends, keys) of the top notes among those that can hide a note starting in area; short ones left out
+        (not melody). cover: a loaded MIDI's notes still sounding at the read's start: they hide, never count."""
         keep = np.flatnonzero((e - s >= shortest - 1e-9) & (s < area[1]) & (e > area[0]))
         s, e, k = s[keep], e[keep], k[keep]
         n = len(s)
@@ -422,9 +415,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return s[:n][t], e[:n][t], k[:n][t]
 
     def followed(self, only, top, lkey, area, shortest):
-        """(starts, ends, keys) in beats of the notes followed (the highlighted track's, or the top notes), or the
-        text saying why there are none yet. Kept until the notes, the read, the selection or the rules change (hunt
-        2026-10-29: Top note worked them out again at every BPM key / click, 0.6 s on a 1 M-note MIDI)."""
+        """(starts, ends, keys) in beats of the followed notes, or text saying why there are none yet. Cached until the
+        notes, read, selection or rules change (it is slow to redo)."""
         app = self.app
         got = self.loaded_notes(lkey) if lkey is not None else None
         if lkey is not None:
@@ -447,8 +439,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return s, e, k
 
     def near_view(self):
-        """(first, last beat) read for Jump areas: the piano roll's view and one view's width each side, in whole
-        view widths (hunt 2026-10-29: the whole song refused past 5 M notes; edges are clicked where you look)."""
+        """(first, last beat) read for Jump areas: the piano roll's view and one view width each side, in whole widths.
+        Edges are clicked where you look; a whole song would be refused past 5 M notes."""
         roll = self.app.roll
         if roll.sx is None:
             return 0.0, 1.0
@@ -498,8 +490,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return tl.current, ch, name
 
     def own_notes(self, only, top=False):
-        """(starts, ends, keys) in beats of Spiderweb's notes the piano roll shows for the highlighted track (only:
-        the selected shapes'); faint tracks behind it left out. top: every track's notes as heard (Top note)."""
+        """(starts, ends, keys) in beats of the notes shown for the highlighted track (only: the selected shapes); faint
+        tracks left out. top: every track's notes as heard."""
         app = self.app
         d = app.rendered if top else app.drawn
         if not len(d):
@@ -512,16 +504,16 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return d[:, 0] / ppq, d[:, 1] / ppq, d[:, 2]
 
     def loaded_key(self, a, b, only, top=False):
-        """What a loaded track's read is for: (boxes, tracks, channels), None = no loaded track highlighted. top:
-        every track of the loaded MIDI (Top note)."""
+        """(boxes, tracks, channels) of a loaded track's read; None = no loaded track highlighted, () = nothing to read.
+        top: every track of the loaded MIDI."""
         app, tl = self.app, getattr(self.app, "track_list", None)
         lm = app.loaded
         if lm is None or tl is None or getattr(lm, "changed", False):
             return None
         if top and (not only or tl.current is None):
             n, chs = tuple(range(len(lm.tracks))), []
-        elif top and tl.shown_file() is None:  # (Only the selected notes: the box picked Spiderweb's shapes only,
-            return ()  # hunt 2026-10-29: Top note took every track's notes in it, picked or not)
+        elif top and tl.shown_file() is None:  # only the selected notes: the box picked Spiderweb's shapes only
+            return ()  # else Top note would take every track's notes, picked or not
         else:
             got = tl.shown_file()
             if got is None:
@@ -538,9 +530,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return (id(lm), (lm.hide_ver, map_key(app.loaded_map)), tuple(boxes), n, tuple(chs), top)
 
     def loaded_notes(self, key):
-        """(starts, ends, keys) in beats of the loaded track's notes for key; None = still being read (on a
-        thread: the window checks again). Top note: the notes still sounding where each box starts too
-        (held_notes)."""
+        """(starts, ends, keys) in beats of the loaded track's notes for key; None = still being read (a thread: checked
+        again). Top note also counts the notes still sounding where each box starts."""
         if key == ():
             return np.zeros(0), np.zeros(0), np.zeros(0, np.int64)
         if self.loaded_got is not None and self.loaded_got[0] == key:
@@ -556,7 +547,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
             got = job["got"]
             scale = self.app.loaded.ppq
 
-            chain = job["chain"]  # (Change visual time signature: the file's ticks as SHOWN, then in beats)
+            chain = job["chain"]  # the file's ticks as shown (after Change visual time signature), then beats
 
             def joined(name, by=None):
                 v = np.concatenate([g[name] for g in got]) if got else np.zeros(0, np.int64)
@@ -583,7 +574,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
                               for t0, t1, k0, k1 in boxes]
                 if sum(len(g["s"]) for g in job["got"]) > MOST_LOADED:
                     raise MemoryError
-            except BaseException as e:  # (cancelled / too many / file gone: said in the window)
+            except BaseException as e:  # cancelled, too many, or file gone: shown in the window
                 job["error"] = e
             job["finished"] = True
         threading.Thread(target=run, daemon=True, name="melody notes").start()
@@ -592,9 +583,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
     # ------------------------------------------------------------ the window
 
     def sync(self):
-        """Everything worked out again when what it depends on changed: the area, the track, the selection, the
-        notes, the boxes."""
-        if not hasattr(self, "hint"):  # (a box's trace while building)
+        """Redo the area, track, selection, notes and boxes when what they depend on changes."""
+        if not hasattr(self, "hint"):  # until the window is built
             return
         app, pane = self.app, self.app.tempo_pane
         at = self.at.get()
@@ -605,12 +595,12 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         stepping = (self.step_on.get(), self.step_to.get(), str(graph_pts(self.picks, "step")), self.step_scale())
         clicks = at == "clicks"
         chain = self.live_chain()
-        if clicks:  # (the area = the clicked edges' first .. last)
+        if clicks:
             edges = chain.sorted() if chain else []
             box = (edges[0], edges[-1]) if len(edges) > 1 else None
             base = chain.base if chain else app.tempo
         else:
-            if chain:  # (another choice picked: the chain is done)
+            if chain:
                 self.finish_chain()
                 chain = None
             box = pane.bands_reach() if pane.bands else None
@@ -623,8 +613,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         top = self.follow_mode == "top"
         p.melody_follow, p.melody_every = self.follow_mode, self.every.get()
         p.melody_pitch_on, p.melody_pitch_low = self.pitch_on.get(), self.pitch_low.get()
-        melody_ok = track is not None or top  # (Top note: every track's notes, also with All tracks)
-        if clicks and melody_ok:  # (edges go onto the melody's starts: read round the view, near_view)
+        melody_ok = track is not None or top  # Top note: every track's notes, also with All tracks.
+        if clicks and melody_ok:  # edges snap to the melody's starts, read round the view
             lkey = self.loaded_key(*self.near_view(), only, top)
         else:
             lkey = self.loaded_key(area[0], area[1], only, top) if area and melody_ok and at == "melody" else None
@@ -637,10 +627,10 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
                 tuple(sorted(app.sels)), id(app.drawn), app.ppq, lkey, self.reading and self.reading["finished"],
                 None if clicks else getattr(app, "tempo_count", 0), self.preview_seed, made,
                 (self.follow_mode, id(app.rendered) if top else None, self.every.get(), self.pitch_on.get(),
-                 self.pitch_low.get()))  # (group D's, last: hide_next's slices stay)
+                 self.pitch_low.get()))  # keep last: hide_next slices it by position
         if chain is not None and chain.grab is None and chain.made != made:
-            chain.lay()  # (the shape / BPMs / way / a graph / BPM snap changed: the areas laid again with them; the
-            chain.made = made  # chain remembers what it was laid with, hunt 2026-10-29: graph edits were missed)
+            chain.lay()  # laid again when a setting changes (shape, BPMs, way, graphs, BPM snap)
+            chain.made = made
             return self.sync()
         if seen == self.seen:
             return
@@ -655,8 +645,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         for w in (self.step_to.entry, self.step_button):
             w.state(["!disabled"] if changing else ["disabled"])
         shape = self.shape.value()
-        # (a graph window that no longer counts goes, its graph kept: ticked off, Every not picked, another shape;
-        # hunt 2026-10-29: they stayed open, edits there changed nothing)
+        # a graph window closes (its graph kept) when it no longer counts: unticked, Every off, other shape
         for kind, gone in (("step", not changing), ("shape", shape != "drawn")):
             if gone and kind in self.graphs:
                 self.graphs[kind].close()
@@ -664,7 +653,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         for w, key in zip(self.bpm_words, words):
             w.config(text=tr(key) if key else "")
         self.about.config(text=tr("melody.about_" + shape))
-        one = words[1] is None  # (one BPM: the second box and its word hidden; My drawn one: + its Graph… button)
+        one = words[1] is None  # one BPM: second box hidden; My drawn one adds its Graph button
         want = (self.bpm_row[:2] + self.bpm_row[4:] if one else self.bpm_row) + [self.shape_graph] * (
             shape == "drawn")
         if [w for w in self.bpm_row + [self.shape_graph] if w.winfo_manager()] != want:
@@ -680,9 +669,9 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
                                   tr("melody.strength_flat", p=fmt(round(hs[0] * 100, 1))) if max(hs) == min(hs)
                                   else tr("melody.strength_range", lo=fmt(round(min(hs) * 100, 1)),
                                           hi=fmt(round(max(hs) * 100, 1))))
-        if not on and "strength" in self.graphs:  # (switched off: its graph window goes, the graph kept)
+        if not on and "strength" in self.graphs:  # its graph stays in the picks
             self.graphs["strength"].close()
-        for g in self.graphs.values():  # (the BPMs beside My drawn one's graph follow the boxes)
+        for g in self.graphs.values():  # the BPMs beside a graph follow the boxes
             g.draw()
         self.area.config(text=tr("melody.area", a=pane.place_text(box[0]), b=pane.place_text(box[1]))
                          if box else tr("melody.no_clicks" if clicks else "melody.no_area"))
@@ -692,8 +681,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.follow.state(["disabled"] if at == "snap" else ["!disabled"])
         if self.follow.current() != int(top):
             self.follow.current(int(top))
-        # (All tracks: Melody notes stays, for Follows: Top note; the hint asks for a track or Top note, hunt
-        # 2026-10-29: it was greyed with the Follows list, Top note only reachable through Where I click)
+        # Melody notes stays with All tracks; Top note works without a track too.
         on_melody = at == "melody"
         self.only_tick.state(["!disabled"] if (on_melody or clicks and melody_ok) and has_sel else ["disabled"])
         if not has_sel and only:
@@ -711,15 +699,15 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
             return self.sync_clicks(box, area, moved, melody_ok, only, lkey)
         if box is None:
             problem = tr("melody.need_area")
-        elif area is None:  # (all of it inside a catch-up's area)
+        elif area is None:  # area is None: all of it inside a catch-up's area
             problem = tr("melody.in_catch_all")
         elif at == "snap":
             if not step or self.step_on.get() and self.step_range() is None:
                 problem = tr("melody.bad_step")
-            elif self.step_on.get():  # (the step changing over the area: its graph, user 2026-10-29)
+            elif self.step_on.get():  # step changing over the area: its graph (user 2026-10-29)
                 key = (self.step_range(), str(graph_pts(self.picks, "step")), self.step_scale(), area, app.ppq)
-                got = getattr(self, "_step_runs", None)  # (made again only when these change: BPM keys didn't
-                if got is None or got[0] != key:         # need it, hunt 2026-10-29)
+                got = getattr(self, "_step_runs", None)  # made again only when these change (BPM keys don't count)
+                if got is None or got[0] != key:
                     got = self._step_runs = (key, step_runs(*key[0], graph_pts(self.picks, "step"), key[2], area[0],
                                                             area[1], app.ppq))
                 self.runs = got[1]
@@ -762,18 +750,15 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
             self.hint.config(text=text, foreground=look.HINT)
         else:
             self.hint.config(text=problem, foreground=look.WARN)
-        # (right after Fill: no preview until a setting or the area changes, hunt 2026-10-29: it lay on top of the
-        # fill just made, which looked like it was still only a preview; the tempo and Random's new roll don't count)
+        # right after Fill: no preview until a setting or the area changes (the tempo and Random's new roll don't count)
         still = seen[:16] + seen[18:]
         if self.hide_next:
             self.hidden_for, self.hide_next = still, False
         self.make_preview(None if problem or still == self.hidden_for else area)
-        app.roll.request_redraw()  # (the notes it follows light up)
+        app.roll.request_redraw()
 
     def make_preview(self, area):
-        """What Fill would lay, as a faint line in the Conductor pane (user 2026-10-29: Fill had to be pressed to see
-        anything): worked out on a copy of the line with the same random as Fill; none past PREVIEW_MOST jumps (the
-        line there is a wall of jumps anyway) or with nothing to fill."""
+        """Faint preview of what Fill would lay (user 2026-10-29); none past PREVIEW_MOST jumps."""
         pane = self.app.tempo_pane
         old = pane.fill_preview
         pane.fill_preview = None
@@ -790,22 +775,21 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
             pane.request_redraw()
 
     def sync_clicks(self, box, area, moved, melody_ok, only, lkey):
-        """sync's "Where I click" part: the notes edges go onto (the melody's starts), what the chain makes. Fill
-        greyed: the areas are laid as they're clicked."""
+        """Sync for Where I click: edges snap to the starts, chain areas shown; Fill greyed."""
         app, pane = self.app, self.app.tempo_pane
-        self.make_preview(None)  # (the chain lays its areas as they're clicked: no preview)
+        self.make_preview(None)  # the chain lays its areas as clicked: no preview
         notes, lines = None, []
         if melody_ok:
             top = self.follow_mode == "top"
-            got = self.followed(only, top, lkey, (-np.inf, np.inf), 0.0)  # (Top note: edges onto the top notes)
+            got = self.followed(only, top, lkey, (-np.inf, np.inf), 0.0)
             if isinstance(got, str):
                 lines.append(got)
-                got = self.own_notes(only, top) if not top else None  # (Spiderweb's own meanwhile)
+                got = self.own_notes(only, top) if not top else None  # fall back to Spiderweb's own notes
             notes = got
         self.lit = notes
         if notes is None or len(notes[0]) == 0:
             self.snap_starts = np.zeros(0)
-        elif getattr(self, "_starts_of", None) is not notes[0]:  # (once per set of notes, not every click)
+        elif getattr(self, "_starts_of", None) is not notes[0]:  # once per set of notes
             self._starts_of, self.snap_starts = notes[0], np.unique(notes[0])
         self.go.state(["disabled"])
         problem = None
@@ -832,7 +816,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
     def watching(self):
         self.watch = None
         try:
-            if not self.app._bg_notes:  # (notes made in the background: looked at once they're in, never forced)
+            if not self.app._bg_notes:  # notes made in the background: looked at when ready, never forced
                 self.sync()
         finally:
             if self.winfo_exists():
@@ -843,27 +827,26 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.sync()
 
     def fill(self):
-        """Fill: the jumps' tempo laid over the area (what was there replaced, one undo step). The catch-up way:
-        gaps whose catch-up can't be done are left at the normal tempo (tried on a copy first), the status line says
-        how many."""
+        """Fill: lays the jumps' tempo over the area as one undo step; gaps whose catch-up fails stay at the normal
+        tempo (tried on a copy first)."""
         self.seen = None
         self.sync()
         if self.go.instate(["disabled"]) or not self.runs:
             return
         app, pane = self.app, self.app.tempo_pane
-        if pane.box.mode != "visual":  # (jumps are the visual tempo's, like a Domino paste; the box drawn in Heard
-            bands = list(pane.bands)   # tempo kept through the switch, which drops boxes: hunt 2026-10-29)
+        if pane.box.mode != "visual":  # jumps are the visual tempo's: switch to it first
+            bands = list(pane.bands)  # the switch drops boxes, so keep them
             pane.box.set_mode("visual")
             pane.bands = bands
         (a, b), _ = self.fill_area(pane.bands_reach())
         clip, plain = self.make_clip(app.tempo, self.runs, a, b, seed=self.preview_seed,
-                                       sizes=self.sizes)  # (= the preview)
-        if clip is None:  # (no catch-up could be made: nothing changed, no undo step)
+                                       sizes=self.sizes)  # same as the preview
+        if clip is None:  # nothing changed, no undo step
             app.status.config(text=tr("melody.catch_none"))
             return
         pane.put_copies(clip, a, tr("melody.step"), teal=False)
-        self.preview_seed = random.randrange(1 << 30)  # (each Fill a new random: the preview shows the next one)
-        self.hide_next = True  # (once something changes)
+        self.preview_seed = random.randrange(1 << 30)  # new random per Fill; the preview shows the next one
+        self.hide_next = True  # the preview stays hidden until something changes
         n = anchor_count(self.runs)
         text = trn("melody.filled", n, n=n)
         if plain:
@@ -873,17 +856,15 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.sync()
 
     def make_clip(self, tempo, runs, a, b, seed=None, sizes=None):
-        """(the copy Fill lays over a..b of the line tempo, the gaps left plain): the window's shape, BPMs and way.
-        The catch-up way: gaps whose catch-up can't be done are left at the normal tempo (tried on a copy first);
-        none could = (None, plain). seed: the random's (None = a new one)."""
+        """Copy Fill lays over a..b: (clip, plain gaps); clip None when no catch-up works."""
         app, pane = self.app, self.app.tempo_pane
         how = self.how.get()
         lo, hi = self.number(self.lo), self.number(self.hi)
-        hi = lo if hi is None else hi  # (one box only: Jump and come back)
+        hi = lo if hi is None else hi  # one box: hi = lo
         bpm_snap = pane.box.bpm_snap() or 0.0
-        seed = random.randrange(1 << 30) if seed is None else seed  # (the same for the tries below)
-        # what was heard over the area: Keep the audio plays it (no note moves, hunt 2026-10-29); the catch-up way
-        # comes back to the tempo heard at its start (not the shown one: inside a Keep timing part they differ)
+        seed = random.randrange(1 << 30) if seed is None else seed  # same random for the tries below
+        # heard tempo: Keep audio plays it (no note moves); catch-up returns to the heard tempo at its start, not the
+        # shown one.
         heard = heard_points(tempo, pane.base(), app.ppq, a, b)
         normal = self.normal_at(a, tempo, heard) if how == "audio" else heard[0][1]
 
@@ -893,12 +874,12 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
                              bpm_snap, plain, heard if how == "audio" else None,
                              graph_pts(self.picks, "shape"), strength, sizes)
         strength = graph_pts(self.picks, "strength")
-        strength = None if not self.strength_on.get() or all(p[1] == 1.0 for p in strength) else strength  # (off /
-        # 100 % all along: every jump whole)
+        strength = None if not self.strength_on.get() or all(p[1] == 1.0 for p in strength) else strength  # off or 100
+        # % all along: every jump whole
         plain = set()
         clip = clip_for(plain)
         if how == "catch":
-            for _ in range(3):  # (a gap left plain changes its neighbours' catch-ups a little: tried again)
+            for _ in range(3):  # a plain gap changes its neighbours' catch-ups: tried again
                 trial = copy.deepcopy(tempo)
                 pane.lay_copies(trial, clip, a, pane.ed_base(), teal=False)
                 beats = {round(a + c[0], 9): g for c, g in zip(clip["catch"], clip["gaps"])}
@@ -915,9 +896,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
     # ------------------------------------------------------------ Jump areas (group C)
 
     def chain_runs(self, tempo, edges):
-        """((a, b), runs) of the clicked edges (sorted) on the line tempo: one run, a jump at every edge but the
-        last; a start inside an earlier catch-up's teal area moves to its end (as Fill's). None when nothing's
-        left."""
+        """((a, b), runs) for the clicked edges: a jump at each but the last; None when nothing is left."""
         area, _ = self.fill_area((edges[0], edges[-1]), tempo)
         if area is None:
             return None
@@ -926,7 +905,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return (a, b), ([(np.array(xs, float), float(b))] if xs else [])
 
     def chain_clip(self, tempo, edges):
-        """The copy the chain lays over tempo (its "at" = where), None when the boxes can't make one."""
+        """Chain's copy over tempo (None when the boxes can't make one)."""
         got = self.chain_runs(tempo, edges)
         if got is None or not got[1] or self.shape_problem(got[1]):
             return None
@@ -937,7 +916,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return clip
 
     def shape_problem(self, runs):
-        """What stops the shape / BPM boxes / way making the jumps of runs (None = fine)."""
+        """Problem text stopping the boxes making runs' jumps; None when fine."""
         lo, hi = self.number(self.lo, MIN_BPM, MAX_BPM), self.number(self.hi, MIN_BPM, MAX_BPM)
         if lo is None or (hi is None and WORDS[self.shape.value()][1] is not None):
             return tr("melody.bad_bpm", lo=fmt(round(MIN_BPM, 3)), hi=fmt(MAX_BPM))
@@ -949,11 +928,11 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return tr("melody.catch_short", n=CATCH_LEAST) if short else None
 
     def edge_window(self):
-        """True while clicks in the Conductor pane make edges ("Where I click" picked)."""
+        """True while Where I click makes edges."""
         return self.at.get() == "clicks"
 
     def live_chain(self):
-        """The chain being made, if the tempo line is still as it left it (else it's done)."""
+        """The chain being made, or None once the tempo line changed under it."""
         ch = self.chain
         if ch is not None and not ch.alive():
             self.chain = ch = None
@@ -966,8 +945,8 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
             pane.box.set_mode("visual")
         if self.live_chain() is None:
             self.chain = JumpChain(self)
-            self.chain.made = self.made_key()  # (the settings it's laid with)
-            self.chain_seed = random.randrange(1 << 30)  # (one random per chain: a click doesn't shuffle it)
+            self.chain.made = self.made_key()
+            self.chain_seed = random.randrange(1 << 30)  # one random per chain: clicks don't reshuffle
         self.chain.press(e)
         self.seen = None
         self.sync()
@@ -986,8 +965,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         self.sync()
 
     def finish_chain(self):
-        """Enter / Esc / right-click / another tool: the chain done (its tempo stays, ordinary points). True if
-        there was one."""
+        """Ends the chain (Enter, Esc, right-click, another tool); its tempo stays. True if there was one."""
         ch = self.live_chain()
         self.chain = None
         if ch is None:
@@ -1001,7 +979,7 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return True
 
     def chain_step(self, redo=False):
-        """Ctrl+Z / Ctrl+Y mid-chain: its own steps first (the last edge). True when it took one."""
+        """Ctrl+Z / Ctrl+Y during a chain: its own steps first. True when it took one."""
         ch = self.live_chain()
         if ch is None or ch.grab is not None:
             return False
@@ -1012,15 +990,14 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
         return True
 
     def open_graph(self, kind):
-        """My drawn one's / Strength's small graph window (window/jump_graph.py); open already: brought up."""
+        """Opens My drawn one's or Strength's graph window (raised if open already)."""
         g = self.graphs.get(kind)
         if g is not None and g.winfo_exists():
             return g.lift()
         self.graphs[kind] = JumpGraph(self, kind)
 
     def graph_bpms(self):
-        """(lower, higher) of the two BPM boxes, the bottom and top of My drawn one's graph; (None, None) when one
-        can't be read."""
+        """(lower, higher) BPMs of My drawn one's graph; (None, None) when one can't be read."""
         lo, hi = self.number(self.lo, MIN_BPM, MAX_BPM), self.number(self.hi, MIN_BPM, MAX_BPM)
         return (None, None) if lo is None or hi is None else (min(lo, hi), max(lo, hi))
 
@@ -1042,30 +1019,28 @@ class MelodyWindow(DefaultPin, tk.Toplevel):
 
 
 def melody_editor(cls):
-    """Fill with tempo jumps changing the user's DEFAULT only (Settings → User set defaults; like
-    default_pin.default_editor): it shows the saved default (else the program's own) in picks of its own (the
-    session's are never touched), Fill becomes OK (saves), Close changes nothing."""
+    """Editor that changes the user's default jump settings only: OK saves, Close changes nothing."""
     class Editor(cls):
         ATTR = cls.ATTR + "_defaults"
         editing_default = True
 
         def __init__(self, app, done=None):
             self.done = done
-            self.picks = types.SimpleNamespace()  # (its own picks: the default, never this session's; hunt)
+            self.picks = types.SimpleNamespace()  # its own picks: never this session's
             super().__init__(app)
             self.title(tr("defaults.edit_title", name=cls.default_title()))
             self.go.config(text=tr("range_window.ok"), command=self.ok)
 
         def pin_row(self, row):
-            """(no pin here: OK is what saves)"""
+            """no pin: OK saves"""
 
         def sync(self):
             super().sync()
             if hasattr(self, "go"):
-                self.go.state(["!disabled"])  # (OK: usable with no area picked too)
+                self.go.state(["!disabled"])  # usable with no area picked
 
         def fill(self):
-            """(nothing filled here)"""
+            """Nothing is filled here."""
 
         def ok(self):
             self.save_default()

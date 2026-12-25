@@ -16,7 +16,7 @@ from files.mathexpr import calc, fmt
 from notes.fold import block, chunks, colour_count, fold_map, folded, free_rounds
 from notes.loaded import clean_extract, extract_groups, held_extract
 from notes.mask import is_mask
-from window.widgets import help_page  # (THE CONTROL SCHEME)
+from window.widgets import help_page
 from window import look
 from window.history import load_state, undo_state
 from window.join_split import by_owner, without10
@@ -25,23 +25,22 @@ from window.widgets_tips import greyed_why
 
 WRAP = 330
 POLL_MS = 30
-LATE_S = 0.15  # (as App's: notes slower than this to make = the preview made in the background)
+LATE_S = 0.15  # seconds: slower notes are made in the background
 
 
 def _folded_shape(key, slots, rows, others, use10, seq, slot_maps, got, originals, maker, copied, name, m):
-    """The Fold preview's folded shape (FoldWindow._start; also run on Tk's thread by _made_here): m["got"] = (the
-    shape, (tracks it makes, notes changed)), or m["error"]."""
+    """The folded shape for the preview: m["got"] = (shape, (tracks, notes changed)), or m["error"]."""
     try:
         n, how, even, keep, cut = key
         fold = fold_map(slots, n, how, even, keep, use10, seq)
         rows, changed = folded(rows, fold, cut)
-        # (pinned in every Channels mode, like a paste's tracks, hunt 11-07: Single / As drawn put it all on one;
-        # moved down by whole rounds of channels past other shapes' tracks sounding with it, so they keep theirs)
+        # pinned in every Channels mode, like a paste's tracks (else Single / As drawn put it all on one); moved by
+        # whole channel rounds past other shapes' tracks sounding with it, so they keep theirs
         step = free_rounds(rows, others, block(use10))
         if step:
             rows[:, 4] += step
             fold = {s: v + step for s, v in fold.items()}
-        # (built from the shapes as they were: CC passengers, sustain)
+        # from the shapes as they were: CC passengers, sustain
         slots_of = lambda o: {t: fold.get(s, s) for t, s in slot_maps[o].items()}
         sh = without10(copied(maker, rows, False, True, slots_of), use10)
         sh["own_slots"] = True
@@ -49,7 +48,7 @@ def _folded_shape(key, slots, rows, others, use10, seq, slot_maps, got, original
         sh["name"] = name
         if cut:
             sh.pop("held", None)
-        else:  # (overlaps kept as they are, like a sustained shape's)
+        else:  # overlaps kept, as in a sustained shape
             sh["held"] = True
         ex = clean_extract([g for i in got for g in extract_groups(held_extract(originals[i]))])
         if ex:
@@ -60,8 +59,7 @@ def _folded_shape(key, slots, rows, others, use10, seq, slot_maps, got, original
 
 
 def fold_targets(app):
-    """The selected shapes Fold tracks works on: not pictures, masks, Hz bass, or notes laid in a track (the
-    track's channel wins there)."""
+    """Indices of the selected shapes Fold works on (no pictures, masks, Hz bass or track notes)."""
     return [i for i in sorted(app.sels) if i < len(app.shapes) and (sh := app.shapes[i])
             and "picture" not in sh and not is_mask(sh) and not sh.get("hz") and not sh.get("into")]
 
@@ -74,26 +72,26 @@ class FoldWindow(tk.Toplevel):
         self.transient(app)
         self.resizable(False, False)
         self.job = None
-        self.shown = None  # (the settings the piano roll shows now)
+        self.shown = None  # settings the piano roll shows now
         app.commit_typing()
-        app.colour_edit_leave()  # (a colour step being edited: whole first)
+        app.colour_edit_leave()  # finish a colour edit first
         if app.notes_late:
             app.shapes_changed(now=True)
         app.roll.cancel_draft()
         self.originals = list(app.shapes)
-        # (the project as it was: Cancel and Fold's undo step start from it, never from the shapes the preview's
-        # redraws may have changed, e.g. an Add between group unlinked, hunt 11-07)
+        # Cancel and the undo step start from this copy, not from the shapes the preview changed.
         self.state0, self.sel0 = undo_state(app.shapes), app.sel_state()
         tl = app.track_list
-        self.highlight = (tl.current, set(tl.behind))  # (put back by Cancel: the preview's tracks moved)
+        self.highlight = (tl.current, set(tl.behind))  # Cancel puts this back: the preview moves tracks
         r = app.rendered
-        self.others = r[~np.isin(r[:, 5], got)] if len(r) else r  # (other shapes' notes as heard now)
-        if app.channel_mode.get() != "auto":  # (Single / As drawn: the result stays on the channels it was laid on,
-            self.others = r[:0]  # no move by whole rounds: moved off a shared channel, Single stopped cutting other
-            # shapes' notes against it and they grew back; user 2026-11-08. Multi keeps the move for the colours)
+        self.others = r[~np.isin(r[:, 5], got)] if len(r) else r  # other shapes' notes, as heard now
+        if app.channel_mode.get() != "auto":  # Single / As drawn: the result stays on its channels; Multi moves it for
+        # the colours.
+            self.others = r[:0]
+            # no move by whole rounds: Single stopped cutting other shapes' notes (user 2026-11-08)
         self.use10, multi = app.multi_rendered()
-        # (the order the shapes take slots in: channel 10 the 16th with "Use channel 10", never with only a
-        # picture's, slot order with "Channels 1-16 in order")
+        # channel 10 is 16th with "Use channel 10" (never with only a picture's); "Channels 1-16 in order" keeps slot
+        # order
         self.seq = ("plain" if app.ch10_order.get() else "last10") if app.use_ch10.get() else "skip10"
         shown = by_owner(multi)
         parts = [app.with_hidden(app.shapes[i], shown(i), off=app.layout_off(multi, i)) for i in got]
@@ -101,12 +99,12 @@ class FoldWindow(tk.Toplevel):
         self.slots = np.unique(self.rows[:, 4]) if len(self.rows) else np.zeros(0, np.int64)
         self.tracks = len(self.slots)
         self.colours = colour_count(self.slots, self.use10) if self.tracks else 0
-        slots_of = app.track_slots_in(self.rows)  # (CC passengers: each shape's track -> its slot now)
-        # (worked out here once, on Tk's thread: the previews are made in the background from these)
-        # (only shapes carrying CC passengers ever ask: passengers.carried)
+        slots_of = app.track_slots_in(self.rows)  # CC passengers: each shape's track to its slot now
+        # worked out once here, on Tk's thread: the background previews use these
+        # only shapes with CC passengers ask ("cc" key)
         self.slot_maps = {o: slots_of(o) for o in (np.unique(self.rows[:, 5]).tolist() if len(self.rows) else [])
                           if "cc" in self.originals[o]}
-        self.making = None  # (the preview being made in the background: _start)
+        self.making = None  # the preview being made in the background (_start)
         self.result = None
         self.how = tk.StringVar(value="row")
         self.cut = tk.BooleanVar(value=True)
@@ -154,15 +152,14 @@ class FoldWindow(tk.Toplevel):
             self.ticks[key] = t
         self.outcome = ttk.Label(box, foreground=look.VALUE, wraplength=int(WRAP * app.scale), justify="left")
         self.outcome.grid(row=7, column=0, columnspan=3, sticky="w", pady=(10, 0))
-        # (room for two lines kept from the start: "Calculating…" and the outcome take turns without the buttons
-        # moving, user 2026-11-09; never less than the most it has shown)
+        # room for two lines, so the buttons never move (user 2026-11-09); never less than the most shown
         self.out_box = box
-        # (and as wide as its longest line can be: the window never widens when an outcome comes in)
+        # as wide as its longest line: the window never widens
         ttk.Frame(box, width=int(WRAP * app.scale), height=1).grid(row=7, column=0, columnspan=3, sticky="nw")
         self.outcome.lift()
         self.outcome.config(text="A\nA")
         self.outcome.update_idletasks()
-        self.out_h = self.outcome.winfo_reqheight() + 10  # (+ its pady: the row's whole height)
+        self.out_h = self.outcome.winfo_reqheight() + 10  # row height: the label plus its padding
         self.outcome.config(text="")
         box.grid_rowconfigure(7, minsize=self.out_h)
         buttons = ttk.Frame(box)
@@ -171,9 +168,9 @@ class FoldWindow(tk.Toplevel):
         self.fold_button.pack(side="left")
         ttk.Button(buttons, text=tr("range_window.cancel"), command=self.cancel).pack(side="left", padx=(4, 0))
         self.bind("<Escape>", lambda e: self.cancel())
-        help_page(self, self.app, "fold")  # (THE CONTROL SCHEME: F1 = this window's page)
+        help_page(self, self.app, "fold")  # F1 opens this window's help page
         self.bind("<Return>", lambda e: self.fold())
-        self.bind("<Control-Key>", lambda e: "break")  # (the piano roll's shortcuts wait until it's closed)
+        self.bind("<Control-Key>", lambda e: "break")  # piano roll shortcuts wait until it closes
         self.protocol("WM_DELETE_WINDOW", self.cancel)
         self.show()
         self.update_idletasks()
@@ -189,7 +186,7 @@ class FoldWindow(tk.Toplevel):
     # ---- settings
 
     def least(self):
-        """The fewest tracks the box takes: 1, or one per colour with Keep colours."""
+        """Fewest tracks the box takes: 1, or one per colour with Keep colours."""
         return max(1, self.colours) if self.keep.get() else 1
 
     def read(self, text):
@@ -230,14 +227,14 @@ class FoldWindow(tk.Toplevel):
         t = self.tracks
         self.each.config(text=tr("fold.each", n=f"{t / max(n, 1):,.0f}") if t else "")
         row = loop = ""
-        if keep:  # (each colour folds among its own tracks: no one example fits, hunt 11-07)
+        if keep:  # each colour folds among its own tracks; no one example fits
             row = tr("fold.keep_example")
         elif t and n < t:
-            sizes = np.bincount(chunks(t, n, "row", even))  # (the real groups, Even groups too)
+            sizes = np.bincount(chunks(t, n, "row", even))  # the real groups, Even ones too
             a = int(sizes[0])
             if a > 1:
                 row = tr("fold.row_example", a=a, b=a + 1, c=a + int(sizes[1])) if len(sizes) > 1 else ""
-            loop = (tr("fold.loop_example", a=n + 1, b=2 * n + 1) if 2 * n < t else  # (never a track past the last)
+            loop = (tr("fold.loop_example", a=n + 1, b=2 * n + 1) if 2 * n < t else  # never past the last track
                     tr("fold.loop_example_two", a=n + 1))
         self.how_text["row"].config(text=row)
         self.how_text["loop"].config(text=loop)
@@ -245,15 +242,13 @@ class FoldWindow(tk.Toplevel):
         greyed_why(self.ticks["fold.even"], tr("fold.why_even"))
 
     def preview(self):
-        """The folded notes shown on the piano roll (the shapes as they were, the selected ones swapped for one).
-        Made in the background (user 2026-11-09: the window keeps answering; "Calculating…" meanwhile, nothing
-        moves): the folded shape on one thread, then its notes on App's notes thread (App.notes_for), then taken
-        in here (_take). A newer setting waits for the shape being made, then starts from the newest one."""
+        """Shows the folded notes on the piano roll, made in the background (user 2026-11-09: the window keeps
+        answering)."""
         self.job = None
         if not self.winfo_exists():
             return
         key = self.settings()
-        if key == self.shown or not self.tracks:  # (back to what's shown: the one being made isn't wanted)
+        if key == self.shown or not self.tracks:  # back to what's shown: the one being made isn't wanted
             if self.making is not None and not self.making["thread"].is_alive():
                 self._drop()
             elif self.making is not None:
@@ -263,24 +258,24 @@ class FoldWindow(tk.Toplevel):
         m = self.making
         if m is not None and m["key"] == key:
             return
-        if m is not None and m["thread"].is_alive():  # (its shape still being made: the newest settings follow it)
+        if m is not None and m["thread"].is_alive():  # still being made: the newest settings follow it
             m["next"] = key
             return
         self._drop()
         app = self.app
-        if app._make_time + app._mask_time <= LATE_S:  # (a quick project: made here at once, as always)
+        if app._make_time + app._mask_time <= LATE_S:  # quick project: made here at once
             return self._made_here(key)
         self._start(key)
 
     def _start(self, key):
         app = self.app
         n, how, even, keep, cut = key
-        # (everything the thread reads, taken here on Tk's thread)
+        # everything the thread reads, taken on Tk's thread
         maker = SimpleNamespace(shapes=self.originals, defaults=dict(app.defaults), ppq=app.ppq,
                                 picture_use10=app.picture_use10)
         name = tr("fold.name", name=app.shape_label(self.originals[self.got[0]]))
         m = {"key": key, "next": None, "got": None, "error": None, "notes": None, "new": None}
-        # (the thread gets plain data only, never this window: nothing of Tk's may be let go of on it)
+        # plain data only: no Tk object may be dropped on the thread
         args = (key, self.slots, self.rows, self.others, self.use10, self.seq, self.slot_maps, self.got,
                 self.originals, maker, type(app).copied, name, m)
         m["thread"] = threading.Thread(target=_folded_shape, args=args, daemon=True, name="fold preview")
@@ -295,12 +290,12 @@ class FoldWindow(tk.Toplevel):
         if m["thread"].is_alive():
             self.after(POLL_MS, self._poll, m)
             return
-        if m["next"] is not None and m["next"] != m["key"]:  # (settings changed meanwhile: the newest made instead)
+        if m["next"] is not None and m["next"] != m["key"]:  # settings changed meanwhile: the newest is made instead
             key, self.making = m["next"], None
-            if key == self.shown:  # (back to what's on screen already)
+            if key == self.shown:  # already on screen: nothing to make
                 return self.say()
             return self._start(key)
-        if m["got"] is None:  # (failed in the background: made here, which tells about it)
+        if m["got"] is None:  # failed in the background: made here, so the error shows
             self.making = None
             return self._made_here(m["key"])
         if m["new"] is None:
@@ -313,16 +308,16 @@ class FoldWindow(tk.Toplevel):
         self._take(m)
 
     def _lay(self, m):
-        """The project's shapes with the folded one in place of the selected ones (not shown yet): m["new"]."""
+        """Puts the folded shape in place of the selected ones: m["new"] (not shown yet)."""
         app = self.app
         sh = m["got"][0]
-        labels = [app.shape_label(self.originals[i]) for i in self.got]  # (Properties' "Made by")
+        labels = [app.shape_label(self.originals[i]) for i in self.got]  # for Properties' "Made by" line
         sh["made_by"] = ["fold", labels[0] if len(labels) == 1 else tr("props.and_more", name=labels[0],
                                                                          n=len(labels) - 1)]
         keep = app.shapes
-        app.shapes = load_state(self.state0)  # (put_plain works on app.shapes: only during this call)
+        app.shapes = load_state(self.state0)  # put_plain works on app.shapes; swapped back after
         try:
-            # (shown exactly as Fold keeps it: an Add between group / sliced pieces handled as Turn into plain notes)
+            # as Fold keeps it: an Add between group / sliced pieces turns into plain notes
             app.put_plain({self.got[0]: sh})
             for i in reversed(self.got[1:]):
                 del app.shapes[i]
@@ -331,7 +326,7 @@ class FoldWindow(tk.Toplevel):
             app.shapes = keep
 
     def _take(self, m):
-        """The preview made: shown (its notes from the background, if they still fit)."""
+        """Shows the finished preview; background notes are used only if they still fit."""
         app = self.app
         self.making = None
         app.shapes[:] = m["new"]
@@ -342,7 +337,7 @@ class FoldWindow(tk.Toplevel):
         self.say()
 
     def _made_here(self, key):
-        """The whole preview made on Tk's thread (the background one failed, or Fold pressed before it was in)."""
+        """The whole preview made on Tk's thread, when the background one failed or was not ready."""
         m = {"key": key, "next": None, "got": None, "error": None, "notes": None, "new": None,
              "thread": threading.Thread(target=lambda: None)}
         app = self.app
@@ -357,7 +352,7 @@ class FoldWindow(tk.Toplevel):
         self._take(m)
 
     def settle(self):
-        """The preview being made: finished here and now (Fold pressed meanwhile: it folds what the settings say)."""
+        """Finishes the preview being made, now; Fold then folds what the settings say."""
         m = self.making
         if m is None:
             return
@@ -367,10 +362,10 @@ class FoldWindow(tk.Toplevel):
             return self._made_here(m["next"] if m["next"] is not None else m["key"])
         if m["new"] is None:
             self._lay(m)
-        self._take(m)  # (shapes_changed(now=True) waits for the notes' thread, if it's these, else makes them)
+        self._take(m)  # shapes_changed(now=True) waits for these notes' thread, or makes them
 
     def _drop(self):
-        """The preview being made: not wanted any more (its notes' thread stopped)."""
+        """Drops the preview being made and stops its notes' thread."""
         m, self.making = self.making, None
         if m is not None and m["notes"] is not None:
             m["notes"]["stop"] = True
@@ -378,12 +373,12 @@ class FoldWindow(tk.Toplevel):
                 self.app._coming = None
 
     def say(self):
-        greyed_why(self.fold_button, tr("fold.nothing") if not self.tracks else tr("fold.why_same"))  # (QoL H)
+        greyed_why(self.fold_button, tr("fold.nothing") if not self.tracks else tr("fold.why_same"))
         if not self.tracks:
             self.outcome.config(text=tr("fold.nothing"))
             self.fold_button.state(["disabled"])
             return
-        if self.making is not None:  # ("Calculating…" in the outcome's place: the row keeps its room)
+        if self.making is not None:  # shows "Calculating…" where the outcome goes; the row keeps its room
             self.outcome.config(text=tr("fold.calculating"))
             return
         if self.result is None:
@@ -391,14 +386,14 @@ class FoldWindow(tk.Toplevel):
         new, changed = self.made
         text = tr("fold.outcome", a=trn("n.tracks", self.tracks, n=self.tracks), b=trn("n.tracks", new, n=new))
         n, how, even, keep, _ = self.settings()
-        if how == "row" and not even and new < n:  # (full groups can't make n: said why)
+        if how == "row" and not even and new < n:  # full groups can't make n: say why
             text += tr("fold.short", n=n)
         if changed:
             text += tr("fold.fixed", notes=trn("n.notes", changed, n=changed))
         self.outcome.config(text=text)
         self.outcome.update_idletasks()
         h = self.outcome.winfo_reqheight() + 10
-        if h > self.out_h:  # (a longer outcome than any before: its room kept from now on)
+        if h > self.out_h:  # longer than any before: its room is kept from now on
             self.out_h = h
             self.out_box.grid_rowconfigure(7, minsize=h)
         self.fold_button.state(["!disabled"] if new < self.tracks or changed else ["disabled"])
@@ -410,16 +405,15 @@ class FoldWindow(tk.Toplevel):
         if self.job:
             self.after_cancel(self.job)
             self.preview()
-        self.settle()  # (a preview still being made: finished first, so Fold keeps exactly what the settings say)
-        if self.settings() != self.shown and self.tracks:  # (changed since what was shown: made now)
+        self.settle()  # finish a preview still being made, so Fold keeps what the settings say
+        if self.settings() != self.shown and self.tracks:  # changed since the shown one: made now
             self._made_here(self.settings())
         if self.result is None or "disabled" in self.fold_button.state():
             return
         app = self.app
-        app.add_undo_step(self.state0, tr("fold.title"), self.sel0)  # (the shapes shown now ARE the fold)
+        app.add_undo_step(self.state0, tr("fold.title"), self.sel0)  # the shapes shown now are the fold
         app.select_many([self.got[0]], self.got[0])
-        # (their notes were made by the preview just above: not made all again, user 2026-11-07: 1.5 s on 4,000
-        # tracks; the autosave waited while the window was open)
+        # notes come from the preview above, not made again (user 2026-11-07: 1.5 s on 4,000 tracks)
         app.schedule_autosave()
         new = self.made[0]
         app.status.config(text=tr("fold.done", a=trn("n.tracks", self.tracks, n=self.tracks),
@@ -431,12 +425,12 @@ class FoldWindow(tk.Toplevel):
         if self.job:
             self.after_cancel(self.job)
             self.job = None
-        self._drop()  # (a preview still being made: never shown)
+        self._drop()  # a preview still being made is never shown
         if self.shown is not None:
             app.shapes[:] = load_state(self.state0)
             app.select_many(self.sel0[0], self.sel0[1])
             app.shapes_changed()
-            tl = app.track_list  # (the track highlighted before, hunt 11-07)
+            tl = app.track_list  # the track highlighted before
             if (tl.current, tl.behind) != self.highlight:
                 tl.current, tl.behind = self.highlight[0], set(self.highlight[1])
                 tl.shown_changed()

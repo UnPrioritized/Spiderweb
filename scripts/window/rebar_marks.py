@@ -19,10 +19,10 @@ from notes.tempo import bpm_text, drawn_bpm, keep_points, tempo_key
 from window import look
 from window.conductor_marks import MARK_LEN, ask_rebar
 
-REACH = 5  # px (x scale): how far off an end bar the mouse may be
-GRAB_DOWN = 3  # px (x scale) the line's row reaches below its marks (easier to hit)
-DRAG_PX = 4  # px (x scale) the mouse moves before a press on a line becomes a drag (a click / double-click: none)
-FAR = 10 ** 9  # (a bar past any song: a Keep timing part on to the song's end)
+REACH = 5  # px (x scale): mouse reach to an end bar
+GRAB_DOWN = 3  # px (x scale): extra hit area under the marks
+DRAG_PX = 4  # px (x scale): mouse move before a press becomes a drag
+FAR = 10 ** 9  # bar past any song: for a Keep timing part running to the end
 
 
 class RebarMarks:
@@ -31,14 +31,13 @@ class RebarMarks:
     # ------------------------------------------------------------ where they are
 
     def rebar_spans(self):
-        """[(change, x0, x1)] of the editable changes, in bar order (pixels: its first and end bar lines)."""
+        """[(change, x0, x1)] of the editable changes in bar order; x = pixels of the first and end bar lines."""
         from window import rebar_edit
         roll = self.app.roll
         return [(c, roll.t2x(c["pl"]["a"]), roll.t2x(c["pl"]["new_b"])) for c in rebar_edit.changes(self.app)]
 
     def rebar_at(self, x, y):
-        """(change id, "start" / "end" / "line") the mouse at x, y is on, or None. Near an end bar = that end; two
-        ends close together (touching changes) = the NEAREST one (user), on a tie the one the mouse is inside of."""
+        """(change id, "start" / "end" / "line") under the mouse, or None; the nearest end wins (user)."""
         s = self.scale
         if y < 0 or y > (MARK_LEN + GRAB_DOWN) * s or self.app.roll.sx is None:
             return None
@@ -60,13 +59,12 @@ class RebarMarks:
     # ------------------------------------------------------------ drawn
 
     def rebar_mark_beats(self):
-        """The beats of the time signature marks an editable change draws itself (its own start's mark)."""
+        """Beats of the editable changes' own signature marks."""
         from window import rebar_edit
         return {round(c["pl"]["a"], 6) for c in rebar_edit.changes(self.app)}
 
     def draw_rebar_marks(self):
-        """Each editable change's mark: the purple line over its bars, a bar at each end, its signature at the
-        left; the one pointed at thicker, with its tip, the original tempo dashed inside."""
+        """Draws each change's mark; the pointed-at one thicker, with its tip and old tempo."""
         roll, s = self.app.roll, self.scale
         kb, w = roll.kb_w, self.winfo_width()
         hot = getattr(self, "_rebar_hot", None)
@@ -88,7 +86,7 @@ class RebarMarks:
             text = sig_text(c["sig"])
             tx = max(x0, kb) + 3 * s
             tw = self.tk.call("font", "measure", font, text)
-            if tx + tw < x1 - 2 * s:  # (the text fits: the line goes on after it)
+            if tx + tw < x1 - 2 * s:
                 self.create_text(tx, mid, text=text, anchor="w", fill=look.REBAR_MARK, font=font)
                 a = tx + tw + 3 * s
             else:
@@ -100,8 +98,7 @@ class RebarMarks:
                 self._rebar_tip_at = (c, x0)
 
     def draw_rebar_tip(self):
-        """The tip under the marks (drawn last, over the tempo line): which bars, old → new signature, the tempo
-        factor."""
+        """Draws the tip under the marks, last (over the tempo line)."""
         got = getattr(self, "_rebar_tip_at", None)
         if got is None:
             return
@@ -121,7 +118,7 @@ class RebarMarks:
         lb = self.bbox(lab) if lab is not None else None
         pad = 6 * s
         if box and lb and box[0] - pad < lb[2] and lb[0] < box[2] + pad and box[1] - pad < lb[3] and lb[1] < box[3] + pad:
-            # (the tip would hide the "was 120" label, C's picture: below the label, else right of it)
+            # moves below the "was" label, else right of it, so the label stays visible
             dy = lb[3] + pad - box[1] + 3 * s
             if box[3] + dy + 4 * s < self.winfo_height():
                 self.move(item, 0, dy)
@@ -134,7 +131,7 @@ class RebarMarks:
             self.tag_lower(bg, item)
 
     def rebar_tip_text(self, c):
-        """"Bar 5: 4/4 → 6/4 · tempo × 1.5" (several bars: "Bars 5–6"; mixed old signatures / factors listed)."""
+        """Tip text, e.g. "Bar 5: 4/4 → 6/4 · tempo × 1.5"; several bars: "Bars 5–6"."""
         from window import rebar_edit
         first, last = rebar_edit.bars_now(self.app, c)
         orig = self.rebar_original(c)
@@ -146,7 +143,7 @@ class RebarMarks:
                 t = sig_text(at_beat(osigs, a))
                 if t not in olds:
                     olds.append(t)
-        else:  # (a newer touching change hid the old line: each run's old bar from its factor)
+        else:  # a newer touching change hid the old line: old bars from each run's factor
             top, bottom = c["sig"]
             for r in c["pl"]["runs"]:
                 quarters = top * 4 / bottom / r[4]
@@ -172,11 +169,11 @@ class RebarMarks:
                   times=", ".join(times))
 
     def rebar_original(self, c):
-        """(the tempo line as it was before change c, its plan) or None (a newer touching change replaced its
-        bar-line items: not found). Cached per change + record + line."""
+        """(tempo line before change c, its plan) or None when a newer touching change hid it. Cached per change, record
+        and line."""
         from window import rebar_edit
-        # (one result PER CHANGE while the record + line stay: pointing A, B, A, B redid it each time, hunt
-        # 2026-11-15; only the change's own bars taken back = the line after it cut short: drawing only)
+        # one result per change while record + line stay (cache). Drawing only: taking the change's bars back cuts the
+        # line after short.
         key = (id(rebar_edit.of(self.app)), tempo_key(self.app.tempo))
         got = getattr(self, "_rebar_orig", None)
         if got is None or got[0] != key:
@@ -193,18 +190,16 @@ class RebarMarks:
         return out
 
     def draw_rebar_was(self, c, x0, x1, kb, w, lw):
-        """The tempo the bars had before the change, dashed grey inside them ("was 120"): each pixel's beat taken
-        back through the change. A newer touching change hid it: the line now scaled back by its runs' factors."""
+        """Draws the old tempo inside the change's bars ("was 120"), each pixel's beat taken back through it."""
         from notes import rebar as R
         from window import rebar_edit
         roll = self.app.roll
         xa, xb = max(kb, int(round(x0))), min(w, int(round(x1)))
         if xb - xa < 2:
             return
-        xs = np.arange(xa, xb, dtype=float)  # (its end bar line belongs to what comes after)
+        xs = np.arange(xa, xb, dtype=float)  # the end bar line belongs to what comes after
         pl = rebar_edit.plan_of(c["pl"])
-        # (the first pixel can round to just before the change: it read the tempo before it, "was 120" over a
-        # line at 144: check-in 2026-11-15)
+        # rounding can put the first pixel before the change: clip to the change
         beats = np.clip(np.array([roll.x2t(x) for x in xs]), pl["a"], math.nextafter(pl["new_b"], -math.inf))
         orig = self.rebar_original(c)
         base = self.base()
@@ -216,12 +211,12 @@ class RebarMarks:
             vs = drawn_bpm(self.app.tempo, base, beats) / np.where(fs > 0, fs, 1.0)
         ys = np.asarray(self.b2y(vs), float)
         pts = np.column_stack([xs, ys]).ravel().tolist()
-        # (user 2026-11-15: DOTTED in the change's purple, like Keep timing's heard line; was dashed grey)
+        # dotted purple, like Keep timing's heard line (user 2026-11-15)
         self.create_line(*pts, fill=look.REBAR_WAS, dash=(2, 3), width=lw + 1, tags="rebar_was")
         s, y = self.scale, float(ys[0])
-        below = y + 16 * s < self.winfo_height()  # (under the line: the tip sits above it)
+        below = y + 16 * s < self.winfo_height()  # label under the line if it fits, else above
         lo, hi = float(np.min(vs)), float(np.max(vs))
-        # (the original tempo changed inside the bars: its first and last value, "was 120 → 144")
+        # original tempo changed inside the bars: first → last value
         text = tr("conductor.rebar_was", bpm=bpm_text(vs[0])) if hi - lo < 0.005 else \
             tr("conductor.rebar_was_range", first=bpm_text(vs[0]), last=bpm_text(vs[-1]))
         self._rebar_was_label = self.create_text(
@@ -231,8 +226,7 @@ class RebarMarks:
     # ------------------------------------------------------------ pointed at
 
     def rebar_hover(self, e):
-        """On a mouse move: the change under the mouse becomes the one pointed at (redrawn only on a change).
-        Returns rebar_at's answer."""
+        """Mouse move: sets the pointed-at change, redraws only on change; returns rebar_at's answer."""
         got = self.rebar_at(e.x, e.y) if e is not None else None
         hot = getattr(self, "_rebar_hot", None)
         if (got and got[0]) != (hot and hot[0]):
@@ -244,8 +238,7 @@ class RebarMarks:
         return got
 
     def rebar_recheck(self):
-        """The changes list was put back / changed (undo, redo, Remove, Edit) with the mouse resting: the pointed-at
-        change's tint redone on its bars now, or gone with it (hunt 2026-11-15: it stayed on the old bars)."""
+        """After undo / redo / Remove / Edit: redoes the pointed-at change's tint, or drops it if the change is gone."""
         from window import rebar_edit
         hot = getattr(self, "_rebar_hot", None)
         roll = self.app.roll
@@ -261,7 +254,7 @@ class RebarMarks:
         self.request_redraw()
 
     def rebar_tint(self, cid):
-        """The piano roll tinted over change cid's bars (None: none)."""
+        """Tints the piano roll over change cid's bars; None clears it."""
         from window import rebar_edit
         roll = self.app.roll
         c = rebar_edit.change_of(self.app, cid) if cid is not None else None
@@ -270,16 +263,12 @@ class RebarMarks:
             roll.draw_rebar_tint()
 
     # ------------------------------------------------------------ dragged (stage D, user 2026-11-14)
-    # An END bar: the change covers more / fewer bars (snapped to bar lines), stopping at the next change or a bar
-    # with a Keep timing part, never under one bar. The LINE: the whole change moved, its length in bars kept;
-    # blocked = waits pressed against what's in the way, dragged on until it fits wholly in free bars past it =
-    # jumps there. Only a ghost moves while held (the piano roll tinted where it would go); let go = made again
-    # there (rebar_edit.move, one undo step; a refusal = the status line, nothing changed); Esc = left as it was.
+    # End bar: length changes, stops at the next change or Keep timing part. Line: whole change moves, length kept,
+    # jumping past blockers once it fits.
 
     def rebar_press(self, got, e):
-        """A press on change got[0]'s line / end (rebar_at's answer): the drag (TempoPane.drag) it starts once the
-        mouse moves DRAG_PX. Bars are counted on the line as it is now (one old bar = one new bar, so the same
-        numbers hold once the change is taken back: rebar_edit.move)."""
+        """Drag state for a press on a change's line or end (rebar_at's answer); bars counted on the line as it is
+        now."""
         from window import rebar_edit
         c = rebar_edit.change_of(self.app, got[0])
         if c is None:
@@ -290,31 +279,30 @@ class RebarMarks:
                 "bars": bars, "to": bars, "grab": self.rebar_bar(sigs, e.x), "walls": self.rebar_walls(sigs, c)}
 
     def rebar_bar(self, sigs, x):
-        """The bar (from 0) at pixel x."""
+        """Bar index (from 0) at pixel x."""
         return where(sigs, self.app.roll.x2t(x))[0]
 
     def rebar_line_at(self, sigs, x):
-        """The bar line nearest pixel x, as the number of the bar it starts."""
+        """Bar line nearest pixel x: the number of the bar it starts."""
         bar, into, _, sig = where(sigs, self.app.roll.x2t(x))
         return bar + (1 if into > bar_len(*sig) / 2 else 0)
 
     def rebar_walls(self, sigs, c):
-        """[(first, last bar)] a dragged change c can't reach into: the other editable changes (user: never two on
-        the same bars) and the bars of Keep timing parts (user: they stop it too). A part starting right on a bar
-        line also takes the bar before it (a change can't end where a Keep timing part starts: rebar.tempo_of
-        "keep"); one running to the song's end takes every bar after."""
+        """[(first, last bar)] change c can't enter: other changes (user: never two on the same bars), Keep timing
+        parts. A part on a bar line also takes the bar before (a change can't end where it starts); one to the song's
+        end takes every bar after."""
         from window import rebar_edit
-        ps = parts(sigs)  # (once: where() per change rebuilt it = all-against-all, 12x at 4x the changes)
+        ps = parts(sigs)  # computed once, not per change
         starts = [p[0] for p in ps]
 
-        def at(beat):  # (= where(sigs, beat)[:2])
+        def at(beat):  # like where(sigs, beat)[:2] on the parts list
             start, n, first, _ = ps[max(0, bisect.bisect_right(starts, beat + 1e-9) - 1)]
             k = math.floor((beat - start) / n + 1e-9)
             return first + k, beat - (start + k * n)
         out = []
         for x in rebar_edit.changes(self.app):
             if x["id"] != c["id"]:
-                first = at(x["pl"]["a"] + rebar_edit.EPS)[0]  # (= rebar_edit.bars_now)
+                first = at(x["pl"]["a"] + rebar_edit.EPS)[0]  # same as rebar_edit.bars_now
                 out.append((first, first + x["pl"]["count"] - 1))
         pts = self.app.tempo["points"]
         for i in keep_points(pts):
@@ -327,12 +315,12 @@ class RebarMarks:
         return out
 
     def rebar_drag(self, d, e):
-        """The mouse moved with a change held: where it would go now (d["to"]), the ghost redrawn on a change."""
+        """Mouse moved while a change is held: updates d["to"] and the ghost."""
         if not d["moved"]:
             if abs(e.x - d["x"]) < DRAG_PX * self.scale:
                 return
             d["moved"] = True
-            self._rebar_hot = None  # (no tip / thick line while held: the ghost shows where it goes)
+            self._rebar_hot = None  # no tip while held: the ghost shows the target
         sigs, (f, l), walls = d["sigs"], d["bars"], d["walls"]
         if d["part"] == "start":
             low = max([b for a, b in walls if b < f], default=-1) + 1
@@ -347,9 +335,8 @@ class RebarMarks:
             self.rebar_ghost_moved(d)
 
     def rebar_moved_to(self, d, shift):
-        """The bars a moved change lands on with the mouse shift bars on: there when wholly free, else the free
-        place nearest it on the way back to where it is now (= pressed against what blocks it; user: it jumps once
-        it fits past it, a change too long for a gap keeps going)."""
+        """Bars a moved change lands on for a mouse shift: its target when wholly free, else the nearest free place back
+        toward where it is (user: it jumps past a blocker once it fits)."""
         (f, l), walls, prev = d["bars"], d["walls"], d["to"][0]
         n = l - f
 
@@ -364,7 +351,7 @@ class RebarMarks:
         return x, x + n
 
     def rebar_ghost_moved(self, d):
-        """The ghost + the piano roll's tint at d["to"], the status line saying where."""
+        """Redraws the ghost and roll tint at d["to"]; the status line says where."""
         sigs, (f, l) = d["sigs"], d["to"]
         roll = self.app.roll
         roll.rebar_span = (bar_start(sigs, f), bar_start(sigs, l + 1))
@@ -376,7 +363,7 @@ class RebarMarks:
         self.request_redraw()
 
     def draw_rebar_ghost(self, lw):
-        """A held change's place (stippled purple over the marks' row, a bar at each end)."""
+        """Draws a held change's place: stippled purple over the marks' row."""
         d = getattr(self, "drag", None)
         if not d or d.get("kind") != "rebar" or not d["moved"]:
             return
@@ -389,8 +376,7 @@ class RebarMarks:
             self.create_line(x, 0, x, y1, fill=look.REBAR_MARK, width=lw * 3, tags="rebar_ghost")
 
     def rebar_let_go(self, d):
-        """The mouse let go of a held change: made again on its new bars (the loaded MIDI's note ticks read on a
-        thread first when needed, ConductorMarks.loaded_ticks_wait)."""
+        """Mouse released: makes the change again on its new bars (waits for the loaded MIDI's note ticks first)."""
         to = d["to"]
         self.rebar_tint(None)
         if not d["moved"] or to == d["bars"]:
@@ -405,9 +391,8 @@ class RebarMarks:
         self.rebar_put(d)
 
     def rebar_put(self, d):
-        """A dragged change made again on d["to"] (one undo step: "Move ..." for the line, "Change the bars ..."
-        for an end). Refused (another change, a catch-up / Keep timing part over an edge, ...) = the status line
-        says why, nothing changed (my pick: no question after a drag, Undo is there)."""
+        """Makes a dragged change again on d["to"] as one undo step; a refusal shows its reason and changes nothing. No
+        question after a drag: Undo is there (MY PICK)."""
         from window import rebar_edit
         cid, (first, last) = d["cid"], d["to"]
         name = tr("conductor.step_rebar_move" if d["part"] == "line" else "conductor.step_rebar_bars")
@@ -418,7 +403,7 @@ class RebarMarks:
             self.app.status.config(text=self.rebar_why_any(got))
             return
         c = rebar_edit.change_of(self.app, cid)
-        if got.get("removed") or c is None:  # (never from a drag now: bars that long already are refused)
+        if got.get("removed") or c is None:  # a drag can't remove it: bars that long are refused already
             self.app.status.config(text=tr("conductor.rebar_removed", bars=where))
             return
         text = tr("conductor.rebar_done", bars=self.rebar_where(cid), sig=sig_text(c["sig"]))
@@ -441,7 +426,7 @@ class RebarMarks:
     # ------------------------------------------------------------ the right-click menu and its actions
 
     def rebar_menu_items(self, menu, got):
-        """Edit this change… / Remove this change / Make permanent for got = rebar_at's answer."""
+        """Edit / Remove / Make permanent items for rebar_at's answer got."""
         cid = got[0]
         menu.add_command(label=tr("conductor.rebar_edit"), command=lambda: self.rebar_edit(cid))
         menu.add_command(label=tr("conductor.rebar_remove"), command=lambda: self.rebar_remove(cid))
@@ -460,13 +445,12 @@ class RebarMarks:
         self._rebar_hot = None
         self.rebar_tint(None)
         self.request_redraw()
-        self.app.roll.request_redraw()  # (its purple bar lines)
+        self.app.roll.request_redraw()  # the roll's purple bar lines
         self.app.vel.request_redraw()
 
     def rebar_edit(self, cid):
-        """Edit this change…: the usual box with its numbers filled in (numbers only: its bars are dragged, user);
-        OK takes it back and makes it again with the new numbers (one undo step). The box's test run is the edit's
-        own (dry), so the plain-notes count is the real one."""
+        """Edit this change in the usual box, numbers only (user: bars are dragged); OK makes it again as one undo
+        step."""
         from window import rebar_edit
         app = self.app
         c = rebar_edit.change_of(app, cid)
@@ -474,13 +458,14 @@ class RebarMarks:
             return
         sigs = sigs_of(app.tempo)
         lo, hi = c["pl"]["a"], c["pl"]["new_b"] - 1e-9
-        if self.loaded_ticks_wait(lo, hi, then=lambda: self.rebar_edit(cid)):  # (the loaded MIDI's note ticks
-            return  # first, like a new change / a drag: unread, its short notes were squeezed to 0, hunt 2026-11-15)
+        if self.loaded_ticks_wait(lo, hi, then=lambda: self.rebar_edit(cid)):  # reads the loaded MIDI's note ticks
+        # first (unread, short notes would squeeze to 0)
+            return
         name = tr("conductor.step_rebar_edit")
         where = rebar_edit.bars_text(app, {cid})
         seen, done = {}, {}
 
-        def forecast_of(pl):  # (on the bars as they were: the "Short BPM changes" lines + ticks show, hunt 11-15)
+        def forecast_of(pl):  # on the bars as they were, so the Short BPM lines and ticks show
             key = tuple(pl["sig"])
             if key not in seen:
                 seen[key] = rebar_edit.forecast_back(app, cid, *key)
@@ -489,8 +474,8 @@ class RebarMarks:
         def ticks(pl):
             return (tuple(pl["sig"]), bool(pl.get("dense", c["dense"])), bool(pl.get("between", c["between"])))
 
-        def test_of(pl):  # (the test run IS the edit: kept when the box closes, taken back when it stays open;
-            got = rebar_edit.edit(app, cid, pl["sig"][0], pl["sig"][1], name,  # OK did it twice, hunt 2026-11-15)
+        def test_of(pl):  # the test run is the edit: kept when the box closes, taken back when it stays open
+            got = rebar_edit.edit(app, cid, pl["sig"][0], pl["sig"][1], name,
                                   dense=pl.get("dense", c["dense"]), between=pl.get("between", c["between"]))
             if "why" in got:
                 return self.rebar_why_any(got)
@@ -498,7 +483,7 @@ class RebarMarks:
             done.update(key=ticks(pl), got=got, step=app.last_step())
             return got.get("whys", {})
 
-        def undo_test():  # (the box stays open / closes another way: the test's edit taken back, no redo)
+        def undo_test():  # box closed another way: the test's edit is taken back, no redo
             if done and app.last_step() is done["step"]:
                 rebar_edit.undo_edit(app)
             done.clear()
@@ -511,10 +496,9 @@ class RebarMarks:
                 fore = forecast_of(pl)
                 ahead = {k: v for k, v in fore.items() if k not in ("dense", "dense_most", "between", "between_most")}
                 if sum(got.values()) > sum(ahead.values()):
-                    undo_test()  # (the box stays open: "Change anyway")
+                    undo_test()  # box stays open: "Change anyway" makes it for real
             return got
-        # (the box's tempo line = the ORIGINAL bpm -> what the typed numbers make from the ORIGINAL bars, user
-        # 2026-11-15: it read the changed bars, a ticks-only edit showed "Tempo 15 → 15")
+        # the box's tempo line: the ORIGINAL bpm with the typed numbers applied to the original bars (user 2026-11-15)
         cpl, lc = rebar_edit.plan_of(c["pl"]), bar_len(*c["sig"])
         back = self.rebar_original(c)
         was_bpm = (round(float(bpm_of(back[0], base, [cpl["a"]])[0]), 3) if back is not None else
@@ -542,7 +526,7 @@ class RebarMarks:
         if "why" in got:
             app.status.config(text=self.rebar_why_any(got))
             return
-        if got.get("removed"):  # (back to the bars' own signature = the change removed)
+        if got.get("removed"):  # same as the bars' own signature: removed
             self.rebar_done()
             app.status.config(text=tr("conductor.rebar_removed", bars=where))
             return
@@ -554,20 +538,20 @@ class RebarMarks:
         app.status.config(text=text)
 
     def rebar_why_any(self, got):
-        """A refusal's text (one without a place: the plain "can't" text)."""
+        """A refusal's text; without a place, the plain "can't" text."""
         if "at" in got:
             return self.rebar_why(got)
         return tr("conductor.rebar_why_gone")
 
     def rebar_remove(self, cid):
-        """Remove this change: its bars back as they were (one undo step)."""
+        """Remove the change; its bars go back as they were (one undo step)."""
         from window import rebar_edit
         c = rebar_edit.change_of(self.app, cid)
         if c is None:
             return
         if rebar_edit.linked(rebar_edit.of(self.app), c) and self.loaded_ticks_wait(
                 c["pl"]["a"], c["pl"]["new_b"] - 1e-9, then=lambda: self.rebar_remove(cid)):
-            return  # (newer touching changes are made again: the loaded MIDI's note ticks first, hunt 2026-11-15)
+            return  # newer touching changes are redone after the note ticks load
         where = rebar_edit.bars_text(self.app, {cid})
         got = rebar_edit.remove(self.app, cid, tr("conductor.step_rebar_remove"))
         if "why" in got:
@@ -577,7 +561,7 @@ class RebarMarks:
         self.app.status.config(text=tr("conductor.rebar_removed", bars=where))
 
     def rebar_make_permanent(self, cid):
-        """Make permanent: a plain time signature again, its record forgotten (one undo step)."""
+        """Forget the change's record; its bars keep a plain time signature (one undo step)."""
         from window import rebar_edit
         if rebar_edit.change_of(self.app, cid) is None:
             return

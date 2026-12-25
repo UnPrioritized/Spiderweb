@@ -29,29 +29,27 @@ from notes import loaded_shown as LS, loaded_view as LV
 from roll.roll_draw import GHOST_BASE, TRACK_FADE, note_tables
 from roll.roll_shared import COLOURS_16
 
-REST_MS = 120  # the view resting this long = a slow exact picture is started (a quick one needs no rest)
-POLL_MS = 30  # how often a running job is looked at
-SPANS = 1 << 15  # spans painted at a time (cover's buffer)
-SHADE = 25  # the overview's shade (no velocity there): a note of velocity 100's
-MARGIN = 1.0  # exact pictures reach this many screens past each side of the view
-INLINE_S = 0.03  # an exact picture guessed this quick is made at once, in the frame
-STRIP_S = 0.05  # ... a strip scrolled into past one's edge (a slower frame now and then beats notes switching)
-EXACT_MOST_S = 8.0  # ... this slow at most, on the background thread; slower = the overview alone
-KEEP = 3  # exact pictures kept (newest first)
-RATE = {"memory": 1.5e9, "file": 0.8e9}  # bytes a second read + painted, until pictures have been timed
-RATE_PLAIN = 0.5e6  # ... without the speed-ups (plain Python)
-TIMED_LEAST = 4 << 20  # pictures reading fewer bytes don't time the rate (their fixed costs would)
-SMALL_TRACK = 1 << 20  # tracks this small read many in one compiled call (read_small: per track costs ruled there)
-SMALL_BATCH = 4 << 20  # ... this many bytes a call at most (a stop asked between calls)
+REST_MS = 120  # the view's rest before a slow exact picture starts (a quick one needs none)
+POLL_MS = 30
+SPANS = 1 << 15  # spans painted per cover batch
+SHADE = 25  # overview has no velocity: shade of a velocity-100 note
+MARGIN = 1.0  # screens an exact picture reaches past each side of the view
+INLINE_S = 0.03  # guessed seconds up to which a picture is made in the frame
+STRIP_S = 0.05  # max guessed seconds for a strip made in the frame (a slow frame beats notes switching)
+EXACT_MOST_S = 8.0  # longest guessed seconds for a background picture; slower = overview only
+KEEP = 3  # exact pictures kept, newest first
+RATE = {"memory": 1.5e9, "file": 0.8e9}  # bytes a second before timing (read + painted), by mode
+RATE_PLAIN = 0.5e6  # same, plain Python (no speed-ups)
+TIMED_LEAST = 4 << 20  # smaller pictures don't time the rate: fixed costs would skew it
+SMALL_TRACK = 1 << 20  # tracks this small are read in one compiled call (read_small)
+SMALL_BATCH = 4 << 20  # bytes per read_small call at most; stops are checked between calls
 
-SHOWN_POLL_MS = 200  # how often the moved overview's making is looked at
+SHOWN_POLL_MS = 200
 
 
 def shown_overview(app, lm):
-    """(levels, edges) of lm's far-zoom overview in SHOWN ticks for app.loaded_map (Change visual time signature,
-    user 2026-11-14: made again in the background after each change so it matches the exported file loaded), or
-    None: nothing moved, or still being made (started then; the rough one from the file's grid shows meanwhile).
-    Hidden notes (Extract) taken off like the file's grid (loaded.hidden_levels on their shown ticks)."""
+    """app, lm -> (levels, edges) in shown ticks, or None while being made; redone after each time-signature change
+    (user 2026-11-14)"""
     saved = app.loaded_map
     if not saved or lm is None:
         return None
@@ -73,7 +71,7 @@ def shown_overview(app, lm):
 
 
 def start_shown_overview(app, lm, key):
-    """shown_overview's making on a thread (one at a time a MIDI: another map stops the one before)."""
+    """Starts the overview's making on a thread; a new key stops the old job."""
     job = getattr(lm, "_shown_job", None)
     if job is not None and job["key"] == key and not job["stop"]:
         return
@@ -86,14 +84,15 @@ def start_shown_overview(app, lm, key):
     def run():
         try:
             job["got"] = shown_grid(lm, chain, cancel=lambda: job["stop"])
-        except Exception:  # (stopped / the file changed or went: the rough one stays; said when drawing / exporting)
+        except Exception:  # stopped, or the file changed or went: the rough overview stays
             pass
         job["end"] = True
 
     def poll():
         if not job["end"]:
-            if app.loaded is not lm or LS.map_key(app.loaded_map) != key:  # (New, another MIDI, the change undone:
-                job["stop"] = True  # no longer wanted, stopped; it held the old MIDI meanwhile, audit 2026-12-07)
+            if app.loaded is not lm or LS.map_key(app.loaded_map) != key:  # new file, another MIDI or undone change:
+            # stop the job (it held the old MIDI)
+                job["stop"] = True
             app.after(SHOWN_POLL_MS, poll)
             return
         if getattr(lm, "_shown_job", None) is job:
@@ -109,8 +108,7 @@ def start_shown_overview(app, lm, key):
 
 
 class Exact:
-    """One exact picture: rows = every key of the file (0 .. keys - 1) x W columns, pixel x of tick t =
-    round(t * ax + bx); style = what else it depends on (the MIDI, tracks shown, faint ones, fade)."""
+    """One exact picture: keys x W columns; style = what it depends on besides its place."""
     __slots__ = ("style", "ax", "bx", "W", "tab", "marks")
 
     def __init__(self, style, ax, bx, W, tab, marks):
@@ -121,7 +119,7 @@ class LoadedNotes:
     """Mixed into PianoRoll."""
 
     def loaded_view(self, region):
-        """(lm, key, geometry) of what the loaded notes' picture shows for the note area now; None = nothing."""
+        """-> (lm, key, geometry) for the note area now, or None."""
         lm = self.app.loaded
         if lm is None or not lm.notes or self.sx is None:
             return None
@@ -133,7 +131,7 @@ class LoadedNotes:
         p_lo, p_hi = self.visible_pitches(h)
         p_lo, p_hi = max(0, p_lo - 1), min(self.app.keys - 1, lm.keys - 1, p_hi + 1)
         ax = self.sx / lm.ppq
-        bx = self.kb_w - self.view_t * self.sx - kb  # (pixel c of the table = screen x kb + c)
+        bx = self.kb_w - self.view_t * self.sx - kb  # table column c = screen x kb + c
         pal = getattr(self.app, "picture_pal", None)
         order, faint = shown_tracks(self.app, lm)
         key = (id(lm), lm.hide_ver, W, kb, top, h, round(ax, 12), round(bx, 6), p_lo, p_hi, tuple(pal or ()), order,
@@ -142,7 +140,7 @@ class LoadedNotes:
         return lm, key, (ax, bx, W, p_lo, p_hi, kb, top, order, faint)
 
     def loaded_mark(self):
-        """What the loaded notes' part of the picture depends on besides the view (roll_draw.redraw's key)."""
+        """Key of the loaded part of the picture for roll_draw.redraw."""
         lm = self.app.loaded
         if lm is None:
             return None
@@ -151,7 +149,7 @@ class LoadedNotes:
                 shown_only(self.app, lm), loud_on(self.app), LS.map_key(self.app.loaded_map))
 
     def paint_loaded(self, img, region):
-        """The loaded notes into img, the picture of region = (x0, y0, x1, y1) of the screen (paint_region)."""
+        """Paints the loaded notes into img for region (x0, y0, x1, y1)."""
         got = self.loaded_view(region)
         if got is None:
             return
@@ -159,9 +157,10 @@ class LoadedNotes:
         nk = p_hi - p_lo + 1
         if nk < 1 or order == ():
             return
-        mark = (key, getattr(self, "loaded_version", 0), self.app.player.running)  # (playing starts: read ahead)
+        mark = (key, getattr(self, "loaded_version", 0), self.app.player.running)  # playing changes it, so pictures
+        # read ahead
         now = getattr(self, "_loaded_now", None)
-        if now is None or now[0] != mark:  # (one frame's strips share it)
+        if now is None or now[0] != mark:  # one frame's strips share this
             now = self._loaded_now = (mark, *self.loaded_tabs(lm, key, ax, bx, W, p_lo, nk, order, faint))
         tab, marks = now[1], now[2]
         x0, y0, x1, y1 = region
@@ -182,16 +181,15 @@ class LoadedNotes:
     # ------------------------------------------------------------------ which picture
 
     def loaded_style(self, lm, order, faint):
-        """What an exact picture depends on besides its place (Exact.style; the velocity pane looks pictures up by
-        it too, hunt 2026-10-25). loud_on stays LAST (ExactJob reads style[-1]), the one channel shown just before it
-        (style_only). The moved ticks (Change visual time signature) are part of it: the key of the map's links."""
+        """What an exact picture depends on besides its place; loud_on stays LAST (ExactJob reads style[-1]); style_only
+        reads the one channel just before it. The velocity pane uses it too."""
         return (id(lm), lm.hide_ver, LS.map_key(self.app.loaded_map), order, frozenset(faint), TRACK_FADE[0],
                 shown_only(self.app, lm), loud_on(self.app))
 
     def loaded_tabs(self, lm, key, ax, bx, W, p_lo, nk, order, faint):
-        """(tab, marks) of the view: keys p_lo .. + nk x W columns."""
+        """-> (tab, marks) for keys p_lo .. p_lo + nk, W columns."""
         style = self.loaded_style(lm, order, faint)
-        chain = LS.chain_of(self.app)  # (the file's ticks moved by Change visual time signature; [] = none)
+        chain = LS.chain_of(self.app)  # file's ticks moved by a time-signature change; [] = none
         rows = slice(p_lo, p_lo + nk)
         got = self._exact_for(style, ax, bx, W)
         if got is not None:
@@ -200,7 +198,7 @@ class LoadedNotes:
             return cut(e, rows, d, W)
         M = int(W * MARGIN)
         rate = rate_of(lm)
-        now_ok = speed.loops() is not None and not changed(self, lm)  # (plain Python: never in the frame, hunt)
+        now_ok = speed.loops() is not None and not changed(self, lm)  # plain Python: never read in the frame
         got = self._extend(lm, style, ax, bx, W, M, rate, order, faint) if now_ok else None
         if got is not None:
             e, d = got
@@ -211,20 +209,20 @@ class LoadedNotes:
             if e is not None:
                 return cut(e, rows, M, W)
         slow = guess_bytes(lm, order, ax, bx, W, chain) / rate
-        if changed(self, lm):  # (the file changed / went: what's made stays, nothing more is read)
+        if changed(self, lm):  # file changed or gone: keep what's made, read nothing more
             slow = EXACT_MOST_S if any(e.style == style for e in getattr(self, "_loaded_exact", ())) else math.inf
         elif now_ok and slow <= INLINE_S:
             e = self._make_now(lm, style, ax, bx, W, order, faint)
             if e is not None:
-                self._want(lm, style, ax, bx, W, order, faint, rest=False)  # (the wide one next, behind)
+                self._want(lm, style, ax, bx, W, order, faint, rest=False)  # the wide picture comes next, behind
                 return cut(e, rows, 0, W)
         over = getattr(self, "_loaded_over", None)
-        grid = shown_overview(self.app, lm) if chain and order is None else None  # (moved: made again, exact)
+        grid = shown_overview(self.app, lm) if chain and order is None else None  # moved ticks: made again, exact
         if over is None or over[0] != key or over[3] is not grid:
             made = (overview_tab(lm, ax, bx, W, p_lo, nk, chain, grid) if order is None else
                     self._pictures_wide(lm, key, order, faint, ax, bx, W, p_lo, nk, chain))
             over = self._loaded_over = (key, *made, grid)
-        self._loaded_rough = True  # (not exact on screen: painted again when an exact picture comes, _poll_exact)
+        self._loaded_rough = True  # rough on screen: painted again when an exact picture comes
         if slow > EXACT_MOST_S:
             return over[1], over[2]
         if not changed(self, lm):
@@ -236,12 +234,10 @@ class LoadedNotes:
         stand_in(old, ax, bx, W, rows, tab, marks)
         return tab, marks
 
-    # shortcut: the first far-out frame of a dragged order still costs ~1.5 s at 64k tracks (fixed cost a track), fix if
-    #   such orders get used
+    # shortcut: a dragged order's first far-out frame costs ~1.5 s at 64k tracks, fix if such orders get used
     def _pictures_wide(self, lm, key, order, faint, ax, bx, W, p_lo, nk, chain):
-        """pictures_tab of the view, cut from one made three screens wide round it: scrolling by whole pixels
-        reuses it (its cost is mostly a fixed amount a track: 1.5 s a frame at 64k tracks, audit 2026-12-07)."""
-        mark = key[:7] + key[8:] + (len(lm.gone),)  # (the view's key without its place)
+        """The view's pictures, cut from one three screens wide: whole-pixel scrolling reuses it."""
+        mark = key[:7] + key[8:] + (len(lm.gone),)  # the view's key minus bx (scrolling reuses the picture)
         got = getattr(self, "_pics_wide", None)
         if got is not None and got[0] == mark:
             d = got[1] - bx
@@ -253,7 +249,7 @@ class LoadedNotes:
         return tab[:, W:2 * W], marks[:, W:2 * W]
 
     def _exact_for(self, style, ax, bx, W):
-        """(an exact picture holding the whole view, its column at the view's left) or None."""
+        """-> (exact picture, column of the view's left) or None."""
         for e in getattr(self, "_loaded_exact", ()):
             if e.style != style or e.ax != ax:
                 continue
@@ -264,9 +260,8 @@ class LoadedNotes:
         return None
 
     def _extend(self, lm, style, ax, bx, W, M, rate, order, faint):
-        """Scrolled past an exact picture's edge (faster than the next could be made): the uncovered strip made at
-        once and joined on when that's quick (the pixels one whole picture has, but where one track sounds a key on
-        two channels at once: either channel's colour). (picture, the view's column in it) or None."""
+        """Scrolled past a picture's edge: the uncovered strip is made and joined on if quick. -> (picture, column) or
+        None."""
         for e in getattr(self, "_loaded_exact", ()):
             if e.style != style or e.ax != ax:
                 continue
@@ -294,7 +289,7 @@ class LoadedNotes:
                                       e.bx - s0, r - s0)
             else:
                 tab, marks, nbx = np.concatenate([e.tab, tab], axis=1), np.concatenate([e.marks, marks], axis=1), e.bx
-            most = W + 4 * M  # (kept round the view, the far side let go)
+            most = W + 4 * M  # kept round the view; the far side goes
             if tab.shape[1] > most:
                 a = min(max(0, r + W // 2 - most // 2), tab.shape[1] - most)
                 tab, marks, nbx, r = tab[:, a:a + most].copy(), marks[:, a:a + most].copy(), nbx - a, r - a
@@ -311,7 +306,7 @@ class LoadedNotes:
         try:
             tab, marks = exact_tab(lm, ax, bx, W, 0, lm.keys, tracks=order, faint=faint, took=took, loud=style[-1],
                                    only=style_only(style), chain=LS.chain_of(self.app))
-        except Exception:  # (a file that changed / went: the overview stays; told when exporting)
+        except Exception:  # file changed or gone: the overview stays
             write_log_now()
             return None
         if tab is None:
@@ -322,25 +317,24 @@ class LoadedNotes:
         return e
 
     def _keep_ahead(self, lm, style, e, d, ax, bx, W, order, faint):
-        """The next wide picture started before the view reaches this one's edge (where notes go on past it)."""
+        """Starts the next wide picture before the view reaches this picture's edge."""
         soon = int(W * MARGIN) * 3 // 4
-        first, end = LS.shown_span(LS.chain_of(self.app), lm)  # (as shown: the file's ticks moved)
+        first, end = LS.shown_span(LS.chain_of(self.app), lm)  # as shown, moved ticks included
         short_left = d < soon and -e.bx / ax > first
         short_right = e.W - d - W < soon and (e.W - e.bx) / ax < end
-        if self.app.player.running:  # (playing: only ahead matters, and a page turn moves the view a little over a
-            # screen at once, so the picture must reach past it beforehand, else the overview shows first and the
-            # notes shift when the exact one comes: user 2026-10-25, Lagtester bars ~150 / 199)
+        if self.app.player.running:  # playing: only ahead matters; a page turn moves over a screen at once, so the
+            # picture must reach past it beforehand, else notes shift when it comes (user 2026-10-25)
             if e.W - d - W < W + W // 4 and (e.W - e.bx) / ax < end:
                 self._want(lm, style, ax, bx, W, order, faint, rest=False, ahead=1)
             return
-        if short_left != short_right:  # (reaching further the way the view goes)
+        if short_left != short_right:  # reach further the way the view goes
             self._want(lm, style, ax, bx, W, order, faint, rest=False, ahead=1 if short_right else -1)
         elif short_left:
             self._want(lm, style, ax, bx, W, order, faint, rest=False)
 
     def _want(self, lm, style, ax, bx, W, order, faint, rest, ahead=0):
-        """A wide exact picture round this view on the background thread (rest: once the view rests; ahead = +1 /
-        -1: reaching further right / left)."""
+        """Wide exact picture round the view on a thread; rest = after the view rests; ahead +1 / -1 = further right /
+        left."""
         job = getattr(self, "_loaded_job", None)
         if job is not None and not job.stop and job.style == style and job.ax == ax and job.covers(bx, W):
             return
@@ -353,7 +347,7 @@ class LoadedNotes:
             self._loaded_timer = None
         M = int(W * MARGIN)
         parts = [(bx + (M // 2 if ahead > 0 else M * 3 // 2 if ahead < 0 else M), W + 2 * M)]
-        if rest:  # (slow: this view first, so it's exact as soon as can be)
+        if rest:  # slow: this view first, so it's exact soonest
             parts.insert(0, (bx, W))
         chain = LS.chain_of(self.app)
         go = lambda: self._start_exact(ExactJob(lm, style, ax, parts, order, faint, chain))
@@ -369,14 +363,14 @@ class LoadedNotes:
             was.stop = True
         self._loaded_job = job
         threading.Thread(target=job.run, daemon=True, name="loaded notes").start()
-        if not self._exact_polling():  # (one look-at loop for whichever job is newest: audit 2026-12-07)
+        if not self._exact_polling():  # one poll loop for the newest job
             self._exact_poll = self.after(POLL_MS, self._poll_exact)
 
     def _exact_polling(self):
-        """True while _poll_exact's next look is waiting to run."""
+        """True while _poll_exact's next look is waiting."""
         try:
             return bool(getattr(self, "_exact_poll", None)) and bool(self.tk.call("after", "info", self._exact_poll))
-        except tk.TclError:  # (ran already / cancelled)
+        except tk.TclError:  # the id may be gone (ran or cancelled)
             return False
 
     def _poll_exact(self):
@@ -390,8 +384,8 @@ class LoadedNotes:
         if made and not job.stop:
             for e in made:
                 self._remember(e)
-            # (only when something rough shows: else the screen has these very pixels already, and painting the
-            # whole view again made scrolling stutter on a MIDI of many tracks, user 2026-10-30)
+            # repaint only when something rough shows: whole-view repaints made scrolling stutter on many tracks (user
+            # 2026-10-30)
             if getattr(self, "_loaded_rough", True):
                 self._loaded_rough = False
                 self.loaded_version = getattr(self, "loaded_version", 0) + 1
@@ -403,7 +397,7 @@ class LoadedNotes:
         self._exact_poll = self.after(POLL_MS, self._poll_exact)
 
     def forget_loaded(self):
-        """A new loaded MIDI (or none): the pictures made for the old one go."""
+        """Drops the pictures of the old MIDI (on New or another MIDI)."""
         job = getattr(self, "_loaded_job", None)
         if job is not None:
             job.stop = True
@@ -418,26 +412,25 @@ class LoadedNotes:
         self._loaded_exact, self._scrub_pics = [], []
         self._loaded_rough = True
         self.loaded_version = getattr(self, "loaded_version", 0) + 1
-        # (nothing kept that still holds the old one, so its memory goes: hunt 2026-10-29, a "Keep in memory" MIDI
-        # stayed after New) the CC row's, the file tracks' names, the track list's small pictures
+        # drop all that still holds the old MIDI: CC row, file track names, track list pictures
         self._loaded_cc = self._cc_data = self._cc_px = None
         self.app._file_tracks = None
         tl = getattr(self.app, "track_list", None)
         if tl is not None:
             tl._pics = None
-            # (+ the All tracks row's exact blocks and their read: they held the old MIDI too, hunt 2026-12-15)
+            # and the All tracks row's blocks and read: they held it too
             tl._all_ex = tl._all_job = tl._all_place = None
             tl._all_blocks = OrderedDict()
 
 
 def cut(e, rows, d, W):
-    """The view's part of an exact picture (own arrays: the compiled painter takes plain ones)."""
+    """The view's columns of a picture, as own contiguous arrays (the compiled painter needs them)."""
     return np.ascontiguousarray(e.tab[rows, d:d + W]), np.ascontiguousarray(e.marks[rows, d:d + W])
 
 
 def stand_in(e, ax, bx, W, rows, tab, marks):
-    """An exact picture made at another zoom laid over the view's tab / marks where it reaches: each column takes
-    the pixel under its middle there, or when that's empty, any note over the column's width."""
+    """Lays a picture at another zoom over tab / marks: each column takes the pixel under its middle, else any note in
+    its width."""
     c = np.arange(W, dtype=np.float64)
     f = e.ax / ax
     mid = np.floor((c - bx) * f + e.bx + 0.5).astype(np.int64)
@@ -450,7 +443,7 @@ def stand_in(e, ax, bx, W, rows, tab, marks):
     idx = np.flatnonzero(on)
     src, sm = e.tab[rows], e.marks[rows]
     t, m = src[:, mid[idx]], sm[:, mid[idx]]
-    if f > 1:  # (zoomed out from it: several of its columns a column)
+    if f > 1:  # zoomed out: several picture columns per column
         a, end = j0[idx], int(j1[idx[-1]])
         t = np.where(t >= 0, t, np.maximum.reduceat(src[:, :end], a, axis=1))
         m = m | np.bitwise_or.reduceat(sm[:, :end], a, axis=1)
@@ -459,8 +452,7 @@ def stand_in(e, ax, bx, W, rows, tab, marks):
 
 
 def spread(lm):
-    """(ticks a bucket, bytes before each bucket, per track: first, end, a checkpoint stretch's bytes) of the
-    tracks with notes: how many bytes an exact picture reads, guessed without a loop over the tracks."""
+    """-> (step, cumulative bytes per tick bucket, first, end, lead bytes) per note track; guesses without a loop."""
     got = getattr(lm, "_spread", None)
     if got is not None:
         return got
@@ -483,7 +475,7 @@ def spread(lm):
 
 
 def guess_bytes(lm, order, ax, bx, W, chain=None):
-    """About how many bytes an exact picture of W columns reads (chain: the file's ticks moved, loaded_view)."""
+    """Estimated bytes an exact picture of W columns reads; chain = moved ticks."""
     if order is not None:
         return view_bytes(lm, order, ax, bx, W, chain)
     step, cum, first, end, lead = spread(lm)
@@ -494,14 +486,12 @@ def guess_bytes(lm, order, ax, bx, W, chain=None):
 
 
 def rate_of(lm):
-    """Bytes a second exact pictures are read + painted at: as timed, else the first guess (plain Python: far
-    slower, hunt 2026-10-24: a guess made for the compiled loops froze the window for seconds a zoom step)."""
+    """Bytes a second for pictures: the timed rate, else the guess (plain Python is far slower)."""
     return getattr(lm, "draw_rate", None) or (RATE[lm.mode] if speed.loops() else RATE_PLAIN)
 
 
 def changed(widget, lm):
-    """True once the loaded file changed / went since loading (read from the file: exact_tab found it); said once
-    (hunt 2026-10-24: a file saved again elsewhere was drawn as its new notes, without a word)."""
+    """True once the loaded file changed or went; warns once."""
     if not getattr(lm, "changed", False):
         return False
     if not getattr(lm, "told", False):
@@ -527,7 +517,7 @@ def write_log_now():
 
 
 def track_channel(lm, n):
-    """Loaded track n's channel as shown: Track Properties' (lm.rechannel), else its main one."""
+    """Channel of loaded track n as shown: Track Properties' rechannel, else its own."""
     moved = lm.rechannel
     if moved is not None and n < len(moved) and moved[n] >= 0:
         return int(moved[n])
@@ -535,8 +525,7 @@ def track_channel(lm, n):
 
 
 def colours(faint=False):
-    """[channel, velocity // 4] -> colour number (roll_draw's NOTE_COLORS: channel colour group x 32 + shade;
-    faint: a track shown behind the highlighted one, roll_draw.ghost_code's shades)."""
+    """[channel, velocity // 4] -> colour number; faint = behind-highlight shades."""
     groups = COLOURS_16[np.arange(16)]
     if faint:
         return (GHOST_BASE + groups[:, None]) * 32 + np.minimum(30, np.arange(32))[None, :]
@@ -544,21 +533,18 @@ def colours(faint=False):
 
 
 def loud_on(app):
-    """Settings → Look "Stacked notes" = Louder note on top? (else the later track: "Later shape" has no shapes
-    here)"""
+    """app -> True when Settings, Look "Stacked notes" is loud (louder note on top)."""
     var = getattr(app, "stack_order", None)
     return bool(var is not None and var.get() == "loud")
 
 
 def shown_only(app, lm):
-    """((track number, channel),) when the track list highlights one channel of a loaded track (a folder's sub-row,
-    user 2026-10-28: the piano roll shows just it), or a PART / a track with parts (PLAN #11 D: (track number, its
-    channels as a frozenset)), else ()."""
+    """app, lm -> ((track, channel or frozenset),) for the highlighted rows (user 2026-10-28), else ()."""
     tl = getattr(app, "track_list", None)
     if tl is None or tl.current is None or tl.current >= 0:
         return ()
     pairs = tl.shown_pairs()
-    if pairs:  # (Ch rows picked: each loaded track's picked channels, E3)
+    if pairs:  # Ch rows picked: each track's picked channels.
         by = {}
         for s, c in pairs:
             if s < 0 and tl.file_part(s)[0] < len(lm.tracks):
@@ -571,22 +557,21 @@ def shown_only(app, lm):
 
 
 def style_only(style):
-    """An exact picture's style -> exact_tab's only (the one channel read of its track) or None."""
+    """Exact picture's style -> the one-channel filter for exact_tab, or None."""
     return dict(style[-2]) or None
 
 
 def paint_order(app, lm):
-    """The loaded tracks top first as the track list has them (B+, user 2026-10-29: lower in the list = drawn on
-    top, like the file's own order; every file size), or None while that's the file's own order (not dragged)."""
+    """Loaded tracks top first in track-list order, or None while the file's own order holds (user 2026-10-29: lower in
+    the list = drawn on top)."""
     if getattr(app, "file_order", None) is None:
         return None
-    # (kept while the lists it's made from are the same objects: they're replaced on every change, never edited in
-    # place; twice a redraw it took 14 ms at 64k tracks, audit 2026-12-07)
+    # cached while the source lists are the same objects (they are replaced, never edited in place)
     made_of = (lm, app.file_order, app.file_gone, app.file_props)
     had = getattr(app, "_paint_order", None)
     if had is not None and all(a is b for a, b in zip(had[0], made_of)):
         return had[1]
-    rows = dict.fromkeys(key_track(k) for k in app.file_rows())  # (a part's row = its track's place, first one)
+    rows = dict.fromkeys(key_track(k) for k in app.file_rows())  # a track's place = its first row
     order = tuple(n for n in reversed(list(rows)) if n < len(lm.tracks))
     order = None if order == tuple(range(len(lm.tracks) - 1, -1, -1)) else order
     app._paint_order = (made_of, order)
@@ -594,18 +579,16 @@ def paint_order(app, lm):
 
 
 def shown_tracks(app, lm):
-    """(order, faint) of the loaded tracks the piano roll shows: order None = every track in the file's order
-    (nothing highlighted in the track list, not dragged), else the track numbers drawn, top first: every track as
-    dragged (paint_order), or the highlighted one, then the ones picked behind it (faint: drawn faint); () = none of
-    the loaded tracks."""
+    """(order, faint): loaded tracks the roll shows, top first; order None = file order; faint = picked behind the
+    highlighted one."""
     tl = getattr(app, "track_list", None)
     dragged = paint_order(app, lm)
     if tl is None or tl.current is None:
         return dragged, frozenset()
     rank = {n: i for i, n in enumerate(dragged or range(len(lm.tracks) - 1, -1, -1))}
     shown = tl.shown_slots()
-    top = tl.file_part(tl.current)[0] if tl.current < 0 else None  # (a part: its track, PLAN #11 D)
-    # (Ch rows of other tracks picked with it: drawn in full too, E3)
+    top = tl.file_part(tl.current)[0] if tl.current < 0 else None  # a part counts as its track
+    # other tracks picked with it: drawn in full
     also = sorted({tl.file_part(s)[0] for s, _ in tl.shown_pairs() or () if s < 0} - {top},
                   key=(lambda n: n) if dragged is None else (lambda n: rank.get(n, n)))
     faint = sorted({tl.file_part(s)[0] for s in shown if s < 0 and s != tl.current} - {top} - set(also),
@@ -616,18 +599,15 @@ def shown_tracks(app, lm):
 
 
 def spans_of(lm, order, t0, t1):
-    """The tracks of order (an array, in its order) holding notes that can reach file ticks t0 .. t1, + the bytes
-    view_bytes counts for those whose checkpoints all lie in t0 .. t1 (each = its whole track), -1 for the others
-    (counted one by one). Worked out at once over every track: a Python loop over 64k tracks took 0.2 s a frame
-    after a track drag (audit 2026-12-07)."""
+    """Tracks of order that can hold notes in t0..t1, and their bytes when wholly inside (-1 = count one by one)."""
     got = getattr(lm, "_spans", None)
     if got is None or got[0] != len(lm.tracks):
         ts = lm.tracks
         cps = [(len(t.cp_off), t.cp_tick, t.cp_off) for t in ts]
         got = lm._spans = (len(ts), np.array([t.first for t in ts], np.float64),
                            np.array([t.end for t in ts], np.float64), np.array([bool(t.notes) for t in ts]),
-                           np.array([float(c[1][1]) if c[0] > 1 else np.inf for c in cps]),  # (2nd checkpoint)
-                           np.array([float(c[1][-1]) if c[0] else np.inf for c in cps]),  # (last checkpoint)
+                           np.array([float(c[1][1]) if c[0] > 1 else np.inf for c in cps]),
+                           np.array([float(c[1][-1]) if c[0] else np.inf for c in cps]),
                            np.array([t.limit - int(c[2][0]) if c[0] else 0 for t, c in zip(ts, cps)], np.int64))
     _, first, end, notes, cp1, cpn, whole = got
     idx = np.asarray(order, np.int64)
@@ -636,26 +616,26 @@ def spans_of(lm, order, t0, t1):
 
 
 def pictures_in(lm, order, t0, t1):
-    """The tracks of order (in its order) whose small picture can reach file ticks t0 .. t1 (pictures_tab)."""
+    """Tracks of order whose small picture can reach file ticks t0..t1."""
     got = getattr(lm, "_pic_spans", None)
     if got is None or got[0] != len(lm.tracks):
         ts = lm.tracks
-        # (a picture column more each side: rounding at the edge never leaves out one the exact check would take)
+        # one picture column of slack each side, so rounding never drops a track
         g0 = np.array([(t.pic_glo - t.pic_pf) * lm.G if t.notes and t.pic_cols else np.inf for t in ts], np.float64)
         g1 = np.array([(t.pic_glo + (t.pic_cols + 1) * t.pic_pf) * lm.G if t.notes and t.pic_cols else -np.inf
                        for t in ts], np.float64)
         got = lm._pic_spans = (len(ts), g0, g1)
     _, g0, g1 = got
     idx = np.asarray(order, np.int64)
-    ok = (g1[idx] >= t0) & (g0[idx] <= t1)  # (pictures_tab then checks each column exactly)
+    ok = (g1[idx] >= t0) & (g0[idx] <= t1)  # pictures_tab checks each column exactly
     return idx[ok].tolist()
 
 
 def view_bytes(lm, order, ax, bx, W, chain=None):
-    """About how many bytes these tracks hold in the view (checkpoint to checkpoint)."""
+    """About how many bytes these tracks hold in the view."""
     t0, t1 = LV.span(chain, ax, bx, W)
     idx, whole = spans_of(lm, order, t0, t1)
-    n = int(whole[whole >= 0].sum())  # (tracks wholly in the view: at once)
+    n = int(whole[whole >= 0].sum())
     for k in idx[whole < 0].tolist():
         t = lm.tracks[k]
         if not len(t.cp_off):
@@ -667,33 +647,29 @@ def view_bytes(lm, order, ax, bx, W, chain=None):
 
 
 def pictures_tab(lm, order, faint, ax, bx, W, k_lo, nk, chain=None):
-    """(tab, marks) from the tracks' own small pictures (the loading pass's: each track's keys x up to PIC_COLS
-    columns), order = top first, a pixel taken by the first that has a note there. chain (the file's ticks moved,
-    loaded_view): each pixel column reads the picture columns of the FILE ticks it shows (the pictures are made in the
-    file's ticks, so this is rough where the moves don't fall on their columns, as any picture from them is)."""
+    """(tab, marks) from the tracks' small pictures, top track first; chain = moved file ticks, read roughly."""
     tab = np.full((nk, W), -1, np.int64)
     c = np.arange(W)
     if chain:
         edges = LV.float_edges(chain, ax, bx, W)
-        ta, tb = edges[:W], edges[1:W + 1]  # (a column's file ticks ta .. tb)
+        ta, tb = edges[:W], edges[1:W + 1]
         narrowest = float((tb - ta).min())
     else:
         tpp = 1 / ax
         ta = (c - 0.5 - bx) * tpp
         tb = ta + tpp
         narrowest = tpp
-    # (only the tracks whose picture reaches the view, and per track only the columns it reaches: the same pixels,
-    # but a frame of 64k tracks took 1.7 s working every column for every track, audit 2026-12-07)
+    # only the tracks and columns the picture reaches in view
     for n in pictures_in(lm, order, float(ta[0]), float(tb[-1])):
         t = lm.tracks[n]
-        if n in lm.gone:  # (removed in the track list: not drawn)
+        if n in lm.gone:  # removed in the track list: skip
             continue
         kk0, kk1 = max(t.pic_klo, k_lo), min(t.pic_klo + t.pic.shape[0] - 1, k_lo + nk - 1)
         if kk1 < kk0:
             continue
-        step = lm.G * t.pic_pf  # (ticks a picture column)
+        step = lm.G * t.pic_pf  # ticks per picture column
         g0 = t.pic_glo * lm.G
-        lo = max(0, int(np.searchsorted(tb, g0, "left")) - 1)  # (columns before lo / from hi on can't be on)
+        lo = max(0, int(np.searchsorted(tb, g0, "left")) - 1)  # columns outside lo..hi can't be on
         hi = min(W, int(np.searchsorted(ta, g0 + t.pic_cols * step, "right")) + 1)
         if hi <= lo:
             continue
@@ -706,7 +682,7 @@ def pictures_tab(lm, order, faint, ax, bx, W, k_lo, nk, chain=None):
         idx = np.flatnonzero(on) + lo
         bits = np.unpackbits(t.pic, axis=1, count=t.pic_cols).astype(bool)[kk0 - t.pic_klo:kk1 - t.pic_klo + 1]
         a = np.clip(c0, 0, t.pic_cols - 1)
-        if narrowest >= step:  # (several columns a pixel: any of them)
+        if narrowest >= step:  # several columns a pixel: any one lit counts
             got = np.logical_or.reduceat(bits[:, :int(np.clip(c1[-1], 1, t.pic_cols))], a, axis=1)
         else:
             got = bits[:, a]
@@ -720,13 +696,9 @@ def pictures_tab(lm, order, faint, ax, bx, W, k_lo, nk, chain=None):
 
 
 def overview_tab(lm, ax, bx, W, k_lo, nk, chain=None, grid=None):
-    """(tab, marks) from the loading pass's grid: each key x pixel = the highest track sounding there, in its
-    channel's colour; marks from its edges (lm.edges: 2 = the top track's note starts / ends there = edge colour,
-    1 = only a track under it = the shade). chain (the file's ticks moved, loaded_view): the grid is in the FILE's
-    ticks, so each pixel column reads the buckets of the file ticks it shows (loaded_view.view's bounds); the level
-    is the coarsest one every column still covers a whole bucket of. Rough, as the overview always is: a bucket the
-    moves cut is taken whole. grid = shown_overview's (levels, edges) already in SHOWN ticks: used as the file's
-    own (chain then plays no part), the same picture as the exported file's."""
+    """(tab, marks) from the loading grid: highest track sounding per key pixel, in its channel's colour; rough. chain
+    (moved ticks): each column reads the file ticks it shows. grid = shown_overview's, already in shown ticks: chain is
+    then ignored."""
     levels, edges_of = (lm.levels, lm.edges) if grid is None else grid
     if grid is not None:
         chain = None
@@ -734,7 +706,7 @@ def overview_tab(lm, ax, bx, W, k_lo, nk, chain=None, grid=None):
     if chain:
         edges = LV.float_edges(chain, ax, bx, W)
         lo, hi = edges[:W], edges[1:W + 1]
-        tpp = float((hi - lo).min()) if W else 1.0  # (the narrowest column, in file ticks)
+        tpp = float((hi - lo).min()) if W else 1.0  # ticks per pixel, narrowest column
     else:
         tpp = 1 / ax
     while L + 1 < len(levels) and (lm.G << (L + 1)) <= tpp:
@@ -758,7 +730,7 @@ def overview_tab(lm, ax, bx, W, k_lo, nk, chain=None, grid=None):
             continue
         on = (b1 > 0) & (b0 < ng)
         a = np.clip(b0, 0, ng - 1)
-        if tpp >= GL and on.any():  # (each column a bucket or more: the most over its buckets, starts increasing)
+        if tpp >= GL and on.any():  # a column of a bucket or more: max over its buckets
             idx = np.flatnonzero(on)
             starts = a[idx]
             got[:, idx] = np.maximum.reduceat(rows[:, :int(np.clip(b1[idx[-1]], 1, ng))], starts, axis=1)
@@ -766,33 +738,26 @@ def overview_tab(lm, ax, bx, W, k_lo, nk, chain=None, grid=None):
             got[:, on] = rows[:, a[on]]
     tracks = np.array([track_channel(lm, n) for n in range(len(lm.tracks))], np.int64)
     code = COLOURS_16[tracks] * 32 + SHADE
-    if lm.gone:  # (removed in the track list: its buckets empty, far out only the top track is known)
+    if lm.gone:  # removed tracks' buckets are emptied
         out = np.where(np.isin(out, list(lm.gone)), -1, out)
     tab = np.where(out >= 0, code[np.clip(out, 0, len(code) - 1)], -1)
     marks = np.where(out < 0, 0, np.where(edge == 2, 1, np.where(edge == 1, 4, 0))).astype(np.uint8)
     return tab, marks
 
 
-SCRUB_COLS = 256  # right-drag listening reads the swept ticks as this many columns at most
-SCRUB_S = 0.04  # ... exactly when that's guessed this quick, else from the overview (sounding keys only)
-_GROUP_CH = np.argsort(COLOURS_16)  # (channel colour group -> channel)
+SCRUB_COLS = 256  # max columns a right-drag read uses
+SCRUB_S = 0.04  # seconds: exact read when it's guessed quicker, else the overview
+_GROUP_CH = np.argsort(COLOURS_16)  # colour group -> channel
 
 
-SCRUB_AHEAD = 4  # beats round the mouse read on a thread when no exact picture holds a heavy sweep
-SCRUB_AHEAD_COLS = 8192  # ... one column a tick, wider columns past this many
+SCRUB_AHEAD = 4  # beats read ahead of a heavy sweep
+SCRUB_AHEAD_COLS = 8192  # max columns for a read; more ticks than this = wider columns
 
 
 def scrub_notes(roll, lm, lo, hi, at, seen=True, d=0):
-    """Right-drag listening on a loaded MIDI (user 2026-10-25): {(channel, key): (start, velocity)} of what's drawn
-    on top: the keys sounding at tick `at` (start None) and notes starting in ticks lo..hi (start = about their
-    tick; the latest per key). The tracks the piano roll shows (shown_tracks; faint ones unless seen is False =
-    Faint 0 %), Louder on top, the one channel shown: like the roll. Velocity as drawn (to within 4).
-    WHAT YOU SEE IS WHAT YOU HEAR (user 2026-12-19, Shinki all tracks played everything at 100): read off an exact
-    picture already made (the roll's own, or the scrub's: _scrub_ahead) when one holds the sweep; else read now when
-    that's quick, else the overview (no starts, velocity 100) while _scrub_ahead reads the place on a thread.
-    Returns (that, rough): rough = from the overview (the status line says so). lo / hi / at are SHOWN ticks (the
-    file's moved by Change visual time signature); d = the drag's way (+1 right, -1 left, 0 still). roll._scrub_src
-    = (the picture read, its ticks a column): App.scrub knows a switch of picture by it."""
+    """Right-drag listening (user 2026-10-25): {(channel, key): (start, velocity)} of the notes drawn at tick `at` and
+    starting in lo..hi, in shown ticks (the file's ticks moved by Change visual time signature); (dict, rough). What you
+    see is what you hear (user 2026-12-19). Sets roll._scrub_src = (picture id, ticks a column), read by App.scrub."""
     lo, hi = int(lo), int(hi)
     order, faint = shown_tracks(roll.app, lm)
     shown = order if seen or order is None else tuple(n for n in order if n not in faint)
@@ -801,24 +766,24 @@ def scrub_notes(roll, lm, lo, hi, at, seen=True, d=0):
     style = roll.loaded_style(lm, order, faint)
     chain = LS.chain_of(roll.app)
     job = getattr(roll, "_scrub_job", None)
-    if job is not None and job.made:  # (the newest two kept: the one in use + the next ahead)
+    if job is not None and job.made:  # keep the newest two: the one in use + the next ahead
         roll._scrub_pics = (list(getattr(roll, "_scrub_pics", ())) + [job.made.pop()])[-2:]
     best = None
     own = list(getattr(roll, "_scrub_pics", ()))
     for e in list(getattr(roll, "_loaded_exact", ())) + own:
         if (e.style == style and round(min(lo, at) * e.ax + e.bx) >= 0 and round(max(hi, at) * e.ax + e.bx) < e.W
-                and (best is None or e.ax > best.ax)):  # (the finest one)
+                and (best is None or e.ax > best.ax)):  # the finest picture that fits
             best = e
     if best is not None:
         roll._scrub_src = (id(best), 1 / best.ax)
-        if any(e is best for e in own) and d and speed.loops() is not None:  # (the next read started a beat early)
+        if any(e is best for e in own) and d and speed.loops() is not None:  # start the next read a beat early
             left = (best.W - (hi * best.ax + best.bx)) / best.ax if d > 0 else (lo * best.ax + best.bx) / best.ax
             if left < lm.ppq:
                 edge = hi if d > 0 else lo
                 _scrub_ahead(roll, lm, style, order, faint, chain, edge, edge, d, early=True)
         return _scrub_read(best.tab, best.marks, best.ax, best.bx, lo, hi, at, False, seen), False
     W = int(min(SCRUB_COLS, hi - lo + 1))
-    ax = (W - 1) / (hi - lo) if hi > lo else 1.0  # (hi on the last column: hunt 2026-12-19, its notes were lost)
+    ax = (W - 1) / (hi - lo) if hi > lo else 1.0  # leaves room so hi lands on the last column
     bx = -lo * ax
     roll._scrub_src = (None, 1 / ax)
     slow = speed.loops() is None or guess_bytes(lm, shown, ax, bx, W, chain) / rate_of(lm) > SCRUB_S
@@ -833,7 +798,7 @@ def scrub_notes(roll, lm, lo, hi, at, seen=True, d=0):
                 tab, marks = overview_tab(lm, ax, bx, W, 0, lm.keys, chain, shown_overview(roll.app, lm))
             else:
                 tab, marks = pictures_tab(lm, shown, frozenset(), ax, bx, W, 0, lm.keys, chain)
-    except Exception:  # (a file that changed / went: silent, told when drawing / exporting)
+    except Exception:  # a changed or gone file: silent here, logged
         write_log_now()
         return {}, False
     if tab is None:
@@ -842,14 +807,13 @@ def scrub_notes(roll, lm, lo, hi, at, seen=True, d=0):
 
 
 def _scrub_read(tab, marks, ax, bx, lo, hi, at, rough, seen):
-    """scrub_notes' answer from a (tab, marks) whose column of tick t is round(t * ax + bx): rough = no starts,
-    velocity 100; seen False = faint tracks' codes left out."""
+    """scrub_notes' answer from a (tab, marks) grid; rough = no starts, velocity 100."""
     W = tab.shape[1]
     ghost = GHOST_BASE * 32
 
     def note(code):
         group, shade = divmod(int(code), 32)
-        if group >= GHOST_BASE:  # (a faint track: its channel's colour faded)
+        if group >= GHOST_BASE:  # faint track: its channel colour, faded
             group -= GHOST_BASE
         return int(_GROUP_CH[group % 16]), 100 if rough else min(127, shade * 4 + 2)
 
@@ -864,13 +828,13 @@ def _scrub_read(tab, marks, ax, bx, lo, hi, at, rough, seen):
         c0, c1 = max(0, round(lo * ax + bx)), min(W - 1, round(hi * ax + bx))
         part = tab[:, c0:c1 + 1]
         ks, cs = np.nonzero((marks[:, c0:c1 + 1] & 1) & live(part))
-        if len(ks):  # (the latest start per channel + key, worked out at once: a fling's thousands, hunt 2026-12-19)
+        if len(ks):  # latest start per channel + key, all at once
             code = part[ks, cs].astype(np.int64)
             group = code // 32
             group = np.where(group >= GHOST_BASE, group - GHOST_BASE, group)
             chs = _GROUP_CH[group % 16].astype(np.int64)
             pair = chs * 4096 + ks
-            o = np.lexsort((cs, pair))  # (by channel + key, then column)
+            o = np.lexsort((cs, pair))
             pair, cs, code, chs, ks = pair[o], cs[o], code[o], chs[o], ks[o]
             last = np.r_[pair[1:] != pair[:-1], True]
             starts = np.floor((cs[last] + c0 - bx) / ax).astype(np.int64)
@@ -881,34 +845,28 @@ def _scrub_read(tab, marks, ax, bx, lo, hi, at, rough, seen):
 
 
 def _scrub_ahead(roll, lm, style, order, faint, chain, lo, hi, d=0, early=False):
-    """A heavy sweep no exact picture holds: SCRUB_AHEAD beats read on a thread (roll._scrub_job), one beat behind
-    the drag's way and the rest ahead (d; still: round it); the next moves read it (scrub_notes), rough only till
-    then. ONE READ AT A TIME (hunt 2026-12-19: a fast drag started one a move, each holding its tables till its
-    track was done: 1.6 GB with Louder on top): a read for a place left behind is told to stop and the next starts
-    only once it ended (App.scrub_wait asks again meanwhile); none while the mouse moves a beat or more a move."""
+    """Reads SCRUB_AHEAD beats on a thread (roll._scrub_job) around a drag; one read at a time."""
     job = getattr(roll, "_scrub_job", None)
     if job is not None and not job.done:
         b, w = job.parts[0]
         covers = round(lo * job.ax + b) >= 0 and round(hi * job.ax + b) < w
         if job.style != style or not (covers or job.early):
-            job.stop = True  # (not wanted any more)
+            job.stop = True
         return
-    if hi - lo >= lm.ppq:  # (a fling: read once the mouse slows)
+    if hi - lo >= lm.ppq:  # a fling: wait until the mouse slows
         return
     span = SCRUB_AHEAD * lm.ppq
     t0 = lo - lm.ppq if d > 0 else hi + lm.ppq - span if d < 0 else (lo + hi) // 2 - span // 2
     W = int(min(SCRUB_AHEAD_COLS, span))
     ax = W / span
     job = roll._scrub_job = ExactJob(lm, style, ax, [(-t0 * ax, W)], order, faint, chain)
-    job.early = early  # (started a beat before the drag needs it: never stopped for not holding the mouse yet)
+    job.early = early  # early start: kept even when the mouse is not there yet
     threading.Thread(target=job.run, daemon=True, name="scrub notes").start()
 
 
 def loaded_pixels(img, x0, y0, tab, marks, c0, c1, kb, row0, row1, rgb):
-    """tab's columns c0..c1 painted into img (its pixel [0, 0] = screen (x0, y0)), each key's row like a note:
-    edge colour on its first / last pixel row and where marks say a note starts / ends, halfway between where a
-    hidden note starts / ends (marks 4), fill inside. NumPy twin of
-    fastloops.loaded_pixels (the same pixels)."""
+    """Paints tab's columns c0..c1 into img like notes (edges, hidden-note halves); NumPy twin of
+    fastloops.loaded_pixels."""
     ih, iw = img.shape[:2]
     for kk in range(tab.shape[0]):
         a, b = int(row0[kk]), int(row1[kk])
@@ -927,25 +885,24 @@ def loaded_pixels(img, x0, y0, tab, marks, c0, c1, kb, row0, row1, rgb):
         m, half = (mk & 3) != 0, (mk & 4) != 0
         fill, edge = rgb[cs, 0], rgb[cs, 1]
         solid = b - 1 - a < 2
-        shade = ((fill.astype(np.int64) + edge) // 2).astype(img.dtype)  # (a hidden note starts / ends there)
+        shade = ((fill.astype(np.int64) + edge) // 2).astype(img.dtype)  # hidden note start/end: halfway colour
         inside = np.where(m[:, None], edge, np.where(half[:, None], shade, fill))
         for y in range(ya, yb):
             img[y - y0, xs] = edge if (solid or y == a or y == b - 1) else inside
 
 
 class ExactJob:
-    """Exact pictures made on a background thread: parts = [(bx, W)] in order, each finished one put in .made for
-    the window to take (stop = give up)."""
+    """Exact pictures made on a thread; parts = [(bx, W)], finished ones go to .made."""
 
     def __init__(self, lm, style, ax, parts, order, faint, chain=None):
         self.lm, self.style, self.ax, self.parts, self.order, self.faint = lm, style, ax, parts, order, faint
-        self.chain = chain  # (the file's ticks moved, loaded_view)
+        self.chain = chain  # moved file ticks, see loaded_view
         self.stop = False
         self.done = False
         self.made = []
 
     def covers(self, bx, W):
-        """Its widest part holds a view of W columns at bx."""
+        """Whether the last part holds a view of W columns at bx."""
         b, w = self.parts[-1]
         d = b - bx
         return d >= -1e-6 and d + W <= w + 1e-6
@@ -961,13 +918,13 @@ class ExactJob:
                     break
                 learn_rate(self.lm, took[0], time.perf_counter() - began)
                 self.made.append(Exact(self.style, self.ax, bx, W, tab, marks))
-        except Exception:  # (a file that changed / went: the overview stays; told when exporting)
+        except Exception:  # a changed or gone file: the overview stays
             write_log_now()
         self.done = True
 
 
 def merge_loud(tab, marks, ttab, tmarks, tnx, tfilled, ghost):
-    """NumPy twin of midi_index.merge_loud (the same tables)."""
+    """NumPy twin of midi_index.merge_loud."""
     for k in np.flatnonzero(tfilled):
         t, g, mt, mg = ttab[k], tab[k], tmarks[k], marks[k]
         on = t >= 0
@@ -986,12 +943,8 @@ def merge_loud(tab, marks, ttab, tmarks, tnx, tfilled, ghost):
 
 def exact_tab(lm, ax, bx, W, k_lo, nk, stop=lambda: False, tracks=None, faint=(), took=None, loud=False, only=None,
               chain=None):
-    """(tab, marks) of every note on screen: tracks (numbers, the one drawn on top first; default all, the last
-    track on top), read from their checkpoints before the view. None if stopped. took = [bytes read] (added to).
-    loud: louder notes on top (Settings → Look; each track painted alone, then merge_loud). only = {track: channel}:
-    those tracks read with that channel alone (the others left out as if not there). chain (loaded_view.chain_of:
-    the file's ticks moved by Change visual time signature; ax / bx are in SHOWN ticks): every note is drawn where
-    the file exported with those moves, loaded, would draw it. None / [] = the file's ticks as they are."""
+    """(tab, marks) of the notes on screen, tracks top first; None if stopped; took = [bytes read], added to. ax / bx
+    are in shown ticks; chain = the Change visual time signature moves, None = file ticks."""
     if loud:
         return loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only, chain)
     fast = speed.loops()
@@ -1003,9 +956,9 @@ def exact_tab(lm, ax, bx, W, k_lo, nk, stop=lambda: False, tracks=None, faint=()
     order = tracks if tracks is not None else range(len(lm.tracks) - 1, -1, -1)
     if lm.mode != "memory" and not still_same(lm):
         return None, None
-    covered = []  # (tracks whose every row is painted already: they only shade, read on other cores)
+    covered = []  # fully painted tracks: only marks left, read in read_covered
     rd = TrackReader(lm, ax, bx, W, k_lo, t0, t1, faint, only, bd)
-    run = []  # (small tracks waiting to be read together, in order: read_small)
+    run = []  # small tracks waiting to be read together
     try:
         for n in order:
             if stop():
@@ -1033,15 +986,14 @@ def exact_tab(lm, ax, bx, W, k_lo, nk, stop=lambda: False, tracks=None, faint=()
         rd.close()
         if took is not None:
             took[0] += rd.took
-    if lm.mode != "memory" and not still_same(lm):  # (changed while it was read: nothing read is trusted)
+    if lm.mode != "memory" and not still_same(lm):  # changed while read: nothing read is trusted
         return None, None
     return tab, marks
 
 
 def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chain=None):
-    """exact_tab with louder notes on top: each track painted alone into its own tables, then merged in. Blocks of
-    neighbouring tracks (about the same bytes each) merged on several cores, the blocks then merged in order (the
-    same picture: merging is the same in any grouping, kept in track order)."""
+    """exact_tab with louder notes on top: tracks painted alone, then merged in track order, in blocks on several
+    cores."""
     fast = speed.loops()
     merge = fast.midi_merge_loud if fast else merge_loud
     t0, t1, bd = LV.view(chain, ax, bx, W)
@@ -1051,7 +1003,7 @@ def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chai
     if lm.mode != "memory" and not still_same(lm):
         return None, None
     n_threads = min(len(busy), max(1, (os.cpu_count() or 2) // 2)) if fast else 1
-    if n_threads > 1:  # (blocks of about the same bytes)
+    if n_threads > 1:  # blocks of about equal bytes each
         size = np.array([view_bytes(lm, (n,), ax, bx, W, chain) for n in busy], np.float64)
         cut = np.searchsorted(np.cumsum(size), np.arange(1, n_threads) * size.sum() / n_threads)
         blocks = [b for b in np.split(np.array(busy, np.int64), cut) if len(b)]
@@ -1074,7 +1026,7 @@ def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chai
             merge(tab, marks, ttab, tmarks, tnx, tfilled, GHOST_BASE * 32)
         made[i] = (tab, marks)
 
-    def safe(i):  # (a helper's error is handed back: the joining thread raises it, nothing is lost on a thread)
+    def safe(i):  # a helper's error is re-raised by the main thread
         try:
             work(i)
         except Exception as e:  # noqa: BLE001
@@ -1101,7 +1053,7 @@ def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chai
     tab, marks = made[0]
     rows = np.ones(nk, np.int64)
     spare = np.zeros((nk, W + 1), np.int64)
-    for later in made[1:]:  # (the block lower down merged in like one track)
+    for later in made[1:]:  # a later block merged like one track
         rows[:] = 1
         merge(tab, marks, later[0], later[1], spare, rows, GHOST_BASE * 32)
     if lm.mode != "memory" and not still_same(lm):
@@ -1110,9 +1062,7 @@ def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chai
 
 
 def read_covered(lm, covered, first, tab, marks, stop):
-    """Covered tracks (nothing left to paint: their notes' starts / ends only add marks 4) read side by side on
-    several cores, each with its own marks, joined at the end (same marks in any order). False = stopped / the
-    file changed."""
+    """Reads covered tracks on several cores, each with own marks, joined after; False = stopped or changed."""
     n_threads = min(len(covered), max(1, (os.cpu_count() or 2) // 2))
     nk, W = tab.shape
     queue = list(reversed(covered))
@@ -1120,7 +1070,7 @@ def read_covered(lm, covered, first, tab, marks, stop):
     bad = []
 
     def work(rd, own):
-        full = np.full((nk, W + 1), W, np.int64)  # (every pixel taken: nothing gets painted)
+        full = np.full((nk, W + 1), W, np.int64)  # every pixel taken: marks only
         dummy = np.zeros(nk, np.int64)
         while not bad:
             with lock:
@@ -1136,7 +1086,7 @@ def read_covered(lm, covered, first, tab, marks, stop):
     owns = [marks] + [np.zeros_like(marks) for _ in range(n_threads - 1)]
     failed = []
 
-    def safe(rd, own):  # (a helper's error is handed back: the joining thread raises it)
+    def safe(rd, own):  # a helper's error is re-raised after the join
         try:
             work(rd, own)
         except Exception as e:  # noqa: BLE001
@@ -1164,8 +1114,7 @@ def read_covered(lm, covered, first, tab, marks, stop):
 
 
 def small_tables(lm):
-    """The small tracks' (at most SMALL_TRACK bytes) checkpoints + entries end to end, for read_small; made once per
-    MIDI. "at"[track] = its place here, -1 = not small (read alone: its reading outweighs the per track costs)."""
+    """Small tracks' checkpoints + entries end to end, cached per MIDI; at[track] = its place, -1 = not small."""
     sm = getattr(lm, "_small", None)
     if sm is not None:
         return sm
@@ -1195,7 +1144,7 @@ def small_tables(lm):
 
 
 def small_ok(lm, rd, n):
-    """Track n can go through read_small: small, nothing extracted from it, its own channel, all its channels."""
+    """Track n can use read_small: small, nothing extracted, not moved or split by channel."""
     if small_tables(lm)["at"][n] < 0 or lm.h_at[n] != lm.h_at[n + 1] or n in rd.only:
         return False
     moved = lm.rechannel
@@ -1203,20 +1152,20 @@ def small_ok(lm, rd, n):
 
 
 def read_small(rd, ns, tab, nx, filled, marks, stop, covered):
-    """rd.read for each of the small tracks ns (small_ok, in this order), SMALL_BATCH bytes per compiled call
-    (fastloops.midi_cover_many): the same tables, the same covered check (those put in covered, read later).
-    False = stopped / the file changed."""
+    """rd.read for each small track ns in SMALL_BATCH-byte compiled calls; fills covered; False = stopped or file
+    changed."""
     lm, fast = rd.lm, speed.loops()
     sm = small_tables(lm)
     ns = np.asarray(ns, np.int64)
     ii = sm["at"][ns]
     k0, k1 = sm["cp0"][ii], sm["cp0"][ii + 1]
-    j = np.maximum(sm["key"].find(ii, rd.t0, "right") - 1, k0)  # (by tick rank: track x 2^40 + tick drew nothing past
-    j2 = sm["key"].find(ii, rd.t1, "right")  # tick 2^40, huge-tick MIDIs)
+    j = np.maximum(sm["key"].find(ii, rd.t0, "right") - 1, k0)  # tick rank; key = track x 2^40 + tick (ticks past 2^40
+    # draw nothing: huge-tick MIDIs)
+    j2 = sm["key"].find(ii, rd.t1, "right")
     cpo = sm["cp_off"]
     starts = cpo[j]
     ends = np.where(j2 < k1, cpo[np.minimum(j2, len(cpo) - 1)], sm["limit"][ii])
-    keep = ends > starts  # (nothing to read: nothing painted, nothing marked; rd.read returns at once)
+    keep = ends > starts
     ns, ii, j, k0, starts, ends = ns[keep], ii[keep], j[keep], k0[keep], starts[keep], ends[keep]
     ent = sm["ent0"][ii] + (j - k0)
     e0s = sm["cp_ent"][ent] + sm["e0"][ii]
@@ -1246,14 +1195,12 @@ def read_small(rd, ns, tab, nx, filled, marks, stop, covered):
 
 
 class TrackReader:
-    """One track at a time painted into an exact picture's tables (cover from its checkpoint before t0), with its
-    own scratch arrays and file handle, so several can read side by side."""
+    """One track painted into an exact picture's tables; own scratch + file, so several read side by side."""
 
     def __init__(self, lm, ax, bx, W, k_lo, t0, t1, faint, only=None, bd=LV.EMPTY):
         self.lm, self.ax, self.bx, self.W, self.k_lo, self.t0, self.t1, self.faint = lm, ax, bx, W, k_lo, t0, t1, faint
-        self.bd = bd  # (loaded_view.view's pixel bounds in file ticks; empty = the file's ticks as they are; t0 / t1
-        # are file ticks then too)
-        self.only = only or {}  # {track: the one channel read, or a frozenset of them (a part)} (exact_tab)
+        self.bd = bd  # bd: pixel bounds in file ticks (loaded_view.view); empty = the file's ticks as they are
+        self.only = only or {}  # {track: channel, or frozenset of channels (a part)}
         fast = speed.loops()
         self.cover = fast.midi_cover if fast else midi_index.cover
         self.cnt_q, self.first_q, self.vel_q = np.zeros(QS, np.int64), np.zeros(QS, np.int64), np.zeros(QS, np.int64)
@@ -1264,7 +1211,7 @@ class TrackReader:
         self.took = 0
 
     def read(self, n, tab, nx, filled, marks):
-        """Track n painted in; False = the file changed / went (lm.changed)."""
+        """Paints track n into the tables; False = file changed or gone (lm.changed)."""
         lm, t, t0, t1 = self.lm, self.lm.tracks[n], self.t0, self.t1
         if not len(t.cp_off):
             return True
@@ -1280,7 +1227,7 @@ class TrackReader:
         cnt_q[qs] = t.e_cnt[e0:e1]
         first_q[qs] = t.cp_tick[j]
         vel_q[qs] = t.e_vel[e0:e1]
-        lanes, counts = lm.hidden_open(n, start)  # (extracted: not sounding)
+        lanes, counts = lm.hidden_open(n, start)  # extracted notes don't sound
         cnt_q[lanes] -= counts
         skip = lm.skip_of(n)
         self.took += end - start
@@ -1305,9 +1252,9 @@ class TrackReader:
         st[C_TICK], st[C_RUN] = t.cp_tick[j], t.cp_run[j]
         colour = self.behind if n in self.faint else self.normal
         moved = lm.rechannel
-        if moved is not None and n < len(moved) and moved[n] >= 0:  # (Track Properties' channel: every note on it)
+        if moved is not None and n < len(moved) and moved[n] >= 0:  # Track Properties' channel: all its notes go to it
             colour = colour[np.full(16, moved[n])]
-        if n in self.only:  # (one channel alone: the others' spans left out, midi_index.cover)
+        if n in self.only:  # one channel alone: other channels' spans left out
             want = self.only[n]
             colour = np.where(np.isin(np.arange(16), list(want) if isinstance(want, frozenset) else [want])[:, None],
                               colour, -1)
@@ -1319,9 +1266,8 @@ class TrackReader:
         return True
 
     def read_bytes(self, ns, starts, ends, fstarts):
-        """(buf, pos) for read_small: tracks ns' bytes starts..ends (in each track) in buf from pos; from memory
-        when kept, else the file: ONE read when they lie close together in it, else one each. (None, None) = the
-        file changed / went (lm.changed)."""
+        """(buf, pos) of ns' byte ranges for read_small: from memory if kept, else the file (one read if close together,
+        else one each); (None, None) = file changed (lm.changed)."""
         lm, sizes = self.lm, ends - starts
         if lm.tracks[int(ns[0])].data is not None:
             pos = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
@@ -1329,7 +1275,7 @@ class TrackReader:
                                                                                 ends.tolist())]), pos
         at = fstarts + starts
         lo, hi, need = int(at.min()), int((at + sizes).max()), int(sizes.sum())
-        whole = hi - lo <= need + need // 4 + (256 << 10)  # (little in between: read it along)
+        whole = hi - lo <= need + need // 4 + (256 << 10)  # small gaps: read them along
         size = hi - lo if whole else need
         if self.buf is None or len(self.buf) < size:
             self.buf = np.empty(max(size, 1 << 20), np.uint8)
@@ -1360,7 +1306,7 @@ class TrackReader:
 
 
 def still_same(lm):
-    """The loaded file is still the one read (size + time); False (and lm.changed) once it isn't."""
+    """True while the loaded file is the one read (size + time); else False and lm.changed."""
     if getattr(lm, "changed", False):
         return False
     try:

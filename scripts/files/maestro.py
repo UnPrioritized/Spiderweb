@@ -18,26 +18,26 @@ import time
 from files import system
 from files.system import WINDOWS
 
-TESTED = "0.3.5"  # (the Maestro version Spiderweb was last checked with: skill maestro-update sets it)
+TESTED = "0.3.5"  # Maestro version last checked (skill maestro-update sets it)
 APP_ID = b"io.github.unprioritized.spiderweb"
 APP_NAME = b"Spiderweb"
 PORTS = 16
-LEAD = 0.05  # seconds early the player sends (Python may wake up this late and every note still keeps its time)
+LEAD = 0.05  # seconds early the player sends (Python may wake up late)
 OK = 0
 ERR_INVALID_ARG = -1
 ERR_DISABLED = -3
-NOTIFY_STOPPED = 1  # (its engine failed to restart)
-NOTIFY_DISABLED = 3  # (the user turned this program's profile off; 0.2.2 and older: or the whole API)
-DELAY_SETTLE_S = 1.2  # (just opened: its delay waited for at most this long after opening...)
-DELAY_STILL_S = 0.25  # (... until it held still this long)
-DELAY_SOON_S = 0.5  # (and never trusted sooner than this after opening)
-DELAY_GUESS_S = 0.1  # (never told: about what it was here, 2026-11-01: 112 ms)
+NOTIFY_STOPPED = 1  # its engine failed to restart
+NOTIFY_DISABLED = 3  # the user turned this program's profile off; 0.2.2 and older: the whole API
+DELAY_SETTLE_S = 1.2  # after opening: its delay waited for at most this long
+DELAY_STILL_S = 0.25  # until it holds still this long
+DELAY_SOON_S = 0.5  # and never trusted sooner than this after opening
+DELAY_GUESS_S = 0.1  # used when it gives none (about 112 ms here)
 DELAY_MOST_S = 1.0
-DRAIN_MOST_S = 1.5  # (longer = something's wrong with the clocks: never waited for)
+DRAIN_MOST_S = 1.5  # longer = the clocks are wrong: never waited for
 DRAIN_EXTRA_S = 0.005
-NOT_RUNNING_S = 3.0  # (sends refused this long = its engine is down, not restarting for a settings change)
+NOT_RUNNING_S = 3.0  # refused this long = engine down (a settings change restarts it)
 
-_CALL = ctypes.CFUNCTYPE  # (MAESTRO_CALL = __cdecl on Windows too)
+_CALL = ctypes.CFUNCTYPE  # the API's calling convention, also on Windows
 _LogFn = _CALL(None, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p)
 _NotifyFn = _CALL(None, ctypes.c_void_p, ctypes.c_uint32)
 _H, _R, _T = ctypes.c_void_p, ctypes.c_int32, ctypes.c_uint64
@@ -69,7 +69,7 @@ class _Core(ctypes.Structure):
     _fields_ = [("get_version", _CALL(ctypes.c_uint32)), ("last_error", _CALL(ctypes.c_char_p))]
 
 
-class _Realtime(ctypes.Structure):  # (maestro.realtime/1, the header's order)
+class _Realtime(ctypes.Structure):  # order as in the API header
     _fields_ = [("open", _CALL(_R, ctypes.POINTER(_App), ctypes.POINTER(_Params), ctypes.POINTER(_H))),
                 ("close", _CALL(None, _H)),
                 ("now", _CALL(_T)),
@@ -84,18 +84,17 @@ class _Realtime(ctypes.Structure):  # (maestro.realtime/1, the header's order)
                 ("show_settings", _CALL(_R, _H))]
 
 
-# (a name, not a literal in the call: the exe builder copies any library named in a find_library call into the
-# exe, and Maestro's library must never be shipped)
+# a name, not a literal: the exe builder must not ship Maestro's library
 _LIB_NAME = "maestro"
 
 
 def lib_path():
-    """Where Maestro's API library is, or None (Maestro not installed)."""
+    """Maestro's API library path, or None when not installed."""
     if WINDOWS:
         path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "maestro.dll")
         if not os.path.isfile(path):
             return None
-        # (the link's target: loaded from Maestro's own folder, its other libraries beside it)
+        # the link's target: its other libraries sit beside it
         try:
             return os.path.realpath(path)
         except OSError:
@@ -103,26 +102,26 @@ def lib_path():
     if sys.platform == "darwin":
         path = "/usr/local/lib/libmaestro.dylib"
         return path if os.path.isfile(path) else None
-    if not _found:  # (the search starts other programs: done once)
+    if not _found:  # a search starts other programs: done once
         import ctypes.util
         _found.append(ctypes.util.find_library(_LIB_NAME))
     return _found[0]
 
 
 _found = []
-_lib = None  # (lib, core, realtime) once loaded
+_lib = None
 
 
 def load():
-    """(lib, core, realtime tables), or raises OSError (not found / too old)."""
+    """Returns (lib, core, realtime); raises OSError if not found or too old."""
     global _lib
     if _lib is None:
         path = lib_path()
         if not path:
             raise OSError("not found")
         lib = ctypes.CDLL(path)
-        if not hasattr(lib, "maestro_get_interface"):  # (another program's library of that name, or a very old one:
-            raise OSError("too old")  # its AttributeError broke Settings → Sound, audit 2026-12-06 row 7)
+        if not hasattr(lib, "maestro_get_interface"):  # another program's library of that name, or a very old one
+            raise OSError("too old")  # a missing function would break Settings → Sound
         lib.maestro_get_interface.restype = ctypes.c_void_p
         lib.maestro_get_interface.argtypes = [ctypes.c_char_p]
         core = lib.maestro_get_interface(b"maestro.core/1")
@@ -135,8 +134,7 @@ def load():
 
 
 def version():
-    """Maestro's version, or None (not found / too old). Its API says only "0.2": on Windows the full "0.2.3" is read
-    from maestro.exe beside the library."""
+    """Maestro's full version (0.2.3) or None; the API gives only major.minor."""
     try:
         v = load()[1].get_version()
     except OSError:
@@ -147,8 +145,8 @@ def version():
 
 
 def gs_drum_part(ch, drums):
-    """GS "use for rhythm part": channel ch (0-15) plays drums (1) or an ordinary instrument (0)."""
-    part = 0x10 | (0 if ch == 9 else ch + 1 if ch < 9 else ch)  # (GS parts: 10 first, then 1-9, 11-16)
+    """GS sysex: channel ch (0-15) as drums (1) or an ordinary part (0)."""
+    part = 0x10 | (0 if ch == 9 else ch + 1 if ch < 9 else ch)  # GS part order: 10 first, then 1-9, 11-16
     body = [0x40, part, 0x15, drums]
     return bytes([0xF0, 0x41, 0x10, 0x42, 0x12] + body + [(128 - sum(body) % 128) % 128, 0xF7])
 
@@ -156,40 +154,40 @@ def gs_drum_part(ch, drums):
 class MaestroError(Exception):
     def __init__(self, disabled, why):
         super().__init__(why)
-        self.disabled = disabled  # (the user turned Spiderweb's profile off in Maestro)
+        self.disabled = disabled  # the user turned Spiderweb's profile off in Maestro
 
 
 class MaestroOut:
-    """One open Maestro engine. Messages carry their port in the top byte (as Kestrel's: channel group)."""
+    """One open Maestro engine; the port is the message's top byte, as in Kestrel."""
 
     lead = LEAD
 
     def __init__(self):
-        self.delay = 0.0  # (Maestro's own: a stamp sounds this much later; refresh)
+        self.delay = 0.0  # Maestro's own delay: a stamp sounds this much later
         _, self.core, self.rt = load()
-        self.log = _LogFn(self._on_log)  # (kept: ctypes frees a callback nobody holds)
+        self.log = _LogFn(self._on_log)  # kept alive: ctypes frees a callback nobody holds
         self.notify = _NotifyFn(self._on_notify)
         self.app = _App(struct_size=ctypes.sizeof(_App), app_id=APP_ID, app_name=APP_NAME, log=self.log)
         params = _Params(struct_size=ctypes.sizeof(_Params), num_ports=PORTS, notify=self.notify)
         self.h = _H()
-        self._open_lock = threading.Lock()  # (sends + close: _use)
-        self.messages = []  # (its log lines, the last few)
-        self.event = None  # (its last notify: 1 = engine stopped, 3 = turned off)
+        self._open_lock = threading.Lock()  # guards sends and close (see _use)
+        self.messages = []  # its last log lines
+        self.event = None
         r = self.rt.open(ctypes.byref(self.app), ctypes.byref(params), ctypes.byref(self.h))
         if r != OK:
             raise MaestroError(r == ERR_DISABLED, (self.core.last_error() or b"").decode("utf-8", "replace"))
         self._lock = threading.Lock()
-        self.tps = self.rt.ns_to_ticks(1_000_000_000)  # (its clock's ticks a second)
-        self.last = 0  # (latest stamp sent: a message sent "now" never comes before one queued earlier)
-        self.failed = None  # (a send Maestro refused: turned off / its engine stopped; since failed_at)
+        self.tps = self.rt.ns_to_ticks(1_000_000_000)
+        self.last = 0  # latest stamp sent: a message sent now never goes before it
+        self.failed = None  # the last refused send (Maestro off or its engine stopped); failed_at = when
         self.failed_at = 0.0
-        self.ons = 0  # (note-ons sent: "Overloaded" against its notes-a-second limit; a loaded MIDI's reader adds its own)
+        self.ons = 0  # note-ons the player sent (a loaded MIDI's reader counts its own), for the "Overloaded"
+        # notes-a-second check
         self.opened = time.perf_counter()
         self._sync()
 
     def problem(self):
-        """None, or what's wrong: "disabled" (the user turned Spiderweb's profile off in Maestro), "stopped"
-        (its engine failed to start, or kept refusing sends for NOT_RUNNING_S: a settings change restarts it)."""
+        """None, "disabled" (profile turned off in Maestro) or "stopped" (engine down)."""
         if self.event == NOTIFY_DISABLED or self.failed == ERR_DISABLED:
             return "disabled"
         if self.event == NOTIFY_STOPPED or (
@@ -198,17 +196,14 @@ class MaestroOut:
         return None
 
     def refresh(self):
-        """At each Play: Maestro's own delay read again (its settings may have changed it) and the clocks lined up.
-        Returns problem()."""
-        # (a send refused before this Play (Stop pressed while its settings restarted it) never counts: only refusals
-        # while playing do; it said "Maestro stopped" for a working Maestro, audit 2026-12-06 row 7)
+        """At each Play: re-read Maestro's delay and line up the clocks. Returns problem()."""
+        # refusals before this Play (Stop while its settings restarted it) don't count
         if self.failed is not None and self.failed != ERR_DISABLED:
             self.failed = None
         why = self.problem()
         if why:
             return why
-        # (0 until its sound starts, then it climbs for a moment: 48 -> 87 -> 112 ms here; just opened = waited until
-        # it holds still)
+        # 0 until its sound starts; then it climbs for a moment (48 -> 87 -> 112 ms seen)
         delay, since, until = 0, None, self.opened + DELAY_SETTLE_S
         while True:
             st = self.stats()
@@ -219,14 +214,14 @@ class MaestroOut:
             if now > until or (delay and now - since >= DELAY_STILL_S and now - self.opened > DELAY_SOON_S):
                 break
             time.sleep(0.02)
-        # (stamped this much early, the sound lands on the play line, user 2026-11-01: "noticeably delayed")
+        # stamps this much early so the sound lands on the play line (user 2026-11-01: "noticeably delayed")
         self.delay = min(delay / 1e6, DELAY_MOST_S) if delay else DELAY_GUESS_S
         self.lead = LEAD + self.delay
         self._sync()
         return None
 
     def _sync(self):
-        """Its clock against perf_counter: the closest of a few reads."""
+        """Maps its clock to perf_counter using the closest of 8 reads."""
         best = None
         for _ in range(8):
             a = time.perf_counter()
@@ -241,21 +236,21 @@ class MaestroOut:
 
     def _on_notify(self, user, what):
         self.event = what
-        if what not in (NOTIFY_STOPPED, NOTIFY_DISABLED):  # (its engine started again: earlier refusals are over)
+        if what not in (NOTIFY_STOPPED, NOTIFY_DISABLED):
             self.failed = None
 
     def stamp(self, when):
-        """perf_counter time the sound should be heard -> Maestro's clock (its own delay taken off)."""
+        """perf_counter time to sound -> Maestro's clock, minus its delay."""
         return int(self.m0 + (when - self.delay - self.p0) * self.tps)
 
     def _keep(self, at):
-        """at is the latest stamp sent so far? (the player and a loaded MIDI's reader send from two threads)"""
+        """Records at as the latest stamp sent (two threads send)."""
         with self._lock:
             if at > self.last:
                 self.last = at
 
     def _now_stamp(self):
-        """A message to sound now: never before what was sent ahead (a note-off at Stop after its note-on)."""
+        """Stamp for sound now: never before what was sent ahead."""
         with self._lock:
             return max(self.rt.now(), self.last)
 
@@ -267,8 +262,7 @@ class MaestroOut:
             self.failed, self.failed_at = r, time.perf_counter()
 
     def _use(self, fn, *args):
-        """fn(handle, *args) unless closed (None): close never frees the engine while a send is inside it (a playing
-        thread Stop didn't wait for used freed memory, audit 2026-12-06 row 7)."""
+        """fn(handle, *args), or None once closed; close waits for a send in progress."""
         with self._open_lock:
             if not self.h:
                 return None
@@ -291,7 +285,7 @@ class MaestroOut:
         self._sent(self._use(self.rt.send_short, (msg >> 24) & 15, msg & 0xFFFFFF, at))
 
     def send_raw(self, port, ptr, size, when=None):
-        """size bytes of MIDI messages (running status allowed) at ptr, onto port, at when (None = now)."""
+        """size bytes of MIDI messages at ptr onto port, at when (None = now)."""
         if when is None:
             at = self._now_stamp()
         else:
@@ -300,8 +294,8 @@ class MaestroOut:
         self._sent(self._use(self.rt.send_long, port & 15, ptr, size, at))
 
     def drum_parts(self, drums):
-        """Channel 10 on each port: drums (ports in `drums`) or an ordinary instrument (GS "use for rhythm part"),
-        as Built-in BASSMIDI / Kestrel play Spiderweb's own shapes; a loaded MIDI's ports keep their drums."""
+        """Channel 10 per port: drums for ports in `drums`, else an ordinary part; a loaded MIDI's ports keep their
+        own."""
         for port in range(PORTS):
             raw = gs_drum_part(9, 1 if port in drums else 0)
             buf = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)
@@ -311,10 +305,8 @@ class MaestroOut:
         pass
 
     def drain(self):
-        """Waits until everything sent ahead has started (at most lead). Maestro 0.2.2 and older played controller
-        messages at once (its "coalesce" setting, removed in 0.2.3), so an "all notes off" sent before then came
-        before a note sent ahead: that note rang forever (hunt 2026-11-01). Kept for those versions: its API can't
-        tell 0.2.2 from 0.2.3 (get_version = major.minor only)."""
+        """Waits until sent-ahead notes have started. Needed for Maestro 0.2.2 and older (they play controller messages
+        early: a note left ringing). Kept for all versions: the API can't tell 0.2.2 from 0.2.3."""
         if not self.h:
             return
         wait = (self.last - self.rt.now()) / self.tps
@@ -322,7 +314,7 @@ class MaestroOut:
             time.sleep(wait + DRAIN_EXTRA_S)
 
     def cancel(self):
-        """Stop: what was sent ahead plays first (Maestro can't drop it alone), so Stop's note-offs end it."""
+        """Stop: sent-ahead notes play out first (Maestro can't drop them), then Stop's note-offs end them."""
         self.drain()
 
     def stats(self):
@@ -333,12 +325,12 @@ class MaestroOut:
                 "nps_limit": st.nps_limit}
 
     def show_settings(self):
-        """Maestro's settings for Spiderweb's profile. True when it opened."""
+        """Opens Maestro's settings for Spiderweb's profile; True when it opened."""
         return self._use(self.rt.show_settings) == OK
 
     def close(self):
         if self.h:
-            self.drain()  # (what's queued is dropped by close: the last note-offs played first)
+            self.drain()  # drops queued sends, so wait for the last note-offs first
             with self._open_lock:
                 if self.h:
                     self.rt.notes_off(self.h)

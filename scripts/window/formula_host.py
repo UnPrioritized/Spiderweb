@@ -18,9 +18,10 @@ from notes.custom import baked_stroke, takes_formula
 from notes.pattern import (PATTERN_PRESETS, SHAPE_NAMES, SHAPE_PRESETS, baked_path, has_formula, loop_length,
                            new_pattern, new_shape, pattern_name, shape_name)
 
-STRAIGHT = [[0.0, 0.0], [1 / 3, 1 / 3], [2 / 3, 2 / 3], [1.0, 1.0]]  # a funnel curve's origin when given a shape
-DRAWER_SCALE = 0.01  # a drawer pattern's sizes: shares of the board, in 100ths
-BIG_PLAIN = 10_000  # Turn into plain curve: anchors asked about past this (big_ok)
+STRAIGHT = [[0.0, 0.0], [1 / 3, 1 / 3], [2 / 3, 2 / 3], [1.0, 1.0]]  # points a funnel curve gets when its shape is
+# first set
+DRAWER_SCALE = 0.01  # drawer pattern sizes: 100 = the whole board
+BIG_PLAIN = 10_000  # anchors past this are asked about first
 
 
 def layer_name(layer, p):
@@ -32,12 +33,13 @@ def step_name(layer, name):
               if layer == "pattern2" else "panel_pattern.pattern_step", name=name)
 
 
-MIX_CHOICES = (("top", "formula_host.mix_top"), ("turns", "formula_host.mix_turns"))  # a polygon's second pattern
+MIX_CHOICES = (("top", "formula_host.mix_top"), ("turns", "formula_host.mix_turns"))  # how a polygon's second pattern
+# mixes
 
 
 SYM_CHOICES = (("", "widgets.off"), ("mirror", "formula_host.mirrored"),
-               ("turn", "formula_host.turned"))  # a formula's symmetric halves (pattern.py)
-SHAPE_SYM_CHOICES = SYM_CHOICES + (("around", "formula_host.around"),)  # + Repeat around the centre (shapes only)
+               ("turn", "formula_host.turned"))  # symmetric halves choices
+SHAPE_SYM_CHOICES = SYM_CHOICES + (("around", "formula_host.around"),)  # shapes also get Around the centre
 
 
 def sym_label(mode):
@@ -45,14 +47,13 @@ def sym_label(mode):
 
 
 def sym_choices(layer):
-    """The Symmetric halves list for a layer: a shape also has Around the centre."""
+    """Symmetric halves choices for a layer (a shape adds Around the centre)."""
     return SHAPE_SYM_CHOICES if layer == "shape" else SYM_CHOICES
 
 
 def put_sym(p, mode):
-    """A formula's Symmetric halves set to mode ("mirror", "turn", "around" or None), in place. An edit by hand
-    follows: halves keep its first half; Around the centre starts again from the formula's first slice (the whole
-    drawn outline isn't one slice; my pick 2026-11-19), and leaving it drops the one slice (it isn't a whole)."""
+    """Sets a formula's symmetric halves (mode, or None) in place. Hand edits keep the first half. MY PICK 2026-11-19:
+    Around the centre restarts from the first slice; leaving it drops that slice."""
     if mode:
         p["sym"] = mode
     else:
@@ -61,7 +62,7 @@ def put_sym(p, mode):
     if not loop:
         return
     if mode == "around" or loop.get("slice"):
-        if p.get("x") or p.get("polar"):  # (back to the formula; one drawn without a formula keeps its outline)
+        if p.get("x") or p.get("polar"):  # formula: loop dropped, back to the formula; drawn outline kept
             p.pop("loop")
         else:
             loop.pop("slice", None)
@@ -72,8 +73,8 @@ def put_sym(p, mode):
 
 
 def set_loop_sym(loop, mode):
-    """A loop edited by hand (anchors + handles) with symmetric halves on / off; its first half stays. A closed
-    shape is mirrored across the line through its start ("flip", bezier.py)."""
+    """Mirrors / turns a hand-edited loop, its first half kept. A closed shape mirrors across its start line ("flip",
+    bezier.py)."""
     from notes.bezier import set_symmetry
     if mode == "mirror" and math.dist(loop["pts"][0], loop["pts"][-1]) < 1e-9:
         mode = "flip"
@@ -81,7 +82,7 @@ def set_loop_sym(loop, mode):
 
 
 def sym_menu(m, host, layer, picks):
-    """"Symmetric halves ▸" for the holders' shape / pattern (greyed when the first has none)."""
+    """Symmetric halves submenu for a layer, greyed when it has no formula."""
     p = (host.current() or {}).get(layer)
     sub = tk.Menu(m, tearoff=0)
     pick = picks[layer + "_sym"] = tk.StringVar(m, value=(p or {}).get("sym", ""))
@@ -92,44 +93,44 @@ def sym_menu(m, host, layer, picks):
 
 
 class FormulaHost:
-    """What every host shares; the others fill in where they differ."""
-    parent = None  # the window the Custom… window belongs to
+    """Shared by every host; the others override where they differ."""
+    parent = None  # window the Custom… window belongs to
     app = None
-    pattern_help = "pattern_dialog.help"  # (texts that say what a pattern's sizes are in)
+    pattern_help = "pattern_dialog.help"  # help text for what the sizes are in
     number_tip = "panel_pattern.number_tip"
-    sym_modes = ("mirror", "turn")  # symmetric halves a baked curve can get (a funnel's curves have none)
-    layers = ("shape", "pattern")  # the formulas it can have
+    sym_modes = ("mirror", "turn")  # halves a baked curve can get (funnels: none)
+    layers = ("shape", "pattern")
     plain_label = "roll_menu.turn_into_plain_curve"
-    asks_big = True  # Turn into plain curve asks first past BIG_PLAIN anchors (bake works on a copy)
-    held = False  # a point held in the Custom… window: the side panel catches up at its let go (67 ms a move with
-                  # Around the centre's 100 slices, hunt 2026-11-19; pattern_dialog.let_go_panel)
+    asks_big = True  # asks past BIG_PLAIN anchors; bakes copies first
+    held = False  # a point held in the Custom… window: the panel catches up on let go (67 ms a move with 100 slices;
+                  # let_go_panel)
 
     def targets(self):
-        """The holders the menu / window change."""
+        """Holders the menu / window change."""
         return []
 
     def fresh(self, holder, layer):
-        """{"k", maybe "scale"} for a formula newly put on holder."""
+        """{"k", "scale"}: start values for a new formula on holder."""
         return {"k": 1.0, "scale": 1.0}
 
     def placed(self, holder, layer, before):
-        """A formula was just put on holder (before: how it was)."""
+        """Called after a formula goes on holder; before = its old state."""
 
     def start_loops(self):
-        """Loops a new pattern starts with in Custom… (None: the pattern's own)."""
+        """Starting loops for a new pattern (None: the pattern's own)."""
         return None
 
     def spread(self):
-        """After a change: whatever has to follow the holders (a funnel's linked curves)."""
+        """After a change: what else must follow (funnel links)."""
 
     def begin(self, name):
-        """An undo step, before a change."""
+        """Opens the undo step, named name, before a change."""
 
     def changed(self, final=True):
-        """Show the change (final: done, not a live preview)."""
+        """final=False: live preview only."""
 
     def snapshot(self):
-        """How it is now, for restore / commit."""
+        """State now, for restore / commit."""
         return [(h, copy.deepcopy(h)) for h in self.targets()]
 
     def restore(self, snap):
@@ -139,17 +140,17 @@ class FormulaHost:
         self.changed()
 
     def commit(self, snap, name):
-        """The changes since snap as one undo step."""
+        """Makes the changes since snap one undo step."""
 
     def loop_length(self, holder, pat, layer="pattern"):
-        """One loop of the pattern on holder, in the pattern's own sizes (keys), 0 if it can't be worked out."""
+        """One loop of the pattern in its own sizes (keys); 0 if it can't be worked out."""
         try:
             return loop_length(dict(holder, pattern=pat)) / pat.get("scale", 1.0)
         except (ValueError, ZeroDivisionError, KeyError, IndexError):
             return 0.0
 
     def bake(self, holder):
-        """Turn into plain curve: the formulas become ordinary anchors and handles."""
+        """Formulas become plain anchors and handles, in place."""
         pts, sharp, sym = baked_path(holder, holder["pts"], self.sym_modes)
         for key in ("shape", "pattern", "sym", "rev"):
             holder.pop(key, None)
@@ -174,7 +175,7 @@ class FormulaHost:
         return new
 
     def set_formula(self, layer, preset, saved=None):
-        """A preset (None: none) or a saved one (pattern_dialog.load_patterns) on every holder."""
+        """Puts a preset or saved formula on every holder (None: removes it)."""
         tgts = self.targets()
         if not tgts:
             return
@@ -184,7 +185,7 @@ class FormulaHost:
             name = SHAPE_NAMES[preset] if layer == "shape" else pattern_name({"preset": preset})
         else:
             name = None
-        if layer == "pattern2":  # (only on top of a first pattern)
+        if layer == "pattern2":  # holders with a first pattern only
             tgts = [h for h in tgts if h.get("pattern")]
             if not tgts:
                 return
@@ -192,7 +193,7 @@ class FormulaHost:
         for h in tgts:
             if preset is None and not saved:
                 h.pop(layer, None)
-                if layer == "pattern" and h.get("pattern2"):  # (the second moves up)
+                if layer == "pattern" and h.get("pattern2"):  # the second pattern moves up
                     h["pattern"] = h.pop("pattern2")
                 if not h.get("pattern2"):
                     h.pop("mix", None)
@@ -208,7 +209,7 @@ class FormulaHost:
         self.changed()
 
     def set_mix(self, mix):
-        """A polygon's second pattern: "top" (on top of the first) or "turns" (sides take turns)."""
+        """Mix for a polygon's second pattern: "top" (over the first) or "turns" (sides take turns)."""
         tgts = [h for h in self.targets() if h.get("pattern2") and h.get("mix") != mix]
         if not tgts:
             return
@@ -218,8 +219,8 @@ class FormulaHost:
         self.changed()
 
     def set_sym(self, layer, mode):
-        """Symmetric halves of every holder's shape / pattern: "mirror", "turn" or None (off). One edited by hand
-        gets them too (its first half stays)."""
+        """Symmetric halves on every holder's shape / pattern: "mirror", "turn" or None. Hand-edited ones keep their
+        first half."""
         tgts = [h for h in self.targets() if h.get(layer) and h[layer].get("sym") != mode]
         if not tgts:
             return
@@ -229,7 +230,7 @@ class FormulaHost:
         self.spread()
         self.changed()
         if mode == "around" and getattr(self.app, "tips", None):
-            self.app.tips.show("around", wait=True)  # (the first time: what it does)
+            self.app.tips.show("around", wait=True)  # first time only: shows the Around the centre tip
 
     def with_formula(self):
         return [h for h in self.targets() if has_formula(h)]
@@ -249,9 +250,9 @@ class FormulaHost:
         tgts = self.with_formula()
         if not tgts:
             return
-        self.app.busy(tr("panel_pattern.baking"))  # (thousands of loops take seconds)
+        self.app.busy(tr("panel_pattern.baking"))  # thousands of loops take seconds
         try:
-            if self.asks_big:  # (baked on copies first: a huge result is asked about before anything changes)
+            if self.asks_big:  # bakes copies first: a huge result is asked about before any change
                 news = [copy.deepcopy(h) for h in tgts]
                 for c in news:
                     self.bake(c)
@@ -270,8 +271,8 @@ class FormulaHost:
             self.app.busy(None)
 
     def big_ok(self, n):
-        """True = go ahead. More than BIG_PLAIN anchors are asked about (user, 2026-10-07): a curve that big is slow
-        to show while it's selected. "Don't ask again" is remembered like big_ask's."""
+        """True = go ahead. Asks past BIG_PLAIN anchors (user 2026-10-07: slow to show when selected); "Don't ask again"
+        is remembered."""
         from window.big_ask import dialog
         if n <= BIG_PLAIN or "plain" in self.app.big_skip:
             return True
@@ -291,9 +292,8 @@ class FormulaHost:
 
 
 def formula_menu(m, host, picks):
-    """"Formula ▸" for host's holders: the shape of the curve and the pattern along it, taking them off, or making
-    them plain anchors and handles. The dots show the first holder's. picks: a dict that keeps the dots' variables
-    (they must live as long as the menu)."""
+    """Formula submenu for host's holders. The dots show the first holder's; picks keeps their variables alive while the
+    menu is open."""
     from window.pattern_dialog import load_patterns
     h = host.current() or {}
     sub = tk.Menu(m, tearoff=0)
@@ -307,9 +307,9 @@ def formula_menu(m, host, picks):
         pat = h.get(layer) or {}
         if not pat:
             now = "none"
-        elif pat.get("name"):  # a saved one
+        elif pat.get("name"):  # saved formula
             now = "saved:" + pat["name"]
-        else:  # a preset (edited by hand: none of the list any more)
+        else:  # preset, or hand-edited (not in the list)
             now = "" if pat.get("loop") else pat.get("preset", "")
         pick = picks[layer] = tk.StringVar(m, value=now)
         menu = tk.Menu(sub, tearoff=0)
@@ -323,18 +323,18 @@ def formula_menu(m, host, picks):
         saved = load_patterns("shape" if layer == "shape" else "pattern")
         if saved:
             menu.add_separator()
-        for item in reversed(saved):  # (newest first, user 2026-10-14)
+        for item in reversed(saved):  # newest first (user 2026-10-14)
             menu.add_radiobutton(label=item["name"], value="saved:" + item["name"], variable=pick,
                                  command=lambda l=layer, it=item: host.set_formula(l, None, it))
         menu.add_separator()
         sym_menu(menu, host, layer, picks)
-        if layer == "pattern2":  # how it mixes with the first; only once there's a first pattern
+        if layer == "pattern2":  # mix with the first; needs a first pattern
             mix = picks["mix"] = tk.StringVar(m, value=h.get("mix", "top"))
             mm = tk.Menu(menu, tearoff=0)
             for value, key in MIX_CHOICES:
                 mm.add_radiobutton(label=tr(key), value=value, variable=mix, command=lambda v=value: host.set_mix(v))
             menu.add_cascade(label=tr("formula_host.mix"), menu=mm, state="normal" if pat else "disabled")
-        on = layer != "pattern2" or any(t.get("pattern") for t in host.targets())  # (any selected one can take it)
+        on = layer != "pattern2" or any(t.get("pattern") for t in host.targets())  # any selected holder can take it
         sub.add_cascade(label=label, menu=menu, state="normal" if on else "disabled")
     sub.add_separator()
     on = "normal" if host.with_formula() else "disabled"
@@ -346,7 +346,7 @@ def formula_menu(m, host, picks):
 # ---------------------------------------------------------------- the piano roll's curve shapes
 
 class AppHost(FormulaHost):
-    """Holders in the piano roll's shapes: undo steps are the main window's."""
+    """Piano roll shapes; undo steps go to the main window."""
 
     def __init__(self, app):
         self.app = self.parent = app
@@ -378,11 +378,11 @@ class RollHost(AppHost):
 
     def fresh(self, holder, layer):
         roll = self.app.roll
-        return {"k": roll.sy / roll.sx if roll.sx else 0.25, "scale": 1.0}  # as the piano roll looks now
+        return {"k": roll.sy / roll.sx if roll.sx else 0.25, "scale": 1.0}  # k from the piano roll's current look
 
     def bake(self, sh):
         from notes.pattern import bake_shape
-        bake_shape(sh)  # (a line / an arc becomes a curve)
+        bake_shape(sh)  # a line / arc becomes a curve
 
 
 
@@ -401,10 +401,10 @@ class DrawerHost(FormulaHost):
         return [d.strokes[d.sel]] if d.sel is not None and takes_formula(d.strokes[d.sel]) else []
 
     def fresh(self, holder, layer):
-        return {"k": 1.0, "scale": DRAWER_SCALE}  # (the board is square on screen)
+        return {"k": 1.0, "scale": DRAWER_SCALE}  # the board is square on screen
 
     def bake(self, holder):
-        new = baked_stroke(holder, self.sym_modes)  # (a line / polyline / arc becomes a curve)
+        new = baked_stroke(holder, self.sym_modes)  # line, polyline or arc becomes a curve
         holder.clear()
         holder.update(new)
 
@@ -412,7 +412,7 @@ class DrawerHost(FormulaHost):
         self.drawer.push_undo()
 
     def mirror(self):
-        d = self.drawer  # (Mirror: the strokes linked with it follow)
+        d = self.drawer  # linked strokes follow the Mirror
         if d.sel is not None and not getattr(self, "putting_back", False):
             d.mirror_from([d.sel])
 
@@ -424,13 +424,13 @@ class DrawerHost(FormulaHost):
         return self.drawer.snap(), super().snapshot()
 
     def restore(self, snap):
-        d = self.drawer  # (the coloured areas as they were too: changed() may have moved them while trying; they
-        # match the strokes put back, so nothing to settle)
+        d = self.drawer  # also restores the coloured areas (changed() may have moved them); they match, so nothing to
+        # settle
         strokes, d.areas = json.loads(snap[0])
         d._settled = None
         holders = {id(h) for h, _ in snap[1]}
-        for k, st in enumerate(strokes[:len(d.strokes)]):  # (the other strokes exactly as they were: a copy edited
-            if id(d.strokes[k]) not in holders:  # on its own isn't made the mirror image again)
+        for k, st in enumerate(strokes[:len(d.strokes)]):  # other strokes come back as they were
+            if id(d.strokes[k]) not in holders:  # the edited ones are not mirrored again
                 d.strokes[k] = st
         self.putting_back = True
         try:
@@ -447,10 +447,9 @@ class DrawerHost(FormulaHost):
 # ---------------------------------------------------------------- the picked stroke of a custom shape on the roll
 
 class StrokeHost(FormulaHost):
-    """The picked stroke of the selected custom shape on the piano roll (a live shape's, or any drawing's): a line,
-    polyline, arc or curve. Its formulas live in the shape's box (u, v) like a drawer stroke's, but they're put on as
-    the piano roll looks (a pattern's sizes in keys at the time), and grow with the shape after that. Its box is
-    fitted round the stroke as it looks after each change."""
+    """The picked stroke of the selected custom shape on the piano roll (line, polyline, arc or curve). Formulas live in
+    the shape's box (u, v), put on as the roll looks, then grow with the shape; the box is refitted after each
+    change."""
 
     def __init__(self, app):
         self.app = self.parent = app
@@ -464,7 +463,7 @@ class StrokeHost(FormulaHost):
         return [got[0]["strokes"][got[1]]] if got else []
 
     def fresh(self, holder, layer):
-        """As a curve on the piano roll would get it (round as it looks, sizes in keys), moved into the box."""
+        """Start values as a roll curve gets them (keys), moved into the box."""
         from notes.custom import frame_to_uv
         from notes.pattern import moved_formulas
         roll, got = self.app.roll, self.picked()
@@ -503,7 +502,7 @@ class StrokeHost(FormulaHost):
         self.app.sync_panel()
 
     def bake(self, holder):
-        new = baked_stroke(holder, self.sym_modes)  # (a line / polyline / arc becomes a curve)
+        new = baked_stroke(holder, self.sym_modes)
         holder.clear()
         holder.update(new)
 
@@ -511,9 +510,8 @@ class StrokeHost(FormulaHost):
 # ---------------------------------------------------------------- a funnel's curves (in their boxes: funnel.py)
 
 class FunnelHost(FormulaHost):
-    """The highlighted curves of the selected funnel. Shapes are laid out in the curve's box as it is (so Slow start
-    is x² from the start to the wall end, like the old curve formulas); patterns as the piano roll looks. Linked
-    curves get the same formulas (turned end to end: they run from the other end)."""
+    """Highlighted curves of the selected funnel. Shapes lay out in the curve's box (Slow start = x² from start to wall
+    end); patterns as the roll looks. Linked curves get the same, turned end to end."""
     sym_modes = ()
 
     def __init__(self, roll):
@@ -544,21 +542,20 @@ class FunnelHost(FormulaHost):
             return {"k": 1.0, "scale": 1.0}
         kk = roll.sy / roll.sx
         _, (ub, up), (vb, vp) = box
-        lu, lv = math.hypot(ub / kk, up), math.hypot(vb / kk, vp)  # the box's sides on screen, in keys
+        lu, lv = math.hypot(ub / kk, up), math.hypot(vb / kk, vp)  # box sides on screen, in keys
         if lu < 1e-9 or lv < 1e-9:
             return {"k": 1.0, "scale": 1.0}
         return {"k": lv / lu, "scale": 1 / lv}
 
     def placed(self, holder, layer, before):
-        if not has_formula(before):  # linked curves turned end to end run from their end
+        if not has_formula(before):  # linked, flipped curves run from their other end
             holder["rev"] = bool(holder.get("link") is not None and holder.get("flip"))
-        if layer == "shape" and not before.get("shape"):  # the shape is laid along a straight line from A to B
+        if layer == "shape" and not before.get("shape"):  # shape starts as a straight line A to B
             holder["pts"] = [list(p) for p in STRAIGHT]
             holder["sharp"] = []
 
     def spread(self):
-        """Linked curves that aren't highlighted become the same too (formulas, and the points: a shape's straight
-        origin, Turn into plain curve)."""
+        """Unhighlighted linked curves get the same too (formulas and points)."""
         from notes.funnel import partners, set_shape, turned_curve
         sh, curves = self.found()
         if not sh:
@@ -589,7 +586,7 @@ class FunnelHost(FormulaHost):
 
     def bake(self, holder):
         super().bake(holder)
-        holder["pts"][0], holder["pts"][-1] = [0.0, 0.0], [1.0, 1.0]  # (a funnel curve runs from A to B)
+        holder["pts"][0], holder["pts"][-1] = [0.0, 0.0], [1.0, 1.0]  # funnel curve: from corner A to corner B
         n = anchor_count(holder["pts"])
         holder["sharp"] = [a for a in holder["sharp"] if 0 < a < n - 1]
 
@@ -597,14 +594,12 @@ class FunnelHost(FormulaHost):
 # ---------------------------------------------------------------- a polygon's sides (polygon.py)
 
 class PolygonHost(AppHost):
-    """The selected polygons: the holders are their settings (sh["polygon"]), whose shape every side becomes (from its
-    corner to the next) and whose pattern is laid along every side (their strokes are made again after each change).
-    A pattern's sizes: hundredths of the polygon's height, so it grows with it; round as the piano roll looks when
-    it's put on."""
+    """Selected polygons: their settings (sh["polygon"]) give every side its shape and pattern. Pattern sizes are
+    hundredths of the polygon's height."""
     pattern_help = "pattern_dialog.help_polygon"
     number_tip = "panel_pattern.number_tip_polygon"
-    asks_big = False  # (bake changes the polygon's shape, not the holder; the baked curve has few anchors)
-    layers = ("shape", "pattern", "pattern2")  # (a second pattern: on top of the first, or sides taking turns)
+    asks_big = False  # bake changes the shape, not the holder
+    layers = ("shape", "pattern", "pattern2")  # second pattern: on top of the first, or sides take turns
 
     def targets(self):
         return [sh["polygon"] for sh in self.app.polygon_shapes()]
@@ -619,7 +614,7 @@ class PolygonHost(AppHost):
         return {"k": uv_k(sh["pts"], k) if sh else 1.0, "scale": DRAWER_SCALE}
 
     def placed(self, holder, layer, before):
-        if layer in ("pattern", "pattern2") and not before.get(layer):  # (every side gets all the loops, to start)
+        if layer in ("pattern", "pattern2") and not before.get(layer):  # new pattern: every side gets all the loops
             holder[layer]["each"] = True
 
     def changed(self, final=True):
@@ -629,9 +624,7 @@ class PolygonHost(AppHost):
         super().changed(final)
 
     def loop_length(self, holder, pat, layer="pattern"):
-        """One loop along a side (Each piece) or round the whole outline (Across all), in hundredths: along the
-        sides the pattern really runs on (a second pattern On top: the first one's outline; Taking turns: every
-        other side)."""
+        """Length of one loop in hundredths: one side (Each piece) or the whole outline (Across all)."""
         from notes.pattern import pattern_paths, shape_paths
         from notes.polygon import MOST_SIDE, polygon_strokes, side_paths
         k, scale = pat.get("k", 1.0), pat.get("scale", 1.0)
@@ -652,9 +645,8 @@ class PolygonHost(AppHost):
         return (lengths[0] if pat.get("each") else sum(lengths)) / pat.get("loops", 1.0) / scale
 
     def bake(self, holder):
-        """Turn into plain curve: the polygon's outline as it is now (pattern and all) becomes a plain curve with as
-        few anchors as follow it closely (like the piano roll's curves; every drawn point kept was thousands, slow
-        and useless to edit); a side without formulas stays a plain polyline. No longer a polygon (settings go)."""
+        """Bakes the outline, pattern and all, into a plain curve with few anchors; formula-less sides stay
+        polylines."""
         from notes.custom import baked_stroke
         from notes.pattern import POLYGON_BAKE_SHARE
         sh = self.shape_of(holder)

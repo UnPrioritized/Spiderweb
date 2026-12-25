@@ -42,16 +42,16 @@ from window.widgets import ShortLabel, Tooltip, bind_class_owned, remember_place
 BLACK = (1, 3, 6, 8, 10)
 KEY_HELD = "#7aa7f0"
 KEY_WHITE, KEY_BLACK = "#e8eaee", "#101215"
-OUT_WHITE, OUT_BLACK = "#9a9fa6", "#30343a"  # keys the letters don't reach now: greyed (user)
-METER_KEY, METER_BEATS = 33, 4.0  # the note meter: notes a second while an A1 is held (the first 4 beats)
-METER_MS = 250  # ... counted this long after the sound last changed
-METER_TOP = 6  # ... its bar goes to 10^6 notes a second (along a log scale)
-METER_POLL_MS, METER_SLOW = 50, 3  # ... the count (in the background) looked for this often; "…" after this many looks
+OUT_WHITE, OUT_BLACK = "#9a9fa6", "#30343a"  # keys the letters don't reach: greyed (user)
+METER_KEY, METER_BEATS = 33, 4.0  # notes a second while A1 is held, over the first beats
+METER_MS = 250  # ms after the sound last changed
+METER_TOP = 6  # bar's top: 10^6 notes a second, log scale
+METER_POLL_MS, METER_SLOW = 50, 3  # poll ms; "…" shown after METER_SLOW looks
 METER_JOBS = ThreadPoolExecutor(max_workers=1)
 
 
 def meter_count(sh, ppq, wanted):
-    """(In the background) the notes the meter's shape starts in its first METER_BEATS (0 when no longer wanted)."""
+    """Notes starting in the first METER_BEATS; 0 when no longer wanted."""
     if not wanted():
         return 0
     notes, _ = shape_notes_tracks(sh, ppq, 128)
@@ -59,19 +59,17 @@ def meter_count(sh, ppq, wanted):
     return int(np.count_nonzero(starts < METER_BEATS * ppq))
 LOOK = {"bg": PIC, "grid": GRID, "outside": "#1b1f24", "notes": "#34507e", "hint": DIM, "repeat": MID,
         "names": "#1f2328", "names_dim": 0.6, "text": DIM, "edge": EDGE, "box": DIM, "point": PIC}
-# the computer keyboard's letters playing the keys from C up (like many music programs: the middle row = white keys,
-# the row above = black ones); Z / X = an octave down / up
+# computer keyboard letters from C up: middle row white keys, row above black; Z / X = octave down / up
 LETTERS = ("a", "w", "s", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p", "semicolon")
-NO_LETTERS = 0x4 | (0x20000 if sys.platform == "win32" else 0x18 if sys.platform == "darwin" else 0x8)  # (Ctrl or
-# Alt held: a shortcut, not a key; Mac: Command or Option, untested)
-WIDE, TALL = 1200, 820  # the window's biggest size when it opens (about a big synth's own; user: it grew past the screen)
-LETTER_CHECK_MS = 100  # while a letter is held: how often we ask if it's still down (its let-go can get lost)
+NO_LETTERS = 0x4 | (0x20000 if sys.platform == "win32" else 0x18 if sys.platform == "darwin" else 0x8)  # Ctrl / Alt
+# held = a shortcut, not a key (Mac: Command / Option, untested)
+WIDE, TALL = 1200, 820  # biggest size when it opens (user: it grew past the screen)
+LETTER_CHECK_MS = 100  # ms: how often a held letter is checked (its let-go can get lost)
 
 
 def key_down(code):
-    """Whether the key with this key code (a key event's keycode) is still held down, asked of the keyboard itself:
-    True / False, or None when we can't tell (not Windows). Its let-go never reaches us while the window is being
-    moved (Windows keeps it). Untested under WINE (system.WINE)."""
+    """Key code: True / False = held, None = unknown (not Windows); let-go is lost while the window moves. Untested
+    under WINE."""
     if sys.platform != "win32":
         return None
     try:
@@ -82,14 +80,14 @@ def key_down(code):
 
 
 class SynthPane(FxPane):
-    """The effects pane on the synth window's one note (see the top), in the dark look."""
+    """The effects pane on the synth's one note, in the dark look."""
 
     LOOK = LOOK
 
     def __init__(self, win, hz):
         self.hz = hz
         super().__init__(win)
-        self.edge = -1  # (no top edge to drag: the pane fills the window)
+        self.edge = -1  # no top edge to drag: the pane fills the window
 
     def colour(self, name):
         return bright(super().colour(name))
@@ -98,21 +96,20 @@ class SynthPane(FxPane):
         return mix(colour, PIC, by)
 
     def play_x(self):
-        return None  # (no song here: no play line)
+        return None  # no play line here (no song)
 
     def span(self):
-        return self.hz.fx.span()  # (a new line goes over all the real notes, as in the Hz bass window)
+        return self.hz.fx.span()  # new lines span all the real notes, as in the Hz bass window
 
     def on_wheel(self, e):
-        pass  # (always fitted to the window)
+        pass  # the view is always fitted: no wheel zoom
 
     def new_from(self, kind):
-        """(user: a synth's lines go with each note) an envelope once per note, a repeating shape restarting at each
-        note."""
+        """Envelopes once per note, other shapes restart at each note (user: lines go with each note)."""
         return "note" if kind in ENVELOPES else "restart"
 
     def put(self, name):
-        """An effect put on here: once per note, lasting the note shown (user: a synth's lines go with each note)."""
+        """An effect put here: once per note, lasting the note shown (user: lines go with each note)."""
         win = self.win
         before = self.state()
         every = win.note_len()
@@ -122,7 +119,7 @@ class SynthPane(FxPane):
         win.commit_fx(before)
 
     def live_spot(self, name, u, gone):
-        """As FxPane's; lines playing all the way from the shape's start: u beats in (while it's in view)."""
+        """As FxPane's, but lines playing from the shape's start are read u beats in."""
         win = self.win
         if win.froms.get(name) or name.endswith(AMOUNT):
             return super().live_spot(name, u, gone)
@@ -137,7 +134,7 @@ class SynthPane(FxPane):
         c, win, s = self.canvas, self.win, self.s
         if c.winfo_width() < 50:
             return
-        h, end = c.winfo_height(), win.note_len()  # where the key is held, and let go
+        h, end = c.winfo_height(), win.note_len()
         font = ("Segoe UI", 7)
         c.create_text(win.x_of(0.0) + 3 * s, h - 4 * s, text=tr("hz.synth_held"), anchor="sw", fill="#7f9ee0",
                       font=font)
@@ -146,7 +143,7 @@ class SynthPane(FxPane):
 
 
 class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.Toplevel):
-    """The window (one per Hz bass window: hz.synth_win). The pane's `win`: its lines are the Hz bass window's."""
+    """The synth window, one per Hz bass window; its lines are the Hz bass window's."""
 
     def __init__(self, hz):
         super().__init__(hz)
@@ -154,21 +151,21 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         s = self.s
         self.title(tr("hz.synth_title"))
         self.show_title()
-        names_h = round(8 * s) + len(ROWS) * round(15 * s)  # (the pane tall enough for all the effects' names)
+        names_h = round(8 * s) + len(ROWS) * round(15 * s)  # pane height: room for every effect name
         self.minsize(round(400 * s), round(260 * s))
         self.kb_w = hz.kb_w
         self.sx, self.t0 = 100.0, 0.0
         self.tool, self.pencil, self.live = hz.tool, hz.pencil, hz.live
-        self.holding = {}  # the keys held: "mouse" or a letter (keysym) -> its key (several together, as a synth)
-        self.codes = {}  # ... a letter's key code (letter_check)
-        self.letter_up = {}  # a letter let go: its key stops a moment later unless it's pressed again (repeating)
-        self.kb_base = getattr(self.app, "hz_kb_base", 24)  # the key the letter A plays (C1; Hz bass is low)
-        self.shown = None  # what the pane was drawn for (refresh)
-        self.meter_job, self.meter_for = None, None  # the note meter: waiting to be counted, counted for
-        self.meter_asked, self.meter_poll = None, None  # ... being counted for (in the background), looking for it
+        self.holding = {}  # keys held: "mouse" or a letter's keysym -> its key
+        self.codes = {}  # a letter's key code
+        self.letter_up = {}  # a let-go letter: its key stops later unless pressed again (key repeat)
+        self.kb_base = getattr(self.app, "hz_kb_base", 24)  # key the letter A plays (C1)
+        self.shown = None  # what the pane was drawn for
+        self.meter_job, self.meter_for = None, None  # meter's waiting job and the sound it counted for
+        self.meter_asked, self.meter_poll = None, None  # sound being counted in the background; poll job
         styles(self)
         self.configure(background=BG)
-        top = self.top_row = tk.Frame(self, background=BG)  # the big tabs, the preset bar, the note meter
+        top = self.top_row = tk.Frame(self, background=BG)
         top.pack(fill="x", padx=round(8 * s), pady=(round(8 * s), 0))
         self.page = tk.StringVar(value="knobs")
         self.tab_buttons = {}
@@ -191,12 +188,13 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         bottom.pack(side="bottom", fill="x")
         self.says = ttk.Label(bottom, text="", style="Synth.Dim.TLabel")
         self.says.pack(side="right", padx=(10, 0))
-        self.status = ShortLabel(bottom, text="", style="Synth.Dim.TLabel")  # (too long: "…" + the whole in a tip)
+        self.status = ShortLabel(bottom, text="", style="Synth.Dim.TLabel")  # too long: cut to "…", full text in a tip
         self.status.pack(side="left", fill="x", expand=True)
         self.piano = tk.Canvas(self, background=BG, highlightthickness=0, height=round(70 * s))
         self.piano.pack(side="bottom", fill="x", padx=round(8 * s), pady=(round(4 * s), 0))
-        self.knobs_box = ttk.Frame(self, style="Synth.TFrame")  # (the Knobs tab: scrolls when the boxes don't fit,
-        kc = self.knobs_canvas = tk.Canvas(self.knobs_box, highlightthickness=0, bd=0, bg=BG)  # e.g. a small screen)
+        self.knobs_box = ttk.Frame(self, style="Synth.TFrame")  # Knobs tab: scrolls when the boxes don't fit (small
+        # screens).
+        kc = self.knobs_canvas = tk.Canvas(self.knobs_box, highlightthickness=0, bd=0, bg=BG)
         self.knobs_bar = ttk.Scrollbar(self.knobs_box, orient="vertical", command=kc.yview,
                                        style="Synth.Vertical.TScrollbar")
         kc.configure(yscrollcommand=self.knobs_bar.set)
@@ -208,9 +206,9 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         self.bind("<MouseWheel>", self.knobs_wheel, add="+")
         self.fx = SynthPane(self, hz)
         self.build_knobs(self.knobs)
-        self.rack_box = ttk.Frame(self, padding=(10, 4, 10, 8), style="Synth.TFrame")  # (the Effects tab)
+        self.rack_box = ttk.Frame(self, padding=(10, 4, 10, 8), style="Synth.TFrame")
         self.build_rack(self.rack_box)
-        self.mod_box = ttk.Frame(self, style="Synth.TFrame")  # (the MOD tab: scrolls when too short, as the Knobs tab)
+        self.mod_box = ttk.Frame(self, style="Synth.TFrame")  # MOD tab scrolls when too short
         mc = self.mod_canvas = tk.Canvas(self.mod_box, highlightthickness=0, bd=0, bg=BG)
         self.mod_bar = ttk.Scrollbar(self.mod_box, orient="vertical", command=mc.yview, style="Synth.Vertical.TScrollbar")
         mc.configure(yscrollcommand=self.mod_bar.set)
@@ -220,8 +218,8 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         mc.bind("<Configure>", lambda e: self.fit_mod())
         self.mod_page.bind("<Configure>", lambda e: self.after_idle(self.fit_mod))
         self.build_mod(self.mod_page)
-        self.build_macros(self)  # (the macro strip: under the warning line on the OSC and FX tabs)
-        self.build_mod_names(self.macro_box.body, MACROS + 1)  # (... with the MOD tab's sources, to link them)
+        self.build_macros(self)  # macro strip: shown on the Knobs and Effects tabs
+        self.build_mod_names(self.macro_box.body, MACROS + 1)  # also the MOD tab's sources, to link them
         self.canvas = self.fx.canvas
         self.canvas.config(takefocus=True)
         self.canvas.bind("<Configure>", lambda e: self.redraw())
@@ -242,56 +240,56 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
             c.bind(key, lambda e: (not self.fx.drag and self.fx.copy_points() and (self.hz.copied(None),
                                                                                    self.fx.delete_selected()), "break")[1])
         for key in ("<Control-v>", "<Control-V>"):
-            c.bind(key, lambda e: (not self.fx.drag and self.fx.paste_points(), "break")[1])  # (nothing while held)
+            c.bind(key, lambda e: (not self.fx.drag and self.fx.paste_points(), "break")[1])  # no paste during a drag
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.show_page()
-        tag = f"SynthLetters{id(self)}"  # (a letter that plays a key, typed in a number box: the number taken, the
-        for e in self.boxes_typed(self):  # key plays; user)
+        tag = f"SynthLetters{id(self)}"  # letter keys typed in number boxes play their key
+        for e in self.boxes_typed(self):  # the number is taken and the key plays (user)
             e.bindtags((tag,) + e.bindtags())
         bind_class_owned(self, tag, "<KeyPress>", self.box_letter)
-        self.update_idletasks()  # (a synth's size (user: it grew past the screen): as the knobs need, at most
-        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()  # WIDE x TALL and the screen less its taskbar;
-        w = min(max(round(1000 * s), self.knobs.winfo_reqwidth()), round(WIDE * s), sw - 40)  # the boxes in more
-        w = min(max(w, self.least_width()), sw - 40)  # rows then, and the Knobs tab scrolls)
+        self.update_idletasks()  # size: the knobs' need, at most WIDE x TALL and the screen less its taskbar (user: it
+        # grew past the screen).
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w = min(max(round(1000 * s), self.knobs.winfo_reqwidth()), round(WIDE * s), sw - 40)
+        w = min(max(w, self.least_width()), sw - 40)  # narrower than the boxes need: rows wrap, the Knobs tab scrolls.
         self.fit_least()
         self.lay_boxes(w - 20)
         self.update_idletasks()
         tw, th = (max(f(b) for b in self.tab_buttons.values()) for f in (tk.Misc.winfo_reqwidth, tk.Misc.winfo_reqheight))
-        for b in self.tab_buttons.values():  # (the big tabs all one size: the biggest one's, user)
+        for b in self.tab_buttons.values():  # all big tabs one size: the biggest one's (user)
             b.config(width=tw, height=th)
             b.pack_propagate(False)
         need = self.winfo_reqheight() - kc.winfo_reqheight() + self.knobs.winfo_reqheight()
         h = min(max(need, names_h + round(160 * s)), round(TALL * s), sh - 120)
-        self.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h - 80) // 2)}")  # (in the screen's middle)
-        remember_place(self, "synth")  # (or where it was last, as big)
+        self.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h - 80) // 2)}")
+        remember_place(self, "synth")  # or where it was last
         dark_title(self)
 
     def pick_page(self, key):
-        """A big tab clicked."""
         self.page.set(key)
         self.show_page()
 
     def show_page(self):
-        """The Knobs, the Effects, the MOD or the Lines tab shown (its big tab lit)."""
+        """Shows the picked tab (its big tab lit)."""
         pages = {"knobs": self.knobs_box, "effects": self.rack_box, "mod": self.mod_box, "lines": self.canvas}
         for key, w in pages.items():
             self.tab_buttons[key].picked(key == self.page.get())
             if key != self.page.get():
                 w.pack_forget()
         self.macro_box.pack_forget()
-        if self.page.get() in ("knobs", "effects"):  # (the macros' strip: over the OSC and FX tabs, so knobs on both
-            # can be linked)
+        if self.page.get() in ("knobs", "effects"):  # macro strip on the Knobs and Effects tabs, so their knobs can
+            # link
             self.macro_box.pack(fill="x", padx=round(10 * self.s), pady=(round(4 * self.s), 0), after=self.warn)
         pages[self.page.get()].pack(fill="both", expand=True)
         self.show_status()
         self.show_knobs()
 
     def fit_knobs(self):
-        """The Knobs tab: the boxes in rows as wide as the window, a scrollbar when they're taller than it."""
+        """Knobs tab: boxes in rows as wide as the window; scrollbar when taller."""
         c = self.knobs_canvas
         if not self.winfo_exists() or c.winfo_width() < 50:
             return
-        self.knobs.update_idletasks()  # (a box that just grew, e.g. a Mode's knobs shown: its new width first)
+        self.knobs.update_idletasks()  # a box that just grew: its new width first
         self.fit_least()
         self.lay_boxes(c.winfo_width() - 20)
         need, have = self.knobs.winfo_reqheight(), c.winfo_height()
@@ -305,26 +303,25 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
             c.yview_moveto(0)
 
     def least_width(self):
-        """The window's least width (user 2026-10-23: narrow windows cut boxes off, as the Hz window's least = its
-        widest piece; a real synth's window doesn't shrink past its panels either): the top row, the widest Knobs
-        box (rows wrap, one box can't), the MOD tab's rows, the macros' strip with its hint under it."""
+        """Least width: the top row, the widest Knobs box, the MOD rows and the macro strip (user 2026-10-23: narrow
+        windows cut boxes off)."""
         s = self.s
-        edge = round(20 * s) + self.knobs_bar.winfo_reqwidth()  # (the tabs' padding + a scrollbar)
+        edge = round(20 * s) + self.knobs_bar.winfo_reqwidth()  # tabs' padding + a scrollbar
         return max(self.top_row.winfo_reqwidth() + round(16 * s),
                    max(b.winfo_reqwidth() for b in self.boxes.values()) + round(10 * s) + edge,
                    max(r.winfo_reqwidth() for r in self.mod_lines) + edge,
                    self.macro_least() + round(20 * s))
 
     def fit_least(self):
-        """set_least with least_width, only when it changed (a box grew: a Mode's knobs shown)."""
+        """Sets the least width when it changed."""
         least = self.least_width()
         if least != getattr(self, "_least", None):
             self._least = least
             set_least(self, least, round(260 * self.s))
 
     def fit_mod(self):
-        """The MOD tab: a scrollbar when its boxes + the links list's least room are taller than the window (user
-        2026-10-23: a short window cut the list off); taller = the list gets the rest."""
+        """MOD tab: scrollbar when the boxes and links list need more height (user 2026-10-23: a short window cut the
+        list off)."""
         c = self.mod_canvas
         if not self.winfo_exists() or c.winfo_width() < 50:
             return
@@ -339,8 +336,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
             c.yview_moveto(0)
 
     def knobs_wheel(self, e):
-        """The mouse wheel over the Knobs or the Effects tab or the MOD tab (its links list first) scrolls it when
-        it's too tall (a clicked knob / box turns instead: it keeps the wheel, widgets.wheel_ready)."""
+        """Wheel scrolls a tall Knobs, Effects or MOD tab; a clicked knob / box keeps the wheel."""
         for c, bar in self.wheel_lists():
             if str(e.widget).startswith(str(c)) and bar.winfo_ismapped():
                 c.yview_scroll(-1 if e.delta > 0 else 1, "units")
@@ -348,19 +344,17 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
                 return
 
     def wheel_lists(self):
-        """(canvas, its scrollbar) of what the wheel scrolls in this window: the MOD list before the MOD tab (it's
-        inside it)."""
+        """(canvas, scrollbar) pairs the wheel scrolls; the MOD list comes first (inside the MOD tab)."""
         return [(c, bar) for c, bar in ((getattr(self, "knobs_canvas", None), getattr(self, "knobs_bar", None)),
                                         (getattr(self, "rack_canvas", None), getattr(self, "rack_bar", None)),
                                         (getattr(self, "mod_list_canvas", None), getattr(self, "mod_list_bar", None)),
                                         (getattr(self, "mod_canvas", None), getattr(self, "mod_bar", None)))
                 if c is not None]
 
-    GLIDE = 0.5  # seconds: as the side panel's SIDE_GLIDE
+    GLIDE = 0.5  # seconds, as the side panel's SIDE_GLIDE
 
     def gliding(self, e):
-        """The wheel over a dropdown in the Knobs / Effects tab while that tab is being scrolled: it scrolls on
-        instead of changing the dropdown (App's dropdown wheel asks; like the side panel, audit). True = done."""
+        """Wheel over a dropdown while its tab scrolls: scrolls on instead; True = done."""
         for c, bar in self.wheel_lists():
             if (str(e.widget).startswith(str(c)) and bar.winfo_ismapped()
                     and time.monotonic() - getattr(self, "wheel_at", 0.0) < self.GLIDE):
@@ -387,13 +381,12 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         return self.hz.snap_beats()
 
     def commit_fx(self, before):
-        self.hz.commit_fx(before)  # (the Hz bass window redraws, and this one with it: refresh)
+        self.hz.commit_fx(before)  # Hz bass window redraws; this one refreshes too.
 
     # ------------------------------------------------------------ the timeline: one note
 
     def note_len(self):
-        """How long the note shown is held (beats): the longest line counted from each note, past its sustain point
-        by at least a quarter of it (so the wait there shows); a beat without any."""
+        """Beats the note is held: the longest line, or its sustain point plus a quarter of it."""
         every = [self.loops[n] for n in self.froms if n in self.loops]
         most = max(every, default=1.0)
         held = [self.sustains[n] + most / 4 for n in self.sustains if n in self.loops]
@@ -413,7 +406,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         pass
 
     def fit(self):
-        """The note and its falls fill the pane (not while a point is dragged: it would move under the mouse)."""
+        """Fits the pane to the note and falls; False (no change) while a point is dragged."""
         if self.fx.drag:
             return False
         w = self.canvas.winfo_width()
@@ -423,7 +416,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         return True
 
     def redraw(self):
-        """The pane drawn again (and the Hz bass window's pane: the same lines, e.g. while a point is dragged)."""
+        """Redraws this pane and the Hz bass window's pane."""
         if not self.winfo_exists():
             return
         self.draw_pane()
@@ -433,13 +426,13 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
     def draw_pane(self):
         fitted = self.fit()
         self.fx.redraw()
-        self.shown = self.drawn_for() if fitted else None  # (not fitted: fitted at the next refresh)
+        self.shown = self.drawn_for() if fitted else None  # not fitted: fitted at the next refresh
 
     def drawn_for(self):
         return repr(self.fx.now()), self.canvas.winfo_width(), self.canvas.winfo_height()
 
     def refresh(self):
-        """The Hz bass window drew itself: this pane too when the lines changed there (an edit, undo)."""
+        """Hz bass window changed: redraws this pane when its lines changed (edit, undo)."""
         if not self.winfo_exists():
             return
         self.show_title()
@@ -448,7 +441,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         self.show_knobs()
 
     def show_title(self):
-        """With layers, the title names the layer whose sound this is."""
+        """With layers, the title names the layer."""
         hz = (self.hz.target() or {}).get("hz") or {}
         title = (tr("hz.synth_title_layer", name=self.hz.layers.name_of(hz, hz.get("layer", 0)))
                  if len(hz.get("layers") or ()) > 1 else tr("hz.synth_title"))
@@ -456,22 +449,22 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
             self.title(title)
 
     def show_status(self, e=None):
-        if getattr(self, "status_until", 0.0) > time.monotonic():  # (a message stays a few seconds)
+        if getattr(self, "status_until", 0.0) > time.monotonic():  # a message stays a few seconds
             return
-        knobs = self.page.get() != "lines"  # (the Effects tab has knobs too)
+        knobs = self.page.get() != "lines"  # the Effects tab has knobs too
         letters = tr("hz.synth_letters", lo=note_name(self.kb_base), hi=note_name(min(127, self.kb_base + 16)))
         hint = tr("hz.synth_hint_knobs") if knobs else self.fx.says or tr("hz.synth_hint")
         self.status.config(text=hint if self.fx.says and not knobs else f"{hint}  {letters}")
 
     def draw_live(self):
-        """(Every tick of the live keys / the preview) the moving dots and the words at the top right."""
+        """Each tick: the moving dots and the status words at top right."""
         if not self.winfo_exists():
             return
         self.fx.draw_dots()
         self.draw_adsr_dot()
         self.draw_mod_dots()
         says, colour = self.live.says() if self.live.active() else (self.live.ready() or "", look.INFO)
-        colour = DIM if colour == look.INFO else WARN  # (the Hz bass window's colours, for the dark look)
+        colour = DIM if colour == look.INFO else WARN  # Hz bass window's colours, dark look
         if (self.says.cget("text"), str(self.says.cget("foreground"))) != (says, colour):
             self.says.config(text=says, foreground=colour)
         if not self.holding and self.live.key is None and self.piano.find_withtag("lit"):
@@ -480,15 +473,13 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
     # ------------------------------------------------------------ the note meter
 
     def meter_later(self):
-        """The sound may have changed: the note meter counted again once it rests for METER_MS."""
+        """Counts the note meter again after METER_MS of no change."""
         if self.meter_job:
             self.after_cancel(self.meter_job)
         self.meter_job = self.after(METER_MS, self.count_notes)
 
     def count_notes(self):
-        """The note meter: the notes a second this sound makes while one A1 is held (its first METER_BEATS: the
-        engine's own notes, as the live keys make them), counted in the background (a big sound on 128 keys took
-        seconds: the window stood still after every knob)."""
+        """Notes a second for the held A1 sound, counted in the background (big sounds took seconds)."""
         self.meter_job = None
         if not self.winfo_exists():
             return
@@ -501,11 +492,11 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         if sig in ((self.meter_for or (None,))[0], self.meter_asked):
             return
         self.meter_asked = sig
-        wanted = lambda: self.meter_asked == sig  # (asked again meanwhile: not counted)
+        wanted = lambda: self.meter_asked == sig  # asked again meanwhile: not counted
         self.meter_wait(METER_JOBS.submit(meter_count, sh, ppq, wanted), sig, bpm, 0)
 
     def meter_wait(self, job, sig, bpm, polls):
-        """The count looked for every METER_POLL_MS; "…" shown once it takes a while."""
+        """Checks the background count every METER_POLL_MS; "…" once it is slow."""
         self.meter_poll = None
         if not self.winfo_exists() or self.meter_asked != sig:
             return
@@ -526,7 +517,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         self.draw_meter()
 
     def draw_meter(self):
-        """Top right: "Notes a second", the number, and a bar of lights (log scale; green, then orange, then red)."""
+        """Draws the top-right meter: label, number, log-scale light bar."""
         c, s = self.meter, self.s
         c.delete("all")
         w, h = c.winfo_width(), c.winfo_height()
@@ -551,7 +542,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
     # ------------------------------------------------------------ the keyboard
 
     def key_spots(self):
-        """[(key, x0, x1, black)] of every key, white ones first (black ones are drawn over them)."""
+        """[(key, x0, x1, black)] per key, white first."""
         w = self.piano.winfo_width()
         whites = [k for k in range(128) if k % 12 not in BLACK]
         ww = w / len(whites)
@@ -586,19 +577,18 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
     def key_at(self, x, y):
         bh = self.piano.winfo_height() * 0.6
         keys = self.key_spots()
-        for k, x0, x1, black in reversed(keys):  # (black ones first: they're on top)
+        for k, x0, x1, black in reversed(keys):  # black keys are drawn on top: test them first
             if x0 <= x < x1 and (not black or y < bh):
                 return k
         return None
 
     @property
     def held(self):
-        """The key held last (None: none)."""
+        """The key held last, or None."""
         return next(reversed(self.holding.values()), None)
 
     def hold(self, by, key):
-        """`by` ("mouse" or a letter) presses key, the keys held already sounding on. Returns why it can't, or
-        None."""
+        """Press key for `by` ("mouse" or a letter); returns why it can't play, else None."""
         why = self.live.press(key, parent=self)
         if why:
             self.status.config(text=why)
@@ -620,7 +610,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         if "mouse" not in self.holding:
             return
         k = self.key_at(min(max(e.x, 0), self.piano.winfo_width() - 1), min(max(e.y, 0), self.piano.winfo_height() - 1))
-        if k is not None and k != self.holding["mouse"]:  # (onto another key: that one plays, the one left lets go)
+        if k is not None and k != self.holding["mouse"]:
             self.let_go("mouse")
             self.hold("mouse", k)
 
@@ -629,8 +619,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
             self.let_go("mouse")
 
     def let_go(self, by=None):
-        """`by` lets go of its key (None: every key held); a key still held by another (the mouse and a letter on
-        one key) sounds on."""
+        """Let go of the key `by` holds (None: all); a key another holder still has keeps sounding."""
         for b in [by] if by is not None else list(self.holding):
             key = self.holding.pop(b, None)
             if key is not None and key not in self.holding.values():
@@ -640,11 +629,10 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
     # ------------------------------------------------------------ the computer keyboard's letters
 
     def on_letter(self, e, typed=False):
-        """A letter pressed (not in a box, no Ctrl / Alt): its key plays, held until it's let go; Z / X move them.
-        typed: pressed in a number box, what was typed there just taken (box_letter)."""
+        """Letter pressed: plays its key until let go; Z / X shift the octave. typed: taken from a number box."""
         typing = (not typed and isinstance(e.widget, (tk.Entry, ttk.Entry))
                   and str(e.widget.cget("state")) != "readonly")
-        if typing or e.state & NO_LETTERS:  # (a dropdown with the keyboard: they play, user)
+        if typing or e.state & NO_LETTERS:  # a read-only dropdown lets letters play (user)
             return None
         k = e.keysym.lower()
         if k in ("z", "x"):
@@ -654,7 +642,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
             return "break"
         if k not in LETTERS:
             return None
-        if k in self.letter_up:  # (the key repeating: let go and pressed at once = still held)
+        if k in self.letter_up:  # key repeat: a release and press at once stays held
             self.after_cancel(self.letter_up.pop(k))
         if k in self.holding:
             return "break"
@@ -666,16 +654,15 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         return "break"
 
     def boxes_typed(self, w):
-        """Every number box in the window (Scrub boxes: knobs', macros', the Arpeggio's Steps)."""
+        """All Scrub number boxes under w (knobs, macros, Arpeggio steps)."""
         for c in w.winfo_children():
             if isinstance(c, (tk.Entry, ttk.Entry)) and getattr(c, "_scrub", False):
                 yield c
             yield from self.boxes_typed(c)
 
     def box_letter(self, e):
-        """A letter that plays a key (or Z / X) pressed while a number box has the keyboard: what's typed there is
-        taken (as Enter does), the keyboard goes back to the window and the key plays (user: type a number, then
-        hear it at once)."""
+        """Letter pressed in a number box: takes the typed value (as Enter does), then plays the key (user: hear it at
+        once)."""
         k = e.keysym.lower()
         if e.state & NO_LETTERS or k not in LETTERS + ("z", "x"):
             return None
@@ -686,7 +673,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         return "break"
 
     def letter_check(self, k):
-        """A letter still held? Its key let go without telling us (the window was moved meanwhile): let go now."""
+        """Checks a held letter's key is still down; lets go if not (its release got lost)."""
         if not self.winfo_exists() or k not in self.holding:
             return
         if key_down(self.codes.get(k)) is False:
@@ -705,7 +692,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
             self.let_go(k)
 
     def letters_lost(self):
-        """The window lost the keyboard (another window clicked): the letters held stop (their let-go won't come)."""
+        """Window lost focus: stop the held letter keys (their release won't arrive)."""
         letters = [b for b in self.holding if b != "mouse"]
         if not self.winfo_exists() or not letters:
             return
@@ -718,11 +705,11 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
                 self.let_go(b)
 
     def close(self):
-        if self.turning is not None:  # (closed mid-turn, Alt+F4: kept as its own step, like a let go)
+        if self.turning is not None:  # closed mid-turn: its knob change is kept as its own step
             before, self.turning = self.turning, None
             if self.fx.now() != before:
                 self.commit_fx(before)
-        if getattr(self, "macro_held", None):  # (a macro / MOD name mid-drag: dropped, its rest timer too)
+        if getattr(self, "macro_held", None):  # drops a macro / MOD name being dragged, with its rest timer
             self.macro_drop()
         for job in (self.meter_job, self.meter_poll, *self.letter_up.values()):
             if job:
@@ -732,7 +719,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
         if self.holding:
             self.holding = {}
             self.live.release()
-        if self.fx.asking:  # (the Repeat every… window)
+        if self.fx.asking:
             self.fx.asking.destroy()
         self.hz.synth_win = None
         self.destroy()
@@ -740,7 +727,7 @@ class SynthWindow(PresetBar, SynthMod, SynthMacros, SynthRack, SynthKnobs, tk.To
 
 
 def open_synth(hz):
-    """Hz bass window → Synth…: the window opened (or brought up); the preview turned on, as the keys need it."""
+    """Opens (or raises) the synth window and turns the preview on; returns the window."""
     if hz.synth_win is not None and hz.synth_win.winfo_exists():
         hz.synth_win.deiconify()
         hz.synth_win.lift()

@@ -11,8 +11,8 @@ from files.lang import tr, trn
 from window import look
 from window.drawer_library import BAD_CHARS, BUILT_IN, library_entries, library_folders, shape_folder
 
-INDENT = "    "  # (one folder level deeper)
-CATCH_UP_S = 0.5  # (catch_up: the library looked at again at most this often while the keyboard moves around)
+INDENT = "    "
+CATCH_UP_S = 0.5  # seconds: the least gap between catch_up looks
 OPEN, SHUT = "▾ ", "▸ "
 
 
@@ -21,10 +21,8 @@ def parent_of(folder):
 
 
 def list_rows(open_folders):
-    """The list's rows, top to bottom: built-ins (a saved shape with a built-in's name takes its place, user), then
-    the folders A-Z (in each: its sub folders, then its shapes A-Z; shut ones hide what they hold), then the loose
-    shapes A-Z. Each row: {"kind": "built" / "shape" / "folder", "name", "folder" (a shape's folder; a folder row's
-    own), "path", "same" (library_entries), "depth"}."""
+    """The list's rows top to bottom: built-ins (a saved shape with a built-in's name takes its place, user), folders
+    A-Z with their rows, then loose shapes A-Z. Each row is a dict: kind, name, folder, path, same, depth."""
     entries = library_entries()
     folders = library_folders()
     rows, used = [], set()
@@ -57,8 +55,7 @@ def list_rows(open_folders):
 
 
 def delete_error(e):
-    """The message for a delete that failed: in use (the Recycle Bin move failed: nothing deleted) or another
-    error."""
+    """Message for a failed delete: a file in use (nothing deleted) or another error."""
     import os
     from files.system import BinError
     if isinstance(e, BinError):
@@ -74,7 +71,7 @@ def row_text(row, open_folders):
 
 
 class LibraryList:
-    """Drawer mixin: the library list (self.listbox, made in Drawer.__init__)."""
+    """Drawer mixin for the library list; self.listbox is made in Drawer.__init__."""
 
     def load_open_folders(self):
         try:
@@ -84,16 +81,16 @@ class LibraryList:
             self.open_folders = set()
 
     def save_open_folders(self):
-        """The open folders kept for the next start (gone folders dropped)."""
+        """Saves the open folders for the next start; gone folders are dropped."""
         self.open_folders &= set(library_folders())
         try:
             settings.put_many({("view", "library_open_folders"): json.dumps(sorted(self.open_folders),
                                                                             ensure_ascii=False)})
         except OSError:
-            pass  # (settings.ini can't be written: remembered until the drawer closes)
+            pass  # settings.ini can't be written: kept until the drawer closes.
 
     def refresh_list(self, select=None):
-        """Fills the list again. select: a shape's name to pick (its folders opened so it shows)."""
+        """Refills the list; select = the shape name to pick (its folders get opened)."""
         self.end_rename(False)
         if not hasattr(self, "open_folders"):
             self.load_open_folders()
@@ -111,9 +108,9 @@ class LibraryList:
         self.app.refresh_custom_names()
 
     def fill_rows(self, pick=None):
-        """The rows made again from the library; pick(row) = rows to pick (the first one is scrolled to)."""
+        """Rebuilds the rows; pick(row) says which rows to select (the first one is scrolled to)."""
         lb = self.listbox
-        self.peek.show(None, lb, 0)  # (the rows change: a picture of a gone / moved row goes, hunt 11-23)
+        self.peek.show(None, lb, 0)  # the rows change: a picture of a gone or moved row must go.
         self.rows = list_rows(self.open_folders)
         lb.delete(0, "end")
         for r in self.rows:
@@ -131,9 +128,7 @@ class LibraryList:
         self.sync_library()
 
     def catch_up(self, e=None):
-        """The drawer has the keyboard again (hunt 2026-11-24: folders deleted / renamed in File Explorer kept their
-        rows, opening one failed, saving into one made it again): the list made again when the library changed on
-        disk, the same rows picked where they still are. At most every CATCH_UP_S."""
+        """Rebuilds the list when the library changed on disk, keeping the picked rows; at most every CATCH_UP_S."""
         import time
         now = time.perf_counter()
         if now - getattr(self, "_caught", 0.0) < CATCH_UP_S or self.renaming or getattr(self, "_drag", None):
@@ -151,14 +146,14 @@ class LibraryList:
         self.app.refresh_custom_names()
 
     def row_tip(self, i):
-        """A marked row's tip: another shape has its name (rename one)."""
+        """Tip for a marked row: another shape has the same name."""
         r = self.rows[i] if 0 <= i < len(getattr(self, "rows", ())) else None
         if r and r["same"] is not None:
             return tr("drawer.same_name", name=r["name"], folder=r["same"] or tr("drawer.top_folder"))
         return ""
 
     def row_shape(self, i):
-        """The name the picture under the mouse shows (None: a folder row, or a marked one)."""
+        """Name of the shape under the mouse; None for a folder row or a marked one."""
         r = self.rows[i] if 0 <= i < len(getattr(self, "rows", ())) else None
         return r["name"] if r and r["kind"] != "folder" and r["same"] is None else None
 
@@ -166,12 +161,12 @@ class LibraryList:
         return [self.rows[i] for i in self.listbox.curselection() if i < len(self.rows)]
 
     def picked_row(self):
-        """The one row picked (None when none or several are)."""
+        """The one picked row, or None."""
         rows = self.picked_rows()
         return rows[0] if len(rows) == 1 else None
 
     def picked(self):
-        """The one shape picked in the library list (None when none, several or a folder are)."""
+        """The one picked shape's name, or None (none picked, several, or a folder)."""
         r = self.picked_row()
         return r["name"] if r and r["kind"] != "folder" else None
 
@@ -179,23 +174,23 @@ class LibraryList:
         return [r["name"] for r in self.picked_rows() if r["kind"] != "folder"]
 
     def save_folder(self):
-        """Where a NEW shape is saved (user 2026-11-24): the picked folder, or the folder of the picked shape;
-        nothing picked (or rows in different folders) = the top."""
+        """Folder a NEW shape is saved into (user 2026-11-24): the picked folder or the picked shape's; nothing or mixed
+        picked = the top."""
         import os
         from window.drawer_library import folder_path
-        # (a row shown in a built-in's place at the top = the top, like a drop there: hunt 2026-11-24)
+        # a top-level shape counts as the top, even if its file sits in a folder.
         got = {r["folder"] if r["kind"] == "folder" or r["depth"] else "" for r in self.picked_rows()}
         f = got.pop() if len(got) == 1 else ""
-        return f if not f or os.path.isdir(folder_path(f)) else ""  # (gone since: never made again, hunt)
+        return f if not f or os.path.isdir(folder_path(f)) else ""  # the folder may be gone by now: the top then.
 
     def sync_library(self):
-        """Open / Rename greyed while several shapes are picked (their tips say why)."""
+        """Greys Open and Rename while several shapes are picked."""
         state = ["disabled"] if len(self.listbox.curselection()) > 1 else ["!disabled"]
         for key in ("open", "rename"):
             self.lib_buttons[key].state(state)
 
     def toggle_folder(self, row, on=None):
-        """A folder row opened / shut (on None = the other way); the list keeps that folder row picked."""
+        """Opens or shuts a folder row (on None: flip it); keeps that row picked."""
         f = row["folder"]
         if on is None:
             on = f not in self.open_folders
@@ -207,11 +202,11 @@ class LibraryList:
         self.fill_rows(lambda r: r["kind"] == "folder" and r["folder"] == f)
         self.listbox.yview_moveto(top)
         at = next((i for i, r in enumerate(self.rows) if r["kind"] == "folder" and r["folder"] == f), None)
-        if at is not None:  # (gone from the disk since the list was made: the list is simply up to date now)
+        if at is not None:  # the folder may be gone from disk by now.
             self.listbox.see(at)
 
     def on_arrow(self, i, x):
-        """True when x (in the list) is on folder row i's ▸ / ▾."""
+        """True when x is on folder row i's ▸ / ▾ arrow."""
         r = self.rows[i] if 0 <= i < len(self.rows) else None
         if not r or r["kind"] != "folder":
             return False
@@ -224,7 +219,7 @@ class LibraryList:
     # -------------------------------------------------------- folders: new / rename / delete (stage C)
 
     def pick_folder(self, folder):
-        """Fills the list again with that folder's row picked (its folders above opened)."""
+        """Refills the list with that folder's row picked; its parent folders open."""
         f, changed = parent_of(folder), False
         while f:
             changed = changed or f not in self.open_folders
@@ -236,10 +231,8 @@ class LibraryList:
         self.listbox.focus_set()
 
     def keep_fresh(self, do):
-        """do(moves) moves files / folders, adding each (old path, new path) to moves. The drawing open here stays
-        "saved" only when its name still finds ITS OWN file, moved (hunt 2026-11-24: a second file holding the name
-        moved first in the order, and Save went over that other drawing without asking). A name that now finds
-        another file is said on the status line."""
+        """do(moves) moves files and adds (old, new) pairs. The open drawing stays saved only if its name still finds
+        its own moved file, not another file with that name; else the status line says so."""
         import os
         from window.drawer_library import _saved, folder_of, shape_stamp
         before = {k: p for k, (_, p) in _saved().items()}
@@ -269,14 +262,14 @@ class LibraryList:
         return got
 
     def folder_moved(self, old, new):
-        """Open folders under the old name follow the folder to its new name / place."""
+        """Open folders under the old name follow the folder to its new name."""
         moved = {f for f in self.open_folders if f == old or f.startswith(old + "/")}
         self.open_folders = (self.open_folders - moved) | {new + f[len(old):] for f in moved}
         self.save_open_folders()
 
     def new_folder(self):
-        """New folder (button / menu): "New folder" inside the picked folder (or the picked shape's), at the top when
-        nothing is; its name box opens at once, like File Explorer."""
+        """Makes "New folder" in the picked folder (or the picked shape's, else the top) and opens its name box at
+        once."""
         from window.drawer_library import folder_path, make_folder
         import os
         self.end_rename(True)
@@ -296,8 +289,8 @@ class LibraryList:
         self.start_rename()
 
     def finish_folder_rename(self, row, typed, keep):
-        """The rename box on a folder row closed: renamed. A name Windows refuses is REFUSED with the reason and the
-        box opens again with what was typed (user 2026-11-24)."""
+        """Rename box closed: renames the folder. A name Windows refuses shows the reason and reopens the box with the
+        typed text (user 2026-11-24)."""
         from window.drawer_library import folder_path, folder_problem, rename_folder
         new = typed.strip()
         if not keep or not new or new == row["name"]:
@@ -327,13 +320,13 @@ class LibraryList:
         self.after_idle(lambda: self.winfo_exists() and self.start_rename(typed))
 
     def delete_with_folders(self):
-        """Delete with folder rows picked: ONE question (folders, the shapes inside, other picked shapes); folders go to
-        the Recycle Bin (user 2026-11-24; none there = asked again, then deleted for good), picked shapes outside
-        them are deleted like any shape."""
+        """Delete with folder rows picked: one question. Folders go to the Recycle Bin (user 2026-11-24; if there is
+        none, asked again, then deleted for good); picked shapes outside them are deleted as usual."""
         from window.drawer_library import delete_folder, folder_count
         rows = self.picked_rows()
         folders = [r["folder"] for r in rows if r["kind"] == "folder"]
-        folders = [f for f in folders if not any(f.startswith(o + "/") for o in folders)]  # (inside another: goes too)
+        folders = [f for f in folders if not any(f.startswith(o + "/") for o in folders)]  # nested picked folders go
+        # with their parent.
         inside = lambda f: any(f == o or f.startswith(o + "/") for o in folders)
         loose = [r for r in rows if r["kind"] == "shape" and not inside(r["folder"])]
         shapes = sum(folder_count(f)[0] for f in folders)
@@ -368,19 +361,19 @@ class LibraryList:
         self.refresh_list()
 
     def bin_shape(self, row):
-        """A shape's file to the Recycle Bin (user 2026-11-24); no bin here = asked, then deleted for good. True =
-        gone. Raises OSError."""
+        """Moves a shape's file to the Recycle Bin (user 2026-11-24; no bin = asked, then deleted for good). True when
+        gone; raises OSError."""
         from files import system
         return system.bin_or_delete(row["path"], lambda: messagebox.askyesno(
             tr("drawer.spiderweb"), tr("drawer.no_bin_shape", name=row["name"]), icon="warning", default="no",
             parent=self), self)
 
     def list_menu(self, e):
-        """Right-click on the list (THE CONTROL SCHEME: a menu, never deleting by itself): the row under the mouse
-        picked first if it isn't; Open / Rename / Delete / New folder."""
+        """Right-click menu; never deletes by itself (controls.md): the row under the mouse is picked first if it isn't;
+        Open, Rename, Delete, New folder."""
         from window.widgets import popup_menu
         lb = self.listbox
-        if self.drag_cancel():  # (right-click while dragging rows: the drag is off, no menu)
+        if self.drag_cancel():  # right-click during a drag only cancels the drag.
             return "break"
         self.end_rename(True)
         i = lb.nearest(e.y)
@@ -416,13 +409,13 @@ class LibraryList:
 
     # -------------------------------------------------------- moving (stage D)
 
-    DRAG_PX = 5  # (the mouse moves this far with the button held before rows are dragged)
+    DRAG_PX = 5  # pixels the mouse moves with the button held before a drag starts.
 
     def drag_press(self, e, i):
-        """A plain press on a row: maybe the start of dragging the picked rows. On a row already picked among several,
-        the pick stays (like File Explorer) until the let go shows it was a click."""
+        """A press on a row may start a drag. On a row picked among several, the pick stays (like File Explorer) until
+        release shows it was a click."""
         self._drag = None
-        if e.state & 0x5:  # (Shift / Ctrl: picking, never dragging)
+        if e.state & 0x5:  # Shift / Ctrl: picking only, no drag.
             return None
         lb = self.listbox
         keep = i in lb.curselection() and len(lb.curselection()) > 1
@@ -435,9 +428,8 @@ class LibraryList:
         return None
 
     def drop_target(self, y):
-        """(row to light up or None, folder) the rows would be moved into at height y: a folder row = into it; a
-        shape row = its folder (that folder's row lit, user 2026-11-24: a drop there lands in it); below the rows
-        or a top-level shape = the top (nothing lit)."""
+        """(row to light or None, folder) for a drop at height y: a folder row = into it; a shape row = its folder (lit,
+        user 2026-11-24); below the rows or a top-level shape = the top, nothing lit."""
         lb = self.listbox
         i = lb.nearest(y)
         box = lb.bbox(i) if i >= 0 else None
@@ -446,7 +438,8 @@ class LibraryList:
         r = self.rows[i]
         if r["kind"] == "folder":
             return i, r["folder"]
-        f = r["folder"] if r["kind"] == "shape" and r["depth"] else ""  # (a built-in's own file: shown at the top)
+        f = r["folder"] if r["kind"] == "shape" and r["depth"] else ""  # a built-in's own file shows at the top, even
+        # inside a folder.
         lit = next((k for k, q in enumerate(self.rows) if q["kind"] == "folder" and q["folder"] == f), None)
         return lit, f
 
@@ -454,14 +447,15 @@ class LibraryList:
         d = getattr(self, "_drag", None)
         if not d:
             return None
-        if d.get("dead"):  # (built-ins only: nothing moves, and never the list's own drag-picking either)
+        if d.get("dead"):  # built-ins only: nothing moves, and the list's own drag-picking is off too.
             return "break"
         if not d["on"]:
             if abs(e.y - d["y"]) < self.DRAG_PX and abs(e.x - d["x"]) < self.DRAG_PX:
                 return "break"
             d["on"], d["rows"] = True, self.picked_rows()
             self.stop_slow_click()
-            if not any(r["path"] or r["kind"] == "folder" for r in d["rows"]):  # (built-ins only: nothing to move)
+            if not any(r["path"] or r["kind"] == "folder" for r in d["rows"]):  # built-ins have no file: nothing to
+            # move.
                 d["dead"] = True
                 return "break"
             self.listbox.config(cursor="fleur")
@@ -476,7 +470,7 @@ class LibraryList:
         if i is not None and i != d["target"]:
             lb.itemconfig(i, background=look.DROP_ROW)
         d["target"], d["folder"] = i, folder
-        return "break"  # (never the list's own drag-picking)
+        return "break"  # stops the list's own drag-picking.
 
     def drag_release(self, e):
         d, self._drag = getattr(self, "_drag", None), None
@@ -486,7 +480,7 @@ class LibraryList:
         if d.get("dead"):
             return "break"
         if not d["on"]:
-            if d["keep"]:  # (a click on a row picked among several: now only that one)
+            if d["keep"]:  # a click on a row picked among several picks only that one.
                 lb.selection_clear(0, "end")
                 lb.selection_set(d["i"])
                 self.sync_library()
@@ -498,12 +492,11 @@ class LibraryList:
         return "break"
 
     def drag_cancel(self):
-        """A row drag called off (Esc / Delete / right-click while dragging, hunt 2026-11-24): nothing moves, the
-        lit row and the pointer go back. True when there was one."""
+        """Calls off a row drag (Esc, Delete, right-click): nothing moves; True when there was one."""
         d = getattr(self, "_drag", None)
         if not d or not d.get("on") or d.get("dead"):
             return False
-        self._drag = {"dead": True}  # (until the let go: the rest of the drag picks nothing either)
+        self._drag = {"dead": True}  # until release: the rest of the drag picks nothing.
         lb = self.listbox
         lb.config(cursor="")
         if d.get("target") is not None and d["target"] < lb.size():
@@ -511,8 +504,8 @@ class LibraryList:
         return True
 
     def move_rows(self, rows, into):
-        """The rows' shapes and folders moved into the folder `into` ("" = the top). Folders inside a moved folder
-        go along; a folder can't go inside itself; built-ins stay. The moved rows are picked after, shown."""
+        """Moves the shapes and folders into folder `into` ("" = top). Folders inside a moved one go along; built-ins
+        stay; the moved rows get picked."""
         from window.drawer_library import folder_path, move_folder, move_shape
         folders = [r["folder"] for r in rows if r["kind"] == "folder"]
         folders = [f for f in folders if not any(f.startswith(o + "/") for o in folders)]
@@ -525,7 +518,7 @@ class LibraryList:
                 try:
                     got = move_folder(f, into)
                     moves.append((folder_path(f), folder_path(got)))
-                except ValueError:  # (into itself / its own sub folder)
+                except ValueError:  # into itself or its own sub folder.
                     failed.append(tr("drawer.move_inside", name=f.rpartition("/")[2]))
                     continue
                 except FileExistsError:
@@ -553,7 +546,7 @@ class LibraryList:
         self.app.refresh_custom_names()
 
     def pick_folder_rows(self, folders, paths):
-        """Fills the list again with these folders / shape files picked (folders above them opened)."""
+        """Refills the list with these folders / files picked; their parent folders open."""
         import os
         from window.drawer_library import folder_of
         for f in list(folders) + [folder_of(p) for p in paths]:
@@ -567,8 +560,7 @@ class LibraryList:
                        or (r["path"] is not None and os.path.normcase(r["path"]) in norm))
 
     def move_menu(self, m, rows):
-        """The list menu's "Move to" submenu: the top + every folder (indented); the picked folders themselves and
-        their sub folders greyed, and the one folder all picked rows are already in."""
+        """The list menu's Move to submenu; greys the picked folders, their subfolders and the current folder."""
         sub = tk.Menu(m, tearoff=0)
         picked = [r["folder"] for r in rows if r["kind"] == "folder"]
         here = {r["folder"] if r["kind"] != "folder" else parent_of(r["folder"]) for r in rows}
@@ -582,8 +574,7 @@ class LibraryList:
         m.add_cascade(label=tr("drawer.move_to"), menu=sub, state="normal" if movable else "disabled")
 
     def list_key_side(self, way):
-        """Right = open the picked folder; Left = shut it, or from a shape inside: up to its folder (like File
-        Explorer's tree)."""
+        """Right opens the picked folder; Left shuts it, or from a shape inside goes up to its folder."""
         r = self.picked_row()
         if not r:
             return

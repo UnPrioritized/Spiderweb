@@ -13,32 +13,29 @@ import numpy as np
 from notes.custom import CURVE_STEPS, ELLIPSE_STEPS, stroke_points
 from notes.pattern import has_formula
 
-REACH = 10  # pixels (times the window's scale)
-MOST_NEAR = 300  # crossings are looked for among at most this many pieces near the mouse (nearest first)
-BEND = np.cos(np.radians(20))  # a stroke turning more than this between two pieces = a corner (rest_on)
-PAST = 1  # pixels: a shape resting on a curve may touch this far past the end of one of its short pieces (where
-# the curve bulges toward it, a corner of the curve touches the shape: never exactly on one piece)
+REACH = 10  # pixels, times the window's scale
+MOST_NEAR = 300  # nearest pieces checked for crossings (at most this many)
+BEND = np.cos(np.radians(20))  # a turn over 20 degrees between two pieces = a corner
+PAST = 1  # pixels a resting shape may touch past a short piece's end (curve bulges toward it)
 
 
 def key_points(st, line):
-    """The points a stroke offers to stick to, each (its point number to leave out while it's dragged, or None;
-    (u, v)): its ends, a polyline's corners, a curve's anchors, an ellipse's left / right / top / bottom. All of
-    them are points of line (= stroke_points(st)) exactly."""
+    """In: a stroke and its line. Out: (point number to skip while dragged or None, (u, v)) for each point it offers."""
     if not len(line):
         return []
     if st["kind"] == "ellipse":
         return [(None, tuple(line[i * ELLIPSE_STEPS // 4])) for i in range(4)]
-    if has_formula(st) or st.get("free") or st.get("smooth"):  # (only the ends are sure to be where they look)
+    if has_formula(st) or st.get("free") or st.get("smooth"):  # only the ends sit where they look
         return [(0, tuple(line[0])), (len(st["pts"]) - 1, tuple(line[-1]))]
     if st["kind"] == "curve":
         return [(j, tuple(line[j // 3 * CURVE_STEPS])) for j in range(0, len(st["pts"]), 3)]
-    if st["kind"] == "arc":  # (its middle point is on the perfect circle, a hair off the short pieces)
+    if st["kind"] == "arc":  # its middle is off the short pieces, so only the ends count
         return [(0, tuple(line[0])), (2, tuple(line[-1]))]
     return [(j, tuple(p)) for j, p in enumerate(line)]
 
 
 def hull_idx(pts):
-    """The numbers of pts on their outline's convex hull (only those can be a shape's point nearest a line)."""
+    """In: points. Out: numbers of the convex hull points (only those can touch from outside)."""
     p = [tuple(q) for q in np.asarray(pts, float).reshape(-1, 2).tolist()]
     order = sorted(range(len(p)), key=lambda i: p[i])
 
@@ -54,25 +51,24 @@ def hull_idx(pts):
         return h
 
     lower, upper = half(order), half(order[::-1])
-    return np.asarray(lower[:-1] + upper[:-1] or order[:1], int)  # (counter-clockwise)
+    return np.asarray(lower[:-1] + upper[:-1] or order[:1], int)  # counter-clockwise
 
 
 def furthest(H, m):
-    """For a convex outline H ((K, 2), counter-clockwise, as hull_idx) and directions m (M, 2): the number of its
-    point furthest along each (found by its sides' angles: quick for big K)."""
+    """In: convex outline H (counter-clockwise, as hull_idx), directions m. Out: index of H's point furthest along each
+    direction."""
     if len(H) <= 8:
         return np.argmax(m @ H.T, 1)
     e = np.roll(H, -1, 0) - H
     ea = np.unwrap(np.arctan2(e[:, 1], e[:, 0]))
-    want = np.arctan2(m[:, 1], m[:, 0]) + np.pi / 2  # (the side turning past this angle: its start is furthest)
+    want = np.arctan2(m[:, 1], m[:, 0]) + np.pi / 2  # the side turning past this angle starts at the furthest point
     i = np.searchsorted(ea, ea[0] + (want - ea[0]) % (2 * np.pi))
-    near = (i[:, None] + np.arange(-2, 3)) % len(H)  # (and the next ones, against rounding)
+    near = (i[:, None] + np.arange(-2, 3)) % len(H)  # and the next ones, against rounding
     return near[np.arange(len(m)), np.argmax((H[near] * m[:, None]).sum(2), 1)]
 
 
 class Targets:
-    """What can be stuck to in a drawing: strokes skip left out (the ones being changed), and for skip_pts
-    {(stroke, point number)} of polylines only that point and the two pieces beside it."""
+    """What can be stuck to: the strokes not in skip, minus skip_pts' points and their pieces."""
 
     def __init__(self, strokes, skip=frozenset(), skip_pts=frozenset()):
         pts, pt_owner, segs, owner, index = [], [], [], [], []
@@ -98,9 +94,8 @@ class Targets:
         self.index = np.concatenate(index) if index else np.zeros(0, int)
 
     def near(self, pt, reach):
-        """The points and lines that may be within reach (board units) of pt (u, v): (point numbers, line numbers),
-        both empty when none. Found on a grid of squares the size of reach (each line marked in every square it
-        passes): moving many long strokes, find() then looks at only these (speed)."""
+        """In: pt (u, v), reach. Out: (point numbers, line numbers) near it, from a grid of reach-sized squares
+        (speed)."""
         if getattr(self, "_cells_reach", None) != reach:
             cells = {}
             seg = self.seg
@@ -125,11 +120,9 @@ class Targets:
         return sorted(ps), sorted(ss)
 
     def find(self, x, y, view, reach, extra_pts=(), extra_lines=(), only=None, grid=None):
-        """Where screen spot (x, y) sticks: (kind "point" / "cross" / "grid" / "line", (u, v), pixels away) or None.
-        view = (k, ox, oy): on screen x = ox + u * k, y = oy - v * k. extra_pts / extra_lines: the stroke being
-        drawn's own (polylines as point lists). only: (point numbers, line numbers) to look at (near()). grid =
-        the board's squares across (n): before sliding anywhere along a line, a spot where that line crosses a
-        grid line (user 2026-11-16: near a line the grid was never used)."""
+        """In: screen spot (x, y), view (k, ox, oy), reach, extra points / lines, only (near()'s result), grid (squares
+        across). Out: (kind, (u, v), pixels) or None. A grid crossing wins over sliding along a line (user
+        2026-11-16)."""
         k, ox, oy = view
         mp, ms = (slice(None), slice(None)) if only is None else only
         pts = np.concatenate([self.pts[mp], np.asarray(extra_pts, float).reshape(-1, 2)])
@@ -166,30 +159,26 @@ class Targets:
                 return got
         i = near[0]
         a, b = seg[i, :2], seg[i, 2:]
-        u, v = a + t[i] * (b - a)  # (the same share along as on screen: the board's scale is the same both ways)
+        u, v = a + t[i] * (b - a)  # same share along as on screen: one scale both ways
         return "line", (float(u), float(v)), float(dist[i])
 
     def touch_circle(self, a, d, view, reach):
-        """A circle being drawn (its box from corner a to a + d, u / v) whose LINE sticks (user: not the box's
-        corner): (kind "point" / "line", (u, v) where it touches, pixels away, s, the stroke touched) or None; the
-        box from a to a + s * d then touches exactly: its short pieces (as stroke_points makes them) pass through a stroke's point,
-        or one of its corners lies on a stroke's line with the whole circle on one side (it rests on it). The
-        nearest within reach pixels, counted as how far the mouse's corner would move (a + d to a + s * d): a line
-        along the circle's side near a needs it to grow a lot for a small gap. Never a box under 1 pixel (a line
-        through a: the circle can't grow onto it)."""
+        """In: box corner a, size d. Out: (kind, (u, v) touch point, pixels, s, stroke) or None: the box from a to a + s
+        * d touches (pixels = how far the mouse's corner moves). Lines stick too (user: not only the box's corner); no
+        box under 1 pixel."""
         k = view[0]
         a, d = np.asarray(a, float), np.asarray(d, float)
         if abs(d[0]) * k < 1 or abs(d[1]) * k < 1:
             return None
         ang = 2 * np.pi * np.arange(ELLIPSE_STEPS) / ELLIPSE_STEPS
-        w = d / 2 + np.column_stack([-abs(d[0]) / 2 * np.cos(ang), abs(d[1]) / 2 * np.sin(ang)])  # (corner = a + s w)
-        lo, hi = np.minimum(a, a + d) - 2 * reach / k, np.maximum(a, a + d) + 2 * reach / k  # (near it only)
-        size = np.hypot(*d) * k  # (the mouse's corner moves this many pixels per 1 of s)
-        small = 1 / (min(abs(d[0]), abs(d[1])) * k)  # (s below this: a box under 1 pixel)
+        w = d / 2 + np.column_stack([-abs(d[0]) / 2 * np.cos(ang), abs(d[1]) / 2 * np.sin(ang)])  # corner = a + s * w
+        lo, hi = np.minimum(a, a + d) - 2 * reach / k, np.maximum(a, a + d) + 2 * reach / k
+        size = np.hypot(*d) * k  # pixels the mouse's corner moves per 1 of s
+        small = 1 / (min(abs(d[0]), abs(d[1])) * k)  # s below this = a box under 1 pixel
         best = None
         inside = np.all((self.pts >= lo) & (self.pts <= hi), axis=1) if len(self.pts) else np.zeros(0, bool)
         pts, pt_owner = self.pts[inside], self.pt_owner[inside]
-        if len(pts):  # a point on the ray from a: on the circle where the ray crosses its pieces, scaled to reach it
+        if len(pts):  # point on the ray from a: the circle point the ray crosses, scaled to reach it
             q = pts - a
             e = np.roll(w, -1, axis=0) - w
             cw = q[:, :1] * w[None, :, 1] - q[:, 1:] * w[None, :, 0]
@@ -215,9 +204,9 @@ class Targets:
         ln = np.hypot(*r.T)
         seg, owner, p0, r, ln = seg[ln > 0], owner[ln > 0], p0[ln > 0], r[ln > 0], ln[ln > 0]
         n = np.column_stack([-r[:, 1], r[:, 0]]) / ln[:, None]
-        g = ((a - p0) * n).sum(1)  # (the corner's side of each line, and how far)
+        g = ((a - p0) * n).sum(1)  # corner's side of each line, and how far
         m = n @ w.T
-        side = np.sign(g + n @ (d / 2))  # (the circle rests on the side its middle is on)
+        side = np.sign(g + n @ (d / 2))  # the circle rests on the side its middle is on
         kk = np.where(side >= 0, np.argmin(m, 1), np.argmax(m, 1))
         mk = m[np.arange(len(m)), kk]
         s = -g / np.where(mk == 0, np.nan, mk)
@@ -231,7 +220,7 @@ class Targets:
         return "line", (float(touch[i, 0]), float(touch[i, 1])), float(gap[i]), float(s[i]), int(owner[i])
 
     def with_lines(self, lines):
-        """A copy with more lines to stick to (point lists, e.g. the mirror lines; owner -1, -2...: no stroke)."""
+        """In: point lists (mirror lines). Out: a copy that also sticks to them (owner -1, -2...: no stroke)."""
         if not lines:
             return self
         out = copy.copy(self)
@@ -246,10 +235,8 @@ class Targets:
         return out
 
     def touch_two(self, a, d, view, reach):
-        """A circle being drawn (box from corner a; the mouse at a + d) resting on TWO strokes' lines at once (user):
-        its box's width and height both change, so it's an oval as a rule. (corner (u, v) to draw the box to, pixels
-        from the mouse, [(u, v) where it touches, the stroke touched] x 2) or None: the nearest within reach pixels.
-        Curves count too (rest_on); boxes from 1:5 to 5:1."""
+        """In: corner a, mouse offset d. Out: (corner to draw to, pixels, two touch points with their strokes) or None.
+        Two lines at once (user); boxes from 1:5 to 5:1."""
         k = view[0]
         a, d = np.asarray(a, float), np.asarray(d, float)
         if abs(d[0]) * k < 1 or abs(d[1]) * k < 1:
@@ -262,30 +249,28 @@ class Targets:
             return bool(np.all(np.sign(nd) == np.sign(d)) and np.all(np.abs(nd) * k >= 1)
                         and 0.2 <= abs(nd[1] / nd[0]) <= 5)
 
-        got = self.rest_on(C, (C - a) / d, view, reach, valid, two=True)  # (its points: a + their share of the box)
+        got = self.rest_on(C, (C - a) / d, view, reach, valid, two=True)  # its points: a + their share of the box
         if not got:
             return None
         D, far, touch, _, owner = got
         return (float(b[0] + D[0]), float(b[1] + D[1])), far, [(touch[0], owner[0]), (touch[1], owner[1])]
 
     def touch_line(self, line, view, reach):
-        """A stroke being moved (line = its stroke_points where it is now) whose LINE sticks (user: not only its
-        points), each the nearest within reach pixels: [(kind, (u, v) where it touches, pixels away, (du, dv) to move
-        it by more)], kind "on" = a stroke's point comes onto its pieces, "rest" = it rests against a stroke's line
-        (rest_on: its corner on it with the moved stroke on its middle's side, or a closed one's side on a point)."""
+        """In: the moved stroke's line. Out: [(kind 'on' / 'rest', (u, v) touch point, pixels, (du, dv) move)]. Lines
+        stick too (user: not only its points)."""
         k = view[0]
         line = np.asarray(line, float).reshape(-1, 2)
         if len(line) < 2:
             return []
         out = []
-        lo, hi = line.min(0) - 2 * reach / k, line.max(0) + 2 * reach / k  # (near it only)
+        lo, hi = line.min(0) - 2 * reach / k, line.max(0) + 2 * reach / k
         pts = self.pts[np.all((self.pts >= lo) & (self.pts <= hi), 1)] if len(self.pts) else self.pts
         if len(pts):
             a, r = line[:-1], line[1:] - line[:-1]
             ll = (r * r).sum(1)
-            q = pts[:, None] - a[None]  # (point, piece, 2)
+            q = pts[:, None] - a[None]  # shape: point, piece, 2
             t = np.clip((q * r[None]).sum(2) / np.where(ll == 0, 1, ll), 0, 1)
-            gap = q - t[..., None] * r[None]  # (from the nearest spot on each piece to the point)
+            gap = q - t[..., None] * r[None]  # from the nearest spot on each piece to the point
             far = np.hypot(gap[..., 0], gap[..., 1]) * k
             i, j = np.unravel_index(np.argmin(far), far.shape)
             if far[i, j] <= reach:
@@ -297,27 +282,23 @@ class Targets:
         return out
 
     def rest_two(self, line, view, reach):
-        """A stroke being moved (line as in touch_line) resting on TWO lines at once (user: between two slanted
-        lines it jumped from resting on one to resting on the other): ((du, dv) to move it by more, pixels, [(u, v)
-        where it touches] x 2) or None: the smallest move within reach pixels (rest_on)."""
+        """In: the moved line. Out: ((du, dv), pixels, two touch points) or None. Two lines at once (user: between two
+        slanted lines it jumped from one to the other)."""
         line = np.asarray(line, float).reshape(-1, 2)
         got = self.rest_on(line, np.ones_like(line), view, reach, two=True)
         return got and got[:3]
 
     def rest_box(self, a, b, view, reach):
-        """A square being drawn (corner a pressed, b at the mouse; its sides straight across / up) resting against a
-        stroke's line (user), as a moved stroke rests (rest_on): [(kind "rest" / "two", (du, dv) to move b by,
-        pixels, [(u, v) where it touches], [its sides touching or beside a touching corner: 0 = a to (b's u, a's v),
-        1, 2, 3 = back to a])], each the nearest: one line within reach pixels, two within half of it. The sides
-        through a can't move, so a line through a never counts."""
+        """In: corners a, b. Out: [(kind 'rest' / 'two', (du, dv) move of b, pixels, touch points, sides 0-3: 0 = a to
+        (b's u, a's v))]. Resting against a line (user); through a never counts."""
         k = view[0]
         a, b = np.asarray(a, float), np.asarray(b, float)
         if abs(b[0] - a[0]) * k < 1 or abs(b[1] - a[1]) * k < 1:
             return []
         box = np.array([a, [b[0], a[1]], b, [a[0], b[1]]])
-        free = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float)  # (which of b's u / v moves each corner)
+        free = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], float)  # which of b's u / v moves each corner
 
-        def valid(d):  # (the box not turned over or flat)
+        def valid(d):  # the box not turned over or flat
             nb = b + np.asarray(d)
             return bool(np.all(np.sign(nb - a) == np.sign(b - a)) and np.all(np.abs(nb - a) * k >= 1))
 
@@ -333,14 +314,9 @@ class Targets:
         return out
 
     def rest_on(self, C, F, view, reach, valid=None, two=False, closed=None):
-        """A shape resting against strokes' lines (user), as it changes with one moving point (D = (du, dv) from
-        now): its points C + F * D (C, F: (K, 2); a moved stroke F = 1, a square or circle being drawn each point's
-        share of its box). It touches without crossing: by its corner on a stroke's piece (the shape on its middle's
-        side), or (closed shapes: closed=None = when C ends where it starts) by its side on a stroke's point (a curve
-        bulging toward it). Curves count (user): from each spot along a stroke where it nearly rests, it's followed
-        to where it does (Newton's way, a few steps). two: on two lines at once (not about parallel, touching 3
-        pixels apart or more). (D, pixels, [(u, v) where it touches], [("corner", point number) / ("side", point
-        numbers at its ends)], [strokes]) or None: the smallest D within reach pixels; valid(D): more checks."""
+        """In: shape points C with factors F (its points move as C + F * D), reach, optional valid(D). Out: (D, pixels,
+        touch points, touched corners / sides, strokes) or None. Resting against strokes' lines (user); curves count
+        (user); two = on two lines at once."""
         k = view[0]
         C, F = np.asarray(C, float).reshape(-1, 2), np.asarray(F, float).reshape(-1, 2)
         if closed is None:
@@ -349,12 +325,12 @@ class Targets:
                 C, F = C[:-1], F[:-1]
         if len(C) < 2 or not len(self.seg):
             return None
-        h = hull_idx(C)  # (only its outline can touch from outside; moving with F keeps it the outline)
+        h = hull_idx(C)  # only the outline can touch from outside; moving with F keeps it the outline
         if len(h) < 2:
             return None
         H, Fh = C[h], F[h]
         step = np.abs(np.roll(h, -1) - h)
-        real = ((step == 1) | (step == len(C) - 1)) if closed else None  # (outline sides that are its own lines)
+        real = ((step == 1) | (step == len(C) - 1)) if closed else None  # outline sides that are its own lines
         lo, hi = H.min(0) - 2 * reach / k, H.max(0) + 2 * reach / k
         seg = self.seg
         keep = np.all((np.maximum(seg[:, :2], seg[:, 2:]) >= lo) & (np.minimum(seg[:, :2], seg[:, 2:]) <= hi), 1)
@@ -368,17 +344,17 @@ class Targets:
         cut = np.flatnonzero((np.diff(idx) != 1) | (np.diff(self.owner[idx]) != 0) | (np.diff(self.index[idx]) != 1)
                             | bend)
         starts, ends = np.concatenate([[0], cut + 1]), np.concatenate([cut + 1, [len(idx)]])
-        run = np.repeat(np.arange(len(starts)), ends - starts)  # (each stretch: one stroke's pieces one after another,
-        arc = np.cumsum(ln)  # up to a sharp corner: a polyline's each piece, a curve's anchor with handles not in line)
+        run = np.repeat(np.arange(len(starts)), ends - starts)  # one stroke's pieces in a row
+        arc = np.cumsum(ln)  # arc length along the strokes; a sharp corner ends a stretch
         span = 4 * reach / k
 
-        def near(c):  # (the pieces along its stroke within span of piece c)
+        def near(c):  # the pieces along its stroke within span of piece c
             r0, r1 = starts[run[c]], ends[run[c]]
             return np.arange(r0 + np.searchsorted(arc[r0:r1], arc[c] - span),
                              r0 + np.searchsorted(arc[r0:r1], arc[c] + span, "right"))
 
         sep = self.contacts(idx, H, Fh, real, k)[0]
-        seeds = []  # (each dip in how near it is along a stroke: where it nearly rests)
+        seeds = []  # each dip in how near it is along a stroke: where it nearly rests
         for r0, r1 in zip(starts, ends):
             s = sep[r0:r1]
             o = np.concatenate([[np.inf], s, [np.inf]])
@@ -398,37 +374,36 @@ class Targets:
         return D, far, touch, where, owner
 
     def contacts(self, P, H, F, real, k):
-        """For pieces P (numbers in self.seg) and a shape's convex outline H (counter-clockwise, F as in rest_on;
-        real: which of its sides H[m] -> H[m + 1] are its own lines, None = none): how near the shape is to each
-        piece (sep, u units; below 0 = crossing; inf = not touching it within the piece / side), A (moving by D
-        changes sep by about A . D), where they'd touch and which part of the shape (its corner number, or for a
-        side -1 - its first corner). The corner nearest the piece's line touches it, or the piece's start point
-        touches a side, whichever is nearer."""
+        """In: pieces P, shape outline H (counter-clockwise; F; real: sides H[m] -> H[m + 1] that are own lines, None =
+        none). Out: (sep, A, touch, where) per piece: below 0 = crossing, inf = no touch; where = corner, or side as -1
+        - its first corner."""
         seg = self.seg[P]
         p0, r = seg[:, :2], seg[:, 2:] - seg[:, :2]
         ln = np.hypot(r[:, 0], r[:, 1])
         n = np.column_stack([-r[:, 1], r[:, 0]]) / ln[:, None]
-        n *= np.where((((H.min(0) + H.max(0)) / 2 - p0) * n).sum(1) >= 0, 1.0, -1.0)[:, None]  # (toward its middle)
+        n *= np.where((((H.min(0) + H.max(0)) / 2 - p0) * n).sum(1) >= 0, 1.0, -1.0)[:, None]  # toward the shape's
+        # middle
         kk = furthest(H, -n)
         sep = ((H[kk] - p0) * n).sum(1)
         A = n * F[kk]
         aa = (A * A).sum(1)
-        touch = H[kk] - (sep / np.where(aa == 0, np.inf, aa))[:, None] * A * F[kk]  # (after the smallest move)
+        touch = H[kk] - (sep / np.where(aa == 0, np.inf, aa))[:, None] * A * F[kk]  # where it touches after the
+        # smallest move
         t, past = ((touch - p0) * r).sum(1) / ln, PAST / k
         sep = np.where((aa > 0) & (t >= -past) & (t <= ln + past), sep, np.inf)
         where = kk.copy()
-        if real is not None:  # (a closed shape: the piece's start on one of its sides near that corner)
+        if real is not None:  # closed shape: the piece's start on a side near that corner
             K, rows = len(H), np.arange(len(P))
             e = np.roll(H, -1, 0) - H
             el = np.hypot(e[:, 0], e[:, 1])
-            nu = np.column_stack([e[:, 1], -e[:, 0]]) / np.where(el == 0, 1, el)[:, None]  # (outward)
+            nu = np.column_stack([e[:, 1], -e[:, 0]]) / np.where(el == 0, 1, el)[:, None]  # outward
             m = (kk[:, None] + np.arange(-3, 3)) % K
             dm = ((p0[:, None] - H[m]) * nu[m]).sum(2)
             m = m[rows, np.argmax(dm, 1)]
             sb = ((p0 - H[m]) * nu[m]).sum(1)
             tau = ((p0 - H[m]) * e[m]).sum(1) / np.where(el[m] == 0, np.inf, el[m] ** 2)
             slack = past / np.where(el[m] == 0, np.inf, el[m])
-            fp = F[m] * (1 - tau)[:, None] + F[(m + 1) % K] * tau[:, None]  # (how its spot on the side moves)
+            fp = F[m] * (1 - tau)[:, None] + F[(m + 1) % K] * tau[:, None]  # how its spot on the side moves
             ab = -nu[m] * fp
             on = real[m] & (el[m] > 0) & (tau >= -slack) & (tau <= 1 + slack) & (sb < sep) & ((ab * ab).sum(1) > 0)
             sep = np.where(on, sb, sep)
@@ -438,9 +413,8 @@ class Targets:
         return sep, A, touch, where
 
     def follow(self, idx, near, start, H, F, real, k, reach):
-        """rest_on from pieces idx[start] (one or two): each step, along each one's stroke the dip in how near the
-        shape is (nearest the last one), then the move making it touch (both at once: their two lines); until it
-        stays, touching exactly and crossing nothing near. (D, pixels, [touch], [part of the shape], [strokes])."""
+        """In: start pieces (one or two), shape. Out: (D, pixels, touch points, touched parts, strokes) or None, after
+        steps that walk it to touch exactly."""
         D, cur = np.zeros(2), list(start)
         for _ in range(30):
             Hs, pick, rows = H + F * D, [], []
@@ -460,7 +434,7 @@ class Targets:
             else:
                 (gi, ai), (gj, aj) = rows
                 det = ai[0] * aj[1] - ai[1] * aj[0]
-                if abs(det) < 0.1 * np.hypot(*ai) * np.hypot(*aj):  # (about parallel: no single spot)
+                if abs(det) < 0.1 * np.hypot(*ai) * np.hypot(*aj):  # about parallel: no single spot
                     return None
                 step = np.array([(-gi * aj[1] + gj * ai[1]) / det, (-gj * ai[0] + gi * aj[0]) / det])
             D = D + step
@@ -487,13 +461,12 @@ class Targets:
 
     @staticmethod
     def on_grid(seg, x, y, view, reach, n):
-        """The nearest spot within reach where one of these pieces crosses a grid line (n squares across the
-        board), on the piece the way a "line" spot is; a line through a grid point lands on it (both crossings
-        are there)."""
+        """In: pieces, screen spot, view, reach, n squares across. Out: ('grid', (u, v), pixels) for the nearest
+        crossing, or None. A line through a grid point lands on it."""
         k, ox, oy = view
         mu, mv, r = (x - ox) / k, (oy - y) / k, reach / k
         best = None
-        for c, m in ((0, mu), (1, mv)):  # (lines across: u = i / n, then up: v = j / n)
+        for c, m in ((0, mu), (1, mv)):  # lines across: u = i / n, then up: v = j / n
             vals = np.arange(np.ceil((m - r) * n), np.floor((m + r) * n) + 1) / n
             if not len(vals):
                 continue
@@ -506,7 +479,7 @@ class Targets:
                 continue
             s, j = np.nonzero(ok)
             t = t[s, j]
-            p = seg[s, :2] + t[:, None] * (seg[s, 2:] - seg[s, :2])  # (made like a "line" spot: ON the piece)
+            p = seg[s, :2] + t[:, None] * (seg[s, 2:] - seg[s, :2])  # on the piece, like a "line" spot
             dist = np.hypot(ox + p[:, 0] * k - x, oy - p[:, 1] * k - y)
             i = int(np.argmin(dist))
             if dist[i] <= reach and (best is None or dist[i] < best[2]):
@@ -515,8 +488,7 @@ class Targets:
 
     @staticmethod
     def crossing(seg, owner, index, x, y, view, reach):
-        """The nearest spot within reach where two of these pieces cross (pieces of different strokes, or of one
-        stroke crossing itself, not two pieces next to each other)."""
+        """The nearest crossing within reach of two pieces (not two neighbouring pieces of one stroke)."""
         if len(seg) < 2:
             return None
         k, ox, oy = view

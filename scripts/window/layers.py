@@ -11,26 +11,25 @@ from tkinter import ttk
 
 from files.lang import tr
 from files.system import ALT
-from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
+from window.widgets import bind_double  # double-clicks pair with the press (controls.md)
 from window import look
 
 SHIFT, CTRL = 0x1, 0x4
 EYE, LOCK = "👁", "🔒"
-DRAG_PX = 4  # a press moving further than this drags rows
-GROUP = "g:"  # a group row's id: GROUP + its name (a stroke row's: "s" + its number)
+DRAG_PX = 4
+GROUP = "g:"  # row id: GROUP + the group's name; a stroke row is "s" + its number
 
 
 def kind_key(st):
-    """The text key of a stroke's kind, for its default name."""
+    """Text key of a stroke's kind (its default name)."""
     if st["kind"] == "poly":
         return "drawer.line" if len(st["pts"]) == 2 else "drawer.polyline"
     return {"ellipse": "drawer.circle", "curve": "drawer.curve", "arc": "drawer.arc"}.get(st["kind"], "drawer.line")
 
 
 def row_lines(w):
-    """The style "Layers.Treeview": a faint line under each row (user), drawn over the row's own colour (picked rows
-    stay blue). The 1 px high image is a named Tk image, so it lives as long as the program. It's wider than any
-    list: a 1 x 1 one is repeated pixel by pixel across every row (a 25-row list took 300 ms a repaint)."""
+    """Faint line under each row (user), picked rows stay blue. Keep the image wider than any list: a 1 x 1 one was
+    repeated per pixel, 300 ms a repaint."""
     st, img = ttk.Style(w), "layers_row_line"
     if img not in w.tk.call("image", "names"):
         w.tk.call("image", "create", "photo", img, "-width", 4000, "-height", 1)
@@ -42,15 +41,14 @@ def row_lines(w):
 
 
 def without_group(st):
-    """A copy of the stroke out of its group and its Mirror link (pasted copies are strokes of their own)."""
+    """Copy of a stroke without its group and Mirror link (for pastes)."""
     lay = {k: v for k, v in (st.get("layer") or {}).items() if k not in ("group", "mirror")}
     st = {k: v for k, v in st.items() if k != "layer"}
     return dict(st, layer=lay) if lay else st
 
 
 def pasted(st):
-    """A pasted copy of the stroke: out of its group, and a kind-and-number name ("Line 2", kept once the order
-    changed) left off, so the copy counts on from the highest number ("Line 4"); other names stay."""
+    """Copy for pasting: no group, and a generic "Line 2"-style name dropped so it counts on ("Line 4")."""
     st = without_group(st)
     lay = st.get("layer") or {}
     word, _, num = (lay.get("name") or "").rpartition(" ")
@@ -80,33 +78,31 @@ class DrawerLayers:
         return [i for i in range(len(self.strokes)) if self.group_of(i) == group]
 
     def pickable(self, i):
-        """Stroke i can be clicked, boxed, moved or erased on the board (not hidden, not locked)."""
+        """Whether stroke i can be picked on the board (not hidden, not locked)."""
         return not (self.is_hidden(i) or self.is_locked(i))
 
     def shown_idx(self):
         return [i for i in range(len(self.strokes)) if not self.is_hidden(i)]
 
     def shown(self):
-        """The strokes the shape is made of (hidden ones left out), without their layer data (so renaming or
-        locking doesn't make the areas be worked out again)."""
+        """Shown strokes without layer data (so renaming or locking doesn't redo the areas)."""
         return [{k: v for k, v in self.strokes[i].items() if k != "layer"} for i in self.shown_idx()]
 
     def bare(self):
-        """Every stroke, hidden ones too, without its layer data."""
+        """Every stroke, hidden too, without layer data."""
         return [{k: v for k, v in st.items() if k != "layer"} for st in self.strokes]
 
     def movable(self):
-        """The picked strokes the board can change (moving, flipping, deleting with Del on the board)."""
+        """Picked strokes the board may change (not hidden or locked)."""
         return [i for i in self.chosen() if self.pickable(i)]
 
     def mates(self, i):
-        """What a click on stroke i picks: its whole group (the strokes of it the board can pick), else i."""
+        """What a click on stroke i picks: its group's pickable strokes, else just i."""
         g = self.group_of(i)
         return [k for k in self.members(g) if self.pickable(k)] if g else [i]
 
     def layer_names(self):
-        """Each stroke's name in the list: its own, else its kind and the next number of that kind from the first
-        drawn ("Curve 2"; names kept as "Curve 5" count too, so no two get the same)."""
+        """Each stroke's list name: its own, else its kind and the next number ("Curve 2"; taken numbers count)."""
         last, out = {}, []
         for st in self.strokes:
             key = kind_key(st)
@@ -121,12 +117,11 @@ class DrawerLayers:
         return out
 
     def edit_layers(self, changes, order=None):
-        """changes = {stroke: {key: value}} (a false value takes the key off); order = the strokes' new order
-        (first drawn first), if it changes too. One undo step; strokes hidden go out of the picks; a group's
-        strokes are put back together."""
+        """changes: {stroke: {key: value}}, a false value takes the key off; order: new stroke order, first drawn first.
+        One undo step."""
         new = {}
         table = self.mirror_table() if self.mirror_mode() != "off" else {}
-        for i, ch in list(changes.items()):  # (Mirror: a stroke hidden / locked takes its linked strokes along)
+        for i, ch in list(changes.items()):  # Mirror: linked strokes follow a hide or lock.
             for k in self.mirror_mates(i, table) if table else []:
                 if k not in changes and {"hidden", "lock"} >= set(ch):
                     changes[k] = ch
@@ -155,16 +150,16 @@ class DrawerLayers:
         if order is not None:
             self.reorder(order)
         self.tidy_groups()
-        self.changed(settle=False)  # (hiding isn't erasing: coloured areas keep their spots)
+        self.changed(settle=False)  # hiding isn't erasing: coloured areas keep their spots
 
     def keep_names(self):
-        """Before strokes change places or go: each one keeps the name it has now ("Line 3" stays "Line 3")."""
+        """Gives every unnamed stroke its current name before strokes move."""
         for i, name in enumerate(self.layer_names()):
             if not self.layer(i).get("name"):
                 self.strokes[i] = dict(self.strokes[i], layer=dict(self.layer(i), name=name))
 
     def reorder(self, order):
-        """The strokes in this order (old numbers, first drawn first); the picks stay on the same strokes."""
+        """Reorder strokes to order (old indices, first drawn first); picks follow their strokes."""
         if order != list(range(len(self.strokes))):
             self.keep_names()
         new = {old: k for k, old in enumerate(order)}
@@ -173,7 +168,7 @@ class DrawerLayers:
         self.picks = {new[i] for i in self.picks}
 
     def tidy_groups(self):
-        """Every group's strokes together, where its top one is in the list."""
+        """Groups' strokes together, at the place of their top stroke."""
         top_down, done, out = list(range(len(self.strokes) - 1, -1, -1)), set(), []
         for i in top_down:
             if i not in done:
@@ -185,7 +180,7 @@ class DrawerLayers:
             self.reorder(out[::-1])
 
     def group_strokes(self, idx):
-        """The strokes idx become a new group ("Group 3"), together where the top one is."""
+        """Make idx a new group ("Group 3"), placed at its top stroke."""
         if not idx:
             return
         taken, n = {self.group_of(i) for i in range(len(self.strokes))}, 1
@@ -194,19 +189,19 @@ class DrawerLayers:
         self.edit_layers({i: {"group": tr("layers.group_name", n=n)} for i in idx})
 
     def ungroup(self, idx):
-        """The groups of the strokes idx are taken apart (their strokes stay where they are)."""
+        """Take apart the groups of strokes idx; the strokes stay in place."""
         groups = {self.group_of(i) for i in idx} - {None}
         self.edit_layers({i: {"group": None} for g in groups for i in self.members(g)})
 
     def layer_menu_items(self, m, idx):
-        """Group / Ungroup, Invert selection, Hide / Lock selected in a stroke menu (the board's and the list's)."""
+        """Add group, ungroup, invert, hide and lock items to a stroke menu."""
         m.add_command(label=tr("layers.group"), command=lambda: self.group_strokes(idx),
                       state="normal" if idx else "disabled")
         m.add_command(label=tr("layers.ungroup"), command=lambda: self.ungroup(idx),
                       state="normal" if any(self.group_of(i) for i in idx) else "disabled")
         m.add_separator()
         m.add_command(label=tr("layers.invert"), command=self.invert_picks)
-        hidden = bool(idx) and all(self.is_hidden(i) for i in idx)  # (all already: the other way)
+        hidden = bool(idx) and all(self.is_hidden(i) for i in idx)
         m.add_command(label=tr("layers.show_picked" if hidden else "layers.hide_picked"),
                       command=lambda: self.edit_layers({i: {"hidden": not hidden} for i in idx}))
         locked = bool(idx) and all(self.is_locked(i) for i in idx)
@@ -214,7 +209,7 @@ class DrawerLayers:
                       command=lambda: self.edit_layers({i: {"lock": not locked} for i in idx}))
 
     def invert_picks(self):
-        """Invert selection: every shown stroke not picked is picked instead (locked ones too, as in the list)."""
+        """Pick every shown stroke not picked now (locked ones too)."""
         now = set(self.chosen())
         idx = [i for i in self.shown_idx() if i not in now]
         self.sel, self.picks, self.boxes = (idx[-1] if idx else None), set(idx[:-1]), []
@@ -228,7 +223,7 @@ class DrawerLayers:
         box.pack(fill="both", expand=True, pady=(8, 0))
         row_lines(self)
         t = self.layers = ttk.Treeview(box, style="Layers.Treeview", columns=("eye", "lock"), show="tree headings",
-                                       selectmode="extended", height=8)  # (its least rows: past that the panel scrolls)
+                                       selectmode="extended", height=8)  # rows shown before it scrolls
         t.heading("#0", text=tr("layers.strokes"), anchor="w")
         t.heading("eye", text=EYE)
         t.heading("lock", text=LOCK)
@@ -250,25 +245,25 @@ class DrawerLayers:
         t.bind("<F2>", lambda e: (self.rename_layer(), "break")[1])
         t.bind("<Delete>", lambda e: (self.delete_layers(), "break")[1])
         t.bind("<BackSpace>", lambda e: "break")
-        self._layer_rows = None   # what the list shows now (sync_layers rebuilds it when this changes)
-        self._layer_echo = None   # the rows sync_layers picked (their "picked" event isn't the user's)
-        self._layer_press = None  # [row, y at the press, dragged yet, keep the picks]
-        self._closed = set()      # groups whose rows are folded away
+        self._layer_rows = None  # rows the list shows; sync_layers rebuilds it when they change
+        self._layer_echo = None  # rows sync_layers set (their picked events aren't the user's)
+        self._layer_press = None  # [row, press y, dragged yet, keep picks]
+        self._closed = set()  # names of folded groups
         self._drop_line = tk.Frame(t, height=max(2, round(2 * s)), background=look.HANDLE)
-        self.layer_entry = None   # the box a name is typed into (rename_layer)
+        self.layer_entry = None
 
     def sync_layers(self):
-        """The list as the strokes are now (after every redraw), with the board's picks picked."""
+        """Rebuild the list from the strokes and the board's picks."""
         t = self.layers
         names = self.layer_names()
         rows = tuple((n, self.is_hidden(i), self.is_locked(i), self.group_of(i)) for i, n in enumerate(names))
-        for g in t.get_children():  # (folded groups stay folded)
+        for g in t.get_children():  # keep folded groups folded
             if g.startswith(GROUP):
                 (self._closed.discard if t.item(g, "open") else self._closed.add)(g[len(GROUP):])
         if rows != self._layer_rows:
             self._layer_rows = rows
             t.delete(*t.get_children())
-            for i in range(len(rows) - 1, -1, -1):  # (the last drawn on top)
+            for i in range(len(rows) - 1, -1, -1):  # last drawn on top
                 name, hidden, locked, g = rows[i]
                 parent = ""
                 if g:
@@ -288,7 +283,7 @@ class DrawerLayers:
             t.selection_set(want)
             if self.sel is not None:
                 t.see(f"s{self.sel}")
-        self._layer_echo = set(want)  # (the list's "picked" events for this, or for rows rebuilt, come later)
+        self._layer_echo = set(want)  # picked events from this selection arrive later: layer_picked skips them
 
     def row_stroke(self, row):
         return int(row[1:]) if row and row.startswith("s") else None
@@ -301,9 +296,9 @@ class DrawerLayers:
         return [] if i is None else [i]
 
     def layer_picked(self):
-        """Rows picked in the list = strokes picked on the board (the row clicked last = the main one)."""
+        """Make the list's picked rows the board's picks; the last row clicked is the main one."""
         t = self.layers
-        if set(t.selection()) == self._layer_echo:  # (as the list was set from the board: no click)
+        if set(t.selection()) == self._layer_echo:  # list set from the board: not a click
             return
         idx = sorted({i for row in t.selection() for i in self.row_members(row)})
         if set(idx) == set(self.chosen()):
@@ -320,28 +315,28 @@ class DrawerLayers:
             return "break"
         row = t.identify_row(e.y)
         idx = self.row_members(row)
-        if not idx:  # empty space: nothing picked
+        if not idx:
             if self.chosen():
                 self.deselect()
                 self.redraw()
             return "break"
         col = t.identify_column(e.x)
-        if col == "#1":  # the eye (a group's: all its strokes)
+        if col == "#1":  # eye; a group's eye covers all its strokes
             if e.state & ALT:
                 self.solo_layer(idx)
             else:
                 off = not all(self.is_hidden(i) for i in idx)
                 self.edit_layers({i: {"hidden": off} for i in idx})
             return "break"
-        if col == "#2":  # the lock
+        if col == "#2":
             on = not all(self.is_locked(i) for i in idx)
             self.edit_layers({i: {"lock": on} for i in idx})
             return "break"
-        if "indicator" in t.identify_element(e.x, e.y):  # a group's fold arrow
+        if "indicator" in t.identify_element(e.x, e.y):  # fold arrow: the tree handles it
             return None
         keep = row in t.selection() and not e.state & (CTRL | SHIFT)
         self._layer_press = [row, e.y, False, keep]
-        if keep:  # (a picked row pressed: the picks stay, so they can be dragged together)
+        if keep:  # keep picks so a group can be dragged together
             t.focus(row)
             return "break"
         return None
@@ -364,11 +359,11 @@ class DrawerLayers:
             return
         if p[2]:
             self.move_layers(self.drop_spot(e.y)[0], whole=p[0].startswith(GROUP))
-        elif p[3]:  # a click on a picked row: only it picked now
+        elif p[3]:  # a click (no drag) on a picked row picks only that row
             self.layers.selection_set([p[0]])
 
     def visible_rows(self):
-        """The rows top to bottom as shown (a folded group's strokes left out)."""
+        """Rows top to bottom as shown; folded groups' strokes left out."""
         t, out = self.layers, []
         for r in t.get_children():
             out.append(r)
@@ -377,10 +372,10 @@ class DrawerLayers:
         return out
 
     def drop_spot(self, y):
-        """Where rows dropped at list height y go: (how many shown rows above them, the line's y)."""
+        """Drop at height y: (shown rows above it, the line's y)."""
         t = self.layers
         seen = [(k, t.bbox(r)) for k, r in enumerate(self.visible_rows())]
-        seen = [(k, bx) for k, bx in seen if bx]  # (the rows in view)
+        seen = [(k, bx) for k, bx in seen if bx]  # rows in view only
         if not seen:
             return 0, 0
         for k, (_, y0, _, h) in seen:
@@ -390,19 +385,18 @@ class DrawerLayers:
         return k + 1, y0 + h
 
     def move_layers(self, place, whole=False):
-        """The picked strokes go below the first `place` shown rows. Dropped between two strokes of a group (or
-        right under its row) they join it, elsewhere they leave their group, unless whole groups are moved (a
-        group row dragged, or the picks are whole groups): those stay groups and go above a group they land in."""
+        """Move the picks below `place` shown rows: joining the group they land in, or leaving theirs; whole groups stay
+        groups."""
         moving = set(self.chosen())
         if not moving:
             return
         rows = self.visible_rows()
         top_down = list(range(len(self.strokes) - 1, -1, -1))
-        place_of = {i: k for k, i in enumerate(top_down)}  # (top_down.index per stroke: 8,000 strokes = 0.2 s a drop)
+        place_of = {i: k for k, i in enumerate(top_down)}  # a dict: list.index took 0.2 s a drop at 8,000 strokes
         groups = {self.group_of(i) for i in moving}
         whole = whole or (None not in groups and moving == {i for g in groups for i in self.members(g)})
 
-        def group_at(row):  # the group a drop beside this row lands in
+        def group_at(row):
             if row is None:
                 return None
             if row.startswith(GROUP):
@@ -412,16 +406,16 @@ class DrawerLayers:
         def through(row):  # how many strokes (top down) are at or above this row
             mem = self.row_members(row)
             if row.startswith(GROUP) and self.layers.item(row, "open"):
-                return min(place_of[i] for i in mem)  # (the group's row is above its strokes)
+                return min(place_of[i] for i in mem)  # a group's row sits above its strokes
             return max(place_of[i] for i in mem) + 1
 
         above_row = rows[place - 1] if place else None
         below_row = rows[place] if place < len(rows) else None
         target = group_at(above_row)
         if above_row and not above_row.startswith(GROUP) and group_at(below_row) != target:
-            target = None  # (below a group's last stroke: out of it)
+            target = None  # below a group's last stroke: out of it
         cut = through(above_row) if above_row else 0
-        if whole and target:  # (no group in a group: above the one landed in)
+        if whole and target:  # no groups in groups: go above the target
             cut, target = min(place_of[i] for i in self.members(target)), None
         above = [i for i in top_down[:cut] if i not in moving]
         rest = [i for i in top_down if i not in moving]
@@ -430,7 +424,7 @@ class DrawerLayers:
         self.edit_layers(changes, order=order[::-1])
 
     def solo_layer(self, idx):
-        """Alt+click an eye: only those strokes shown; when they already are, every stroke shown again."""
+        """Alt+click an eye: show only these strokes; again = all shown."""
         others = [k for k in range(len(self.strokes)) if k not in idx]
         if not any(self.is_hidden(i) for i in idx) and others and all(self.is_hidden(k) for k in others):
             self.edit_layers({k: {"hidden": False} for k in others})
@@ -438,7 +432,7 @@ class DrawerLayers:
             self.edit_layers({k: {"hidden": k not in idx} for k in range(len(self.strokes))})
 
     def delete_layers(self):
-        """Del in the list: the picked strokes go (locked or hidden ones too)."""
+        """Del in the list: delete the picked strokes, locked or hidden too."""
         idx = self.chosen()
         if idx:
             self.push_undo()
@@ -446,7 +440,7 @@ class DrawerLayers:
             self.changed()
 
     def layer_right_click(self, e):
-        """A row's menu: Group / Ungroup / Rename / Delete (the row picked first if it isn't)."""
+        """Row menu; picks the row first if it isn't picked."""
         t = self.layers
         self.end_layer_rename(True)
         row = t.identify_row(e.y)
@@ -475,13 +469,13 @@ class DrawerLayers:
             if "indicator" in t.identify_element(e.x, e.y):
                 return None
             self.rename_layer(row)
-        elif row:  # (quick clicks on an eye / lock: each one toggles)
+        elif row:  # quick double clicks on eye / lock toggle each time
             return self.layer_press(e)
         return "break"
 
     def rename_layer(self, row=None):
-        """A box over the row's name: Enter or a click elsewhere = renamed (a stroke's empty name = its own name
-        back), Esc = not."""
+        """Edit box on a row name: Enter or click away saves, Esc cancels. An empty stroke name gives its default back;
+        an empty group name changes nothing."""
         t = self.layers
         row = row or t.focus() or next(iter(t.selection()), None)
         if not self.row_members(row) or self.layer_entry:
@@ -511,7 +505,7 @@ class DrawerLayers:
         box.destroy()
         if not keep:
             return
-        if row.startswith(GROUP):  # a group: all its strokes (a name another group has gets a number)
+        if row.startswith(GROUP):  # a group: name clashes get a number
             old = row[len(GROUP):]
             if not text or text == old or not self.members(old):
                 return
@@ -521,6 +515,7 @@ class DrawerLayers:
             self.edit_layers({i: {"group": name} for i in self.members(old)})
             return
         i = self.row_stroke(row)
-        if i >= len(self.strokes) or text == self.layer_names()[i]:  # (unchanged: a name it has by its kind
-            return  # keeps counting along)
+        if i >= len(self.strokes) or text == self.layer_names()[i]:  # a name equal to the default isn't stored: the
+        # kind's count keeps going
+            return
         self.edit_layers({i: {"name": text}})

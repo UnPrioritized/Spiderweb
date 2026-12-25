@@ -19,19 +19,19 @@ import numpy as np
 from files.speed import loops
 from notes.shrink import near_rows
 
-PEN_KINDS = ("line", "poly", "free", "curve", "arc")  # (the line tools: tumour.LINE_KINDS)
+PEN_KINDS = ("line", "poly", "free", "curve", "arc")  # same as tumour.LINE_KINDS
 THICK_MIN, THICK_MAX = 1.0, 128.0
 ENDS = ("round", "flat")
 TAPER_MAX = 50
 PEN_DEFAULT = {"ends": "round", "taper": 0, "speed": False}
-SPEED_LEAST = 0.25  # the thinnest share of the width a fast part gets
-SPEED_SMOOTH = 5  # drawn pieces before a point its speed is measured over (the mouse's own jitter)
-INK_FULL = 400.0  # hand speed (logical px / s) up to which the full width is drawn (my pick)
-FINE = 2000  # a varying band: the stroke cut into at most this many pieces (widths change smoothly along it)
+SPEED_LEAST = 0.25  # thinnest width share a fast part gets
+SPEED_SMOOTH = 5  # drawn pieces the speed is averaged over (mouse jitter)
+INK_FULL = 400.0  # hand speed in px/s up to full width (my pick)
+FINE = 2000  # most pieces a varying band is cut into (keeps widths smooth)
 
 
 def clean_thick(value):
-    """A Thickness from a file / box: 1 .. 128 keys, two decimals; anything broken = 1 (the plain line)."""
+    """Thickness from a file or box: 1..128 keys, 2 decimals; broken = 1."""
     try:
         v = float(value)
     except (TypeError, ValueError):
@@ -42,7 +42,7 @@ def clean_thick(value):
 
 
 def thick_of(sh):
-    """The shape's Thickness when it's a wide pen (> 1), else None."""
+    """Thickness if the shape is a wide pen (over 1), else None."""
     if sh.get("kind") not in PEN_KINDS:
         return None
     t = sh.get("thick")
@@ -50,8 +50,7 @@ def thick_of(sh):
 
 
 def pen_k(st):
-    """The pen's own beats per key where it's round (sh / stroke "pk", hunt 2026-11-19: Straighten re-reads "k" as
-    the roll looks now, which made the ribbon wider / thinner); strokes without it: their "k"."""
+    """Beats per key the pen was drawn at ("pk", else "k"): not the roll's current zoom."""
     for key in ("pk", "k"):
         try:
             k = float(st.get(key))
@@ -63,7 +62,7 @@ def pen_k(st):
 
 
 def clean_pen(value):
-    """sh["pen"] from a file: only what differs from PEN_DEFAULT, None when nothing does."""
+    """Pen settings from a file: only the non-default keys, or None."""
     if not isinstance(value, dict):
         return None
     out = {}
@@ -82,16 +81,14 @@ def clean_pen(value):
 
 
 def pen_of(sh):
-    """The pen's whole settings (PEN_DEFAULT filled in)."""
+    """Full pen settings, defaults filled in."""
     return dict(PEN_DEFAULT, **(clean_pen(sh.get("pen")) or {}))
 
 
 def ink_at(xy, t):
-    """The width share of the point just drawn, from the HAND'S SPEED (user 2026-11-19: compared with the stroke's
-    own usual speed, widths already drawn kept changing while drawing): xy = the drawn points so far on screen
-    (logical pixels, the window's scaling taken out), t = their times (ms). Over the last SPEED_SMOOTH pieces (the
-    mouse's own jitter), never the ones after it: a point's share is fixed once it's drawn. Share 1 up to
-    INK_FULL px / s, sqrt(INK_FULL / speed) faster, at least SPEED_LEAST."""
+    """Width share of the point just drawn, from the hand's speed over the last pieces, so drawn points never change
+    (user 2026-11-19: the stroke's usual speed was wrong). xy = points (px), t = times (ms); 1 up to INK_FULL px/s, then
+    sqrt(INK_FULL / speed), at least SPEED_LEAST."""
     i = len(xy) - 1
     j = max(0, i - SPEED_SMOOTH)
     dt = t[i] - t[j]
@@ -103,7 +100,7 @@ def ink_at(xy, t):
 
 
 def clean_ink(value, n):
-    """sh["ink"] from a file: n width shares (SPEED_LEAST .. 1), one per drawn point; else None."""
+    """One width share per point (SPEED_LEAST..1) from a file, else None."""
     if not isinstance(value, list) or len(value) != n or n < 2:
         return None
     try:
@@ -114,21 +111,20 @@ def clean_ink(value, n):
 
 
 def ink_share(pts, ink, k):
-    """(place along the drawn stroke 0..1, width share) for its points (beats, keys; k = beats per key as drawn) and
-    their ink. None when there's nothing to go by."""
+    """(place 0..1 along the stroke, share) for points in beats / keys (k = beats per key) and their ink; None if
+    nothing to go by."""
     p = np.asarray(pts, float).reshape(-1, 2)
     if len(p) < 2 or len(ink) != len(p):
         return None
-    s = np.r_[0.0, np.cumsum(np.hypot(np.diff(p[:, 0]) / max(k, 1e-9), np.diff(p[:, 1])))]  # (as on screen)
+    s = np.r_[0.0, np.cumsum(np.hypot(np.diff(p[:, 0]) / max(k, 1e-9), np.diff(p[:, 1])))]  # as on screen
     if s[-1] <= 0:
         return None
     return s / s[-1], np.asarray(ink, float)
 
 
 def ink_moved(old, new, k):
-    """A bent / remade stroke's points new (beats, keys or u, v; k = beats per key there) given the ink of its old
-    points: each new point the share at its place along the stroke (the same share along, so the width a part
-    was drawn with stays with it). old = (points, ink). None when there's nothing to carry."""
+    """New points of a bent / remade stroke, given its old (points, ink): each gets the share at its place along the
+    stroke, so a part keeps its width. None if nothing to carry."""
     pts, ink = old
     got = ink_share(pts, ink, k) if ink and len(ink) == len(pts) else None
     q = np.asarray(new, float).reshape(-1, 2)
@@ -141,8 +137,8 @@ def ink_moved(old, new, k):
 
 
 def taper_share(f, taper):
-    """Width share at places f (0..1 along the stroke) with that much taper (% of the length at each end): a round
-    swell from nothing at the tip to the full width (a quarter sine)."""
+    """Width share at places f (0..1) for taper in % of the length at each end: a quarter-sine swell from nothing to
+    full."""
     if taper <= 0:
         return np.ones_like(f)
     t = taper / 100.0
@@ -152,10 +148,8 @@ def taper_share(f, taper):
 
 
 def band_notes(path, thick, k, ppq, pen=None, speed=None):
-    """(tick, key) points of the stroke -> (start, end, key) notes of the band thick keys wide around it.
-    k = beats per key as drawn (the band is round there). A key row counts along its middle: a flat stroke on a
-    key with Thickness 3 covers that key and one each side. pen: pen_of's settings; speed: ink_share's (place,
-    share) when "speed" is on and the stroke has ink."""
+    """(tick, key) points -> (start, end, key) notes of a band thick keys wide. k: beats per key as drawn. pen: pen_of's
+    settings. speed: ink_share's result or None."""
     path = np.asarray(path, float).reshape(-1, 2)
     if not len(path):
         return np.zeros((0, 3), np.int64)
@@ -167,7 +161,7 @@ def band_notes(path, thick, k, ppq, pen=None, speed=None):
     lo_key = math.ceil(float(path[:, 1].min()) - r)
     hi_key = math.floor(float(path[:, 1].max()) + r)
     keys = np.arange(lo_key, hi_key + 1)
-    xy = np.column_stack([path[:, 0], path[:, 1] * kt])  # (ticks, keys as ticks on screen)
+    xy = np.column_stack([path[:, 0], path[:, 1] * kt])  # x in ticks, y in keys as ticks on screen
     if pen["ends"] == "round" and not pen["taper"] and speed is None:
         seg = np.column_stack([xy[:-1], xy[1:]])
         rows = near_rows(seg, keys * kt, r * kt)
@@ -186,9 +180,8 @@ def band_notes(path, thick, k, ppq, pen=None, speed=None):
 
 
 def band_of(path, st, k, ppq, k_drawn=None):
-    """band_notes for shape / stroke st (its "thick", "pen", "ink" on its drawn "pts"): path = its line in
-    (tick, key), k = beats per key where it's round. k_drawn: the k its own points are in (a live shape's stroke:
-    its u / v), else k."""
+    """band_notes for stroke st: path = its line in (tick, key); k_drawn = the k its points are in (live shapes: u / v),
+    else k."""
     pen = pen_of(st)
     speed = None
     if pen["speed"]:
@@ -199,25 +192,23 @@ def band_of(path, st, k, ppq, k_drawn=None):
 
 
 def shape_band(sh, ppq):
-    """A wide line shape's band notes (start, end, key) on its line as shown (tumours, formulas, an arc's /
-    curve's sampled points), in DRAWING order (width from speed goes along it). A joined curve's pieces with a gap
-    between them: each its own band (no band across the gap), joined key by key where they meet."""
+    """Band notes (start, end, key) of a wide line shape as shown, in drawing order; pieces with a gap are separate
+    bands."""
     from notes.engine import cached_arrays
     from notes.paths import dedupe
     arrays = [a for a in cached_arrays(sh) if len(a)]
     if not arrays:
         return np.zeros((0, 3), np.int64)
     k = pen_k(sh)
-    if sh.get("kind") == "free" or len(arrays) == 1:  # (a freehand's ink goes along all its points)
+    if sh.get("kind") == "free" or len(arrays) == 1:  # freehand: its ink runs along all its points
         return band_of(dedupe(np.concatenate(arrays)) * [ppq, 1], sh, k, ppq)
     return joined_rows(np.concatenate([band_of(dedupe(a) * [ppq, 1], sh, k, ppq) for a in arrays]))
 
 
 def band_reach(sh, ppq):
-    """(first, last) tick a wide line's band can reach: its line as shown, half the pen's width further each way in
-    time (round ends reach that far; flat / tapered ones less). The velocity line runs over this (user 2026-11-19:
-    the band's notes sticking out before the line's start all took its first velocity, a line drawn over them left
-    them flat; velocity.time_span uses the same). None: not a wide line / nothing drawn."""
+    """(first, last) tick the band can reach: half the pen width each way in time. The velocity line runs over this
+    (user 2026-11-19: notes sticking out before the line's start took its first velocity). None if not a wide line or
+    nothing drawn."""
     t = thick_of(sh)
     if t is None:
         return None
@@ -227,13 +218,12 @@ def band_reach(sh, ppq):
         return None
     a = np.concatenate(arrays)
     r = t / 2 * max(float(pen_k(sh)), 1e-9) * ppq
-    # (before beat 0 too, user 2026-11-19: the line runs over the WHOLE band, so moving / copying the shape against
-    # beat 0 changes no velocity; the pane still draws lines from beat 0 only)
+    # before beat 0 too (user 2026-11-19: the line covers the whole band; the pane draws from beat 0 only).
     return float(a[:, 0].min()) * ppq - r, float(a[:, 0].max()) * ppq + r
 
 
 def joined_rows(notes):
-    """(start, end, key) notes with those overlapping / touching on one key joined into one, by key then start."""
+    """Joins overlapping / touching notes on one key; output sorted by key, then start."""
     n = np.asarray(notes, np.int64).reshape(-1, 3)
     if len(n) < 2:
         return n
@@ -247,8 +237,8 @@ def joined_rows(notes):
 
 
 def pen_kept(st, out):
-    """out (a stroke made from stroke st: bent, cut into pieces) with st's wide pen: Thickness, Ends / Taper and
-    the zoom it's round in (in the shape's own box, which bending / cutting leaves as it is). out back."""
+    """Copies st's wide pen (Thickness, Ends / Taper) and zoom pk onto out, a stroke made from st; pk stays right only
+    while the shape's box is kept (bending / cutting keep it); returns out."""
     if (st.get("thick") or 0) > THICK_MIN:
         out.update(thick=clean_thick(st["thick"]), pk=pen_k(st))
         if st.get("pen"):
@@ -257,9 +247,9 @@ def pen_kept(st, out):
 
 
 def pen_between(a, b, f):
-    """Add between's step f (0..1) of the way from shape a to b: its "thick", "pk", "pen" (user 2026-11-19: the
-    width blends step by step; a thin end counts as 1). Ends switch halfway, Taper blends, Width from speed never
-    (a step has no hand speed). {} when the step is a plain line."""
+    """Pen keys for Add between's step f (0..1) from a to b (user 2026-11-19: width blends step by step; a thin end
+    counts as 1). Ends switch halfway, Taper blends, Width from speed never (a step has no hand speed). {} for a plain
+    line."""
     ta, tb = (clean_thick(s.get("thick", THICK_MIN)) if s.get("kind") in PEN_KINDS else THICK_MIN for s in (a, b))
     t = clean_thick(ta + (tb - ta) * f)
     if t <= THICK_MIN:
@@ -275,7 +265,7 @@ def pen_between(a, b, f):
 
 
 def finer(xy):
-    """The stroke with points added so no piece is longer than 1 / FINE of it (widths change smoothly)."""
+    """Stroke with points added so no piece is longer than 1 / FINE of its length."""
     d = np.hypot(*np.diff(xy, axis=0).T)
     total = d.sum()
     if total <= 0:
@@ -288,11 +278,8 @@ def finer(xy):
 
 
 def band_rows(xy, r, ys, flat, s):
-    """For each height y in ys: where the band of the stroke xy (points; r = its half width at each point, varying)
-    covers the line, [[a, b]] merged. Between two points the band is the convex hull of their circles (a circle
-    whose radius changes evenly along the piece sweeps exactly that): on a line, between the farthest crossings
-    of the two circles and the two tangent lines joining them. flat: no round ends; the band stops square across
-    the stroke at both ends (pieces within a width of an end are cut there). s: each point's length along."""
+    """For each height in ys: [[a, b]] spans the band covers. Between points the band is the hull of their circles
+    (exact for a radius changing evenly). flat: ends cut square. s: length along the stroke per point."""
     out = [[] for _ in range(len(ys))]
     if len(xy) < 2:
         return out
@@ -300,7 +287,7 @@ def band_rows(xy, r, ys, flat, s):
     if not cnt.sum():
         return out
     ys = np.ascontiguousarray(ys, np.float64)
-    fast = getattr(loops(), "pen_rows", None)  # (our own compiled loop, several cores: the very same numbers)
+    fast = getattr(loops(), "pen_rows", None)  # compiled loop; same numbers as _pen_rows_np
     got = None if fast is None else fast(edges, clips, ys, first, cnt)
     row, lo, hi = got if got is not None else _pen_rows_np(edges, clips, ys, first, cnt)
     cuts = np.r_[0, np.flatnonzero(row[1:] != row[:-1]) + 1, len(row)] if len(row) else []
@@ -310,9 +297,8 @@ def band_rows(xy, r, ys, flat, s):
 
 
 def _pen_edges(xy, r, ys, flat, s):
-    """band_rows' pieces, each worked out once: edges (n x 15: ends, half widths, has = both tangent lines exist,
-    tangent 1 P -> Q, tangent 2), clips (n x 10: the square cuts a flat end puts on the pieces near it: on, end
-    point, the way into the stroke), and each piece's first line + how many lines it reaches."""
+    """Per-piece data for band_rows, worked out once: edges (n x 15), clips (n x 10: flat ends' square cuts), first line
+    and count per piece."""
     n = len(xy) - 1
     ax, ay, bx, by = xy[:-1, 0], xy[:-1, 1], xy[1:, 0], xy[1:, 1]
     ra, rb = r[:-1], r[1:]
@@ -324,20 +310,20 @@ def _pen_edges(xy, r, ys, flat, s):
     cols = [ax, ay, bx, by, ra, rb]
     with np.errstate(divide="ignore", invalid="ignore"):
         a = np.where(length > 0, (ra - rb) / np.where(length > 0, length, 1), 2.0)
-        has = np.abs(a) < 1 - 1e-12  # (else one circle holds the other: its crossings are the band's)
+        has = np.abs(a) < 1 - 1e-12  # else one circle holds the other: no tangents
         ux, uy = dx / length, dy / length
         b = np.sqrt(np.maximum(1 - a * a, 0))
         cols.append(has.astype(np.float64))
-        for sg in (1.0, -1.0):  # (the two tangent lines, P -> Q)
+        for sg in (1.0, -1.0):  # the two tangent lines
             nx, ny = a * ux - sg * b * uy, a * uy + sg * b * ux
             cols += [ax + ra * nx, ay + ra * ny, bx + rb * nx, by + rb * ny]
     edges = np.column_stack(cols)
-    edges[~has, 7:] = 0.0  # (unused: no NaN handed on)
+    edges[~has, 7:] = 0.0  # unused columns zeroed: no NaN passed on
     clips = np.zeros((n, 10))
-    if flat:  # (square ends: what's behind the start / past the end cut off, across the stroke there)
+    if flat:  # flat ends: cut off what lies behind the start / past the end
         total, far = s[-1], 2 * float(r.max())
-        # (the way into the stroke over about one pen width, never the first tiny mouse wobble: hunt 2026-11-19, a
-        # 3 px wiggle at the press cut the end slanted; a stroke shorter than that: over half of it)
+        # direction taken over about one pen width, so a mouse wobble at the press can't slant the cut; shorter strokes:
+        # half their length
         reach = min(float(r.max()) * 2, total / 2)
         for c, end, near in ((0, 0, s[:-1] <= far), (5, n, s[1:] >= total - far)):
             ox, oy = xy[end]
@@ -347,42 +333,40 @@ def _pen_edges(xy, r, ys, flat, s):
                 j = int(np.searchsorted(s, total - reach, "right")) - 1
             j = min(max(j, 0), n)
             if xy[j, 0] == ox and xy[j, 1] == oy:
-                step = range(1, n + 1) if end == 0 else range(n - 1, -1, -1)  # (into the stroke from that end)
+                step = range(1, n + 1) if end == 0 else range(n - 1, -1, -1)  # first point that differs from the end
                 j = next((j for j in step if xy[j, 0] != ox or xy[j, 1] != oy), None)
                 if j is None:
                     continue
             vx, vy = xy[j, 0] - ox, xy[j, 1] - oy
             m = math.hypot(vx, vy)
-            clips[near, c:c + 5] = [1.0, ox, oy, vx / m, vy / m]  # (kept: the side where (p - end) . v >= 0)
+            clips[near, c:c + 5] = [1.0, ox, oy, vx / m, vy / m]  # kept side: (p - end) . v >= 0
     return edges, clips, first.astype(np.int64), cnt.astype(np.int64)
 
 
 def _pen_rows_np(edges, clips, ys, first, cnt):
-    """pen_rows' NumPy twin (the compiled loop's sums in the same order): (row, lo, hi) of every line's joined
-    stretches, line by line."""
+    """NumPy twin of pen_rows (same sums, same order): (row, lo, hi) of each line's joined stretches."""
     e = np.repeat(np.arange(len(edges)), cnt)
     row = np.repeat(first, cnt) + np.arange(int(cnt.sum())) - np.repeat(np.cumsum(cnt) - cnt, cnt)
     y = ys[row]
     p, c = edges[e], clips[e]
     ax, ay, bx, by, ra, rb = (p[:, i] for i in range(6))
     lo, hi = np.full(len(e), np.inf), np.full(len(e), -np.inf)
-    # (a line the band only TOUCHES gets nothing, like shrink.near_rows' plain pen: circles strictly crossed, a
-    # tangent lying on the line left out; hunt 2026-11-19, a stroke on a key took a row more each side)
-    for px, py, pr in ((ax, ay, ra), (bx, by, rb)):  # the two circles (a line can cross a tangent and the far
-        h = pr * pr - (y - py) * (y - py)  # circle with hull between them)
+    # a line only touched gets nothing (as shrink.near_rows): circles strictly crossed, tangents on the line left out
+    for px, py, pr in ((ax, ay, ra), (bx, by, rb)):
+        h = pr * pr - (y - py) * (y - py)  # squared half-chord of each circle on this line
         w = np.sqrt(np.maximum(h, 0))
         lo = np.where(h > 0, np.minimum(lo, px - w), lo)
         hi = np.where(h > 0, np.maximum(hi, px + w), hi)
     has = p[:, 6] != 0
     with np.errstate(divide="ignore", invalid="ignore"):
-        for t in (7, 11):  # the two tangent lines
+        for t in (7, 11):
             px, py, qx, qy = p[:, t], p[:, t + 1], p[:, t + 2], p[:, t + 3]
             span = qy - py
             on = has & ((py - y) * (qy - y) <= 0) & (np.abs(span) > 1e-12)
             x = px + (y - py) / np.where(on, span, 1.0) * (qx - px)
             lo = np.where(on, np.minimum(lo, x), lo)
             hi = np.where(on, np.maximum(hi, x), hi)
-        for k in (0, 5):  # the flat ends' square cuts
+        for k in (0, 5):
             cut = c[:, k] != 0
             if not cut.any():
                 continue
@@ -399,7 +383,7 @@ def _pen_rows_np(edges, clips, ys, first, cnt):
         return row, lo, hi
     order = np.lexsort((hi, lo, row))
     row, lo, hi = row[order], lo[order], hi[order]
-    # joined line by line (touching ones too): a stretch starting past the furthest end so far on its line = new
+    # a stretch starting past the furthest end so far on its line is new (touching ones join)
     start = np.r_[True, row[1:] != row[:-1]]
     reach = _running_max(hi, start)
     new = start | (lo > np.r_[-np.inf, reach[:-1]])
@@ -408,7 +392,7 @@ def _pen_rows_np(edges, clips, ys, first, cnt):
 
 
 def _running_max(v, start):
-    """np.maximum.accumulate of v, starting again at every True in start."""
+    """Running max of v, restarting at each True in start."""
     out = np.empty_like(v)
     idx = np.flatnonzero(start).tolist() + [len(v)]
     for a, b in zip(idx[:-1], idx[1:]):

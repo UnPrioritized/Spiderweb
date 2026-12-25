@@ -33,7 +33,7 @@ from notes.hz_cc import sharers
 from notes.hzbass import AUTO, FX, HZ_KINDS, all_tones, clean_line, clean_tones, has_cc, left_edge, own_channels
 from roll.roll_shared import CTRL, bind_double_right, grab_while_panning
 from roll.zoombar import add_zoom_bars
-from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
+from window.widgets import bind_double  # control scheme (controls.md): double-clicks pair with the single click
 from window import look
 from window.hz_effects import FxPane
 from window.hz_layers import LayerStrip
@@ -46,7 +46,6 @@ from window.preview_settings import PreviewSettings, open_settings
 from window.snap_picker import SnapPicker
 from window.tool_picker import ToolPicker
 from window.widgets import ShortLabel, Tooltip, fit_screen, placed, set_least, traced
-# the window is made of these parts (each a mixin of HzWindow); shape_length / DOUBLE_MS are handed on from here
 from window.hz_view import RED, HzView, shape_length  # noqa: F401
 from window.hz_sound import HzSound
 from window.hz_gates import GATE_MODES, HzGates, gate_mode, hz_keys, hz_made
@@ -59,7 +58,7 @@ from window.hz_simplify import HzSimplify
 from window.hz_lfo import HzLfo
 from window.hz_box import HzBox
 
-POS = r"\d+x\d+\+-?\d+\+-?\d+"  # a remembered size and place
+POS = r"\d+x\d+\+-?\d+\+-?\d+"  # window size and place: WxH+X+Y
 
 
 def open_hz(app):
@@ -67,9 +66,9 @@ def open_hz(app):
         app.hz_window.lift()
     else:
         app.hz_window = HzWindow(app)
-    app.hz_window.chosen = app.selected()  # (opened for it: its notes can be placed even before it's a Hz bass)
+    app.hz_window.chosen = app.selected()  # so its notes can be placed before it is a Hz bass
     app.hz_window.sync()
-    w = app.hz_window  # it takes the keyboard (user: keys pressed right after went to the piano roll behind)
+    w = app.hz_window  # takes the keyboard (user: keys pressed right after opening went to the piano roll behind)
     w.after_idle(lambda: w.winfo_exists() and w.canvas.focus_force())
 
 
@@ -83,49 +82,48 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         self.geometry(placed(self, app.hz_pos) if re.fullmatch(POS, app.hz_pos or "") else f"{round(820 * s)}x{round(700 * s)}")
         self.minsize(round(420 * s), round(260 * s))
         fit_screen(self)
-        self.tones, self.sel = [], set()  # the notes shown (hzbass tones) and which are selected
+        self.tones, self.sel = [], set()
         self.drag = None
-        self.chosen = None  # the shape the window was opened for (open_hz), until another one is selected
-        self.chosen_at = None  # (its number while undo / redo puts the shapes back: before_restore)
-        self.press_was = (set(), None)  # (the selection, the kept Select boxes) at the last press
-        self.box_kept = None  # ([box_area, ...], selection) of the last Select boxes, shown after letting go
-        self.sel_before = None  # (tones before an edit, sel_state() from then): what its undo step keeps (commit)
-        self.pushing = None  # (the sel_state() of the undo step being made, commit)
-        self.own_step = False  # (an undo step being made here: App.push_undo marks it as this window's whatever has
-        # the keyboard; a dropdown's list or a wheel over an unfocused window left it marked "elsewhere", user)
-        self.box_timer = None  # (box_scroll)
-        self.pending = None  # (tone id, beats from its start): the first middle click of a slide, waiting for the
-        # second (it moves with its note, user; mark_beat)
-        self.shown = None  # (id() of the shape shown, its layer picked): another one = the pending mark goes
-        self.sounding = None  # (channel, what's played) heard now: the notes held with the mouse (see sound)
-        self.sound_jobs, self.sound_on = [], set()  # (the notes still to start / stop, the keys on now)
-        self.last_len = 1.0  # beats: how long a newly placed note is (the last length used)
-        self.placed = None  # the id of the note the last click placed (a double click there places one more)
-        self.more_layers = None  # notes pasted from Domino for the layers under the picked one (commit puts them in)
-        self.fxl, self.fx_of = {}, None  # the effects' lines (hz["fx"]) and whose they are (the shape, or None)
-        self.first_fx = None  # (start beat, FxPane.state(), loudness) as set just before a new Hz bass's first note
-        self.loops = {}  # the effects that repeat (hz["loop"])
-        self.off = []  # the effects switched off (hz["off"])
-        self.froms, self.fits = {}, []  # repeating effects counted from each note (hz["from"]), stretched (hz["fit"])
-        self.sustains = {}  # ... their sustain points (hz["sustain"])
-        self.lfo = {}  # the synth window's settings for vibrato / tremolo (hz["lfo"])
-        self.extra = {}  # ... its own settings, not lines (hzbass.EXTRAS: Voice box, wave mode, rack, arpeggio)
+        self.chosen = None  # the shape it was opened for; cleared when another shape is selected
+        self.chosen_at = None  # its index while undo / redo puts the shapes back
+        self.press_was = (set(), None)  # selection and kept Select boxes at the last press
+        self.box_kept = None  # box areas and selection of the last Select boxes, shown after the mouse is let go
+        self.sel_before = None  # tones and sel_state() before an edit: what its undo step keeps
+        self.pushing = None  # sel_state() of the undo step being made
+        self.own_step = False  # undo step made here (App.push_undo marks it as this window's; user: a dropdown list or
+        # wheel left it "elsewhere")
+        self.box_timer = None  # after() id of box_scroll
+        self.pending = None  # tone id and beats from its start: a slide's first middle click, waiting for the second
+        # (it moves with its note: user)
+        self.shown = None  # id() of the shape shown and its layer; another one drops the pending mark
+        self.sounding = None  # (channel, what's played) of the notes heard now: the ones held with the mouse
+        self.sound_jobs, self.sound_on = [], set()  # notes still to start / stop, and the keys on now
+        self.last_len = 1.0  # beats: length of a newly placed note (the last one used)
+        self.placed = None  # id of the note the last click placed: a double click there places another
+        self.more_layers = None  # Domino notes pasted for the layers under the picked one; commit puts them in
+        self.fxl, self.fx_of = {}, None  # the effect lines (hz["fx"]) and the shape they belong to, or None
+        self.first_fx = None  # (start beat, FxPane.state(), loudness) set just before a new Hz bass's first note
+        self.loops = {}  # effects that repeat (hz["loop"])
+        self.off = []  # effects switched off (hz["off"])
+        self.froms, self.fits = {}, []  # hz["from"]: repeats counted from each note; hz["fit"]: stretched
+        self.sustains = {}  # sustain points of the repeats (hz["sustain"])
+        self.lfo = {}  # vibrato / tremolo settings from the synth window (hz["lfo"])
+        self.extra = {}  # settings that aren't lines: Voice box, wave mode, rack, arpeggio (hzbass.EXTRAS)
         self.kb_w, self.ruler_h = round(44 * s), round(18 * s)
-        names = tkfont.Font(font=look.font(8, "bold"))  # the keys column: wide enough for the
-        self.kb_w = max(self.kb_w, round(20 * s) + max(names.measure(tr("hz.fx_" + n)) for n in FX))  # effects' names
+        names = tkfont.Font(font=look.font(8, "bold"))  # keys column: wide enough for the longest effect name
+        self.kb_w = max(self.kb_w, round(20 * s) + max(names.measure(tr("hz.fx_" + n)) for n in FX))
         self.sx, self.sy, self.t0, self.top = 80.0 * s, 12.0 * s, -0.25, 64.0
-        self.sy = self.even_sy(self.sy)  # (Settings → Piano roll "Even key rows": whole pixels)
+        self.sy = self.even_sy(self.sy)  # whole pixels when Settings > Piano roll > "Even key rows" is on
         self.fitted = False
-        self.homed = ()  # (the Hz bass with no notes the view last went back to the start for: sync)
-        if app.hz_view:  # (as it was when last closed)
+        self.homed = ()  # the Hz bass the view last went back to the start for (sync)
+        if app.hz_view:  # view as it was when last closed
             self.set_view_state(app.hz_view)
 
-        # The toolbar: pieces that stay together; when the window is too narrow for one row, they wrap to a second
-        # (layout)
+        # toolbar pieces: they wrap to a second row when the window is too narrow
         bar = self.bar = ttk.Frame(self, padding=(8, 6, 8, 4))
         bar.pack(fill="x")
         self.rows = [ttk.Frame(bar), ttk.Frame(bar)]
-        self.pieces = []  # (frame, side)
+        self.pieces = []  # (frame, side) of each piece
 
         def piece(side="left"):
             f = ttk.Frame(bar)
@@ -138,14 +136,14 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
             b = ttk.Radiobutton(f, text=tr("hz." + key), value=key, variable=self.tool, style="Toolbutton",
                                 takefocus=False)
             b.pack(side="left")
-            linux = key == "sketch" and not (WINDOWS or MAC)  # (Linux desktops often take Alt+drag: CURVE_KEYS)
+            linux = key == "sketch" and not (WINDOWS or MAC)  # Linux desktops often take Alt+drag (CURVE_KEYS)
             Tooltip(b, tr(f"hz.{key}_tip") + ("\n" + tr("hz.sketch_tip_linux") if linux else ""))
-        # the drawing tools (hz_draw.py): the one picked last + ▾ list + pinned ones, like the main toolbar's (user)
-        self.draft, self.last_tool = None, "pencil"  # (the path being drawn; what a double right-click goes back to)
+        # drawing tools (hz_draw.py): the last one picked, the dropdown list, pinned ones (user)
+        self.draft, self.last_tool = None, "pencil"  # the path being drawn; the tool a double right-click goes back to
         self.picker = ToolPicker(app, f, self.draw_tools(), var=self.tool, owner=self, tips=self.draw_tips(),
                                  group=(), fit=lambda: self.winfo_exists() and self.layout())
         self.picker.frame.pack(side="left", padx=(2, 0))
-        kept = {k: v for k, v in app.hz_tools.items() if isinstance(v, str)}  # (a damaged autosave: left out)
+        kept = {k: v for k, v in app.hz_tools.items() if isinstance(v, str)}  # a damaged autosave: left out
         if kept.get("shown") in self.picker.label:
             self.picker.last = kept["shown"]
         pins = app.hz_tools.get("pins")
@@ -155,7 +153,7 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
             self.tool.set(kept["tool"])
         if kept.get("last") in ("pencil", "bend", "sketch", *DRAW):
             self.last_tool = kept["last"]
-        if kept.get("wobble_same") == "speed":  # (Sketch: several notes' wobbles alike at the same speed, stage D)
+        if kept.get("wobble_same") == "speed":  # Sketch: wobbles of several notes alike, at the same speed
             self.wobble_same = "speed"
         self.picker.show()
         traced(self, self.tool, lambda *a: self.on_tool())
@@ -163,12 +161,12 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         ttk.Label(f, text=tr("app.snap")).pack(side="left", padx=(10, 0))
         SnapPicker(app, f, app.hz_snap).button.pack(side="left", padx=(4, 10))
         ttk.Button(f, text=tr("app.fit_view"), command=self.fit_notes).pack(side="left", padx=(0, 10))
-        # Pitch, Gates, PPQ and "Shape length follows the notes" are in the Settings window (user: the toolbar was
-        # too full): their values here, their boxes made with that window (preview_settings.py)
+        # Settings window (preview_settings.py) holds pitch, gates, PPQ and shape length (user: the toolbar was too
+        # full)
         self.pitch_var = tk.StringVar(value="0")  # the whole Hz bass's pitch, in cents
         self.auto_var = tk.StringVar(value=fmt(AUTO))
         self.grow = tk.BooleanVar(value=True)
-        self.length_var = tk.StringVar(value="100")  # (Note length)
+        self.length_var = tk.StringVar(value="100")
         self.stick = tk.BooleanVar(value=False)
         self.ppq_trace = app.pvar["ppq"].trace_add(
             "write", lambda *a: self.after_idle(lambda: self.winfo_exists() and self.redraw()))
@@ -183,23 +181,23 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         b = ttk.Button(f, text=tr("hz.synth"), command=lambda: open_synth(self), takefocus=False)
         b.pack(side="left", padx=(0, 6))
         Tooltip(b, tr("hz.synth_tip"))
-        self.trace_win = None  # the Hz shape window (hz_trace.py; its button is in Settings…, user; holds Note length)
+        self.trace_win = None  # the Hz shape window (hz_trace.py): Note length rows; its button is in Settings
         b = ttk.Button(f, text=tr("hz.settings"), command=lambda: open_settings(self), takefocus=False)
         b.pack(side="left", padx=(0, 10))
         Tooltip(b, tr("hz.settings_tip"))
-        self.settings_window = None  # Settings… (preview_settings.py; made at the end, once the preview is there)
-        self.synth_win = None  # the synth window (hz_synth.py)
-        f = self.name_piece = piece()  # (stretches over the room left: a long name ends in "…", never widens the window)
+        self.settings_window = None  # Settings window (preview_settings.py), made last: needs the preview
+        self.synth_win = None
+        f = self.name_piece = piece()  # stretches over the room left; a long name is cut, never widens the window
         self.what = ShortLabel(f, least=10, text="", foreground=look.INFO)
         self.what.pack(side="left", fill="x", expand=True, padx=(0, 10))
-        # the BPM changed since the Hz bass was made: said in red in the shape's place, with the button (user)
+        # BPM changed since the Hz bass was made: red text in the name's place, with the Update button (user)
         self.stale = ttk.Label(f, text=tr("hz.stale"), foreground=RED)
         self.stale_btn = ttk.Button(f, text=tr("panel_custom.hz_update"), command=app.update_hz, takefocus=False)
         self.stale_shown = False
-        # two layers on the same key at the same time: the later layer's notes go on another channel, said in orange
+        # the same key sounded by two layers at once: the later layer's notes go on another channel (orange text)
         self.clash = ShortLabel(f, text="", foreground=look.WARN)
         Tooltip(self.clash, tr("hz.clash_tip"))
-        # its CC lines reaching other shapes' notes (in the MIDI file, or while playing), said in orange (user)
+        # orange text: its CC lines reach other shapes' notes, in the file or while playing (user)
         self.cc_warn = ShortLabel(f, text="", foreground=look.WARN)
         self.cc_tip = Tooltip(self.cc_warn, "")
         f = piece("right")
@@ -218,18 +216,18 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         line_box = ttk.Checkbutton(f, text=tr("hz.line"), variable=app.hz_line, command=self.on_line)
         line_box.pack(side="left")
         Tooltip(line_box, tr("hz.line_tip"))
-        self.laid = None  # which row each piece is in now
+        self.laid = None  # row each piece is in now
         for f, side in self.pieces:
             f.bind("<Configure>", lambda e: self.after_idle(self.layout))
         bar.bind("<Configure>", lambda e: self.after_idle(self.layout))
         self.layout()
         self.status = ttk.Label(self, text="", foreground=look.INFO, padding=(8, 2, 8, 4))
         self.status.pack(side="bottom", fill="x")
-        self.said_until = 0.0  # (say: a message stays until then)
+        self.said_until = 0.0  # a status message stays until then (say)
         self.fx = FxPane(self)
         self.loud = []  # the picked layer's loudness line (hz["loud"])
         self.loudness = LoudPane(self)
-        self.notes_box = tk.Frame(self)  # the notes with the main piano roll's scrollbars (zoombar.py)
+        self.notes_box = tk.Frame(self)  # notes area with the piano roll's scrollbars (zoombar.py)
         self.notes_box.pack(fill="both", expand=True)
         c = self.canvas = tk.Canvas(self.notes_box, background=look.HZ_BG, highlightthickness=0, takefocus=True)
         self.scale, self.bars = s, ()
@@ -238,10 +236,11 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         self.on_fx()
         self.on_loud()
         self.on_layers()
-        self.pencil = ("@" + os.path.join(ICONS, "pencil.cur").replace("\\", "/"),)  # its tip is the spot pointed at
+        self.pencil = ("@" + os.path.join(ICONS, "pencil.cur").replace("\\", "/"),)  # the cursor's hot spot is the
+        # pencil tip
         try:
             c.config(cursor=self.pencil)
-        except tk.TclError:  # (the file can't be read: the built-in one)
+        except tk.TclError:  # cursor file unreadable: the built-in one
             self.pencil = "pencil"
         c.config(cursor="")
         c.bind("<Configure>", self.on_resize)
@@ -254,75 +253,80 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         c.bind("<ButtonRelease-2>", self.on_middle)
         grab_while_panning(c)
         bind_double_right(c, self.on_menu, self.toggle_tool)
-        self.menu_wait = None  # a right click on empty space: its menu, waiting to see if it's a double click
+        self.menu_wait = None  # right click on empty space: its menu, held until it's known not to be a double click
         c.bind("<Motion>", self.on_motion)
         c.bind("<MouseWheel>", self.on_wheel)
         c.bind("<Delete>", lambda e: self.on_delete())
-        for k in ("<Control-c>", "<Control-C>"):  # (effect points selected: they're copied; else the notes)
+        for k in ("<Control-c>", "<Control-C>"):  # effect points selected: copied; else the notes
             c.bind(k, lambda e: self.copy_notes() or "break")
         for k in ("<Control-x>", "<Control-X>"):
             c.bind(k, lambda e: self.cut_notes() or "break")
-        for k in ("<Control-v>", "<Control-V>"):  # (what was copied last: notes copied in Domino, effect points, or
-            c.bind(k, lambda e: (self.drag or self.loudness.held() or self.fx.drag  # notes, at the play line;
-                                 or self.paste_domino(self.play_line_beat())  # nothing while the mouse is held)
+        for k in ("<Control-v>", "<Control-V>"):  # Ctrl+V pastes what was copied last: Domino notes, effect points or
+        # notes
+            c.bind(k, lambda e: (self.drag or self.loudness.held() or self.fx.drag
+                                 or self.paste_domino(self.play_line_beat())  # nothing while the mouse is held
                                  or self.fx.paste_points() or self.paste_notes(self.play_line_beat()), "break")[1])
         c.bind("<Escape>", lambda e: self.on_escape())
-        c.bind("<Return>", lambda e: self.make_draft() or self.rail_enter() or self.loudness.confirm())  # (the path
-        # drawn: made; Quick detune's rail: done; the last loudness line drawn: done)
-        self.bind("<space>", self.on_space)  # (anywhere in the window: the buttons don't take the keyboard)
-        self.bind("<F1>", lambda e: (app.open_help(self.help_topic()), "break")[1])  # (the tool's own page: the
-        # Sketch tool's tip is short and sends here)
+        c.bind("<Return>", lambda e: self.make_draft() or self.rail_enter() or self.loudness.confirm())  # Enter:
+        # finishes the path drawn, the Quick detune rail, or the loudness line
+        self.bind("<space>", self.on_space)  # space anywhere in the window (buttons don't take the keyboard)
+        self.bind("<F1>", lambda e: (app.open_help(self.help_topic()), "break")[1])  # F1: the current tool's own Help
+        # page
         for k in ("<Control-a>", "<Control-A>"):
             c.bind(k, lambda e: (self.drag or self.loudness.held() or self.select_all_notes(), "break")[1])
-        for seq, fn in (("<Delete>", self.on_delete),  # (a toolbar button / another pane has the keyboard: the
-                        *((k, lambda: self.drag or self.loudness.held() or self.select_all_notes())  # same keys,
-                          for k in ("<Control-a>", "<Control-A>"))):                                # key_elsewhere)
+        for seq, fn in (("<Delete>", self.on_delete),  # keys while a toolbar button or another pane has the keyboard
+        # (key_elsewhere)
+                        *((k, lambda: self.drag or self.loudness.held() or self.select_all_notes())
+                          for k in ("<Control-a>", "<Control-A>"))):
             self.bind(seq, lambda e, seq=seq, fn=fn: self.key_elsewhere(e, seq, fn))
         for k, tool in (("p", "pencil"), ("P", "pencil"), ("v", "select"), ("V", "select"), ("b", "bend"), ("B", "bend"),
                         ("s", "sketch"), ("S", "sketch"),
                         *((h, t) for t, _, hot in self.draw_tools() for h in (hot, hot.upper()))):
-            c.bind(f"<KeyPress-{k}>", lambda e, tool=tool: None if e.state & CTRL else  # (Ctrl+Y: redo, the
-                   "break" if self.drag or self.loudness.held() else  # program's own shortcuts; the mouse holding
-                   self.tool.set(tool) or self.on_motion(e) or "break")  # something: waits, like the other keys)
-        for k, fn in (("r", self.quick_ramp), ("n", self.align_note_on), ("j", self.join_notes)):  # (the plugin's
-            for k in (k, k.upper()):  # keys: Quick Ramp, Align Note-On, Join; hz_bend.py / hz_note_tools.py)
+            c.bind(f"<KeyPress-{k}>", lambda e, tool=tool: None if e.state & CTRL else  # Ctrl+keys go to the program's
+            # shortcuts (Ctrl+Y: redo)
+                   "break" if self.drag or self.loudness.held() else  # mouse busy: the key is ignored
+                   self.tool.set(tool) or self.on_motion(e) or "break")
+        for k, fn in (("r", self.quick_ramp), ("n", self.align_note_on), ("j", self.join_notes)):  # R, N, J: Quick
+        # ramp, Align note-on, Join (hz_bend.py, hz_note_tools.py)
+            for k in (k, k.upper()):
                 c.bind(f"<KeyPress-{k}>", lambda e, fn=fn: None if e.state & CTRL else
                        "break" if self.drag or self.loudness.held() else fn() or "break")
-        for k in ("<Control-l>", "<Control-L>"):  # (the plugin's LFO… key; plain L stays the Line tool: hz_lfo.py)
+        for k in ("<Control-l>", "<Control-L>"):  # Ctrl+L: the LFO window (plain L stays the Line tool)
             c.bind(k, lambda e: (self.drag or self.loudness.held() or self.open_lfo(), "break")[1])
-        for k, step in (("<Up>", 1), ("<Down>", -1)):  # (a Quick detune pulled: one voice more / fewer; else the
-            c.bind(k, lambda e, step=step, k=k: "break" if self.detune_count(step)  # selected notes a key)
+        for k, step in (("<Up>", 1), ("<Down>", -1)):  # Up / Down: a pulled Quick detune gets a voice more / fewer;
+        # else nudges the selected notes
+            c.bind(k, lambda e, step=step, k=k: "break" if self.detune_count(step)
                    or not e.state & (CTRL | ALT_STATE) and self.nudge_notes(k[1:-1].lower()) else None)
-        c.bind("<Home>", lambda e: None if e.state & CTRL else self.home_end(False))  # (the preview's play line:
-        c.bind("<End>", lambda e: None if e.state & CTRL else self.home_end(True))    # the start / the last note)
-        for k in ("<Left>", "<Right>"):  # (the selected notes a tick sideways)
+        c.bind("<Home>", lambda e: None if e.state & CTRL else self.home_end(False))  # Home / End: the preview's play
+        # line to the start / the last note
+        c.bind("<End>", lambda e: None if e.state & CTRL else self.home_end(True))
+        for k in ("<Left>", "<Right>"):  # Left / Right: the selected notes move a tick sideways
             c.bind(k, lambda e, k=k: "break" if not e.state & (CTRL | ALT_STATE)
                    and self.nudge_notes(k[1:-1].lower()) else None)
-        for k in ("Alt_L", "Alt_R"):  # (Sketch: every piece's curve square shown while Alt is held, hz_sketch.py)
+        for k in ("Alt_L", "Alt_R"):  # Alt held: every piece's curve square shows (Sketch, hz_sketch.py)
             c.bind(f"<KeyPress-{k}>", lambda e: self.sketch_alt_to(True))
             c.bind(f"<KeyRelease-{k}>", lambda e: self.sketch_alt_to(False))
         self.bind("<Configure>", self.remember)
-        self.bind("<Map>", lambda e: e.widget is self and self.show_cc())  # (skipped while not shown yet / minimised)
+        self.bind("<Map>", lambda e: e.widget is self and self.show_cc())  # not while hidden or minimised
         self.protocol("WM_DELETE_WINDOW", self.close)
         c.focus_set()
         self.preview = Preview(self)
-        self.paging = False  # (draw_preview turning the page: once, see there)
+        self.paging = False  # set while draw_preview turns the page (once)
         self.live = LiveKeys(self)
-        self.settings_window = PreviewSettings(self)  # (hidden until Settings…)
-        self.trace_win = TraceWindow(self, hidden=True)  # (... and Hz shape…: Note length rows, always there)
-        if app.hz_preview["on"]:  # (on last time: on again, if its soundfont is still there)
+        self.settings_window = PreviewSettings(self)  # hidden until opened from Settings
+        self.trace_win = TraceWindow(self, hidden=True)  # hidden until Hz shape; its Note length rows are always there
+        if app.hz_preview["on"]:  # on again if it was on last time and its soundfont is still there
             self.after_idle(self.preview_again)
 
     def help_topic(self):
-        """The Help page F1 opens here: the Sketch / Bend tool's own page, else the main window's (Hz bass)."""
+        """Help page for F1: the Sketch or Bend tool's page, else None (the main page)."""
         return {"sketch": "hz_sketch", "bend": "hz_slides"}.get(self.tool.get())
 
     # ------------------------------------------------------------ what it shows
 
     def target(self):
-        """The shape whose tones are shown: the one selected custom shape (text too, not pasted notes) or funnel when
-        it's a Hz bass, or the one the window was opened for (a spam shape's / funnel's Notes… button: self.chosen),
-        or None. Any other shape is left alone (user: one stray click turned it into a Hz bass)."""
+        """The selected shape that is a Hz bass (or the one opened for), else None; other shapes are left alone (user: a
+        stray click made one a Hz bass)."""
         app = self.app
         sh = app.selected()
         if (sh and len(app.sels) == 1 and sh["kind"] in HZ_KINDS and "notes" not in sh
@@ -334,44 +338,45 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         return self.target() is not None or self.app.hz_start is not None
 
     def sync(self):
-        """The main window's selection or shapes changed (undo too): show what's there now."""
+        """Show the shape selected now, after any change (undo and redo too)."""
         picked = self.app.selected()
         if self.chosen is not None and picked is not self.chosen:  # another shape selected: no longer opened for it
-            # (undo / redo put the same shape back as a new copy: still the one)
+            # undo / redo puts the shape back as a copy: still the same one
             self.chosen = picked if self.chosen_at is not None and self.app.sel == self.chosen_at else None
         sh = self.target()
         hz = (sh or {}).get("hz") or {}
         tones = clean_tones(hz.get("tones"))
-        mark = (id(sh), hz.get("layer", 0)) if sh is not None else None  # (another layer: another set of notes)
+        mark = (id(sh), hz.get("layer", 0)) if sh is not None else None  # another layer: another set of notes
         other = mark != self.shown
-        if other:  # another Hz bass: a slide's first mark goes (user), and a path being drawn
+        if other:  # another Hz bass: drops a slide's first mark and a path being drawn (user)
             self.shown, self.pending, self.draft = mark, None, None
-            self.fx.sel = set()  # (points picked on another layer's lines)
+            self.fx.sel = set()  # points picked on another layer's lines
             for pane in (self.fx, self.synth_win.fx if self.synth_win else None):
-                if pane is not None and pane.asking:  # (Repeat every… was for the lines shown before)
+                if pane is not None and pane.asking:  # a Repeat every question was for the old lines: closed
                     pane.asking.destroy()
         if tones != self.tones:
             self.tones, self.sel = tones, set()
             self.drop_drag()
-        waiting = sh is not None and not sh.get("hz") and self.fx_of == ("waiting", id(sh))  # (commit)
-        if (sh is not None or self.fx_of is not None) and not waiting:  # (no Hz bass yet: the lines picked stay
-            # for the first note)
+        waiting = sh is not None and not sh.get("hz") and self.fx_of == ("waiting", id(sh))  # waiting for its first
+        # note (set at commit)
+        if (sh is not None or self.fx_of is not None) and not waiting:  # no Hz bass yet: picked lines stay for the
+            # first note
             self.set_fx(hz)
             self.loud = clean_line(hz.get("loud"))
             self.fx_of = id(sh) if sh is not None else None
         if sh is None:
             text = (tr("hz.hint_new", beat=fmt(self.app.hz_start + 1)) if self.app.hz_start is not None
-                    else tr("hz.hint_none_short"))  # (the whole hint is in the piano roll's middle)
+                    else tr("hz.hint_none_short"))  # the full hint is in the piano roll's middle
             self.grow.set(True)
         else:
             text = tr("hz.shape", name=self.app.shape_label(sh))
-            if sh["kind"] == "funnel" or sh.get("text"):  # (a funnel / text keeps the length it's drawn, user)
+            if sh["kind"] == "funnel" or sh.get("text"):  # a funnel or text keeps the length it's drawn (user)
                 self.grow.set(False)
-            elif all_tones(hz):  # (any layer's notes: the Hz bass's own setting, whichever layer is picked)
+            elif all_tones(hz):  # any layer's notes count: the Hz bass's own setting
                 self.grow.set(bool(hz.get("grow")))
-            elif other:  # (no notes yet: ticked by hand stays ticked until the first note, whatever else changes)
+            elif other:  # no notes yet: a box ticked by hand stays ticked until the first note
                 self.grow.set(hz_made(sh))
-        if hz:  # (no Hz bass yet: the dropdown stays as picked, for the one the first note makes)
+        if hz:  # no Hz bass yet: the dropdown stays as picked, for the first note's
             self.pitch_var.set(fmt(hz["cents"]))
             self.pitch_entry.config(style="TEntry")
             self.gates.current(GATE_MODES.index(gate_mode(hz)))
@@ -389,28 +394,28 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         self.show_clash(sh)
         self.show_cc()
         self.show_count()
-        self.after_idle(self.layout)  # (its width changed)
-        # (a funnel / text keeps the length it's drawn)
+        self.after_idle(self.layout)  # the name's width changed
+        # funnel / text: no grow box, they keep their length
         self.grow_box.config(state="normal" if sh is not None and sh["kind"] != "funnel" and not sh.get("text")
                              else "disabled")
-        if bool(self.layers.box.winfo_manager()) != self.app.hz_layers.get():  # (a project opened)
+        if bool(self.layers.box.winfo_manager()) != self.app.hz_layers.get():  # a project was opened
             self.layers.show(self.app.hz_layers.get())
-        fx = bool(self.fx.canvas.winfo_manager()) != self.app.hz_fx.get()  # (the same for Effects / Loudness, hunt
-        if fx:                                                              # 10-27)
+        fx = bool(self.fx.canvas.winfo_manager()) != self.app.hz_fx.get()  # same check for the Effects / Loudness panes
+        if fx:
             self.on_fx(save=False)
         if fx or bool(self.loudness.box.winfo_manager()) != self.app.hz_loud.get():
-            self.on_loud(save=False)  # (packed again after Effects: it sits above that pane)
+            self.on_loud(save=False)  # packed again after Effects: it sits above that pane
         if self.every_tone() and not self.fitted:
             self.fit_view()
-        elif not self.every_tone() and self.homed != (mark and mark[0]):  # no notes (a new Hz bass): back to the
-            self.homed = mark and mark[0]  # start, the remembered zoom kept (user); once per Hz bass (scrollable)
+        elif not self.every_tone() and self.homed != (mark and mark[0]):  # no notes (a new Hz bass): back to the start,
+        # zoom kept
+            self.homed = mark and mark[0]  # once per Hz bass, so the user can scroll away (user)
             self.t0, self.top = -0.25, 64.0
             self.clamp_view()
         self.redraw()
 
     def show_stale(self):
-        """The red "Tempo changed" text and Update button instead of the shape's name, while the shape shown was
-        made for another tempo than the one heard under it now (its tone is off: the red line shows it)."""
+        """Red "Tempo changed" text and Update button in the name's place when the shape's tempo is stale."""
         sh = self.target()
         stale = bool((sh or {}).get("hz")) and self.app.hz_out_of_tune(sh)
         if stale == self.stale_shown:
@@ -418,22 +423,20 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         self.stale_shown = stale
         for w in (self.what, self.stale, self.stale_btn):
             w.pack_forget()
-        if stale:  # (the button packed first: when the bar is too narrow, the text is cut, not the button)
+        if stale:  # button packed first: when narrow, the text is cut, not the button
             self.stale_btn.pack(side="right", padx=(0, 10))
             self.stale.pack(side="left", padx=(0, 6))
         else:
             self.what.pack(side="left", fill="x", expand=True, padx=(0, 10))
-        for w in (self.clash, self.cc_warn):  # (the orange texts stay after them)
+        for w in (self.clash, self.cc_warn):  # orange texts stay after them
             if w.winfo_manager():
                 w.pack_forget()
                 w.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self.after_idle(self.layout)
 
     def show_clash(self, sh):
-        """The orange text while notes of a layer sound on a key another layer sounds at the same time: how many,
-        and that they go on another channel (engine.layered_notes). Multi channel only: As drawn (overlaps
-        kept) and Single channel (overlaps fixed) keep them on the one channel (user). Not while the notes wait for
-        a slow drag."""
+        """Orange text: how many notes share a key with another layer; they go on another channel in Multi channel mode
+        only (user); none while notes wait for a slow drag."""
         if self.app.notes_late:
             return
         n = 0
@@ -449,18 +452,16 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
             self.clash.pack_forget()
         elif not self.clash.winfo_manager():
             self.clash.pack(side="left", fill="x", expand=True, padx=(0, 10))
-            if self.cc_warn.winfo_manager():  # (it stays after the clash text)
+            if self.cc_warn.winfo_manager():  # stays after the clash text
                 self.cc_warn.pack_forget()
                 self.cc_warn.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self.after_idle(self.layout)
 
     def show_cc(self):
-        """The orange text while the Hz bass's CC lines also change other shapes' notes (user 2026-10-21): in the MIDI
-        file (other shapes on its channel while the lines are sent: hz_cc.sharers), or while playing (a MIDI out
-        with 16 channels can't give it a channel of its own: App.play_apart). Its tip names them and what helps.
-        Not while the notes wait for a slow drag."""
+        """Orange text while the CC lines change other shapes' notes, in the file or while playing (user 2026-10-21);
+        the tip names them."""
         app, sh = self.app, self.target()
-        if app.notes_late or not self.winfo_ismapped():  # (hidden: shown again = synced)
+        if app.notes_late or not self.winfo_ismapped():  # hidden: shown again later, then synced
             return
         text = tip = ""
         i = next((k for k, s in enumerate(app.shapes) if s is sh), None)
@@ -475,11 +476,12 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
             in_file = sharers(app.rendered, i, mine, use10, ports)
             in_play, own = set(), False
             device = app.midi_device.get()
-            if not app.edo_heard(device):  # (31-EDO: channels by key row, not these; the MIDI out not open yet too)
-                rendered, msgs, live = app.play_apart(ppq, bpm, device)  # (Built-in BASSMIDI: 6 ports, 90 channels)
+            if not app.edo_heard(device):  # 31-EDO: channels by key row, not these; also while the MIDI out isn't open
+            # yet
+                rendered, msgs, live = app.play_apart(ppq, bpm, device)  # Built-in BASSMIDI: 6 ports, 90 channels
                 slots = np.unique(rendered[rendered[:, 5] == i, 4]).tolist()
                 in_play = sharers(rendered, i, {s: msgs[s] for s in slots if s in msgs}, use10, live) - in_file
-                if own_channels(sh["hz"]):  # (its own notes past the out's channels)
+                if own_channels(sh["hz"]):  # its own notes past the out's channels
                     own = len({(s // per % live if live else 0, s % per) for s in slots}) < len(slots)
             parts = []
             if in_file:
@@ -501,17 +503,17 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         self.after_idle(self.layout)
 
     def cc_names(self, numbers):
-        """The shapes (their numbers) for show_cc's tip, by their place in the Shapes list (alike names: "Line, Line")."""
+        """Shape numbers and labels for show_cc's tip (five at most)."""
         app = self.app
-        # (notes made before shapes went: their own; a loaded MIDI's notes are no shape)
+        # numbers past the shape list (notes from before shapes, a loaded MIDI's): no shape, skipped below
         numbers = sorted(k for k in numbers if 0 <= k < len(app.shapes))
         return "; ".join(tr("hz.cc_name", n=k + 1, label=app.shape_label(app.shapes[k]))
                          for k in numbers[:5]) + ("…" if len(numbers) > 5 else "")
 
     def before_restore(self):
-        """Undo / redo is about to change the shapes: what's shown now (for after_restore)."""
+        """What's shown now, for after_restore: undo / redo is about to change the shapes."""
         app, sh = self.app, self.target()
-        self.layers.settle()  # (a name typed, the colour popup, a held row: they point at rows by number)
+        self.layers.settle()  # settle typed names, colour popups and held rows: they point at rows by number
         self.chosen_at =app.sel if self.chosen is not None and self.chosen is app.selected() else None
         if sh is not None and hz_made(sh):
             return "shape", left_edge(sh), hz_keys(sh)
@@ -520,23 +522,20 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         return None
 
     def after_restore(self, was):
-        """Undo / redo changed the shapes. The Hz bass shown was taken back whole: its start spot is back, so notes
-        can be placed again. A Hz bass came back on the start spot: it's the one shown again. (Gone = no Hz bass
-        there any more, not "not selected": the selection is kept by number, so when undo puts a shape back in front
-        of it, another shape is selected.)"""
+        """Undo / redo changed the shapes: restore the start spot if the Hz bass is gone (not just unselected), or
+        select the one that came back. Selection is kept by number, so another shape may be selected."""
         app = self.app
         if was and was[0] == "shape" and self.target() is None and not any(
                 hz_made(s) and abs(left_edge(s) - was[1]) < 1e-9 and hz_keys(s) == was[2] for s in app.shapes):
             app.hz_start, app.hz_defaults = was[1], was[2]
             first = self.first_fx
-            if first and abs(first[0] - was[1]) < 1e-9:  # (its first note undone: the sound set before it, hunt)
+            if first and abs(first[0] - was[1]) < 1e-9:  # first note undone: restore the sound set before it
                 (self.fxl, self.loops, self.off, self.froms, self.fits, self.sustains, self.lfo,
                  self.extra) = copy.deepcopy(first[1])
                 self.loud = copy.deepcopy(first[2])
             app.roll.request_redraw()
         elif was and was[0] == "start" and len(app.shapes) > was[1] and app.hz_start is not None:
-            # (the Hz bass made there is back, wherever it is in the list (not only the newest shape, hunt): no
-            # start spot left for a second one on top)
+            # the Hz bass is back, wherever it is in the list: no start spot left for a second one
             j = next((j for j in range(len(app.shapes) - 1, -1, -1) if hz_made(app.shapes[j])
                       and abs(left_edge(app.shapes[j]) - app.hz_start) < 1e-9
                       and hz_keys(app.shapes[j]) == app.hz_defaults), None)
@@ -549,28 +548,26 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
     # ------------------------------------------------------------ view
 
     # ------------------------------------------------------------ scrollbars (zoombar.py, like the main piano roll's)
-    # Across they count beats from the view's leftmost spot (-0.25), up and down keys from the top (127).
+    # Across: beats from the view's left edge; up and down: from the top.
 
     # ------------------------------------------------------------ drawing
 
     # ------------------------------------------------------------ mouse
 
     def on_layers(self):
-        """The Layers button: shows / hides the layers strip (off to start with, user)."""
+        """Layers button: shows or hides the layers strip (hidden to start with; user)."""
         self.layers.show(self.app.hz_layers.get())
         self.app.schedule_autosave()
 
     def layout(self):
-        """The toolbar in one row, or more when the window is too narrow: the pieces keep their order, the ones that
-        don't fit go to the next row (the right-hand piece stays at the right, on the last row; one more row when
-        it doesn't fit there either)."""
+        """Lays the toolbar pieces in rows that fit the window width."""
         if not self.winfo_exists():
             return
         room = self.bar.winfo_width() - 16
         left = [f for f, side in self.pieces if side == "left"]
         right = [f for f, side in self.pieces if side == "right"]
         widths = {f: f.winfo_reqwidth() for f, side in self.pieces}
-        least = max(round(420 * self.app.scale), max(widths.values()) + 32)  # (the widest piece never cut off)
+        least = max(round(420 * self.app.scale), max(widths.values()) + 32)  # widest piece never cut off
         set_least(self, least, round(260 * self.app.scale))
         if room <= 1 or sum(widths.values()) <= room:
             laid = {f: 0 for f in widths}
@@ -582,7 +579,7 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
                 laid[f] = row
                 used += widths[f]
             if row == 0 or used + sum(widths[f] for f in right) > room:
-                row += 1  # (wrapped: the right-hand piece never on the first row, as before)
+                row += 1  # right-hand piece never on the first row
             laid.update({f: row for f in right})
         laid = tuple(laid[f] for f, side in self.pieces)
         if laid == self.laid:
@@ -590,13 +587,13 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         self.laid = laid
         while len(self.rows) <= max(laid):
             r = ttk.Frame(self.bar)
-            r.lower()  # (made after the pieces: kept under them, or it would hide them)
+            r.lower()  # kept under the pieces, or they would be hidden
             self.rows.append(r)
         for f, side in self.pieces:
             f.pack_forget()
-        for right_first in ("right", "left"):  # (packed first = gets its room first: the hint at the end is the one
-            for (f, side), row in zip(self.pieces, laid):  # cut off when even a row of its own is too narrow)
-                if side == right_first:  # (the name's piece takes the room left in its row)
+        for right_first in ("right", "left"):  # packed first gets its room first
+            for (f, side), row in zip(self.pieces, laid):  # the hint at the end is cut off first when too narrow
+                if side == right_first:  # the name's piece takes the room left in its row
                     f.pack(in_=self.rows[row], side=side,
                            **({"fill": "x", "expand": True} if f is self.name_piece else {}))
         for i, r in enumerate(self.rows):
@@ -612,7 +609,7 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
     # ------------------------------------------------------------ the preview (hz_preview.py)
 
     def on_tool(self):
-        """Another tool: the path being drawn is made first; the tools button shows it."""
+        """Another tool picked: a path being drawn is made first."""
         tool = self.tool.get()
         if self.draft is not None and self.draft["tool"] != tool:
             self.make_draft()
@@ -620,23 +617,23 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
             self.last_tool = tool
         self.picker.tool_changed()
         self.app.schedule_autosave()
-        self.redraw()  # (the Bend tool shows the notes' bend points)
+        self.redraw()  # the Bend tool shows bend points
         self.point_again()
 
     def tools_state(self):
-        """The tools button as the autosave keeps it (app.hz_tools)."""
+        """Tools button state for the autosave (app.hz_tools)."""
         return {"shown": self.picker.last, "pins": list(self.picker.pins), "tool": self.tool.get(),
                 "last": self.last_tool, "wobble_same": self.wobble_same}
 
     def close(self):
-        if self.draft is not None:  # (a path drawn: made, as if another tool were picked)
+        if self.draft is not None:  # a path being drawn is made, as in on_tool
             self.make_draft()
         self.app.hz_tools = self.tools_state()
         self.app.hz_view = self.view_state()
         self.picker.close()
         if self.settings_window and self.settings_window.winfo_exists():
             self.settings_window.destroy()
-        if self.fx.asking:  # (the Repeat every… window)
+        if self.fx.asking:  # the Repeat every… window
             self.fx.asking.destroy()
         if self.synth_win:
             self.synth_win.close()
@@ -651,7 +648,7 @@ class HzWindow(HzDraw, HzSketch, HzBox, HzBend, HzNoteTools, HzSimplify, HzLfo, 
         self.app.pvar["ppq"].trace_remove("write", self.ppq_trace)
         self.app.hz_window = None
         if self.target() is None and self.app.hz_start is not None:  # closed with no notes: the start mark goes
-            self.app.hz_start = None  # (no undo step: picking the spot wasn't one either, user)
+            self.app.hz_start = None  # no undo step: picking the spot made none either (user)
             self.app.roll.request_redraw()
         self.destroy()
         self.app.roll.focus_set()

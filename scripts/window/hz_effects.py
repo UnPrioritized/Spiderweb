@@ -45,29 +45,29 @@ from notes.hzbass import (BEND, BOOST_FX, CC_FX, ENVELOPES, FROM_MODES, FX, FX_S
                           group_count, height_times, legato_links, line_at, loop_off, loop_on, loop_shape, sound_span,
                           sustained, tones_span)
 from roll.roll_shared import BOX_STILL, CTRL, SELECT_CURSOR, SHIFT
-from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
+from window.widgets import bind_double
 from window import look
 from window.canvas_keep import KeptItems
 from window.widgets import REDO_KEYS, UNDO_KEYS, Scrub, menu_click, popup_menu, remember_place, traced
 
-# (not orange, red, green or blue: selected notes, the red line, the exact tone, notes)
-REPEAT_MOST = 999  # Repeat every… [n] / [n]: the biggest number in either box
-REPEAT_LINE = look.HZ_GREEN  # where each repeat would start while the Repeat every… window is open
-PLAY_LINE = look.PLAY_LINE  # the preview's play line (as in the notes above)
+# not the notes' or lines' own colours (orange, red, green, blue)
+REPEAT_MOST = 999  # biggest number in either Repeat every… box
+REPEAT_LINE = look.HZ_GREEN  # shown while the Repeat every… window is open
+PLAY_LINE = look.PLAY_LINE  # same play line as the notes above
 FX_COLOR = {"volume": "#9b2d5f", "slant": "#8a3ff0", "groups": "#0a8f8f", "offpitch": "#d0189a", "noisy": "#8a5a14",
             "vibrato": "#00a5d8", "pitch": "#4b0082", "sweep": "#7f8c00", "wah": "#2c3e6b", "tremolo": "#e0607a",
             "octave": "#1d6b3a", "sine": "#b060c0", "square": "#606060", "saw": "#c0a000", "triangle": "#c05a30",
             "height": "#7a5ab0", "height_rand": "#a0607a", "cc_cutoff": "#4f6f9f", "cc_expression": "#9f4f6f",
             "cc_volume": "#6f5a2f", "cc_pan": "#2f6f5f", "cc_wheel": "#7f3fbf"}
-FX_COLOR = {k: look.readable(v) for k, v in FX_COLOR.items()}  # (lighter in the dark look)
-ROWS = NOTE_FX + (None,) + CC_FX  # the names column: the effects, a "CC" divider row (None), the CC lines
+FX_COLOR = {k: look.readable(v) for k, v in FX_COLOR.items()}  # lighter in the dark look
+ROWS = NOTE_FX + (None,) + CC_FX  # the names column: effects, a None divider row, then the CC lines
 
 
-AMOUNT = ":amount"  # (the window's key for an effect's amount line: effect + AMOUNT)
+AMOUNT = ":amount"
 
 
 def base(key):
-    """The effect a line belongs to ("volume:amount" -> "volume")."""
+    """Effect name of a line key: "volume:amount" -> "volume"."""
     return key.split(":")[0]
 
 
@@ -76,42 +76,42 @@ class _NoKeys:
 
 
 class _At:
-    """A mouse spot for on_drag (x, y, keys held)."""
+    """Mouse spot for on_drag: x, y, keys held."""
 
     def __init__(self, x, y, state):
         self.x, self.y, self.state = x, y, state
 
 
 def faint(colour, by=0.6):
-    """colour mixed with white."""
+    """Colour mixed toward white; by = share of white."""
     return mix(colour, WHITE, by)
 
 
 class FxPane:
-    _spans = None  # note_spans worked out: ((its notes), spans)
-    # the pane's colours (the synth window's dark look has its own: hz_synth.LOOK)
+    _spans = None  # cache: (key of the notes, spans)
+    # colours; the synth window has its own (hz_synth.LOOK)
     LOOK = {"bg": look.FX_BG, "grid": look.FX_GRID, "outside": look.FX_OUTSIDE, "notes": look.FX_NOTES,
             "hint": look.HINT, "repeat": look.FX_REPEAT, "names": look.FX_NAMES, "names_dim": 0.5,
             "text": look.FX_TEXT, "edge": look.FX_EDGE, "box": look.FX_BOX, "point": look.FX_POINT}
 
     def __init__(self, win):
         self.win, self.s = win, win.s
-        self.active = None  # the effect highlighted
+        self.active = None  # effect highlighted: its name, or None
         self.drag = None
-        self.sel = set()  # the points selected: (effect, number)
-        self.clip = None  # points copied: {effect: [[beats after the first one, value(, bend)], ...]}
-        self.mouse_x = None  # where the mouse is over the pane (for pasting)
-        self.pressed = False  # the pane was pressed last (not the notes): Delete with no points selected = the effect
-        self.asking = None  # the Repeat every… window, while it's open
-        self.trying = None  # the length typed in it (beats), shown as green lines
-        self.trying_how = (None, False)  # ... and how it's picked to play there (hz["from"] mode, stretched)
-        self.says = ""  # for the window's status line
-        self.drawn = {}  # each line's [(x, y)] as last drawn (the moving dots sit on them)
-        self.dots = None  # the moving dots as drawn
+        self.sel = set()  # points selected: (effect, point number)
+        self.clip = None  # points copied: {effect: [[beats after the first, value, bend?], ...]}
+        self.mouse_x = None  # mouse x over the pane, for paste; None when outside
+        self.pressed = False  # pane pressed last (not the notes): Delete then takes the effect off
+        self.asking = None  # that window while open; None when closed
+        self.trying = None  # length typed there, in beats; drawn as green lines
+        self.trying_how = (None, False)  # how the typed length plays: (from mode, stretched)
+        self.says = ""  # status line text
+        self.drawn = {}  # each line's [(x, y)] as last drawn; the moving dots sit on them
+        self.dots = None  # moving dots last drawn; same = not drawn again
         self.row_h, self.pad = round(15 * self.s), round(9 * self.s)
-        self.edge = round(4 * self.s)  # the top edge: drag it = the pane's height
-        self.names_top = 0  # how far the effects' names are scrolled (pixels), when the pane is too short for all
-        # (as tall as the effects' names: the CC lines' scroll in, so the notes above keep their room)
+        self.edge = round(4 * self.s)  # top edge zone (px); drag it = the pane's height
+        self.names_top = 0  # names' scroll offset (px), when the pane is too short for all
+        # as tall as the effect names; CC lines scroll, so the notes keep their room
         start_h = max(round(112 * self.s), round(8 * self.s) + len(NOTE_FX) * self.row_h)
         c = self.canvas = tk.Canvas(win, background=self.LOOK["bg"], highlightthickness=0,
                                     height=win.app.hz_fx_h or start_h)
@@ -136,8 +136,7 @@ class FxPane:
         return min(1.0, max(0.0, 1.0 - (y - self.pad) / max(1, h - 2 * self.pad)))
 
     def note_spans(self):
-        """[(start, end)] beats of each note (chain of slides; chains starting together: the longest), in order.
-        Worked out once per redraw / mouse event (every point asked: 1 s a mouse move at 1000 notes, audit)."""
+        """[(start, end)] beats of each note chain, in order; chains starting together: the longest."""
         tones = self.win.tones
         key = (id(tones), len(tones), repr(self.win.extra.get("voice")))
         if self._spans and self._spans[0] == key:
@@ -150,20 +149,19 @@ class FxPane:
         return got
 
     def note_starts(self, every, fit):
-        """[(beat, how many times one repeat is stretched)] where each note (chain of slides) starts, in order, for
-        an effect counted from each note (hz["from"]); fit = stretched over each note. No notes: from beat 0."""
+        """[(beat, stretch)] where each note starts; fit: stretch = note length / repeat length. No notes: [(0.0,
+        1.0)]."""
         spans = self.note_spans()
         if not spans:
             return [(0.0, 1.0)]
         return [(s, max(e - s, 1e-9) / every if fit else 1.0) for s, e in spans]
 
     def sustain(self, name):
-        """The effect's sustain point (beats into its repeat, hz["sustain"]), or None."""
+        """The effect's sustain point (beats into its repeat), or None."""
         return self.win.sustains.get(name) if self.win.froms.get(name) == "note" else None
 
     def release(self, name, k):
-        """For copy k of an effect with a sustain point: (beat its note ends at, beat its fall starts at: the note's
-        end, or where it reaches the sustain point if that's later, as it's drawn); None without one."""
+        """(note end, fall start) for copy k of an effect with a sustain point; None without one."""
         at = self.sustain(name)
         if at is None or not isinstance(k, tuple):
             return None
@@ -174,8 +172,7 @@ class FxPane:
         return e, max(e, s + at)
 
     def to_beat(self, name, k, p):
-        """Where a point p beats into repeat k is drawn: from the copy's start, or (past a sustain point) from where
-        its fall starts."""
+        """Beat drawn for point p (beats into repeat k); past the sustain point, counted from the fall start."""
         o, sc = self.place(name, k)
         rel, at = self.release(name, k), self.sustain(name)
         if rel is not None and p > at + 1e-12:
@@ -183,8 +180,7 @@ class FxPane:
         return o + p * sc
 
     def from_beat(self, name, k, beat, fall=None):
-        """beat as beats into repeat k (to_beat undone), within the repeat; fall = True / False: on the part after
-        the sustain point or before it (None: whichever beat is on; between them: the sustain point)."""
+        """Inverse of to_beat: beats into repeat k; fall: the part after the sustain point (None: by the beat)."""
         o, sc = self.place(name, k)
         every, rel, at = self.win.loops[name], self.release(name, k), self.sustain(name)
         if rel is not None:
@@ -197,10 +193,7 @@ class FxPane:
         return min(every, max(0.0, (beat - o) / sc))
 
     def copies_of(self, every, mode=None, fit=False):
-        """The repeats in view of a line repeating every `every` beats: [(number of the repeat, beat it starts at,
-        times stretched, beat it's cut at)], mode / fit like hz["from"] / hz["fit"] (each note's own repeats,
-        starting at each note; the last point stays until the next note). None when they're too close together to
-        show one by one (drawn as a band then, not grabbable)."""
+        """[(number, start beat, stretch, cut beat)] of the repeats in view; None when too close to grab."""
         win = self.win
         a, b = win.beat_at(win.kb_w), win.beat_at(self.canvas.winfo_width())
         if not mode:
@@ -228,27 +221,26 @@ class FxPane:
         return out
 
     def copies(self, name):
-        """copies_of the effect as it repeats now, or None when it doesn't repeat (or they're too close together)."""
+        """copies_of for the effect as it repeats now; None if it doesn't repeat or too close."""
         every = self.win.loops.get(name)
         if not every:
             return None
         return self.copies_of(every, self.win.froms.get(name), name in self.win.fits)
 
     def place(self, name, k):
-        """(beat, times stretched) where repeat k of a repeating effect starts."""
+        """(start beat, stretch) of repeat k."""
         every = self.win.loops[name]
-        if isinstance(k, tuple):  # (counted from each note: (note start's number, repeat after it))
+        if isinstance(k, tuple):  # k = (note number, repeat after it) when counted from each note
             st = self.note_starts(every, name in self.win.fits)
             s, sc = st[min(k[0], len(st) - 1)]
             return s + k[1] * every * sc, sc
         return k * every, 1.0
 
     def copy_at(self, name, beat):
-        """The number of the repeat of a repeating effect that beat is in."""
+        """The repeat (or (note, repeat) pair) that beat is in."""
         win, every = self.win, self.win.loops[name]
         mode = win.froms.get(name)
-        # (+ 1e-9 like the note starts below: beat 7/3 on a 1/3 repeat is 6.999... repeats, so a paste snapped onto
-        # repeat 7's start went to the end of repeat 6 and its points were dropped)
+        # + 1e-9: float rounding (7/3 on 1/3 gives 6.999...); without it a paste at a repeat's start lost its points
         if not mode:
             return math.floor(beat / every + 1e-9)
         st = self.note_starts(every, name in win.fits)
@@ -257,17 +249,15 @@ class FxPane:
         return i, (math.floor(max(0.0, beat - s) / (every * sc) + 1e-9) if mode == "restart" else 0)
 
     def local(self, name, beat, k):
-        """beat as beats into repeat k of a repeating effect (its points' beats), within the repeat."""
+        """Beat as beats into repeat k (from_beat)."""
         return self.from_beat(name, k, beat)
 
     def wrap(self, name):
-        """The `every` for line_at: the repeat's length when the last point leads on to the next repeat's first
-        (not once per note: it stays on its last value)."""
+        """`every` for line_at: repeat length; None for Once per note ("note": holds its last value)."""
         return None if self.win.froms.get(name) == "note" else self.win.loops.get(name)
 
     def points(self, name):
-        """[(x, y, number of the point, number of the repeat)] of an effect's points on screen (a repeating one's in
-        every repeat in view, when they're far enough apart to grab)."""
+        """[(x, y, point no., repeat no.)] of the points on screen; every repeat in view when far enough to grab."""
         win, pts = self.win, self.win.fxl[name]
         got = self.copies(name)
         if got is None:
@@ -283,9 +273,7 @@ class FxPane:
         return out
 
     def segments(self, name):
-        """[(from beat, value, to beat, value, bend, number of the point it starts at, number of the repeat)]: the
-        lines between an effect's points in view (a repeating one: every repeat's, the last one leading to the next
-        repeat's first point; counted from each note: only the whole ones before the next note)."""
+        """[(from beat, value, to beat, value, bend, point no., repeat no.)] of the lines in view."""
         pts = self.win.fxl[name]
         got = self.copies(name)
         if got is None:
@@ -302,15 +290,15 @@ class FxPane:
                 b0 = self.to_beat(name, k, a[0])
                 b1 = self.to_beat(name, k, b[0]) if ob == o else ob + b[0] * sc
                 rel = self.release(name, k)
-                if rel is not None and abs(a[0] - self.sustain(name)) < 1e-9:  # (from the sustain point: the
-                    b0 = rel[1]  # fall, after the note)
+                if rel is not None and abs(a[0] - self.sustain(name)) < 1e-9:  # sustain point: the line starts at the
+                # fall, after the note
+                    b0 = rel[1]
                 if b1 <= until + 1e-9 or not self.win.froms.get(name):
                     out.append((b0, a[1], b1, b[1], bend_of(a), i, k))
         return out
 
     def sampled(self, name, got):
-        """[(x, y)] of a line counted from each note (hz["from"]): worked out every few pixels in each repeat (and
-        at each point), so it's cut where the next note starts."""
+        """[(x, y)] of a line counted from notes, sampled every few px; cut where the next note starts."""
         win, pts, wrap = self.win, self.win.fxl[name], self.wrap(name)
         w, step, xy = self.canvas.winfo_width(), 2 * self.s, []
         for n, (k, o, sc, until) in enumerate(got):
@@ -324,8 +312,8 @@ class FxPane:
                 if x0 <= x <= x1:
                     xs |= {x, max(x0, x - 0.01)}
             rel = self.release(name, k)
-            if rel is not None:  # (with a sustain point: as it plays, the note's length known; its points past
-                for p in pts:  # the sustain point from where the fall starts)
+            if rel is not None:  # with a sustain point the note length is known: points past it count from the fall
+                for p in pts:
                     x = win.x_of(self.to_beat(name, k, p[0]))
                     if x0 <= x <= x1:
                         xs |= {x, max(x0, x - 0.01)}
@@ -341,8 +329,7 @@ class FxPane:
         return xy
 
     def line(self, name):
-        """[(x, y)] of an effect's line: through its points, bent where they say, and flat out to both sides of the
-        pane (a repeating one: every repeat in view)."""
+        """[(x, y)] of the effect's line across the pane; a repeating one: every repeat in view."""
         win, pts = self.win, self.win.fxl[name]
         if win.froms.get(name):
             got = self.copies(name)
@@ -351,7 +338,7 @@ class FxPane:
         xy = []
         for b0, v0, b1, v1, bend, _, _ in self.segments(name):
             x0, x1 = win.x_of(b0), win.x_of(b1)
-            if math.isnan(bend):  # hold: flat, then a step
+            if math.isnan(bend):  # bend NaN = hold: flat, then a step
                 xy += [(x0, self.y_of(v0)), (x1, self.y_of(v0))]
             elif bend and x1 - x0 > 2:
                 n = max(4, min(48, int((x1 - x0) / (3 * self.s))))
@@ -365,8 +352,7 @@ class FxPane:
         return [(min(win.kb_w, xy[0][0]), xy[0][1])] + xy + [(max(self.canvas.winfo_width(), xy[-1][0]), xy[-1][1])]
 
     def handles(self, name):
-        """[(x, y, number of the point the line starts at, number of the repeat)]: the round handles in the middle of
-        the lines that can be bent (wide enough on screen, going up or down, not held)."""
+        """[(x, y, point no., repeat no.)] of the bend handles mid-line, on lines that can bend."""
         win, out = self.win, []
         if name in win.loops and not self.points(name):
             return out
@@ -376,47 +362,44 @@ class FxPane:
         return out
 
     def now(self):
-        """The lines, repeats, effects switched off, those counted from each note, those stretched, their sustain
-        points and the synth window's vibrato / tremolo and Voice settings, as they are now."""
+        """The effect settings as they are now: (lines, repeats, off, from, fit, sustains, lfo, extra: voice
+        settings)."""
         return (self.win.fxl, self.win.loops, self.win.off, self.win.froms, self.win.fits, self.win.sustains,
                 self.win.lfo, self.win.extra)
 
     def hz_now(self):
-        """The notes and effects here as a Hz bass's settings (enough for the hzbass functions)."""
+        """The notes and effects as a Hz bass settings dict."""
         win = self.win
         return {"tones": win.tones, "fx": {k: v for k, v in win.fxl.items() if k in FX}, "loop": win.loops,
                 "off": win.off, "from": win.froms, "fit": win.fits, "sustain": win.sustains, "lfo": win.lfo, **win.extra}
 
     def tidy(self):
-        """A sustain point always sits on a point of its line: one put back where it is when its point went (drawn
-        over with the pencil)."""
+        """Puts back the point of a sustain point whose line lost it."""
         for name, at in list(self.win.sustains.items()):
             pts = self.win.fxl.get(name)
             if pts and not any(abs(p[0] - at) < 1e-9 for p in pts):
                 self.add_point(pts, at)
 
     def state(self):
-        """now(), kept (to go back to)."""
+        """Deep copy of now(), to go back to."""
         return copy.deepcopy(self.now())
 
     def names(self):
-        """The lines there are, in FX order (an effect's amount line right after it)."""
+        """Line keys in FX order; an amount line right after its effect."""
         return [k for name in FX for k in (name, name + AMOUNT) if k in self.win.fxl]
 
     def grabbable(self):
-        """The lines that can be grabbed: the highlighted effect's, or all when none is highlighted."""
+        """Line keys that can be grabbed: the highlighted effect's, or all when none is highlighted."""
         return [k for k in self.names() if self.active in (None, base(k))]
 
     def colour(self, name):
-        """An effect's colour on this pane."""
         return FX_COLOR[name]
 
     def faint(self, colour, by=0.6):
-        """A colour paled toward the pane's background."""
         return faint(colour, by)
 
     def redraw(self):
-        self._spans = None  # (the notes may have changed since: note_spans once again)
+        self._spans = None  # notes may have changed: recount the spans
         keep = self.__dict__.get("board")
         if keep is None:
             keep = self.board = KeptItems(self.canvas)
@@ -424,13 +407,13 @@ class FxPane:
         try:
             drawn = self.paint_pane(keep)
         finally:
-            keep.finish(rest=True)  # (only what changed is made again; the moving dots go too, drawn again below)
+            keep.finish(rest=True)  # only changed items are drawn again; the moving dots are drawn below
         if drawn:
             self.dots = None
             self.draw_dots()
 
     def paint_pane(self, c):
-        """Everything on the pane but the moving dots (c = the kept items, see redraw). False: too small."""
+        """Paints the pane but the moving dots; False when too small."""
         win, s, pal = self.win, self.s, self.LOOK
         self.drawn = {}
         w, h, kb = c.winfo_width(), c.winfo_height(), win.kb_w
@@ -440,27 +423,28 @@ class FxPane:
         self.sel = {(n, i) for n, i in self.sel if n in fx and i < len(fx[n])}
         for v in (0.0, 0.5, 1.0):
             c.create_line(kb, self.y_of(v), w, self.y_of(v), fill=pal["grid"])
-        if win.tones:  # before and after the notes (and the falls after them): grey
+        if win.tones:  # grey before and after the notes, falls included
             x0, x1 = max(kb, win.x_of(0.0)), max(kb, win.x_of(sound_span(self.hz_now())))
             for a, b in ((kb, x0), (x1, w)):
                 if b > a:
                     c.create_rectangle(a, 0, b, h, fill=pal["outside"], outline="")
-        for n in win.tones:  # where the notes are, faintly
+        for n in win.tones:
             x0, x1 = max(kb, win.x_of(n["t"])), max(kb, win.x_of(n["t"] + n["len"]))
-            if x1 > kb and x0 <= w:  # (out of view: not drawn)
+            if x1 > kb and x0 <= w:
                 c.create_rectangle(x0, h - 3 * s, x1, h, fill=pal["notes"], outline="")
-        if not fx:  # (kept clear of the "50 %" at the right, on both sides so it stays in the middle)
+        if not fx:  # room for the % labels at the right, so the text stays centred
             free = tkfont.Font(font=look.font(7)).measure("100 %") + 12 * s
             c.create_text((kb + w) / 2, h / 2, text=tr("hz.fx_hint"), fill=pal["hint"],
                           width=max(40, w - kb - 2 * free), justify="center")
-        order = sorted(self.names(), key=lambda k: base(k) == self.active)  # (the highlighted one on top)
+        order = sorted(self.names(), key=lambda k: base(k) == self.active)
         trying = self.copies_of(self.trying, *self.trying_how) if self.trying else None
-        for _, o, _, _ in trying or ():  # Repeat every… being typed: where each would start
+        for _, o, _, _ in trying or ():  # Repeat every… while typing: where each repeat would start
             x = win.x_of(o)
             if x > kb:
                 c.create_line(x, 0, x, h, fill=REPEAT_LINE, width=max(1, round(1.5 * s)))
-        for _, o, _, _ in (self.copies(self.active) or () if self.active in win.loops else ()):  # where each
-            x = win.x_of(o)  # repeat starts
+        for _, o, _, _ in (self.copies(self.active) or () if self.active in win.loops else ()):  # where each repeat
+        # starts (dashed)
+            x = win.x_of(o)
             if x > kb:
                 c.create_line(x, 0, x, h, fill=pal["repeat"], dash=(2, 3))
         if self.sustain(self.active) is not None:  # where each note ends: its fall starts there
@@ -471,8 +455,8 @@ class FxPane:
         for name in order:
             lit = self.active in (None, base(name))
             colour = self.colour(base(name)) if lit else self.faint(self.colour(base(name)))
-            off = base(name) in win.off  # (switched off: dashed; an amount line: dotted)
-            if name in win.loops and self.copies(name) is None:  # repeats too close together: a band
+            off = base(name) in win.off
+            if name in win.loops and self.copies(name) is None:  # too close to grab: drawn as a band
                 vs = [p[1] for p in fx[name]]
                 c.create_rectangle(kb, self.y_of(max(vs)), w, self.y_of(min(vs)) + 1, fill=colour, outline="",
                                    stipple="gray25")
@@ -485,10 +469,10 @@ class FxPane:
                 r = 3.5 * s
                 at = self.sustain(name)
                 for x, y, i, _ in self.points(name):
-                    if x + 2 * r < kb or x - 2 * r > w:  # (out of view)
+                    if x + 2 * r < kb or x - 2 * r > w:
                         continue
                     fill = colour if (name, i) in self.sel else pal["point"]
-                    if at is not None and abs(fx[name][i][0] - at) < 1e-9:  # the sustain point: a diamond
+                    if at is not None and abs(fx[name][i][0] - at) < 1e-9:
                         q = r * 1.5
                         c.create_polygon(x, y - q, x + q, y, x, y + q, x - q, y, fill=fill, outline=colour,
                                          width=max(1, round(1.5 * s)))
@@ -500,25 +484,25 @@ class FxPane:
                     if x + r < kb or x - r > w:
                         continue
                     c.create_oval(x - r, y - r, x + r, y + r, fill=pal["point"], outline=colour, width=1)
-        c.create_rectangle(0, 0, kb, h, fill=pal["names"], outline="")  # the effects
+        c.create_rectangle(0, 0, kb, h, fill=pal["names"], outline="")
         over = self.names_over()
         self.names_top = min(max(0, self.names_top), over)
         for i, name in enumerate(ROWS):
             y = 4 * s + i * self.row_h + self.row_h / 2 - self.names_top
             if y < -self.row_h or y > h + self.row_h:
                 continue
-            if name is None:  # the CC lines' divider: a line with its name on it
+            if name is None:  # CC divider: name sits on the line
                 c.create_line(4 * s, y, kb - 8 * s, y, fill=pal["grid"])
                 how = dict(text=tr("hz.fx_cc_head"), anchor="w", fill=pal["text"], font=look.font(7))
-                key = (how["text"], how["font"], s, y)  # (its size measured on the canvas itself once, then drawn
-                boxes = self.__dict__.setdefault("label_boxes", {})  # like everything else)
+                key = (how["text"], how["font"], s, y)  # size measured once on the real canvas, then cached
+                boxes = self.__dict__.setdefault("label_boxes", {})
                 box = boxes.get(key)
                 if box is None:
                     real = self.canvas
                     label = real.create_text(8 * s, y, **how)
                     box = boxes[key] = real.bbox(label)
                     real.delete(label)
-                    if len(boxes) > 64:  # (names scrolled a lot: only the newest kept)
+                    if len(boxes) > 64:  # oldest dropped past 64 (names scroll a lot)
                         boxes.pop(next(iter(boxes)))
                 c.create_rectangle(box[0] - 2 * s, box[1], box[2] + 2 * s, box[3], fill=pal["names"], outline="")
                 c.create_text(8 * s, y, **how)
@@ -528,17 +512,17 @@ class FxPane:
             r = 3 * s
             on = name in fx and name not in win.off
             c.create_rectangle(4 * s, y - r, 4 * s + 2 * r, y + r, outline=colour, fill=colour if on else "")
-            if name in win.off:  # (switched off: crossed out)
+            if name in win.off:
                 c.create_line(4 * s, y + r, 4 * s + 2 * r, y - r, fill=colour)
             c.create_text(8 * s + 2 * r, y, text=tr("hz.fx_" + name), anchor="w", fill=colour,
                           font=look.font(8, "bold" if self.active == name else "normal"))
-        if over:  # too short for every name: a small scrollbar at the names' right edge
+        if over:  # scrollbar when not all names fit
             c.create_rectangle(*self.names_bar(), fill=pal["grid"], outline="")
             x0, _, x1, _ = self.names_bar()
             t0, t1 = self.names_thumb()
             c.create_rectangle(x0, t0, x1, t1, fill=pal["edge"], outline="")
-        for v in (0.0, 0.5, 1.0):  # what the heights mean (Height highlighted: its own, the middle = as drawn; a CC
-            n = float(height_times(v)) if self.active == "height" else v  # line: its own units)
+        for v in (0.0, 0.5, 1.0):  # labels: Height's own units (middle = as drawn), CC lines' own units
+            n = float(height_times(v)) if self.active == "height" else v
             text = self.scale_text(self.active, v) if self.active in CC_FX else None
             c.create_text(w - 4 * s, self.y_of(v), text=text or f"{n * 100:.0f} %", anchor="e", fill=pal["text"],
                           font=look.font(7))
@@ -550,14 +534,14 @@ class FxPane:
         return True
 
     def y_on(self, name, x):
-        """The height of a line as drawn at x (None: not drawn there)."""
+        """Height of a line as drawn at x, or None."""
         xy = self.drawn.get(name)
         if not xy or not xy[0][0] <= x <= xy[-1][0]:
             return None
         return float(np.interp(x, [p[0] for p in xy], [p[1] for p in xy]))
 
     def draw_dots(self):
-        """The moving dots (see the top): drawn again only when they moved."""
+        """Draws the moving dots; skipped when unchanged."""
         c, win, s = self.canvas, self.win, self.s
         if not c.winfo_ismapped():
             return
@@ -565,10 +549,10 @@ class FxPane:
         lit = [k for k in self.names() if self.active in (None, base(k)) and base(k) not in win.off]
         got = []
         x = self.play_x()
-        if x is not None and kb <= x <= w:  # the play line, and where it crosses each line
+        if x is not None and kb <= x <= w:
             got.append(("line", round(x)))
             got += [(k, round(x), round(y)) for k in lit for y in [self.y_on(k, x)] if y is not None]
-        pos = win.live.position()  # (beats since the live note started, beats it was let go at / None)
+        pos = win.live.position()  # live position: beats since the note started, beat let go at, or None
         if pos is not None:
             for name in lit:
                 at = self.live_spot(name, *pos)
@@ -592,8 +576,7 @@ class FxPane:
         return self.win.x_of(p.play_beat()) if p.playing() else None
 
     def live_spot(self, name, u, gone):
-        """Where the live note is on an effect counted from each note: (x, y) on the first note in view, u beats
-        after its start, let go at `gone` beats (None: still held); None for other lines."""
+        """(x, y) of the live note: u beats after its start, `gone` beats let go (None: held); None for other lines."""
         win = self.win
         every, mode = win.loops.get(name), win.froms.get(name)
         if not every or not mode or name.endswith(AMOUNT):
@@ -601,9 +584,9 @@ class FxPane:
         at = self.sustain(name)
         if mode == "restart":
             p = u % every
-        elif at is not None and gone is None:  # (held: up to the sustain point, then it waits there)
+        elif at is not None and gone is None:  # held: stops at the sustain point
             p = min(u, at)
-        elif at is not None:  # (let go: the fall, from the sustain point)
+        elif at is not None:  # let go: falls from the sustain point
             p = min(every, at + max(0.0, u - gone))
         else:
             p = min(u, every)
@@ -612,7 +595,7 @@ class FxPane:
         if first is None:
             return None
         k = first[0]
-        if at is not None and gone is not None and p > at:  # (on the fall part of that copy)
+        if at is not None and gone is not None and p > at:
             x = win.x_of(self.to_beat(name, k, p))
         else:
             o, sc = self.place(name, k)
@@ -622,7 +605,7 @@ class FxPane:
 
     def say(self, text):
         from window.widgets import one_line
-        text = one_line(text)  # (a status line: one-choice-per-line tips on one line, never taller)
+        text = one_line(text)  # a status line never grows taller
         if text != self.says:
             self.says = text
             self.win.show_status()
@@ -630,11 +613,11 @@ class FxPane:
     # ------------------------------------------------------------ mouse
 
     def names_over(self):
-        """How many pixels of the effects' names don't fit the pane's height (0: all fit)."""
+        """Pixels of the effect names that don't fit the pane's height (0: all fit)."""
         return max(0, round(8 * self.s) + len(ROWS) * self.row_h - self.canvas.winfo_height())
 
     def names_bar(self):
-        """(x0, y0, x1, y1) of the names' scrollbar (shown only when names_over)."""
+        """(x0, y0, x1, y1) of the names' scrollbar; shown only when names_over."""
         kb = self.win.kb_w
         return kb - round(6 * self.s), 0, kb - round(2 * self.s), self.canvas.winfo_height()
 
@@ -654,22 +637,22 @@ class FxPane:
             self.redraw()
 
     def row_at(self, x, y):
-        """The names column's row under the mouse (ROWS: an effect, None = the CC divider), or False."""
+        """Row under the mouse in the names column (an effect, None = CC divider), or False."""
         i = int((y + self.names_top - 4 * self.s) // self.row_h)
         return (ROWS[i] if x < self.win.kb_w and not self.on_names_bar(x) and y + self.names_top >= 4 * self.s
                 and 0 <= i < len(ROWS) else False)
 
     def name_at(self, x, y):
-        """The effect whose name is under the mouse (the left column), or None."""
+        """Effect whose name is under the mouse, or None."""
         return self.row_at(x, y) or None
 
     def on_box(self, x):
-        """True when x is on the small squares before the names (switch an effect off / on)."""
+        """True when x is on the small on/off square before the names."""
         return x < 11 * self.s
 
     def hit(self, x, y):
-        """("point", effect, number, number of the repeat) / ("bend", effect, number of the point the line starts at,
-        number of the repeat) / ("line", effect) under the mouse, or None."""
+        """Hit under the mouse: ("point", effect, number, repeat) / ("bend", effect, number, repeat) / ("line", effect),
+        or None."""
         if x < self.win.kb_w:
             return None
         r = 6 * self.s
@@ -688,7 +671,7 @@ class FxPane:
         return None
 
     def on_line(self, name, x, y):
-        """True when (x, y) is on the effect's line (never on a repeating one too close together to grab)."""
+        """True when (x, y) is on the effect's line (False for a repeat too dense to grab)."""
         if name in self.win.loops and not self.points(name):
             return False
         xy, r = self.line(name), 6 * self.s
@@ -698,8 +681,8 @@ class FxPane:
         return False
 
     def on_faint(self, x, y):
-        """The highlighted effect when (x, y) is on another effect's faint line (a press there adds a point to the
-        highlighted one, user), else None."""
+        """Highlighted effect when (x, y) is on another effect's faint line, else None (user: a press there adds a point
+        to it)."""
         name = self.active
         if name not in self.win.fxl or x < self.win.kb_w or (name in self.win.loops and not self.points(name)):
             return None
@@ -729,7 +712,7 @@ class FxPane:
                                                        if at is not None and abs(p[0] - at) < 1e-9 else ""))
         elif hit and hit[0] == "bend":
             self.say(tr("hz.fx_bend_tip"))
-        elif self.row_at(e.x, e.y) is None:  # (the CC divider)
+        elif self.row_at(e.x, e.y) is None:
             self.say(tr("hz.fx_cc_head_tip"))
         else:
             self.say("")
@@ -739,13 +722,12 @@ class FxPane:
         return self.win.lfo.get("bend_range", PITCH)
 
     def keys_of(self, name):
-        """Keys a line bends at its top and bottom (its points stick to whole keys), None for lines that aren't a
-        pitch: the Pitch line (pitch_keys), the Pitch wheel (WHEEL_KEYS)."""
+        """Keys a pitch or wheel line bends at top and bottom (points snap to whole keys); None for other lines."""
         return self.pitch_keys() if name == "pitch" else WHEEL_KEYS if name == "cc_wheel" else None
 
     @staticmethod
     def scale_text(name, value):
-        """What a height of the pane (0 / 0.5 / 1) means for a CC line, at the pane's right edge (None: as %)."""
+        """Text for a height (0 to 1) on a CC line at the pane's right edge (None: as %)."""
         if name in ("cc_cutoff", "cc_pan"):
             return (str(int(cc_midi(name, value))) if name == "cc_cutoff" else
                     tr("hz.fx_pan_left" if value < 0.5 else "hz.fx_pan_right" if value > 0.5 else "hz.fx_pan_middle"))
@@ -782,15 +764,16 @@ class FxPane:
         if name in ("pitch", "cc_wheel"):
             n = f"{(value - 0.5) * 2 * keys:+.3g}"
             return trn("hz.fx_value_keys", abs(float(n)), name=tr("hz.fx_" + name), n=n)
-        if name == "height":  # (as many times as tall as drawn: 50 % of the line = 100 %)
+        if name == "height":  # as many times as drawn: 50 % of the line = 100 %
             return tr("hz.fx_value", name=tr("hz.fx_" + name), value=f"{float(height_times(value)) * 100:.4g}")
-        if name in ("offpitch", "vibrato"):  # how far apart the lowest and the highest key's tones are / how far
-            most = OFF_PITCH if name == "offpitch" else VIBRATO  # the pitch goes up and down
+        if name in ("offpitch", "vibrato"):  # offpitch: tone spread between the lowest and highest key; vibrato: how
+        # far the pitch swings
+            most = OFF_PITCH if name == "offpitch" else VIBRATO
             return tr("hz.fx_value", name=tr("hz.fx_" + name), value=f"{value * most * 100:.3g}")
         return tr("hz.fx_value", name=tr("hz.fx_" + name), value=f"{value * 100:.4g}")
 
     def on_press(self, e):
-        if menu_click(e):  # (the click that closed the pane's right-click menu: nothing)
+        if menu_click(e):  # click that closed a menu: nothing
             return
         self._spans = None
         win = self.win
@@ -799,7 +782,7 @@ class FxPane:
         if e.y < self.edge:
             self.drag = {"kind": "size", "y": e.y_root, "h": self.canvas.winfo_height()}
             return
-        if self.on_names_bar(e.x):  # the names' scrollbar: off the thumb = jumps there first
+        if self.on_names_bar(e.x):  # off the thumb: jump there first
             t0, t1 = self.names_thumb()
             if not t0 <= e.y <= t1:
                 h = self.canvas.winfo_height()
@@ -811,37 +794,40 @@ class FxPane:
             self.drag = {"kind": "name", "fx": name, "box": self.on_box(e.x)}
             return
         hit = self.hit(e.x, e.y)
-        if e.state & CTRL and e.x >= win.kb_w and (hit is None or hit[0] == "line"):  # a box selecting points
+        if e.state & CTRL and e.x >= win.kb_w and (hit is None or hit[0] == "line"):  # Ctrl+drag: box select
             self.drag = {"kind": "box", "x0": e.x, "y0": e.y, "had": set(self.sel)}
             return
         faint = self.on_faint(e.x, e.y) if hit is None else None
-        if hit is None and not faint and e.x >= win.kb_w and win.tool.get() == "select":  # Select: a box without
-            self.drag = {"kind": "box", "x0": e.x, "y0": e.y, "had": set(), "plain": True}  # Ctrl too (user: missed
-            return  # Ctrl+drag); it selects anew, a click without a drag selects / highlights nothing
+        if hit is None and not faint and e.x >= win.kb_w and win.tool.get() == "select":  # Select tool: a box drag
+        # selects anew.
+            self.drag = {"kind": "box", "x0": e.x, "y0": e.y, "had": set(), "plain": True}  # Ctrl+drag too (user:
+            # missed it before).
+            return  # a click without a drag clears the selection
         if hit is None and e.x >= win.kb_w and self.active in win.fxl and win.tool.get() == "pencil":
-            every = win.loops.get(self.active)  # (a drag draws; a click clears the highlight on release, or on a
-            self.drag = {"kind": "draw", "fx": self.active, "x0": e.x, "y0": e.y, "moved": False,  # faint line
-                         "faint": faint,  # adds a point there)
+            every = win.loops.get(self.active)  # a drag draws; a click clears the highlight on release
+            self.drag = {"kind": "draw", "fx": self.active, "x0": e.x, "y0": e.y, "moved": False,
+                         "faint": faint,  # a click on a faint line adds a point there
                          "before": self.state(), "orig": copy.deepcopy(win.fxl[self.active]), "got": {},
                          "k": self.copy_at(self.active, max(0.0, win.beat_at(e.x))) if every else 0}
             return
-        if faint:  # another effect's faint line: a new point on the highlighted one, at the mouse
+        if faint:  # faint line of another effect: new point on the highlighted one, at the mouse
             hit = "line", faint
         if hit is None:
-            if e.x >= win.kb_w and (self.active is not None or self.sel):  # a click on nothing: nothing
-                self.active, self.sel = None, set()  # highlighted or selected
+            if e.x >= win.kb_w and (self.active is not None or self.sel):  # click on nothing clears the highlight and
+            # selection
+                self.active, self.sel = None, set()
                 win.redraw()
             return
         name = hit[1]
         before = self.state()
-        if hit[0] == "point" and e.state & CTRL:  # Ctrl+click: in / out of the selection
+        if hit[0] == "point" and e.state & CTRL:  # Ctrl+click: toggles the point in the selection
             self.sel ^= {(name, hit[2])}
             return win.redraw()
         if hit[0] == "bend":
             self.drag = {"kind": "bend", "fx": name, "i": hit[2], "before": before}
             return
         every = win.loops.get(name)
-        if hit[0] == "line":  # a new point where the line was pressed (a repeating one: in that repeat)
+        if hit[0] == "line":  # press on the line adds a point (a repeating one: in that repeat)
             beat = max(0.0, win.beat_at(e.x))
             k = self.copy_at(name, beat) if every else 0
             i = self.add_point(win.fxl[name], self.local(name, beat, k) if every else beat, self.wrap(name))
@@ -853,11 +839,11 @@ class FxPane:
                      "orig": {(n, j): tuple(win.fxl[n][j][:2]) for n, j in self.sel}}
         if hit[0] == "line":
             self.on_drag(e)
-            self.canvas.config(cursor="fleur")  # (the new point is under the mouse: it moves)
+            self.canvas.config(cursor="fleur")  # the new point is under the mouse and moves
         win.redraw()
 
     def click_point(self, name, x, y, e):
-        """A new point on the effect at (x, y), one undo step (the pencil's click on a faint line)."""
+        """New point on the effect at (x, y), one undo step (pencil click on a faint line)."""
         win = self.win
         before = self.state()
         every = win.loops.get(name)
@@ -874,16 +860,15 @@ class FxPane:
 
     @staticmethod
     def add_point(pts, beat, every=None):
-        """A point put on a line at beat (the line keeps its shape; every = it repeats, beat is in one repeat); its
-        number."""
+        """Puts a point on a line at beat (every: repeat length; beat is within one repeat); returns its index."""
         i = sum(1 for p in pts if p[0] <= beat)
-        on = pts[i - 1] if i else pts[-1] if every else pts[0]  # (the point the line it's put on starts at)
-        pts.insert(i, [beat, float(line_at(pts, beat, every)), *on[2:]])  # (both halves bent the same)
+        on = pts[i - 1] if i else pts[-1] if every else pts[0]  # the point its piece starts at: its bend is copied
+        pts.insert(i, [beat, float(line_at(pts, beat, every)), *on[2:]])
         return i
 
     def on_drag(self, e):
         d, win = self.drag, self.win
-        if d and d["kind"] == "size":  # the pane's height (the notes keep some room)
+        if d and d["kind"] == "size":  # pane height; the notes keep some room
             least = round(50 * self.s)
             most = max(least, win.canvas.winfo_height() + self.canvas.winfo_height() - round(120 * self.s))
             win.app.hz_fx_h = min(most, max(least, d["h"] - (e.y_root - d["y"])))
@@ -905,18 +890,19 @@ class FxPane:
         every = win.loops.get(name)
         at = win.snap(win.beat_at(e.x), e)
         d.setdefault("sustains", dict(win.sustains))
-        if every:  # (a repeat: all of them move)
+        if every:  # a repeat: all copies move
             o, sc = self.place(name, d["k"])
             rel, sus = self.release(name, d["k"]), d["sustains"].get(name)
-            if rel is not None and d["orig"][(name, i)][0] > sus + 1e-12:  # (past the sustain point: the grid
-                at = sus + win.snap(win.beat_at(e.x) - rel[1], e)  # from where the fall starts)
+            if rel is not None and d["orig"][(name, i)][0] > sus + 1e-12:  # past the sustain point: grid counts from
+            # where the fall starts
+                at = sus + win.snap(win.beat_at(e.x) - rel[1], e)
             else:
-                if win.froms.get(name):  # (counted from each note: the grid from the note's start)
+                if win.froms.get(name):  # counted from each note: grid from the note's start
                     at = win.snap(win.beat_at(e.x) - o, e) + o
                 at = (at - o) / sc
         v = self.value_at(e.y)
         keys = self.keys_of(name)
-        if keys and not e.state & SHIFT:  # (whole keys; Shift = in between)
+        if keys and not e.state & SHIFT:  # whole keys; Shift = in between
             v = 0.5 + round((v - 0.5) * 2 * keys) / (2 * keys)
         v = round(v, 3 if e.state & SHIFT else 2 if not keys else 6)
         b0, v0 = d["orig"][(name, i)]
@@ -924,14 +910,14 @@ class FxPane:
         for (n, j), (b, u) in d["orig"].items():
             win.fxl[n][j][0], win.fxl[n][j][1] = b + db, round(u + dv, 6)
             was = d["sustains"].get(n)
-            if was is not None and abs(b - was) < 1e-9:  # (the sustain point goes with its point)
+            if was is not None and abs(b - was) < 1e-9:  # the sustain point moves with its point
                 win.sustains[n] = b + db
         self.says = self.value_text(name, v0 + dv, self.pitch_keys())
         win.redraw()
 
     def limited(self, orig, db, dv):
-        """A move of the points (orig: {(effect, number): (beat, value)}) by db beats and dv, made smaller where it
-        would take one past a point that isn't moving (or past the start / the end of a repeat, or out of 0..1)."""
+        """Move (db beats, dv) limited so no point passes an unmoved neighbour, a repeat's edge, or 0 to 1; returns the
+        limited (db, dv)."""
         win = self.win
         lo, hi = -math.inf, math.inf
         for (n, j), (b, u) in orig.items():
@@ -948,8 +934,7 @@ class FxPane:
         return min(hi, max(lo, db)), min(1.0 - max(vs), max(-min(vs), dv))
 
     def cancel_drag(self):
-        """Ctrl+Z while the mouse is held here: what's dragged (points, a bend, a line drawn with the pencil) goes
-        back to how it was at the press, no undo step; anything else held: nothing (like the notes' Select box)."""
+        """Ctrl+Z while held: dragged points / bend / pencil line return to the press, no undo step."""
         d, win = self.drag, self.win
         if not d or "before" not in d:
             return True
@@ -970,9 +955,9 @@ class FxPane:
         if d["kind"] == "names":
             return
         if d["kind"] == "draw":
-            if not d["moved"] and d["faint"]:  # (a click on a faint line: a point there)
+            if not d["moved"] and d["faint"]:  # a click on a faint line: a point there
                 return self.click_point(d["fx"], d["x0"], d["y0"], e)
-            if not d["moved"]:  # (a click on nothing: nothing highlighted or selected)
+            if not d["moved"]:
                 self.active, self.sel = None, set()
                 return win.redraw()
             self.says = ""
@@ -995,23 +980,22 @@ class FxPane:
         name = d["fx"]
         if self.name_at(e.x, e.y) != name:
             return
-        if name in win.fxl and d["box"]:  # its small square: switched off / on
+        if name in win.fxl and d["box"]:  # small square: switch off / on
             return self.switch(name)
-        if name in win.fxl:  # on already: highlighted (or not any more)
+        if name in win.fxl:  # already on: highlight it, or un-highlight
             self.active = None if self.active == name else name
             return win.redraw()
         self.put(name)
 
     def span(self):
-        """(from, to) beats a new line goes over: all the notes, or what's in view without notes."""
+        """(from, to) beats a new line spans: all notes, or the view when there are none."""
         win = self.win
         if win.tones:
             return 0.0, tones_span(win.tones)
         return max(0.0, win.beat_at(win.kb_w)), max(0.0, win.beat_at(win.canvas.winfo_width()))
 
     def put(self, name):
-        """An effect put on, its line going over all the notes (or what's in view without notes); it's the one
-        highlighted then."""
+        """Puts an effect on over that span and highlights it."""
         before = self.state()
         a, b = self.span()
         self.win.fxl[name] = [[a + u * (b - a), v] for u, v in FX_START[name]]
@@ -1019,8 +1003,7 @@ class FxPane:
         self.win.commit_fx(before)
 
     def on_double(self, e):
-        """A double click on a bend: straight again. On a point: nothing (THE CONTROL SCHEME, user 2026-11-23:
-        double-click never deletes; Delete point is in its right-click menu, or the Delete key)."""
+        """Double-click on a bend straightens it; on a point nothing (user 2026-11-23: double-click never deletes)."""
         hit = self.hit(e.x, e.y)
         if hit and hit[0] == "point":
             return
@@ -1036,9 +1019,8 @@ class FxPane:
         self.delete_points(self.sel)
 
     def delete_key(self):
-        """Delete in the window: the points selected, or (none, the pane pressed last) the highlighted effect taken
-        off. False when it's not for the pane (the notes' Delete then). While the mouse holds anything but a point
-        here (a line being drawn, a box, a bend...): nothing until it's let go."""
+        """Delete key: deletes the selected points, else the highlighted effect; False when not for this pane. Does
+        nothing while the mouse holds a line, box or bend (until let go)."""
         if self.drag and self.drag["kind"] != "point":
             return True
         if self.sel:
@@ -1052,20 +1034,20 @@ class FxPane:
     def delete_points(self, which):
         """Points deleted (a set of (effect, number)); an effect left with none is taken off."""
         win = self.win
-        d = self.drag  # (a point held: undo goes back to before the press, not to where it was dragged)
+        d = self.drag  # held point: undo goes back to before the press
         before = d["before"] if d and d["kind"] == "point" and "before" in d else self.state()
         for n, j in sorted(which, reverse=True):
-            if abs(win.fxl[n][j][0] - win.sustains.get(n, math.nan)) < 1e-9:  # (its sustain point goes too)
+            if abs(win.fxl[n][j][0] - win.sustains.get(n, math.nan)) < 1e-9:
                 del win.sustains[n]
             del win.fxl[n][j]
         for n in {n for n, _ in which}:
-            if n in win.fxl and not win.fxl[n]:  # (an amount line already went with its effect)
+            if n in win.fxl and not win.fxl[n]:  # amount line already went with its effect
                 self.drop(n)
         self.drag, self.sel = None, set()
         win.commit_fx(before)
 
     def drop(self, name):
-        """An effect's line, repeat and switch gone (no undo step)."""
+        """Removes an effect's line, repeat and switch (no undo step)."""
         win = self.win
         gone = {name} if name.endswith(AMOUNT) else {name, name + AMOUNT}
         for k in gone:
@@ -1081,7 +1063,7 @@ class FxPane:
             self.active = None
 
     def remove(self, name):
-        """The effect taken off."""
+        """Takes an effect off (one undo step if it was on)."""
         win = self.win
         before = self.state()
         on = name in win.fxl
@@ -1090,14 +1072,14 @@ class FxPane:
             win.commit_fx(before)
 
     def switch(self, name):
-        """The effect switched off (Bypass: its line kept, doing nothing) or on again."""
+        """Switches an effect off (bypassed: line kept) or on again."""
         win = self.win
         before = self.state()
         win.off = [n for n in win.off if n != name] if name in win.off else win.off + [name]
         win.commit_fx(before)
 
     def amount_line(self, name):
-        """A repeating effect's amount line put on (100 % over all the notes) or taken off."""
+        """Puts an amount line on (100 % over all notes) or takes it off."""
         win = self.win
         before = self.state()
         if win.fxl.pop(name + AMOUNT, None) is None:
@@ -1109,8 +1091,8 @@ class FxPane:
     # ------------------------------------------------------------ drawing with the pencil
 
     def draw_at(self, d, e):
-        """The pencil dragged over the pane: the highlighted effect's line becomes what's drawn, from where the
-        drawing started to where it is (snap on: one step in every grid cell; Shift or snap off: a smooth line)."""
+        """Pencil drag: the highlighted line takes the drawn shape (snap on: one step per grid cell; Shift or snap off:
+        smooth)."""
         win = self.win
         if not d["moved"]:
             if abs(e.x - d["x0"]) < 4 and abs(e.y - d["y0"]) < 4:
@@ -1127,9 +1109,9 @@ class FxPane:
         orig = d["orig"]
         kept = [p for p in orig if not lo - 1e-9 <= p[0] <= hi + 1e-9]
         new = [[g * step, got[g], "hold"] if hold else [g * step, got[g]] for g in gs if not every or g * step < every]
-        if not new:  # (all past the end of the repeat)
+        if not new:  # all past the repeat's end
             return
-        # the line as it was up to where the drawing starts and on from where it ends (a step at both)
+        # keep the old line outside the drawn part; a step at both ends
         wrap = self.wrap(name)
         new = [[lo, float(line_at(orig, lo, wrap))]] + new + [[hi, float(line_at(orig, hi, wrap))]]
         win.fxl[name] = sorted(kept + new, key=lambda p: p[0])
@@ -1137,7 +1119,7 @@ class FxPane:
         win.redraw()
 
     def on_drag_draw_point(self, d, x, y, e):
-        """One spot of the pencil taken in (and the grid cells between it and the last one, in a straight line)."""
+        """Takes one pencil spot in, with the grid cells between it and the last one."""
         win = self.win
         if "step" not in d:
             snap = win.snap_beats()
@@ -1150,11 +1132,11 @@ class FxPane:
         g = int(math.floor(beat / d["step"] + (0 if d["hold"] else 0.5)))
         v = self.value_at(y)
         keys = self.keys_of(d["fx"])
-        if keys and not e.state & SHIFT:  # (whole keys, like the points)
+        if keys and not e.state & SHIFT:  # whole keys, like the points
             v = 0.5 + round((v - 0.5) * 2 * keys) / (2 * keys)
         v = round(v, 4)
         last = d.get("last")
-        if last is not None and abs(g - last[0]) > 1:  # (a fast mouse: the cells in between too)
+        if last is not None and abs(g - last[0]) > 1:  # fast mouse: fill the cells in between
             for h in range(min(g, last[0]) + 1, max(g, last[0])):
                 d["got"][h] = round(last[1] + (v - last[1]) * (h - last[0]) / (g - last[0]), 4)
         d["got"][g] = v
@@ -1163,20 +1145,19 @@ class FxPane:
     # ------------------------------------------------------------ copy and paste
 
     def copy_points(self):
-        """The points selected copied (False when there are none)."""
+        """Copy the selected points into the clip (False when none are selected)."""
         if not self.sel:
             return False
         fx = self.win.fxl
         first = min(fx[n][i][0] for n, i in self.sel)
         self.clip = {}
         for n, i in sorted(self.sel, key=lambda p: (self.names().index(p[0]), p[1])):
-            self.clip.setdefault(n, []).append([fx[n][i][0] - first, *fx[n][i][1:]])  # (an amount line's too)
+            self.clip.setdefault(n, []).append([fx[n][i][0] - first, *fx[n][i][1:]])  # amount lines too
         return True
 
     def paste_points(self):
-        """The points copied put in at the mouse (or the left of the view): into the highlighted effect when they
-        came from one, else into the effects they came from; the points already in that stretch are replaced.
-        False when nothing was copied."""
+        """Paste the copied points at the mouse (or the view's left): into the highlighted effect if they came from one,
+        else their own effects. Points already in that span are replaced; False when nothing was copied."""
         if not self.clip:
             return False
         win = self.win
@@ -1203,14 +1184,14 @@ class FxPane:
     # ------------------------------------------------------------ bent lines
 
     def segment_at(self, name, x):
-        """The number of the point where the line under x starts (None: before the first / after the last point)."""
+        """Point index where the line under x starts; None before the first or after the last point."""
         for b0, _, b1, _, _, i, _ in self.segments(name):
             if self.win.x_of(b0) <= x <= self.win.x_of(b1):
                 return i
         return None
 
     def drag_bend(self, d, e):
-        """A line's round handle dragged up / down: its middle follows the mouse (sticks to straight near it)."""
+        """Round handle dragged up / down: the middle follows the mouse and snaps to straight unless Shift is held."""
         name, i = d["fx"], d["i"]
         pts = self.win.fxl[name]
         a, b = pts[i], (pts[i + 1] if i + 1 < len(pts) else pts[0])
@@ -1223,7 +1204,7 @@ class FxPane:
         self.win.redraw()
 
     def set_bend(self, name, i, bend):
-        """The line from point i: bent (0 = straight) or "hold"."""
+        """Line from point i: bend amount (0 = straight), or "hold" for a step."""
         win = self.win
         before = self.state()
         win.fxl[name][i][2:] = [bend] if bend else []
@@ -1233,21 +1214,20 @@ class FxPane:
     # ------------------------------------------------------------ repeating
 
     def every_text(self, every):
-        """How long one repeat is, as a text ("1/4", "2 bars", "1.5 beats")."""
+        """Repeat length as text, e.g. "1/4" or "2 bars"."""
         for label, beats in self.lengths():
             if abs(beats - every) < 1e-9:
                 return label
         return tr("hz.fx_beats", n=f"{every:.4g}")
 
     def lengths(self):
-        """The repeat lengths offered: [(text, beats)], longest first."""
+        """Repeat lengths offered as (text, beats), longest first."""
         bar = float(self.win.app.beats)
         out = [(tr("hz.fx_bars", n=n), n * bar) for n in (4, 2)]
         return out + [(snap_text(s), snap_beats(s, bar)) for s in SNAPS if s != "off"]
 
     def repeat_text(self, name, key):
-        """A text about how an effect repeats (key "hz.fx_repeat" for the menu, "hz.fx_repeats" for the status
-        line), saying whether it counts from each note and is stretched."""
+        """Text on how an effect repeats (key: menu or status line); adds the from-note and stretch wording."""
         win = self.win
         mode = win.froms.get(name)
         if mode:
@@ -1259,9 +1239,8 @@ class FxPane:
         return tr(key, every=self.every_text(win.loops[name])) + more
 
     def set_loop(self, name, every, mode=None, fit=False):
-        """The effect repeats every `every` beats (None = not any more). Its line is squeezed into one repeat (the
-        points keep their shape), stretched back over the notes when it stops, or made longer / shorter.
-        mode = None (from the shape's left edge) / "note" / "restart" (hz["from"]); fit = stretched over each note."""
+        """Repeat every `every` beats (None = off; the line stretches back over the span). mode: None (from the shape's
+        left edge), "note" or "restart" (hz["from"]); fit: stretched over each note."""
         win = self.win
         before = self.state()
         if name not in win.fxl:
@@ -1271,13 +1250,13 @@ class FxPane:
         win.froms.pop(name, None)
         win.fits = [n for n in win.fits if n != name]
         at = win.sustains.pop(name, None)
-        if at is not None and every and old and mode == "note" and not fit:  # (still once per note: it stays)
+        if at is not None and every and old and mode == "note" and not fit:  # sustain point stays when once per note
             win.sustains[name] = at * every / old
         if every is None:
             if old:
                 win.fxl[name] = loop_off(pts, old, *self.span())
                 del win.loops[name]
-                win.fxl.pop(name + AMOUNT, None)  # (only a repeat has one)
+                win.fxl.pop(name + AMOUNT, None)  # amount lines exist only for repeats
         else:
             win.fxl[name] = [[p[0] * every / old, *p[1:]] for p in pts] if old else loop_on(pts, every)
             win.loops[name] = every
@@ -1292,12 +1271,9 @@ class FxPane:
             win.redraw()
 
     def ask_repeat(self, name, x, y):
-        """The Repeat every… window: how it plays (all the way from the shape's start / once per note / restart at
-        each note, hz["from"]), how long one repeat is, as a note length [n] / [n] like the snap (1 / 4 = one beat;
-        user), and Stretch to each note (then the length boxes are greyed: the note decides). Each number can be
-        typed, dragged sideways (its box; the label: the first one), Up / Down, wheel.
-        While it's open the pane shows where each repeat would start (green lines). OK / Enter = set_loop, Cancel /
-        Escape / the window's X = nothing."""
+        """Repeat every… window: how it plays (hz["from"]), its length as a note fraction (1/4 = one beat; user), and
+        Stretch to each note. Green lines show where repeats start. OK / Enter = set_loop; Cancel / Escape / X =
+        nothing."""
         if self.asking:
             self.asking.destroy()
         win = self.win
@@ -1338,14 +1314,15 @@ class FxPane:
         b.pack(anchor="e")
 
         def mode():
-            i = pick.current()  # (the place: names alike stay apart; a watcher on how runs before the box's text
-            if 0 <= i < len(texts) and texts[i] == how.get():  # follows, so the word decides when they differ)
+            i = pick.current()  # index first: two labels can be alike
+            if 0 <= i < len(texts) and texts[i] == how.get():  # else the text: a trace can run before the box's text
+            # catches up
                 return modes[i]
             return modes[texts.index(how.get())] if how.get() in texts else None
 
         def switched(*_):
-            """The boxes follow the choice: Lasts / Repeat every; greyed while stretched; a new envelope starts at
-            half a beat (the shortest heard, user) unless something was typed."""
+            """Boxes follow the choice: Lasts for once per note, else Repeat every; greyed while stretched. A new
+            envelope starts at half a beat (1/8; the shortest heard, user) unless something was typed."""
             m = mode()
             if m and name not in win.loops and (num.get(), den.get()) == start:
                 num.set("1")
@@ -1358,10 +1335,10 @@ class FxPane:
             shown()
 
         def value():
-            """The length in beats, or None when the numbers aren't whole numbers 1.. or it's too long."""
+            """Length in beats; None when not whole numbers 1.. or too long."""
             try:
-                n, d = calc_int(num.get()), calc_int(den.get())  # (2.9 refused, never cut to 2)
-            except Exception:  # (anything typed that isn't a number)
+                n, d = calc_int(num.get()), calc_int(den.get())  # 2.9 is refused, not cut to 2
+            except Exception:  # not a number
                 return None
             v = 4.0 * n / d if 1 <= n <= REPEAT_MOST and 1 <= d <= REPEAT_MOST else None
             return v if v and v <= most else None
@@ -1383,7 +1360,7 @@ class FxPane:
         def gone(e):
             if e.widget is top:
                 self.asking = self.trying = None
-                if self.canvas.winfo_exists():  # (not when the Hz bass window itself is closing)
+                if self.canvas.winfo_exists():  # not while the Hz bass window closes
                     self.redraw()
 
         ok = ttk.Button(b, text=tr("hz.fx_repeat_ok"), command=lambda: done(True))
@@ -1398,7 +1375,7 @@ class FxPane:
         top.bind("<Return>", lambda e: done(True) if value() else None)
         top.bind("<Escape>", lambda e: done(False))
         top.bind("<Destroy>", gone)
-        for k in UNDO_KEYS + REDO_KEYS:  # (the main window's undo would change the lines under it)
+        for k in UNDO_KEYS + REDO_KEYS:  # else the main window's undo changes the lines under it
             top.bind(k, lambda e: "break")
         top.protocol("WM_DELETE_WINDOW", lambda: done(False))
         switched()
@@ -1408,7 +1385,7 @@ class FxPane:
         top.entry.select_range(0, "end")
 
     def set_sustain(self, name, beat):
-        """The effect's sustain point put on its point at beat (beats into its repeat), or taken off (None)."""
+        """Sustain point on the point at beat (beats into a repeat); None takes it off."""
         win = self.win
         before = self.state()
         if beat is None:
@@ -1419,13 +1396,11 @@ class FxPane:
             win.commit_fx(before)
 
     def new_from(self, kind):
-        """How a line that didn't repeat plays once it's given a shape of `kind` (None: Repeat every…): an
-        envelope once per note, the rest all the way (hz["from"])."""
+        """Play mode (hz["from"]) for a new shape: envelopes once per note, the rest all the way."""
         return "note" if kind in ENVELOPES else None
 
     def set_shape(self, name, kind):
-        """A ready-made shape for one repeat of the effect (it starts repeating every beat if it didn't; an envelope:
-        once per note, half a beat, unless it repeats already)."""
+        """Ready-made shape as one repeat; an envelope not yet repeating starts at half a beat, once per note."""
         win = self.win
         before = self.state()
         every = win.loops.get(name)
@@ -1438,12 +1413,12 @@ class FxPane:
         every = every or 1.0
         win.fxl[name] = loop_shape(kind, every, random.randrange(1 << 30), name)
         win.loops[name] = every
-        win.sustains.pop(name, None)  # (a new line: its points are others)
+        win.sustains.pop(name, None)  # the points are new, so the old sustain point goes
         self.active = name
         win.commit_fx(before)
 
     def set_height_from(self, where):
-        """The Height lines' key row that stays put (hz["height_from"]; the middle = left out), one undo step."""
+        """Key row the Height lines keep still (hz["height_from"]; middle = not saved); one undo step."""
         win = self.win
         if (win.extra.get("height_from") or "middle") == where:
             return
@@ -1452,21 +1427,21 @@ class FxPane:
         win.commit_fx(before)
 
     def set_boost(self, name, value):
-        """An effect's CC boost (hz["boost"], the synth window's CC boost knob) set, one undo step."""
+        """Set an effect's CC boost (hz["boost"], the synth window's knob); one undo step."""
         win = self.win
         before = self.state()
         win.extra = clean_extra(dict(win.extra, boost=dict(win.extra.get("boost") or {}, **{name: value})))
         win.commit_fx(before)
 
     def on_menu(self, e):
-        if self.drag:  # (the left button holds something: nothing, like the notes; the menu would take its let-go)
+        if self.drag:  # no menu while the left button holds something (the menu would take its release)
             return "break"
         name, hit = self.name_at(e.x, e.y), self.hit(e.x, e.y)
         menu = tk.Menu(self.win, tearoff=0)
         if hit and hit[0] == "point":
             menu.add_command(label=tr("hz.fx_delete_point"), command=lambda: self.delete_point(hit[1], hit[2]))
             name_p, beat = hit[1], self.win.fxl[hit[1]][hit[2]][0]
-            if name_p in self.win.loops:  # (a sustain point: only once per note, not stretched)
+            if name_p in self.win.loops:  # sustain works only once per note, not stretched
                 can = self.win.froms.get(name_p) == "note" and name_p not in self.win.fits
                 self.sustained = tk.BooleanVar(self.win, value=can and abs(self.win.sustains.get(name_p, math.nan)
                                                                            - beat) < 1e-9)
@@ -1474,7 +1449,7 @@ class FxPane:
                                      variable=self.sustained, state="normal" if can else "disabled",
                                      command=lambda: self.set_sustain(name_p, beat if self.sustained.get() else None))
         seg = hit[2] if hit and hit[0] == "bend" else self.segment_at(hit[1], e.x) if hit and hit[0] == "line" else None
-        if seg is not None:  # the line under the mouse: held (a step) or bent
+        if seg is not None:  # line under the mouse: hold (a step) or bend
             p = self.win.fxl[hit[1]][seg]
             self.held = tk.BooleanVar(self.win, value=len(p) > 2 and p[2] == "hold")
             menu.add_checkbutton(label=tr("hz.fx_hold"), variable=self.held,
@@ -1483,7 +1458,7 @@ class FxPane:
                              state="normal" if len(p) > 2 else "disabled")
             menu.add_separator()
         target = name or (hit and base(hit[1])) or (self.active if e.x >= self.win.kb_w else None)
-        if target:  # repeating: how long one repeat is, and ready-made shapes for it
+        if target:
             every = self.win.loops.get(target)
             menu.add_command(label=self.repeat_text(target, "hz.fx_repeat") if every else
                              tr("hz.fx_repeat_ask"), command=lambda: self.ask_repeat(target, e.x_root, e.y_root))
@@ -1505,33 +1480,34 @@ class FxPane:
                 self.is_off = tk.BooleanVar(self.win, value=target in self.win.off)
                 menu.add_checkbutton(label=tr("hz.fx_bypass"), variable=self.is_off,
                                      command=lambda: self.switch(target))
-            if target in BOOST_FX and target in self.win.fxl:  # (the synth window's CC boost knob: off / all of it)
+            if target in BOOST_FX and target in self.win.fxl:  # checked = full boost (1.0), unchecked = 0; the synth
+            # window's knob
                 self.is_boosted = tk.BooleanVar(self.win, value=bool((self.win.extra.get("boost") or {}).get(target)))
                 menu.add_checkbutton(label=tr("hz.fx_boost"), variable=self.is_boosted,
                                      command=lambda: self.set_boost(target, 1.0 if self.is_boosted.get() else 0.0))
-            if target in ("height", "height_rand"):  # (the key row that stays put while the height changes)
+            if target in ("height", "height_rand"):  # the key row that stays put as the height changes
                 grows = tk.Menu(menu, tearoff=0)
                 self.height_from = tk.StringVar(self.win, value=self.win.extra.get("height_from") or "middle")
                 for where in HEIGHT_FROM:
                     grows.add_radiobutton(label=tr("hz.fx_height_" + where), value=where, variable=self.height_from,
                                           command=lambda w=where: self.set_height_from(w))
                 menu.add_cascade(label=tr("hz.fx_height_from"), menu=grows)
-        on = [fx for fx in ([target] if target else FX) if fx in self.win.fxl]  # (only the effects that are on; user)
+        on = [fx for fx in ([target] if target else FX) if fx in self.win.fxl]  # only effects that are on; user
         if on and target:
             menu.add_separator()
         for fx in on:
             menu.add_command(label=tr("hz.fx_remove", name=tr("hz.fx_" + fx)), command=lambda fx=fx: self.remove(fx))
-        if menu.index("end") is not None:  # (nothing on and nothing under the mouse: no menu)
-            popup_menu(menu, self.canvas, e)  # (its closing click does nothing on the pane: on_press)
+        if menu.index("end") is not None:
+            popup_menu(menu, self.canvas, e)  # the closing click is left to on_press
 
     def on_wheel(self, e):
-        """The time of the notes above: wheel = sideways, Ctrl = zoom around the mouse. Over the effects' names when
-        they don't all fit: scrolls them."""
+        """Wheel scrolls time; Ctrl zooms around the mouse. Over the effect names (when they don't all fit) it scrolls
+        those."""
         win = self.win
         up = e.delta > 0
         if e.x < win.kb_w and not e.state & CTRL and self.names_over():
             return self.scroll_names(self.names_top + (-3 if up else 3) * self.row_h)
-        if e.state & CTRL:  # (the window's own zoom: "Even tick columns" snaps it too)
+        if e.state & CTRL:  # zoom; "Even tick columns" snaps it too
             win.zoom_x(1.25 if up else 0.8, e.x)
         else:
             win.t0 += (-1 if up else 1) * 120 / win.sx

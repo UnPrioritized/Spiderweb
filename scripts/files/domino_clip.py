@@ -31,15 +31,15 @@ from notes.engine import slot_port, slot_ports, slot_track_channel
 
 FORMAT = "MidiPortalSequence"
 MAGIC = b"PortalSequenceData"
-LONGEST = 2 ** 31 - 1  # pasted notes are saved as 32-bit ticks (custom.pack_notes): a note ending later = damaged data
-# (Export to Domino stops there too: likely what Domino itself counts to)
-PIECE = 1 << 20  # Export to Domino: notes made into note items and packed at a time
-DMS_LEVEL = 3  # zlib level for .dms files: the same size as the default 6, ~40 % quicker (measured at 10 M notes)
-BLOCK = 4 << 20  # Packer: bytes each core packs at a time
-BIG_TRACK = 1 << 16  # track_orders: a track with this many notes is sorted on its own (on one of the cores)
+LONGEST = 2 ** 31 - 1  # 32-bit ticks (custom.pack_notes): a later end = damaged data
+# Export to Domino stops here too (likely Domino's own limit)
+PIECE = 1 << 20  # notes packed at a time (Export to Domino)
+DMS_LEVEL = 3  # zlib level for .dms files: same size as 6, ~40 % quicker (measured at 10 M notes)
+BLOCK = 4 << 20
+BIG_TRACK = 1 << 16  # a track this many notes or more is sorted alone, one core each
 
-SONG_START = bytes.fromhex("e80300000000e90300000000")  # 1000 (empty), 1001 = copyright text (empty)
-SONG_REST = bytes.fromhex(  # after 1002 = PPQ
+SONG_START = bytes.fromhex("e80300000000e90300000000")  # items 1000 (empty), 1001 = copyright text (empty)
+SONG_REST = bytes.fromhex(  # items after 1002 (PPQ)
     "ef030400000030000000f1030400000000000000f403080000000000000000000000f5030400000000000000f6030400000000"
     "000000fb0300000000fc030400000010000000fd030100000001fe030100000001ff03040000001100000000040100000001")
 TRACK_HEAD = bytes.fromhex(
@@ -49,42 +49,41 @@ TRACK_HEAD = bytes.fromhex(
     "0000000000000000000000000000fd030100000000fe03010000007f")
 TRACK_TAIL = bytes.fromhex(
     "ed030400000032000000ee030100000064ef0304000000e0010000f2030e000000e8030100000000e9030100000000")
-DMS_SONG_REST = bytes.fromhex(  # SONG_REST as a .dms that Domino saved has it
+DMS_SONG_REST = bytes.fromhex(  # SONG_REST as a Domino-saved .dms has it
     "ef030400000001000000f1030400000000000000f403080000000000000000000000f5030400000001000000f6030400000000"
     "000000fb0300000000fc03040000000b000000fd030100000001fe030100000001ff03040000001100000000040100000001")
-CONDUCTOR_HEAD = TRACK_HEAD[:27] + b"\x01" + TRACK_HEAD[28:]  # (item 1003 = 01: Domino's Conductor track)
-TRACK_SETTINGS = TRACK_HEAD[35:]  # TRACK_HEAD after 1000, 1001 (channel), 1002 (name), 1003, 1004 (drum track)
+CONDUCTOR_HEAD = TRACK_HEAD[:27] + b"\x01" + TRACK_HEAD[28:]  # item 1003 = 01: Conductor track
+TRACK_SETTINGS = TRACK_HEAD[35:]  # TRACK_HEAD without items 1000 to 1004 (channel, name, drum track)
 SONG_TAIL = bytes.fromhex(
     "ee0300000000f0031a000000e80300000000e9030400000001000000ea030400000001000000f90342000000640001000000"
     "0065000100000000660001000000006700040000006400000068000100000000690004000000640000006a000c0000000505"
     "05050505050505050505")
 
-# one note = 40 bytes: the note item's tag and length, then its four items (tag, length, value)
+# one note item, 40 bytes: its tag and length, then four items (tag, length, value)
 NOTE = np.dtype([("tag", "<u2"), ("len", "<u4"),
                  ("t1", "<u2"), ("l1", "<u4"), ("tick", "<u4"),
                  ("t2", "<u2"), ("l2", "<u4"), ("key", "u1"),
                  ("t3", "<u2"), ("l3", "<u4"), ("vel", "u1"),
                  ("t4", "<u2"), ("l4", "<u4"), ("gate", "<u4")])
-# the most notes a copy / .dms holds: its unpacked size is a u32 (32 MB kept for the rest: 65,534 tracks ~13 MB)
+# most notes a copy / .dms holds: u32 unpacked size, 32 MB left for the rest (65,534 tracks ~13 MB)
 MOST_NOTES = (2 ** 32 - 2 ** 25) // NOTE.itemsize
 
 
-DOMINO_STARTS = [  # (saved value, dropdown text): where copied / pasted notes start (app.domino_start)
-    ("box", tr("domino_clip.from_the_select_box")),  # (first = the default, user 2026-11-20)
+DOMINO_STARTS = [  # (saved value, dropdown text) for app.domino_start: where copied / pasted notes start
+    ("box", tr("domino_clip.from_the_select_box")),  # first = the default (user 2026-11-20)
     ("note", tr("domino_clip.first_note_at_tick_0")),
     ("bar", tr("domino_clip.from_the_bar_line")),
 ]
 
 
-POSITION = struct.pack("<HI", 1001, 4)  # (an event's first item: its tick, u32)
-GATE_MAX = 65535  # Domino's longest gate: anything done to a longer note snaps it back to this
-WALK_FROM = 2048  # (read_notes: a track's items from this many bytes walked compiled; fewer: the Python walk,
-# quicker for a few notes (hunt 2026-12-18: 60,000 tracks of 3 notes 10 % slower; even at ~30 notes))
+POSITION = struct.pack("<HI", 1001, 4)  # an event's first item: its tick (u32)
+GATE_MAX = 65535  # Domino's longest gate: longer notes snap back to this
+WALK_FROM = 2048  # read_notes: compiled walk from this many bytes, Python below (measured 2026-12-18: 60,000 tracks of
+# 3 notes 10 % slower)
 
 
 def cut_gates(notes):
-    """notes: (start, end, ...) rows -> (notes with every gate cut to GATE_MAX, how many were cut). Copied only when
-    a note is cut."""
+    """notes (start, end, ...) rows -> (notes with gates cut to GATE_MAX, count cut); copied only when a gate is cut"""
     long = notes[:, 1] - notes[:, 0] > GATE_MAX
     count = int(long.sum())
     if count:
@@ -98,21 +97,19 @@ def item(tag, body):
 
 
 def pack_block(block, level, last):
-    """One BLOCK as raw zlib data (no head, no check number). Not the last: ends on a byte boundary (sync flush),
-    so the next block's data can follow it straight away."""
+    """One BLOCK as raw zlib data (no head, no check). Not the last: sync flush, ends on a byte boundary so the next
+    block follows straight on."""
     z = zlib.compressobj(level, zlib.DEFLATED, -15)
     return z.compress(block) + z.flush(zlib.Z_FINISH if last else zlib.Z_SYNC_FLUSH)
 
 
 class Packer:
-    """zlib packing on several cores: the data is cut into BLOCKs, each packed by a thread (zlib lets the other
-    threads run while it packs), joined into ONE ordinary zlib stream that Domino reads as before. A block can't
-    look back into the one before it: measured the same size at 10 M notes. Data under one BLOCK = the same bytes
-    as zlib.compress. Only a few blocks wait at once, so the unpacked data never sits in memory whole.
-    10 M notes on 16 cores: packing 2.1 s -> 0.3 s. Use as `with Packer(level) as z:`, z.add(part)..., z.finish()."""
+    """zlib on cores: BLOCKs packed by threads, joined into ONE zlib stream (same size). One BLOCK = zlib.compress's
+    bytes. Few blocks wait at once: data never sits in memory whole. Use: `with Packer(level) as z:`, z.add(part),
+    z.finish()."""
 
     def __init__(self, level):
-        self.level, self.size, self.check = level, 0, 1  # size = unpacked bytes so far
+        self.level, self.size, self.check = level, 0, 1  # unpacked bytes so far (size); check = adler32
         self.held, self.held_size, self.packed, self.waiting = [], 0, [], []
         self.workers = min(os.cpu_count() or 1, 16)
         self.pool = ThreadPoolExecutor(self.workers) if self.workers > 1 else None
@@ -141,18 +138,18 @@ class Packer:
             self.packed.append(pack_block(block, self.level, last))
             return
         self.waiting.append(self.pool.submit(pack_block, block, self.level, last))
-        while len(self.waiting) > self.workers + 4:  # (oldest first, so the blocks stay in order)
+        while len(self.waiting) > self.workers + 4:  # oldest first keeps the blocks in order
             self.packed.append(self.waiting.pop(0).result())
 
     def finish(self):
-        """The whole zlib stream: head, every block in order, check number."""
+        """The whole zlib stream: head, blocks in order, check number."""
         self.send(b"".join(self.held), True)
         self.packed += [w.result() for w in self.waiting]
         return zlib.compress(b"", self.level)[:2] + b"".join(self.packed) + struct.pack(">I", self.check)
 
 
 def clip_span(notes, bar, start="bar"):
-    """(first, length): the tick the copy starts on and how long it runs (clip_data's start)."""
+    """(first tick, length) of the copy"""
     if start == "note":
         first = int(notes[:, 0].min())
         return first, max(int(notes[:, 1].max()) - first, 1)
@@ -161,25 +158,18 @@ def clip_span(notes, bar, start="bar"):
 
 
 def clip_data(notes, ppq, bar, start="bar", pad_from=None, cc=None, span=None, conductor=None, own=(), filled=None):
-    """notes: (start, end, pitch, velocity, slot, ...) rows -> the clipboard bytes. One track per slot (channel)
-    that has notes, in slot order, packed together (no empty tracks; pad_from: every slot from that one on gets a
-    track, empty ones too: Overlapping shapes keep their colours, rows of channels); Domino fills tracks downwards
-    from the highlighted one. start "bar": the copy starts at the bar line at or before the first note (so the notes keep
-    their place in the bar) and runs to the bar line after the last; "note": it starts on the first note and ends
-    with the last, so the first note pastes right at Domino's cursor. Every track shares that stretch (made longer
-    for CC messages past the last note). cc = {slot: messages} (hz_cc.slot_events): control items on its track.
-    span = (first, length) instead of clip_span's; conductor = tempo_items bytes: a Conductor track first (Domino
-    keeps it only when pasted on its Conductor track; tested by the user 2026-10-21). own: the tracks added by hand
-    (files/own_tracks.py): the ones with notes put among the slots' as in the MIDI export (own_tracks.plan; filled:
-    its slots counted as having notes, App.filled_slots, None = the notes')."""
+    """notes (start, end, pitch, velocity, slot, ...) -> clipboard bytes, one track per slot with notes. start "bar":
+    bar line before the first note to the one after the last; "note": first note to last. conductor = a Conductor track
+    first (Domino keeps it only on its Conductor track; user 2026-10-21). pad_from: empty tracks from that slot on too.
+    own = hand-made tracks; filled = slots counted as having notes."""
     cc = cc or {}
     first, length = span or clip_span(notes, bar, start)
     length = max([length] + [ev[-1][0] - first + 1 for ev in cc.values() if ev])
     end = item(2009, item(1001, struct.pack("<I", length)))
     with Packer(zlib.Z_DEFAULT_COMPRESSION) as z:
-        was = notes[:, 4]  # (a track of yours: each part's slot, its CC events', user 2026-10-29)
+        was = notes[:, 4]  # each row's slot before own_compact (a track of yours; user 2026-10-29)
         notes, autos, count, at = own_compact(notes, own)
-        parts = own_parts(at, count)  # (a folder of yours: one Domino track per channel)
+        parts = own_parts(at, count)  # a folder of yours: one Domino track per channel
         order, cuts = track_orders(notes, count, z.pool)
         slots = [s for t in plan(range(autos), [t for t in own if t["id"] in at],
                                  np.unique(notes[:, 4]) if filled is None else filled)
@@ -201,10 +191,9 @@ def clip_data(notes, ppq, bar, start="bar", pad_from=None, cc=None, span=None, c
 
 
 def events_clip(ppq, events, first, length):
-    """The clipboard bytes of ONE track holding only other events (no notes): events = [(tick, tag, body)] in time
-    order, Domino's own events as copied (passengers: body = the event's bytes after its position), ticks from
-    first, the stretch length ticks long. Draw on Domino's Take puts CCs it doesn't carry straight back with it
-    (user 2026-11-12: a CC-only track / CCs of remembered shapes stay in Domino)."""
+    """Clipboard bytes of ONE track of other events (no notes): events = [(tick, tag, body)] in time order, body = bytes
+    after the position, as copied; ticks from first, length ticks long. Draw on Domino's Take puts back CCs it doesn't
+    carry (user 2026-11-12: CC-only tracks stay in Domino)."""
     end = item(2009, item(1001, struct.pack("<I", max(int(length), 1))))
     body = b"".join(item(tag, POSITION + struct.pack("<I", max(0, int(t) - first)) + bytes(raw))
                     for t, tag, raw in events)
@@ -214,8 +203,8 @@ def events_clip(ppq, events, first, length):
 
 
 def conductor_clip(ppq, conductor, length):
-    """The clipboard bytes of a Conductor track alone (tempo_items bytes, length ticks long): the Conductor pane's
-    copy for Domino (user 2026-11-01), pasted on Domino's Conductor track."""
+    """Clipboard bytes of a Conductor track alone (tempo_items bytes, length ticks): the Conductor pane's copy (user
+    2026-11-01), pasted on Domino's Conductor track."""
     end = item(2009, item(1001, struct.pack("<I", max(int(length), 1))))
     data = (SONG_START + item(1002, struct.pack("<H", ppq)) + SONG_REST
             + item(1003, CONDUCTOR_HEAD + conductor + end + TRACK_TAIL) + SONG_TAIL)
@@ -223,24 +212,21 @@ def conductor_clip(ppq, conductor, length):
 
 
 def dms_path(mid_path):
-    """The .dms file next to the MIDI file (output_path) with the same name. A name typed with .dms (made
-    "song.dms.mid" by output_path) is used as it is."""
+    """.dms file beside the MIDI path; a name already ending .dms (song.dms.mid) is kept."""
     stem = os.path.splitext(mid_path)[0]
     return stem if stem.lower().endswith(".dms") else stem + ".dms"
 
 
 def track_orders(notes, count, pool=None):
-    """notes: (start, end, key, velocity, slot, ...) rows, keys 0..255, slots 0..count - 1 -> (order, cuts): the
-    rows of slot s are order[cuts[s]:cuts[s + 1]], in time order, then by key, rows alike in their order (= a
-    np.lexsort per slot). Slots with BIG_TRACK notes or more: one sort each, on several cores when pool is given;
-    the smaller ones all in one sort (handed to the cores one by one, 65,534 small tracks took 4 x longer).
-    10 M random notes, 1 track: 1.9 -> 0.4 s."""
-    slots = notes[:, 4].astype(np.int16 if count < 2 ** 15 else np.int64)  # (16-bit: NumPy's quick stable sort)
+    """notes (start, end, key, velocity, slot, ...) -> (order, cuts): slot s's rows are order[cuts[s]:cuts[s + 1]],
+    sorted by start, then key. Big slots sort alone (pooled); small ones in one sort (one per core: 4x slower at 65,534
+    tracks)."""
+    slots = notes[:, 4].astype(np.int16 if count < 2 ** 15 else np.int64)  # 16-bit: NumPy's quick stable sort
     order = np.argsort(slots, kind="stable")
     del slots
     cuts = np.searchsorted(notes[order, 4], np.arange(count + 1))
     sizes = np.diff(cuts)
-    small = np.repeat(sizes < BIG_TRACK, sizes)  # (each place in order: its slot is a small one)
+    small = np.repeat(sizes < BIG_TRACK, sizes)  # per row in order: its slot is small
     if small.any():
         rows = order[small]
         order[small] = rows[start_key_order(notes, rows, True)]
@@ -257,17 +243,16 @@ def track_orders(notes, count, pool=None):
 
 
 def start_key_order(notes, rows, by_slot=False):
-    """The order of rows by start, then key, rows alike in their order; by_slot: rows of several slots (in slot
-    order), each slot kept together. One sort of whole numbers ((slot,) start, key packed into one): the compiled
-    radix sort once it's ready, else NumPy's."""
+    """rows sorted by start, then key (stable); by_slot: slots kept together, in slot order. One sort of packed whole
+    numbers: compiled radix sort if ready, else NumPy's."""
     k = notes[rows, 0].astype(np.int64)
     k -= k.min()
     bits = int(k.max()).bit_length() + 8
-    k <<= 8  # (keys up to 255: the Domino 256 keys setting)
+    k <<= 8  # 8 bits: keys up to 255 (Domino 256 keys setting)
     k |= notes[rows, 2]
     if by_slot:
         slot = notes[rows, 4].astype(np.int64)
-        if bits + int(slot.max()).bit_length() > 62:  # (doesn't fit in one number: never with Domino's ticks)
+        if bits + int(slot.max()).bit_length() > 62:  # too big for one int64: never with Domino's ticks
             return np.lexsort((notes[rows, 2], notes[rows, 0], slot))
         slot <<= bits
         k |= slot
@@ -277,12 +262,12 @@ def start_key_order(notes, rows, by_slot=False):
 
 
 def note_items(notes, first=0):
-    """notes: (start, end, pitch, velocity, ...) rows -> their note items in time order, ticks from first."""
+    """notes (start, end, pitch, velocity, ...) rows -> note items in time order, ticks from first."""
     return note_rows(notes[np.lexsort((notes[:, 2], notes[:, 0]))], first).tobytes()
 
 
 def note_rows(notes, first=0):
-    """notes: (start, end, pitch, velocity, ...) rows, in order -> a NOTE array of their note items."""
+    """notes rows (in order) -> NOTE array of their note items."""
     rows = np.zeros(len(notes), NOTE)
     rows["tag"], rows["len"] = 2001, NOTE.itemsize - 6
     rows["t1"], rows["l1"], rows["tick"] = 1001, 4, notes[:, 0] - first
@@ -293,10 +278,9 @@ def note_rows(notes, first=0):
 
 
 def cc_item(tick, status, one, two):
-    """A MIDI message of a Hz bass's CC lines (hz_cc.py: control change or pitch bend, status without the channel) as
-    Domino's control item: CCM = the CC number, value as is (Pan too); pitch bend = CCM 130, stored from its middle
-    (-8192..8191). Measured in the user's Domino 2026-10-21 with the GS sound source; a port with no sound source
-    picked drops pitch bends (Domino's MIDI-OUT preferences)."""
+    """A MIDI message (status without channel) as Domino's control item: CCM = CC number, value as is; pitch bend = CCM
+    130, stored from its middle (-8192..8191). Measured in the user's Domino 2026-10-21 with the GS sound source (a port
+    with no sound source drops pitch bends: Domino's MIDI-OUT preferences)."""
     if status == 0xE0:
         ccm, value = 130, (one | two << 7) - 8192
     else:
@@ -306,12 +290,9 @@ def cc_item(tick, status, one, two):
 
 
 def with_cc(rows, events, first=0, whole=True):
-    """A track's note items (NOTE rows in time order) with its control items (cc_item) put in among them by tick,
-    before the notes on their tick: byte pieces. Ticks from first (a message before it: on it). An event with a
-    5th part (tag, body) = a pasted passenger written back exactly as Domino had it; False = a MIDI-only message
-    (passengers.midi_messages' bank select before a program change), not written. whole=False (Export to Domino's
-    writer, fed piece by piece): views of the rows between the events, never the whole track made at once (hunt
-    2026-12-18: two extra copies of a big track's notes)."""
+    """A track's NOTE rows with cc_item controls and events merged in by tick, events first on a tie. 5th part (tag,
+    body) = passenger kept as Domino had it; False = MIDI-only, skipped. whole=False: slices, no extra copies
+    (2026-12-18)."""
     starts = rows["tick"].astype(np.int64)
     runs = getattr(loops(), "byte_runs", None) if whole else None
     if runs is not None:
@@ -320,7 +301,7 @@ def with_cc(rows, events, first=0, whole=True):
             return got
     out, at = [], 0
     for e in events:
-        raw = e[4] if len(e) > 4 else None  # (a pasted passenger: Domino's own event as it was; False: MIDI only)
+        raw = e[4] if len(e) > 4 else None  # pasted passenger: Domino's own event; False = MIDI only
         if raw is False:
             continue
         tick = max(0, e[0] - first)
@@ -336,14 +317,14 @@ def with_cc(rows, events, first=0, whole=True):
 CC_ITEM = np.dtype([("tag", "<u2"), ("len", "<u4"), ("t1", "<u2"), ("l1", "<u4"), ("tick", "<u4"),
                     ("t2", "<u2"), ("l2", "<u4"), ("ccm", "<u2"),
                     ("t3", "<u2"), ("l3", "<u4"), ("t3a", "<u2"), ("l3a", "<u4"), ("zero", "<f4"),
-                    ("t4", "<u2"), ("l4", "<u4"), ("t4a", "<u2"), ("l4a", "<u4"), ("value", "<f4")])  # (cc_item's)
+                    ("t4", "<u2"), ("l4", "<u4"), ("t4a", "<u2"), ("l4a", "<u4"), ("value", "<f4")])  # same layout as
+                    # cc_item, as arrays
 RIDE_HEAD = np.dtype([("tag", "<u2"), ("len", "<u4"), ("t1", "<u2"), ("l1", "<u4"), ("tick", "<u4")])
 
 
 def _with_cc_runs(rows, starts, events, first, runs):
-    """with_cc made whole at once: every cc_item / passenger head built as arrays, then the notes' and events' bytes
-    copied in their order by the compiled byte_runs -> [the track's bytes], or None (with_cc's own way: a tick
-    past 32 bits, which it refuses)."""
+    """with_cc made whole at once: heads built as arrays, bytes copied by compiled byte_runs -> [track bytes], or None
+    (a tick past 32 bits: with_cc's way refuses it)."""
     kept = [e for e in events if not (len(e) > 4 and e[4] is False)]
     ride = np.fromiter((len(e) > 4 and bool(e[4]) for e in kept), bool, len(kept))
     ticks = np.maximum(0, np.fromiter((e[0] for e in kept), np.int64, len(kept)) - first)
@@ -368,8 +349,7 @@ def _with_cc_runs(rows, starts, events, first, runs):
     if rides:
         heads["tag"] = np.fromiter((r[0] for r in rides), np.int64, len(rides))
         heads["len"], heads["t1"], heads["l1"], heads["tick"] = 10 + blen, 1001, 4, ticks[ride]
-    # (one source: notes, cc items, passenger heads, their bodies; three runs an event: the notes before it, its
-    # item or head, its body)
+    # one source array; 3 runs per event: the notes before it, its item or head, its body
     parts = [rows.view(np.uint8).ravel(), items.view(np.uint8).ravel(), heads.view(np.uint8).ravel(),
              np.frombuffer(bodies, np.uint8)]
     base = np.cumsum([0] + [len(p) for p in parts])
@@ -394,12 +374,12 @@ def _with_cc_runs(rows, starts, events, first, runs):
 
 
 def key_code(sharps, minor):
-    """A key signature as Domino's key code (DMS_SPEC 6.7): sharps n = n, flats n = 8 + n, + 16 when minor."""
+    """A key signature as Domino's key code (DMS_SPEC 6.7): sharps n -> n, flats n -> 8 + n, +16 when minor."""
     return (sharps if sharps >= 0 else 8 - sharps) + (16 if minor else 0)
 
 
 def key_of_code(code):
-    """Domino's key code -> (sharps -7..7, minor), or None when it's none of them."""
+    """Domino's key code -> (sharps -7..7, minor), or None if invalid."""
     n, minor = code & 15, bool(code & 16)
     if code > 31 or n == 8:
         return None
@@ -411,17 +391,16 @@ def key_signature(sharps, minor, tick=0):
 
 
 def time_signature(beats, tick=0, bottom=4):
-    """A Conductor track's time signature: beats / 4 at tick 0 as the MIDI export writes it (bottom = the real
-    note value, not its power of two)."""
+    """Conductor time signature: beats, bottom = the real note value (not its power of two), as the MIDI export writes
+    it."""
     return item(2015, item(1001, struct.pack("<I", tick)) + item(2001, bytes([beats])) + item(2002, bytes([bottom])))
 
 
 def dms_bpm(us, typed=None):
-    """(f32 BPM, exact) for a tempo of us microseconds a beat: the f32 Domino turns back into exactly us when it saves
-    a MIDI (its maths, measured 2026-10-21: trunc(60e6 / bpm) in doubles). Plain f32(60e6 / us) misses for ~9 % of
-    values; a neighbouring f32 fixes them all from ~5.35 BPM up (slower: the f32 steps are too coarse, the closest
-    is taken). typed = the BPM typed for it (tempo.typed_bpms): written as it is when it gives us (user 2026-11-01:
-    a typed 252 showed 251.99 in Domino)."""
+    """(f32 BPM, exact) for us microseconds a beat: the f32 Domino turns back into us when it saves a MIDI (measured
+    2026-10-21: trunc(60e6 / bpm)). Plain f32 misses ~9 % of values; a neighbouring f32 fixes them from ~5.35 BPM up.
+    typed = the BPM typed (tempo.typed_bpms), kept as typed when it gives us (user 2026-11-01: typed 252 showed
+    251.99)."""
     if typed is not None:
         g = np.float32(typed)
         if g > 0 and int(60_000_000 / float(g)) == us:
@@ -439,20 +418,19 @@ def dms_bpm(us, typed=None):
 
 
 def _f32_step(f, n):
-    """The f32 n steps above (n < 0: below) f."""
+    """f moved n f32 steps (n < 0: down)"""
     bits = np.array([f], np.float32).view(np.int32)[0] + n
     return np.array([bits], np.int32).view(np.float32)[0]
 
 
-DOMINO_TEMPO_MOST = 1_000_000  # tempo changes a Domino copy / .dms holds at most (user 2026-11-26): past it thinned
+DOMINO_TEMPO_MOST = 1_000_000  # tempo changes a copy / .dms holds (user 2026-11-26); past it, thinned
 
 
 def domino_thin(tempo, most=DOMINO_TEMPO_MOST):
-    """tempo [(tick, us)] with at most `most` changes for Domino (user 2026-11-26: exact like the export, longer
-    steps only past 1 M): neighbouring changes inside one stretch of S ticks joined into ONE at their average
-    microseconds (ticks x us summed: the stretch takes the same time, to a microsecond a beat), S the smallest
-    that's enough. A change lasting longer than S (a held tempo) is never joined: only dense ramps thin out."""
-    if isinstance(tempo, np.ndarray):  # ((n, 2) ticks, us in tick order: tempo_items' table way, fit bar lines E)
+    """tempo [(tick, us)] -> at most `most` changes (user 2026-11-26: exact like the export, thinned only past 1 M).
+    Changes in one stretch of S ticks join into one at their average us (same total time); S = the smallest that's
+    enough. A change held longer than S is never joined."""
+    if isinstance(tempo, np.ndarray):  # (n, 2) table of (tick, us) in tick order, as tempo_items takes it
         t, u = tempo[:, 0].astype(np.int64), tempo[:, 1].astype(np.int64)
         if len(t) <= most:
             return list(zip(t.tolist(), u.tolist()))
@@ -463,7 +441,7 @@ def domino_thin(tempo, most=DOMINO_TEMPO_MOST):
         t = np.array([e[0] for e in tempo], np.int64)
         u = np.array([e[1] for e in tempo], np.int64)
     from notes.tempo_safe import nearest_safe
-    span = np.append(np.diff(t), np.iinfo(np.int64).max)  # (the last change: held to the end)
+    span = np.append(np.diff(t), np.iinfo(np.int64).max)  # the last change is held to the end
 
     def starts(s):
         new = np.ones(len(t), bool)
@@ -474,29 +452,29 @@ def domino_thin(tempo, most=DOMINO_TEMPO_MOST):
         new[1:] |= long[:-1]
         return new
     lo, hi = 1, max(2, int(t[-1]) + 1)
-    while lo < hi:  # (the smallest stretch giving few enough; counts fall as it grows, near enough)
+    while lo < hi:  # smallest stretch with few enough changes (counts fall as it grows, near enough)
         mid = (lo + hi) // 2
         if int(starts(mid).sum()) <= most:
             hi = mid
         else:
             lo = mid + 1
     new = starts(lo)
-    while int(new.sum()) > most:  # (window edges can wobble the count: grow until it fits)
+    while int(new.sum()) > most:  # edges can wobble the count: grow until it fits
         lo *= 2
         new = starts(lo)
     block = np.cumsum(new) - 1
     first = np.flatnonzero(new)
     size = np.diff(np.append(first, len(t)))
-    w = np.where(size[block] > 1, span, 0).astype(np.float64)  # (the last change is always alone: no inf weight)
+    w = np.where(size[block] > 1, span, 0).astype(np.float64)  # the last change is always alone: no inf weight
     num = np.bincount(block, w * u)
     den = np.bincount(block, w)
     joined = nearest_safe(np.where(den > 0, num / np.maximum(den, 1), 1))
-    out_u = np.where(size > 1, joined, u[first])  # (a change left alone keeps its exact value: typed BPMs too)
+    out_u = np.where(size > 1, joined, u[first])  # a change left alone keeps its exact value (typed BPMs too)
     return list(zip(t[first].tolist(), out_u.tolist()))
 
 
 def _take_table(a, first, end):
-    """tempo_items' take() on an (n, 2) table of (tick, us) in tick order, each tick once: the same rows."""
+    """tempo_items' take() on an (n, 2) table: same rows"""
     t = a[:, 0]
     i = int(np.searchsorted(t, first, "right"))
     hi = len(t) if end is None else int(np.searchsorted(t, end, "left"))
@@ -510,16 +488,13 @@ def _take_table(a, first, end):
 
 
 def tempo_items(tempo, sigs=(), first=0, end=None, keys=(), typed=None):
-    """(Conductor item bytes, slow, thinned): tempo [(tick, us)], time signatures [(tick, top, bottom power)] and key
-    signatures [(tick, sharps, minor)] as Domino's items, by tick (tempo, then time, then key signature on a tick). first..end: only that stretch, ticks counted
-    from first, with what is in effect at first put on tick 0, and what is in effect at end put on end when it
-    changed (user 2026-10-22: Domino ADDS a pasted Conductor's items, so without it the song after the paste
-    would stay at the copy's last tempo). slow = how many tempos can't come back exact. typed = {us: typed BPM}
-    (file_plan's "typed"): those BPMs written as typed (dms_bpm). The stretch's tempo past DOMINO_TEMPO_MOST
-    changes: domino_thin (the third answer: True)."""
+    """(Conductor bytes, slow, thin): tempo, sigs, keys -> Domino items by tick. first..end: that stretch from tick 0;
+    what's in effect at the ends goes on them (user 2026-10-22: Domino ADDS a pasted Conductor, so the song after would
+    keep the copy's last tempo). slow = tempos not exact; typed = {us: BPM typed} (dms_bpm)."""
     typed = typed or {}
-    table = getattr(tempo, "arr", None)  # (tempo_file.Rows of millions of fitted bars: taken + thinned as arrays,
-    if table is not None and not (len(table) > DOMINO_TEMPO_MOST and (np.diff(table[:, 0]) > 0).all()):  # E)
+    table = getattr(tempo, "arr", None)  # tempo_file.Rows of millions of bars: taken and thinned as arrays
+    if table is not None and not (len(table) > DOMINO_TEMPO_MOST and (np.diff(table[:, 0]) > 0).all()):  # only big
+    # tables with strictly rising ticks
         table = None
     tempo = sorted(tempo) if table is None else ()
     sigs = sorted(sigs)
@@ -531,7 +506,7 @@ def tempo_items(tempo, sigs=(), first=0, end=None, keys=(), typed=None):
         back = [(end,) + tuple(r[1:]) for r in rows if r[0] <= end][-1:] if end is not None and end > first else []
         if back and got and tuple(back[0][1:]) != tuple(got[-1][1:]):
             got += back
-        return [r for r in got if r[0] - first <= LONGEST]  # (past what Domino's ticks hold: left out)
+        return [r for r in got if r[0] - first <= LONGEST]  # past what Domino's ticks hold: left out
     if table is None:
         rows = take(tempo)
         thin = len(rows) > DOMINO_TEMPO_MOST
@@ -555,18 +530,10 @@ def tempo_items(tempo, sigs=(), first=0, end=None, keys=(), typed=None):
 
 def dms_data(notes, ppq, bpm, beats, use10=False, drums=True, pad=True, cc=None, tempo=None, sigs=None, keys=None,
              own=(), least=0, typed=None, filled=None):
-    """notes: [start, end, pitch, velocity, slot, ...] -> a .dms file (Domino's own song file, which can hold a
-    PPQ up to 65535 where a MIDI file stops at 32767). It's the clipboard's format with a Conductor track first
-    (tempo + time signature), then one track per slot like the MIDI export (empty ones too unless not pad; least:
-    midi_out.track_slots), each with its own
-    channel (Domino refuses a track mixing channels); a track on channel 10 is marked as a drum track like Domino
-    does, unless drums is False (the project's "Use channel 10": wanted for its colour). Keys above 127 must be
-    left out first, unless the Domino 256 keys setting is on (the mod reads the key byte up to 255).
-    Packed as it's made, PIECE notes at a time: the whole unpacked file (40 bytes a note) never sits in memory, and
-    the notes are cut into tracks by one sort instead of a search through all of them for each track. cc = {slot:
-    messages} (hz_cc.slot_events): control items on its track. tempo = [(tick, us)] + sigs = [(tick, top, bottom
-    power)] (the Tempo pane's, tempo_file.file_plan): the Conductor track's instead of one BPM. own: the tracks
-    added by hand (files/own_tracks.py), among the slots' like the MIDI export's."""
+    """notes [start, end, pitch, velocity, slot, ...] -> a .dms file (Domino's song file, PPQ up to 65535). Clipboard
+    format plus a Conductor track first, one track per slot (pad False: no empty ones), one channel each (Domino refuses
+    mixed channels). Channel 10 = drum track unless drums is False ("Use channel 10" setting, wanted for colour). Keys
+    above 127 must be left out first unless the Domino 256 keys setting is on."""
     with Packer(DMS_LEVEL) as z:
         return dms_pack(z, notes, ppq, bpm, beats, use10, drums, pad, cc or {}, tempo, sigs, keys, own, least, typed,
                         filled)
@@ -574,10 +541,10 @@ def dms_data(notes, ppq, bpm, beats, use10=False, drums=True, pad=True, cc=None,
 
 def dms_pack(z, notes, ppq, bpm, beats, use10, drums, pad=True, cc=None, tempo=None, sigs=None, keys=None, own=(),
              least=0, typed=None, filled=None):
-    """dms_data's work: the file's data fed to the Packer z as it's made."""
+    """Packs the song into Domino's data bytes via the Packer z."""
     feed = z.add
 
-    def track_head(channel, name, events, conductor=False, port=0):  # events = how many bytes of events follow
+    def track_head(channel, name, events, conductor=False, port=0):  # bytes of events that follow
         head = (item(1000, struct.pack("<H", port)) + item(1001, bytes([channel])) + item(1002, name)
                 + item(1003, bytes([conductor]))
                 + item(1004, bytes([channel == 9 and drums and not conductor])) + TRACK_SETTINGS)
@@ -598,23 +565,23 @@ def dms_pack(z, notes, ppq, bpm, beats, use10, drums, pad=True, cc=None, tempo=N
     feed(events + track_tail(min(LONGEST, max([0] + [r[0] for r in (tempo or [])] + [r[0] for r in (sigs or [])]
                                               + [r[0] for r in (keys or [])]))))
     tracks = plan(track_slots(notes, pad, least), own, np.unique(notes[:, 4]) if filled is None else filled)
-    was = notes[:, 4]  # (a track of yours: each part's channel)
+    was = notes[:, 4]  # the notes' channels before own_compact moves them
     notes, autos, count, hand = own_compact(notes, own, max((t + 1 for t in tracks if type(t) is not dict), default=0))
     order, cuts = track_orders(notes, count, z.pool)
     parts = own_parts(hand, count)
-    # (a folder of yours = one Domino track per channel, under its name: a Domino track holds one channel)
+    # a Domino track holds one channel, so a folder splits per channel
     tracks = [(t, s) for t in tracks for s in (parts.get(t["id"], [None]) if type(t) is dict else [t])]
-    ports = slot_ports(autos, cc, use10)  # (Output port A, B, ... as the MIDI export's)
+    ports = slot_ports(autos, cc, use10)  # ports: output A, B... as in the MIDI export
     for own_t, slot in tracks:
         name, port = b"", 0
-        if type(own_t) is dict:  # (a track added by hand: its name in Domino's own text bytes, its port)
+        if type(own_t) is dict:  # hand-made track: name in cp932 bytes, its port
             name, channel, port = own_t["name"].encode("cp932", "replace"), own_t["ch"], own_t.get("port", 0)
             if slot is None:
                 track_head(channel, name, 0, port=port)
                 feed(track_tail(0))
                 continue
-            channel = int(was[order[cuts[slot]]]) & 15  # (its notes' own: moved in from another track)
-            mine_cc = (cc or {}).get(int(was[order[cuts[slot]]]))  # (pasted notes' CC events laid there)
+            channel = int(was[order[cuts[slot]]]) & 15  # notes moved in from another track keep their channel
+            mine_cc = (cc or {}).get(int(was[order[cuts[slot]]]))
             if mine_cc:
                 part = notes[order[cuts[slot]:cuts[slot + 1]]]
                 pieces = with_cc(note_rows(part), mine_cc, whole=False)
@@ -626,7 +593,7 @@ def dms_pack(z, notes, ppq, bpm, beats, use10, drums, pad=True, cc=None, tempo=N
         else:
             channel = slot_track_channel(slot, use10)[1]
             port = slot_port(slot, use10) if ports else 0
-            if (cc or {}).get(slot):  # (a Hz bass's CC messages among its notes: made whole, they're few tracks)
+            if (cc or {}).get(slot):  # CC messages among a Hz bass's notes (the few tracks with them)
                 part = notes[order[cuts[slot]:cuts[slot + 1]]]
                 pieces = with_cc(note_rows(part), cc[slot], whole=False)
                 track_head(channel, b"", sum(len(p) for p in pieces), port=port)
@@ -648,22 +615,22 @@ def dms_pack(z, notes, ppq, bpm, beats, use10, drums, pad=True, cc=None, tempo=N
 
 
 def put_on_clipboard(raw):
-    """raw bytes -> the clipboard as FORMAT (replaces what's there). Returns False if the clipboard was busy."""
+    """Raw bytes onto the clipboard as FORMAT, replacing it. False if the clipboard was busy."""
     return clipboard.put(clipboard.registered(FORMAT), raw)
 
 
 def get_from_clipboard():
-    """The clipboard's FORMAT bytes, b"" if it has none, or None if the clipboard was busy."""
+    """The clipboard's FORMAT bytes; b"" if none, None if busy."""
     return clipboard.get(clipboard.registered(FORMAT))
 
 
 def on_clipboard():
-    """True if the clipboard holds notes copied in Domino (not read: millions of notes take a while)."""
+    """True if the clipboard holds Domino notes; not read, as millions take a while."""
     return clipboard.has(clipboard.registered(FORMAT))
 
 
 def items(data, i=0):
-    """(tag, body) of each item in data from byte i; stops at anything that doesn't fit."""
+    """(tag, body) of each item in data from byte i; stops at a broken item."""
     while i + 6 <= len(data):
         tag, n = struct.unpack_from("<HI", data, i)
         if i + 6 + n > len(data):
@@ -673,7 +640,7 @@ def items(data, i=0):
 
 
 def note_run(body, i):
-    """The notes written one after another in NOTE's layout from byte i of body (at least the first one is)."""
+    """Notes in NOTE's layout from byte i of body, one after another. Returns the note runs and the byte after them."""
     got, n = [], 64
     while i + NOTE.itemsize <= len(body):
         recs = np.frombuffer(body, NOTE, count=min(n, (len(body) - i) // NOTE.itemsize), offset=i)
@@ -685,12 +652,12 @@ def note_run(body, i):
         i += run * NOTE.itemsize
         if run < len(recs):
             break
-        n *= 2  # (checked in growing pieces: something else between the notes stops a run early)
+        n *= 2  # pieces double each time, so long runs take few checks
     return got, i
 
 
 def _conductor_item(t, body, cond, mark):
-    """A tempo (2008) / end (2009) / time (2015) / key signature (2016) item's body into mark (read_notes)."""
+    """Puts a tempo (2008), end (2009), time (2015) or key (2016) item into mark (read_notes)."""
     f = dict(items(body))
     at = int.from_bytes(f[1001], "little") if len(f.get(1001, b"")) == 4 else None
     if at is None:
@@ -712,7 +679,7 @@ def _conductor_item(t, body, cond, mark):
 
 
 def _odd_note(body, track, odd):
-    """A note item in some other layout than NOTE (its body) added to odd if it has a tick, key and gate."""
+    """Adds a note item in another layout to odd, if it has a tick, key and gate."""
     f = dict(items(body))
     if len(f.get(1001, b"")) == 4 and len(f.get(2001, b"")) == 1 and len(f.get(2003, b"")) == 4:
         vel = f.get(2002, b"")[:1] or bytes([100])
@@ -723,22 +690,22 @@ _POS = np.frombuffer(POSITION, np.uint8)
 
 
 def _walked(body, got, track, runs, odd, passengers, mark):
-    """read_notes' walk of one track's items from clip_walk's lists (notes, other items), the same answers as the
-    item by item walk -> the track count after this track. A Conductor mark: from it on tempos / signatures count,
-    no passengers, and the track count goes one back (items before it keep the old count)."""
+    """read_notes' walk of one track (lists from clip_walk); returns the track count after it. Must match read_notes'
+    item by item walk. A Conductor mark cuts the track (count drops by one): after it, tempos / signatures count, no
+    passengers."""
     notes, other = got
     t, at, n = other[:, 0], other[:, 1], other[:, 2]
     b = np.frombuffer(body, np.uint8)
     maybe = np.flatnonzero((t == 1003) & (n == 1))
     found = maybe[b[at[maybe] + 6] == 1]
-    cut = int(at[found[0]]) if len(found) else len(b) + 1  # (the mark's place)
+    cut = int(at[found[0]]) if len(found) else len(b) + 1  # the mark's place; past the end if there's none
     after = track - 1 if len(found) else track
-    if len(notes):  # (the place column becomes the track: the loop's own fresh array)
+    if len(notes):  # the place column becomes the track (fresh array from clip_walk)
         notes[:, 4] = np.where(notes[:, 4] < cut, track, after) if after != track else track
         runs.append(notes)
     if passengers is not None:
         p = np.flatnonzero((t > 2001) & (t != 2008) & (t != 2009) & (at < cut) & (n >= 10))
-        head = b[at[p, None] + np.arange(6, 16)]  # (the position item + its tick)
+        head = b[at[p, None] + np.arange(6, 16)]  # the position item and its tick
         ok = (head[:, :6] == _POS).all(1)
         p, head = p[ok], head[ok]
         ticks = np.ascontiguousarray(head[:, 6:]).view("<u4").ravel().tolist()
@@ -754,13 +721,9 @@ def _walked(body, got, track, runs, odd, passengers, mark):
 
 
 def read_notes(raw, top=127, conductor=None, passengers=None):
-    """Clipboard bytes -> (notes, ppq): (tick, gate, key, velocity, track) rows of every track's notes, ticks
-    counted from the start of the copied stretch, track = which copied track (0 = the first; a Conductor track
-    isn't counted); ppq = the PPQ it was copied at (None if missing). Keys above top left out (255: Domino's 256
-    keys mod). conductor = a dict: filled with "tempo" [(tick, BPM)] (a Conductor track's tempos, in tick order,
-    one per tick: the last) and "length" (the copied stretch's ticks, 0 if missing). passengers = a list: every
-    other event of the note tracks added as (tick, track, tag, the event's bytes after its position), in their
-    order (notes/passengers.py). ValueError if raw isn't Domino's data."""
+    """Clipboard bytes -> (notes, ppq): rows (tick, gate, key, vel, track); ValueError if not Domino data. top: highest
+    key kept. conductor: dict of tempo [(tick, BPM)], length, sigs, keys passengers: list of other note events (tick,
+    track, tag, bytes)."""
     if not raw.startswith(MAGIC) or len(raw) < len(MAGIC) + 4:
         raise ValueError(tr("domino_clip.not_domino_s_data"))
     try:
@@ -777,24 +740,24 @@ def read_notes(raw, top=127, conductor=None, passengers=None):
             continue
         track += 1
         got = walk(body) if walk is not None and len(body) >= WALK_FROM else None
-        if got is not None:  # (the items walked compiled: notes read straight off, CCs all at once)
+        if got is not None:  # compiled walk: notes and CCs read at once
             track = _walked(body, got, track, runs, odd, passengers, mark)
             continue
         i, cond = 0, False
         while i + 6 <= len(body):
             t, n = struct.unpack_from("<HI", body, i)
             if t == 1003 and n == 1 and i + 7 <= len(body) and body[i + 6] == 1 and not cond:
-                cond = True  # (Domino's Conductor track: tempos, no notes; the next track is the first)
+                cond = True  # Conductor track: tempos only; it doesn't count as a track
                 track -= 1
             elif t in (2008, 2009) and i + 6 + n <= len(body):
                 _conductor_item(t, body[i + 6:i + 6 + n], cond, mark)
                 i += 6 + n
                 continue
-            if t in (2015, 2016) and cond and i + 6 + n <= len(body):  # (time / key signatures)
+            if t in (2015, 2016) and cond and i + 6 + n <= len(body):  # time / key signatures (Conductor only)
                 _conductor_item(t, body[i + 6:i + 6 + n], cond, mark)
                 i += 6 + n
                 continue
-            if t == 2001 and n == NOTE.itemsize - 6:  # notes in the usual layout: all of them at once
+            if t == 2001 and n == NOTE.itemsize - 6:  # usual note layout: all of them at once
                 got, i = note_run(body, i)
                 runs += [np.column_stack([r["tick"], r["gate"], r["key"], r["vel"], np.full(len(r), track)])
                          .astype(np.int64) for r in got]
@@ -802,12 +765,12 @@ def read_notes(raw, top=127, conductor=None, passengers=None):
                     continue
             if i + 6 + n > len(body):
                 break
-            if t == 2001:  # a note in some other layout
+            if t == 2001:
                 _odd_note(body[i + 6:i + 6 + n], track, odd)
             elif t > 2001 and passengers is not None and not cond and n >= 10 and \
-                    body[i + 6:i + 12] == POSITION:  # any other event of a note track (CC...): kept as it is
+                    body[i + 6:i + 12] == POSITION:  # other events of a note track (CCs...), kept as they are
                 passengers.append((int.from_bytes(body[i + 12:i + 16], "little"), track, t, body[i + 16:i + 6 + n]))
-            i += 6 + n  # (a track's settings are skipped)
+            i += 6 + n  # other items (track settings) are skipped
     tempo, length, sigs, keys = mark["tempo"], mark["length"], mark["sigs"], mark["keys"]
     if conductor is not None:
         conductor.update(tempo=sorted(tempo.items()), length=length,

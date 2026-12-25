@@ -21,26 +21,23 @@ import numpy as np
 
 from files.speed import compiled
 
-STEP = 1 / 16  # spacing along a row (in row heights) of the samples the evening-out sums over
+STEP = 1 / 16  # sample spacing along a row, in row heights
 LEVELS = 400
-MOST_ROWS = 256  # (taller shapes: neighbouring keys worked out together as one strip, user 2026-11-16: the solve's
-# time and memory grow with rows^4 / rows^3: 512 rows took 7 s and 1.4 GB)
+MOST_ROWS = 256  # more keys than this share strips (user 2026-11-16: 512 rows took 7 s and 1.4 GB)
 
-_outlines = {}  # outline (inside rows, ppq, view) -> Outline
-_solved = {}  # (outline key, centre) -> Solved
+_outlines = {}
+_solved = {}
 _modes = {}
 
 
 def clear():
-    """Forget every remembered outline / solution."""
     _outlines.clear()
     _solved.clear()
     _modes.clear()
 
 
 def sine_modes(m):
-    """Orthonormal modes of m neighbouring rows, 0 half a row beyond both ends: sin(k pi (j - 1/2) / m) (columns),
-    and each mode's decay per row height, 2 sin(k pi / 2m)."""
+    """m rows -> (mode vectors as columns, each mode's decay per row height)"""
     got = _modes.get(m)
     if got is None:
         j = np.arange(1, m + 1) - 0.5
@@ -52,8 +49,7 @@ def sine_modes(m):
 
 
 def spd_inverse(s):
-    """The inverse of a symmetric positive definite matrix by its Cholesky factor (the plain inverse is several
-    times slower here: the maths library's threads don't pay off at these sizes)."""
+    """inverse of a symmetric positive definite matrix via Cholesky (plain inv is several times slower here)"""
     try:
         li = tri_inverse(np.linalg.cholesky(s))
     except np.linalg.LinAlgError:
@@ -62,7 +58,7 @@ def spd_inverse(s):
 
 
 def tri_inverse(low):
-    """The inverse of a lower triangular matrix, halves at a time (matrix products do most of the work)."""
+    """inverse of a lower triangular matrix, split in halves"""
     n = len(low)
     if n <= 48:
         return np.linalg.inv(low)
@@ -75,8 +71,8 @@ def tri_inverse(low):
 
 
 class Piece:
-    """One piece between two nodes: its alive rows, their runs of neighbours (rows in different runs don't meet
-    inside a piece: each run has its own sine modes) and each mode's decay (mu) and end-to-end weights."""
+    """One piece between two nodes: alive rows in runs of neighbours (each run has its own sine modes), with each mode's
+    decay (mu) and end weights"""
 
     def __init__(self, rows, dl, h):
         self.rows, self.n = rows, len(rows)
@@ -87,7 +83,7 @@ class Piece:
         self.mu = np.concatenate([sine_modes(b - a)[1] for a, b in self.runs]) / h
         z = self.mu * dl
         em = -np.expm1(-2 * z)
-        self.wc = self.mu * (2 - em) / em  # (slope at one end from the value there / at the other end, per mode)
+        self.wc = self.mu * (2 - em) / em  # slope per mode: from the value at the same end / at the other end
         self.ws = self.mu * 2 * np.exp(-z) / em
 
     def to_modes(self, v):
@@ -97,14 +93,14 @@ class Piece:
         return out
 
     def from_modes(self, c):
-        """Mode weights (n, or n x columns) back to rows."""
+        """mode weights (n, or n x columns) -> rows"""
         out = np.empty(c.shape)
         for a, b in self.runs:
             out[a:b] = sine_modes(b - a)[0] @ c[a:b]
         return out
 
     def dense(self, w):
-        """The n x n matrix Q diag(w) Q^T (block by runs)."""
+        """n x n matrix Q diag(w) Q^T, built run by run"""
         out = np.zeros((self.n, self.n))
         for a, b in self.runs:
             q = sine_modes(b - a)[0]
@@ -112,13 +108,12 @@ class Piece:
         return out
 
     def apply(self, w, v):
-        """Q diag(w) Q^T v."""
+        """Q diag(w) Q^T v, without building the matrix"""
         return self.from_modes(self.to_modes(v) * w)
 
 
 class Outline:
-    """The inside's rows as nodes and pieces, with the joined solve's elimination done once (block LU: only each
-    node's inverted Schur complement is kept)."""
+    """inside rows as nodes and pieces, with the block elimination done once"""
 
     def __init__(self, base, ppq, view):
         a, h = view
@@ -126,21 +121,21 @@ class Outline:
         self.a, self.ppq = a, ppq
         self.kmin = int(k.min())
         tall = int(k.max()) - self.kmin + 1
-        g = self.g = -(-tall // MOST_ROWS)  # (keys per strip: 1 up to MOST_ROWS keys, then as few as fit)
-        self.h = h * g  # (a strip's height; strip r's middle line at y = h (r + off))
+        g = self.g = -(-tall // MOST_ROWS)  # keys per strip
+        self.h = h * g  # strip height; strip r's middle line at y = h (r + off)
         self.off = (self.kmin + (g - 1) / 2) / g
         n = self.N = -(-tall // g)
-        x0 = np.round((s / ppq + a * k) * 1e9) / 1e9  # (rounded: equal ends on different rows meet exactly)
+        x0 = np.round((s / ppq + a * k) * 1e9) / 1e9  # rounded so equal ends on different rows meet exactly
         x1 = np.round((e / ppq + a * k) * 1e9) / 1e9
         row = (k - self.kmin) // g
-        if g > 1:  # (a strip = its keys' stretches joined)
+        if g > 1:  # strip = its keys' stretches, joined
             order = np.lexsort((x0, row))
             row, x0, x1 = row[order], x0[order], x1[order]
             start = np.r_[True, row[1:] != row[:-1]]
             far = np.empty(len(x1))
-            for i in range(len(x1)):  # (the furthest end so far in the strip)
+            for i in range(len(x1)):
                 far[i] = x1[i] if start[i] else max(far[i - 1], x1[i])
-            new = start | (x0 > np.r_[-np.inf, far[:-1]])  # (a stretch not touching the ones before it)
+            new = start | (x0 > np.r_[-np.inf, far[:-1]])  # a stretch that doesn't touch the ones before it
             x0, x1, row = x0[new], np.maximum.reduceat(x1, np.flatnonzero(new)), row[new]
         self.x0, self.x1, self.row = x0, x1, row
         nodes = self.nodes = np.unique(np.concatenate([x0, x1]))
@@ -153,7 +148,7 @@ class Outline:
         dl = self.dl = np.diff(nodes)
         self.seg = [Piece(np.flatnonzero(alive[:, j]), dl[j], self.h) if alive[:, j].any() else None
                     for j in range(pieces)]
-        # where each (piece, row) sits among its piece's modes: first mode of its run, run length, place in run
+        # (piece, row): first mode of its run, run length, place in run
         self.mode_at = np.full((pieces, n), -1, np.int64)
         self.run_m = np.ones((pieces, n), np.int64)
         self.run_p = np.zeros((pieces, n), np.int64)
@@ -167,17 +162,17 @@ class Outline:
         for j, p in enumerate(self.seg):
             if p is not None:
                 self.MU[j, :p.n] = p.mu
-        # unknowns at each node: the rows alive on both sides of it (elsewhere a row's end is 0)
+        # unknowns at each node: rows alive on both sides (elsewhere the end is 0)
         empty = np.zeros(0, np.int64)
         self.U = [empty] + [np.flatnonzero(alive[:, i - 1] & alive[:, i]) for i in range(1, pieces)] + [empty]
-        self.pa = [empty] * (pieces + 1)  # (node i's unknowns among piece i - 1's rows / piece i's rows, and node
-        self.pb = [empty] * (pieces + 1)  # i - 1's among piece i - 1's: Lo_i = -Ks(piece i - 1)[pa, pm])
+        self.pa = [empty] * (pieces + 1)  # pa / pb: node i's unknowns' places in piece i - 1 / piece i
+        self.pb = [empty] * (pieces + 1)  # pm: node i - 1's unknowns in piece i - 1; Lo_i = -Ks(piece i - 1)[pa, pm]
         self.pm = [empty] * (pieces + 1)
         self.Sinv = [np.zeros((0, 0))] * (pieces + 1)
-        self._basis, self.depths, self._spots, self._roomy = {}, {}, None, None  # (remembered: basis(), Mixed's
-        # distances at the samples, spots(), roomy_spots())
+        self._basis, self.depths, self._spots, self._roomy = {}, {}, None, None  # caches: basis(), depths, spots(),
+        # roomy_spots()
         prev = np.zeros((0, 0))
-        kept = {}  # (a piece's dense Kc / Ks, built once: it is the right piece of one node, the left of the next)
+        kept = {}  # a piece's dense Kc / Ks, built once (right piece of one node, left of the next)
 
         def dense(j):
             got = kept.get(j)
@@ -204,8 +199,8 @@ class Outline:
             self.Sinv[i] = prev = spd_inverse(dm)
 
     def basis(self, j):
-        """Piece j's sample spots (t from its start, STEP strip heights apart, ends included) and each mode's share
-        of its two ends' values there (the same for every centre point: remembered)."""
+        """Piece j's sample spots (t from its start) and each mode's share of its two ends there; same for every centre
+        point"""
         got = self._basis.get(j)
         if got is None:
             dl = self.dl[j]
@@ -219,8 +214,7 @@ class Outline:
         return got
 
     def spots(self):
-        """Every sample spot (x, y, its share of its row: ends halved), all pieces' rows one after another in
-        samples()' order (remembered)."""
+        """every sample spot (x, y, weight with ends halved), in samples()' order"""
         if self._spots is None:
             xs_l, ys_l, ws_l = [], [], []
             for j, p in enumerate(self.seg):
@@ -238,14 +232,14 @@ class Outline:
         return self._spots
 
     def lo(self, i, v):
-        """Lo_i v (v on node i - 1's unknowns -> node i's)."""
+        """Lo_i v: node i - 1's unknowns -> node i's"""
         p = self.seg[i - 1]
         z = np.zeros(p.n)
         z[self.pm[i]] = v
         return -p.apply(p.ws, z)[self.pa[i]]
 
     def lo_t(self, i, v):
-        """Lo_i^T v (v on node i's unknowns -> node i - 1's)."""
+        """Lo_i^T v: node i's unknowns -> node i - 1's"""
         p = self.seg[i - 1]
         z = np.zeros(p.n)
         z[self.pa[i]] = v
@@ -259,14 +253,13 @@ def outline_of(base, ppq, view):
         if len(_outlines) > 3:
             _outlines.clear()
             _solved.clear()
-            _modes.clear()  # (row patterns of every height seen: up to ~45 MB on tall shapes)
+            _modes.clear()  # row patterns of every height: up to ~45 MB on tall shapes
         got = _outlines[key] = Outline(base, ppq, view)
     return got, key
 
 
 def place(o, centre, view):
-    """The centre point in the view, and the rows its heat goes into ({row: share}); a point where no row is
-    alive moves to the nearest spot of the inside (half a row in from a stretch's end)."""
+    """centre point in the view and its rows ({row: share}); no live row there: nearest spot inside, half a row in"""
     a, h = view
     cx, cy = centre[0] + a * centre[1], h * centre[1]
     if o.nodes[0] < cx < o.nodes[-1]:
@@ -278,8 +271,8 @@ def place(o, centre, view):
         if w:
             total = sum(w.values())
             return cx, cy, {k: v / total for k, v in w.items()}
-    roomy = roomy_spots(o)  # (hunt 2026-11-16: the nearest spot could be a one-key tip, too tight for the hot disc:
-    if len(roomy):  # the rings collapsed there; the nearest spot with room for it instead)
+    roomy = roomy_spots(o)  # nearest spot may be a one-key tip, too tight for the hot disc
+    if len(roomy):  # rings collapsed there: nearest spot with room for them instead
         i = int(np.argmin((roomy[:, 0] - cx) ** 2 + (roomy[:, 1] - cy) ** 2))
         x, y = float(roomy[i, 0]), float(roomy[i, 1])
         return x, y, {int(round(y / o.h - o.off)): 1.0}
@@ -291,8 +284,7 @@ def place(o, centre, view):
 
 
 class Solved:
-    """The heat for one centre point: each piece's mode weights at its two ends (WS, WE), plus the point source's
-    own part in its piece (j0, q, cx)."""
+    """heat for one centre point: mode weights at each piece's ends (WS, WE), plus the source's part (j0, q, cx)"""
 
 
 def solve(o, cx, cy, w):
@@ -308,7 +300,7 @@ def solve(o, cx, cy, w):
     mu = sg.mu
     xs, xe = o.nodes[j0], o.nodes[j0 + 1]
     es, ee = np.exp(-mu * (cx - xs)), np.exp(-mu * (xe - cx))
-    ups, upe = sg.from_modes(q * es / (2 * mu)), sg.from_modes(q * ee / (2 * mu))  # (the source alone, at the ends)
+    ups, upe = sg.from_modes(q * es / (2 * mu)), sg.from_modes(q * ee / (2 * mu))  # the source alone, at each end
     dps, dpe = sg.from_modes(q * es / 2), -sg.from_modes(q * ee / 2)
     s.q = np.zeros(n)
     s.q[:sg.n] = q
@@ -320,7 +312,7 @@ def solve(o, cx, cy, w):
     first = min(f) if f else pieces
     y = [np.zeros(len(u)) for u in o.U]
     for i in range(first, pieces):
-        if len(o.U[i]):  # (always an array: after a gap no row reaches across, node i - 1 has nothing to carry)
+        if len(o.U[i]):  # always an array; after a gap no row reaches across
             y[i] = f[i] if i in f else np.zeros(len(o.U[i]))
             if i > first and len(y[i - 1]):
                 y[i] = y[i] - o.lo(i, o.Sinv[i - 1] @ y[i - 1])
@@ -349,7 +341,7 @@ def solve(o, cx, cy, w):
 
 
 def heat_at(o, s, ri, xs):
-    """The heat at (row index, x) spots, exactly (0 where the row isn't inside)."""
+    """heat at (row index, x) spots, exact; 0 where the row isn't inside"""
     out = np.zeros(len(xs))
     if not len(xs):
         return out
@@ -358,7 +350,7 @@ def heat_at(o, s, ri, xs):
     ok[ok] &= o.alive[ri[ok], j[ok]]
     idx = np.flatnonzero(ok)
     fast = compiled("blend_heat")
-    if fast is not None and len(idx):  # (the same, as a compiled loop: files/fastloops.py)
+    if fast is not None and len(idx):  # the same as a compiled loop (files/fastloops.py)
         got = np.empty(len(idx))
         fast.blend_heat(o.nodes, o.dl, o.MU.ravel(), s.WS.ravel(), s.WE.ravel(), o.mode_at.ravel(), o.run_m.ravel(),
                         o.run_p.ravel(), o.N, j[idx].astype(np.int64), ri[idx].astype(np.int64),
@@ -371,7 +363,7 @@ def heat_at(o, s, ri, xs):
         m, p, first = o.run_m[jj, rr][:, None], o.run_p[jj, rr][:, None], o.mode_at[jj, rr][:, None]
         k = np.arange(int(m.max()))[None, :]
         use = k < m
-        q = np.sqrt(2.0 / m) * np.sin(np.pi * ((p + 0.5) * (k + 1)) / m)  # (the run's sine modes, sine_modes')
+        q = np.sqrt(2.0 / m) * np.sin(np.pi * ((p + 0.5) * (k + 1)) / m)  # as sine_modes()
         q = np.where(k == m - 1, q * np.sqrt(0.5), q) * use
         col = np.where(use, first + k, 0)
         mu = np.where(use, o.MU[jj[:, None], col], 1.0)
@@ -389,8 +381,7 @@ def heat_at(o, s, ri, xs):
 
 
 def circle_mean(o, s, rho):
-    """The heat's mean on the circle of radius rho round the centre (where it crosses the strips' middle lines
-    inside)."""
+    """heat's mean on the circle of radius rho round the centre, at the strips' middle lines"""
     h = o.h
     rr = np.arange(int(math.ceil((s.cy - rho) / h - o.off)), int(math.floor((s.cy + rho) / h - o.off)) + 1)
     rr = rr[np.abs(h * (rr + o.off) - s.cy) <= rho]
@@ -405,7 +396,7 @@ def circle_mean(o, s, rho):
     if live.any() and g[live].mean() > 0:
         return float(g[live].mean())
 
-    # (a disc smaller than the gap to the next middle line: read on the source's own rows, rho either side)
+    # disc smaller than the gap between middle lines: read on the source's rows, rho either side
     rows = np.array(sorted(s.w), np.int64)
     side = heat_at(o, s, np.concatenate([rows, rows]), np.concatenate([np.full(len(rows), s.cx - rho),
                                                                        np.full(len(rows), s.cx + rho)]))
@@ -415,16 +406,14 @@ def circle_mean(o, s, rho):
 
 
 def hot_radius(o):
-    """The hot disc's usual radius: 1/60 of the longer side, at least 1.5 strips, at most 1/12 of the longer side
-    (a shape a few keys tall: one strip is tall)."""
+    """hot disc radius: 1/60 of the longer side, between 1.5 strips and 1/12 of the longer side"""
     longer = max(o.nodes[-1] - o.nodes[0], o.h * o.N)
     return min(max(longer / 60, 1.5 * o.h), longer / 12)
 
 
 def roomy_spots(o):
-    """Spots along every strip's middle line (a quarter of hot_radius apart) where the whole hot disc fits twice
-    over: (x, y) of those with at least 2 x hot_radius of room (its own strip's ends, the first dead strip above /
-    below there). The same for every centre point: remembered."""
+    """(x, y) spots on the strips' middle lines, a quarter hot_radius apart, with room for twice the hot disc; same for
+    every centre point"""
     if o._roomy is None:
         need = 2 * hot_radius(o)
         step = hot_radius(o) / 4
@@ -435,13 +424,13 @@ def roomy_spots(o):
                 x = x0 + (np.arange(n) + 0.5) * (x1 - x0) / n
                 xs_l.append(x)
                 rs_l.append(np.full(n, r))
-                own_l.append(np.minimum(x - x0, x1 - x))  # (room along its own strip)
+                own_l.append(np.minimum(x - x0, x1 - x))
         if not xs_l:
             o._roomy = np.zeros((0, 2))
             return o._roomy
         xs, rs, own = np.concatenate(xs_l), np.concatenate(rs_l), np.concatenate(own_l)
         j = np.clip(np.searchsorted(o.nodes, xs, "right") - 1, 0, o.E - 1)
-        up, down = np.zeros((o.N, o.E)), np.zeros((o.N, o.E))  # (live strips above / below in a run, per piece)
+        up, down = np.zeros((o.N, o.E)), np.zeros((o.N, o.E))  # live strips above / below in a run, per piece
         for r in range(o.N - 2, -1, -1):
             up[r] = np.where(o.alive[r + 1], up[r + 1] + 1, 0)
         for r in range(1, o.N):
@@ -453,8 +442,7 @@ def roomy_spots(o):
 
 
 def wall_distance(o, cx, cy):
-    """How far (cx, cy) is from the nearest wall of the inside: a strip's end (its corner on its middle line), or
-    the edge half a strip beyond the last strip alive at cx above / below."""
+    """distance from (cx, cy) to the nearest wall of the inside"""
     ends = np.concatenate([o.x0, o.x1])
     ys = np.tile(o.h * (o.row + o.off), 2)
     near = float(np.hypot(ends - cx, ys - cy).min())
@@ -470,14 +458,13 @@ def wall_distance(o, cx, cy):
         while down - 1 >= 0 and alive[down - 1]:
             down -= 1
         near = min(near, o.h * (up + 0.5 + o.off) - cy, cy - o.h * (down - 0.5 + o.off))
-    else:  # (between a live and a dead strip: the wall is right here)
+    else:  # between a live and a dead strip: the wall is here
         near = min(near, o.h / 2)
     return max(near, 1e-12)
 
 
 def samples(o, s):
-    """The heat on every alive row at STEP row heights inside every piece (ends included): per piece
-    (piece, xs, rows, heat[row, x], spacing)."""
+    """heat on every alive row at each sample spot: per piece (piece, xs, rows, heat[row, x], spacing)"""
     out = []
     for j in range(o.E):
         sg = o.seg[j]
@@ -494,7 +481,7 @@ def samples(o, s):
 
 
 def solved(base, ppq, centre, view):
-    """The Solved heat for this inside and centre point, evened out (remembered)."""
+    """evened-out Solved heat for this inside and centre point; remembered"""
     o, okey = outline_of(base, ppq, view)
     cx0, cy0 = centre[0] + view[0] * centre[1], view[1] * centre[1]
     key = (okey, round(cx0, 9), round(cy0, 9))
@@ -506,17 +493,15 @@ def solved(base, ppq, centre, view):
     cx, cy, w = place(o, centre, view)
     s = solve(o, cx, cy, w)
     s.o = o
-    # (the hot disc's heat: value 1 from there in; never reaching more than halfway to the nearest wall, hunt
-    # 2026-11-16: in a thin shape or a narrow tip the usual disc took in the cold parts by the walls and its level
-    # came out so low that most of the shape counted as the middle; in a shape only a few keys tall one row is
-    # tall, so the disc is held to a twelfth of the longer side too)
+    # never past half the distance to the nearest wall, nor 1/12 of the longer side (2026-11-16: thin tips made most of
+    # it "middle")
     s.hot = circle_mean(o, s, min(hot_radius(o), wall_distance(o, cx, cy) / 2))
     s.sm = samples(o, s)
     u = np.concatenate([(g / s.hot).ravel() for j, xs, rows, g, dx in s.sm])
     sx, sy, wgt = o.spots()
     r = np.hypot(sx - cx, sy - cy)
     free = u < 1
-    pos = u[free] * LEVELS - 0.5  # (each sample shared between the three nearest levels: a smooth histogram)
+    pos = u[free] * LEVELS - 0.5  # each sample shared between the three nearest levels (a smooth histogram)
     d = pos - np.round(pos)
     wf, rf = wgt[free], (wgt * r)[free]
     sums, count = np.zeros(LEVELS + 2), np.zeros(LEVELS + 2)
@@ -536,12 +521,12 @@ def solved(base, ppq, centre, view):
 
 
 def value_of_heat(s, u):
-    """The evened-out value of heat u (as a share of the hot disc's)."""
+    """evened-out value of heat u (share of the hot disc's heat)"""
     return np.where(u >= 1, 1.0, np.interp(u, s.u_at, s.v_at))
 
 
 def heat_for(s, v):
-    """The heat (share of the hot disc's) where the evened-out value reaches v (it rises with the heat)."""
+    """heat (share of the hot disc's) where the evened-out value reaches v"""
     if v <= 0:
         return 0.0
     i = int(np.searchsorted(s.v_at, v, "left"))
@@ -555,9 +540,9 @@ def heat_for(s, v):
 
 
 def roots(fn, x0, x1, ppq):
-    """Where fn(which, x) (bracket numbers, spots) crosses 0 inside each bracket [x0, x1] (opposite signs at its
-    ends): regula falsi (Illinois) on the exact value, every 8th step a halving, until the spot moves < 1e-7 tick
-    (that tight: a last-digit difference between the compiled loop and NumPy can't move a note's tick)."""
+    """root of fn(which, x) in each bracket [x0, x1] (which = bracket numbers; the signs at the ends must differ):
+    regula falsi (Illinois); stops at < 1e-7 tick (a last-digit difference between compiled and NumPy loops can't move a
+    tick)"""
     every = np.arange(len(x0))
     f0, f1 = fn(every, x0), fn(every, x1)
     tol = 1e-7 / ppq
@@ -573,7 +558,7 @@ def roots(fn, x0, x1, ppq):
         if it % 8 == 7:
             x = (a0 + a1) / 2
         fx = fn(act, x)
-        left = np.sign(fx) == np.sign(g0)  # (the spot lies right of x: x replaces x0)
+        left = np.sign(fx) == np.sign(g0)  # the spot lies right of x: x replaces x0
         sd = side[act]
         n0, n1 = np.where(left, x, a0), np.where(left, a1, x)
         m0 = np.where(left, fx, np.where(sd == -1, g0 / 2, g0))
@@ -590,7 +575,7 @@ def roots(fn, x0, x1, ppq):
 
 
 def seg_dist(seg, px, py):
-    """Each spot's distance to the nearest of the segments (exact, a chunk of spots at a time)."""
+    """spots, segments -> distance from each spot to its nearest segment."""
     out = np.empty(len(px))
     ax, ay, bx, by = (seg[:, i][None, :] for i in range(4))
     dx, dy = bx - ax, by - ay
@@ -603,8 +588,7 @@ def seg_dist(seg, px, py):
 
 
 class Mixed:
-    """The mix slider's part: value = (1 - mix) x depth / deepest + mix x the evened-out heat, depth = the exact
-    distance to the outline (the segments, in the view) like Even band's."""
+    """mix slider part: blend of outline depth and evened heat."""
 
     def __init__(self, s, mix, seg, deepest):
         self.s, self.mix, self.seg, self.deepest = s, mix, seg, deepest
@@ -614,11 +598,11 @@ class Mixed:
         return (1 - self.mix) * depth / self.deepest + self.mix * value_of_heat(self.s, heat)
 
     def sampled(self):
-        """The value at every sample (like s.sm's heat)."""
+        """value at each sample of s.sm: one array per piece (rows x samples)."""
         from notes.shrink import distances
         o, s = self.s.o, self.s
         key = (self.seg.tobytes(), self.deepest)
-        depth = o.depths.get(key)  # (the distances don't move with the centre point: remembered per outline)
+        depth = o.depths.get(key)  # distances ignore the centre point: cached per outline.
         if depth is None:
             o.depths.clear()
             depth = o.depths[key] = [distances(self.seg, xs, o.h * (rows + o.off), 1.5 * self.deepest + o.h)
@@ -627,16 +611,14 @@ class Mixed:
                 for d, (j, xs, rows, g, _) in zip(depth, s.sm)]
 
     def crossing(self, row, x0, x1, line):
-        """fn for roots: the value minus its line, in each bracket (row index, [x0, x1]); only the segments that
-        can be nearest somewhere in a bracket are measured (within its middle's distance + its length)."""
+        """function for roots: value minus its line, per bracket; measures only nearby segments."""
         o = self.s.o
         y = o.h * (row + o.off)
         mx = (x0 + x1) / 2
         seg = self.seg
         from notes.shrink import _could_be_nearest
-        numbered = np.column_stack([seg, np.arange(len(seg))])  # (the filter keeps the rows: their numbers too)
-        # brackets in small squares (hunt 2026-11-16: every bracket measured against all of a patterned
-        # outline's thousands of edges took 0.4 s): each square only looks at the edges that can be nearest in it
+        numbered = np.column_stack([seg, np.arange(len(seg))])  # keeps each segment's index through the filter.
+        # brackets grouped in small squares, each checking only nearby edges (0.4 s without, on a patterned outline).
         size = max(float(np.ptp(mx)), float(np.ptp(y)), 1e-9) / 12
         cell = np.floor((mx - mx.min()) / size).astype(np.int64) * 100000 + np.floor((y - y.min()) / size).astype(
             np.int64)
@@ -658,7 +640,7 @@ class Mixed:
                 b, k = np.nonzero(near)
                 pb.append(idx[b])
                 ps.append(near_seg[k, 4].astype(np.int64))
-        pair_b, pair_s = np.concatenate(pb), np.concatenate(ps)  # (bracket, segment) pairs
+        pair_b, pair_s = np.concatenate(pb), np.concatenate(ps)
         by_bracket = np.argsort(pair_b, kind="stable")
         pair_b, pair_s = pair_b[by_bracket], pair_s[by_bracket]
 
@@ -679,9 +661,7 @@ class Mixed:
 
 
 def _blend_steps(sizes, ppq, base, centre, view, merged_rows, mix=1.0, seg=None, deepest=None):
-    """Each step's (start, end, key) stretches, the inside itself first: step i = every spot whose value is at
-    least 1 - sizes[i] (sizes[0] = the inside). merged_rows joins touching stretches (nested's). With mix < 1 the
-    value is mixed with the depth (seg = the outline's segments in the view, deepest = Even band's deepest)."""
+    """each step's (start, end, key) stretches, the inside first."""
     base = np.asarray(base, np.int64).reshape(-1, 3)
     if not len(base):
         return [base]
@@ -690,16 +670,17 @@ def _blend_steps(sizes, ppq, base, centre, view, merged_rows, mix=1.0, seg=None,
     a = view[0]
     lines = [1 - sz for sz in sizes[1:]]
     mixed = Mixed(s, mix, seg, deepest) if mix < 1 else None
-    if mixed:  # (brackets on the mixed value itself)
+    if mixed:
         want = np.array(lines)
         sampled = mixed.sampled()
-    else:  # (the value rises with the heat: brackets and spots on the heat's own level, as exact and cheaper)
+    else:  # no mix: value rises with heat, so brackets use the heat level (exact, cheaper).
         want = np.array([heat_for(s, t) for t in lines]) * s.hot
         sampled = [g for _, _, _, g, _ in s.sm]
     rows_l, x0_l, x1_l, which_l, up_l = [], [], [], [], []
     real = np.array([ti for ti, t in enumerate(lines) if t > 0], np.int64)
-    for (j, xs, rows, _, _), g in zip(s.sm, sampled):  # (brackets: neighbouring samples on both sides of a line,
-        if not len(real):  # every line at once)
+    for (j, xs, rows, _, _), g in zip(s.sm, sampled):  # brackets: neighbouring samples on opposite sides of a line; all
+    # lines at once.
+        if not len(real):
             break
         on = g[None] >= want[real][:, None, None]
         wi, rr, ii = np.nonzero(on[:, :, 1:] != on[:, :, :-1])
@@ -731,7 +712,7 @@ def _blend_steps(sizes, ppq, base, centre, view, merged_rows, mix=1.0, seg=None,
         rr, xx, uu = row[m], xr[m], up[m]
         i = np.flatnonzero(uu[:-1] & ~uu[1:] & (rr[:-1] == rr[1:]))
         xa, xb, strip = xx[i], xx[i + 1], rr[i]
-        if o.g > 1:  # (every key of the strip, then cut to that key's own inside)
+        if o.g > 1:  # each strip for every key, then cut to that key's own inside.
             xa, xb = np.repeat(xa, o.g), np.repeat(xb, o.g)
             key = np.repeat(o.kmin + o.g * strip, o.g) + np.tile(np.arange(o.g), len(strip))
         else:
@@ -748,7 +729,7 @@ def _blend_steps(sizes, ppq, base, centre, view, merged_rows, mix=1.0, seg=None,
 
 
 def _values(base, ppq, centre, view, beats, keys, mix=1.0, seg=None, deepest=None):
-    """The value at (beats, key) spots, read on each key row's middle line (checks / tests)."""
+    """value at (beats, key) spots; checks and tests only."""
     s = solved(np.asarray(base, np.int64).reshape(-1, 3), ppq, centre, view)
     keys = np.asarray(keys)
     xs = np.asarray(beats, float) + view[0] * keys
@@ -759,8 +740,7 @@ def _values(base, ppq, centre, view, beats, keys, mix=1.0, seg=None, deepest=Non
 
 
 def _moved(base, ppq, centre, view, seg):
-    """The inside measured from its own first tick and lowest key (hunt 2026-11-16: moving a shape redid the whole
-    solve at every step; a moved copy is now the same problem): (base, centre, seg) that way + the shift."""
+    """measure from the inside's first tick and lowest key -> (base, centre, seg) + the shift."""
     s0, k0 = int(base[:, 0].min()), int(base[:, 2].min())
     rel = base - np.array([s0, s0, k0], np.int64)
     centre = (centre[0] - s0 / ppq, centre[1] - k0)
@@ -771,9 +751,7 @@ def _moved(base, ppq, centre, view, seg):
 
 
 def blend_steps(sizes, ppq, base, centre, view, merged_rows, mix=1.0, seg=None, deepest=None):
-    """Each step's (start, end, key) stretches, the inside itself first: step i = every spot whose value is at
-    least 1 - sizes[i] (sizes[0] = the inside). merged_rows joins touching stretches (nested's). With mix < 1 the
-    value is mixed with the depth (seg = the outline's segments in the view, deepest = Even band's deepest)."""
+    """each step's (start, end, key) stretches, the inside first; mix < 1 blends in the depth (seg, deepest)."""
     base = np.asarray(base, np.int64).reshape(-1, 3)
     if not len(base):
         return [base]
@@ -784,7 +762,7 @@ def blend_steps(sizes, ppq, base, centre, view, merged_rows, mix=1.0, seg=None, 
 
 
 def values(base, ppq, centre, view, beats, keys, mix=1.0, seg=None, deepest=None):
-    """The value at (beats, key) spots, read on each key row's middle line (checks / tests)."""
+    """value at (beats, key) spots, for the unshifted inside."""
     base = np.asarray(base, np.int64).reshape(-1, 3)
     rel, centre, seg, s0, k0 = _moved(base, ppq, centre, view, seg)
     return _values(rel, ppq, centre, view, np.asarray(beats, float) - s0 / ppq, np.asarray(keys) - k0, mix, seg,

@@ -18,29 +18,29 @@ from window.synth_look import ENTRY, HEAD_FONT, MID, PANEL, Box, TEXT, dark_menu
 from window.widgets import Scrub, Tooltip, read_number
 
 MACRO_COLOURS = ("#f0b43c", "#4fd1c5", "#c084fc", "#f472b6")
-LINK_AMOUNT = 0.5  # how far a new link moves its knob (of its turn, the macro all the way)
-REST_MS = 500  # how long a dragged macro's name must rest on a knob before a let-go links it (user)
+LINK_AMOUNT = 0.5  # share of the knob's turn, with the macro all the way
+REST_MS = 500  # ms a dragged name rests on a knob before a let-go links it (user)
 
 
 def inside(w, x, y):
-    """The screen point x, y is on widget w."""
+    """screen point x, y lies on widget w"""
     wx, wy = w.winfo_rootx(), w.winfo_rooty()
     return wx <= x < wx + w.winfo_width() and wy <= y < wy + w.winfo_height()
 
 
 def knob_span(key):
-    """A knob's whole turn in its own values (0..100, the up / down ones -100..100)."""
+    """a knob's whole turn in its own values: 200 for up/down knobs, else 100"""
     return 200.0 if KNOBS[key][1] in UPDOWN else 100.0
 
 
 def knob_raw(kind, v):
-    """Where a knob would point for a value, past its end too (a time / rate typed further than it turns)."""
+    """knob position (0..100) for a value; past 100 when typed past the knob's end"""
     most = KINDS[kind][4]
     return 100 * math.sqrt(max(0.0, v) / most) if most else knob_of(kind, v)
 
 
 def typed_range(kind, v):
-    """A value kept inside what its box takes."""
+    """value clamped to the box's range; percent boxes' range is divided by 100"""
     lo, hi = KINDS[kind][1:3]
     if kind in PERCENTS:
         lo, hi = lo / 100, hi / 100
@@ -48,8 +48,7 @@ def typed_range(kind, v):
 
 
 def turned(key, base, by):
-    """A knob's value with `by` of its whole turn added, as the knob gives it: stopping at the knob's ends, or for a
-    value typed past its end, at what its box takes (hunt: the macro made a typed 10 beats 4)."""
+    """a knob's value with `by` of its turn added, stopping at its ends (or the box's limit for a typed value)"""
     kind = KNOBS[key][1]
     lo = -100.0 if kind in UPDOWN else 0.0
     raw = knob_raw(kind, base)
@@ -58,22 +57,22 @@ def turned(key, base, by):
 
 
 def unturned(key, value, by):
-    """The knob's own value that `by` of its whole turn added makes `value` (a line drawn by hand on a linked knob)."""
+    """own value that, with `by` of its turn added, gives `value` (for a line drawn by hand)"""
     kind = KNOBS[key][1]
     lo = -100.0 if kind in UPDOWN else 0.0
     return typed_range(kind, value_of(kind, max(lo, knob_raw(kind, value) - by * knob_span(key))))
 
 
 class SynthMacros:
-    """The macro strip of SynthWindow (needs SynthKnobs: dials, vals, write, keep_vals, fx, commit_fx, extra, and the
-    tabs' canvases knobs_canvas / rack_canvas)."""
+    """Macro strip of SynthWindow; needs SynthKnobs' dials, vals, write, keep_vals, fx, commit_fx, extra, and the tabs'
+    canvases."""
 
     def build_macros(self, parent):
         s = self.s
-        self.macro_pick = 0  # the macro whose rings show
-        self.macro_held = None  # a macro's name being dragged: [macro, the knob under the mouse]
+        self.macro_pick = 0
+        self.macro_held = None  # [macro, knob key under the mouse, rested long enough]
         self.macro_dials, self.macro_vars, self.macro_boxes, self.macro_names, self.macro_counts = [], [], [], [], []
-        self.macro_text = [None] * MACROS  # (what each value box was last given to show: different = typed there)
+        self.macro_text = [None] * MACROS  # text each value box last showed; different = typed there
         box = self.macro_box = Box(parent, s, tr("hz.synth_macros"), TEXT, padding=(10, 2, 10, 6))
         Tooltip(box.lamp, tr("hz.synth_tip_macro_lamp"))
         for i in range(MACROS):
@@ -108,21 +107,20 @@ class SynthMacros:
         self.macro_hint = ttk.Label(box.body, text=tr("hz.synth_macro_hint"), style="Synth.Box.Dim.TLabel",
                                     wraplength=round(260 * s))
         self.macro_hint.grid(row=0, column=MACROS, sticky="w", padx=(6, 0))
-        self.macro_under = False  # (the hint moved under the macros: a narrow window)
+        self.macro_under = False  # hint moved under the macros (narrow window)
         box.bind("<Configure>", lambda e: self.fit_macros(e.width), add="+")
         for key, k in self.dials.items():
             k.ring_drag = lambda dy, fine, done, key=key: self.ring_drag(key, dy, fine, done)
 
     def macro_least(self):
-        """The strip's least width: the macros + the sources' names, the hint under them."""
+        """least width of the strip: the macro cells, not the hint"""
         cells = [w for w in self.macro_box.body.grid_slaves(row=0) if w is not self.macro_hint]
-        return sum(w.winfo_reqwidth() for w in cells) + round(130 * self.s)  # (+ the cells' and the box's padding)
+        return sum(w.winfo_reqwidth() for w in cells) + round(130 * self.s)  # cell and box padding, scaled
 
     def fit_macros(self, width):
-        """A strip too narrow for the macros, the hint and the sources' names in one row: the hint goes under them
-        (wrapped to the room), so nothing runs off the window's edge."""
+        """moves the hint under the macros when the strip is too narrow for one row"""
         s = self.s
-        under = width < self.macro_least() + round(266 * s)  # (the hint's one-row width: never its wrapped one)
+        under = width < self.macro_least() + round(266 * s)  # hint's one-row width, never its wrapped width
         if under != self.macro_under:
             self.macro_under = under
             if under:
@@ -136,29 +134,28 @@ class SynthMacros:
     # ------------------------------------------------------------ what the macros do
 
     def macro(self):
-        """hz["macro"] as a copy to change (none yet: every macro at 0, nothing linked)."""
+        """hz["macro"] as a copy; none yet = all macros at 0, no links"""
         m = self.extra.get("macro")
         if not m:
             return {"values": [0.0] * MACROS, "links": [], "base": {}}
         return {"values": list(m["values"]), "links": [list(link) for link in m["links"]], "base": dict(m["base"])}
 
     def linked(self):
-        """The knobs a macro moves."""
         return {key for _, key, _ in (self.extra.get("macro") or {}).get("links", ()) if key in KNOBS}
 
     def bases(self):
-        """The knobs a macro moves: their own values (the knob shows that, the lines have the macros added)."""
+        """linked knobs' own values (the lines add the macros on top)"""
         m = self.extra.get("macro") or {}
         return {k: v for k, v in m.get("base", {}).items() if k in KNOBS}
 
     def keep_bases(self):
-        """The linked knobs' own values kept in hz["macro"] (before their lines are written with the macros')."""
+        """save the linked knobs' own values into hz["macro"], before the lines get the macros added"""
         m = self.extra.get("macro")
         if m:
             self.set_extra("macro", dict(m, base={k: self.vals[k] for _, k, _ in m["links"] if k in KNOBS}))
 
     def macro_by(self):
-        """{linked knob: how much of its whole turn the macros add to it now}."""
+        """{linked knob: share of its turn the macros add now}"""
         m = self.extra.get("macro") or {}
         by = {}
         for i, key, amount in m.get("links", ()):
@@ -167,32 +164,29 @@ class SynthMacros:
         return by
 
     def macro_vals(self, vals=None):
-        """The knobs' values (self.vals, or these) as the lines get them: each linked knob turned by its macros
-        (value x amount of its whole turn, added up), stopping at its ends."""
+        """the knob values as the lines get them: linked knobs turned by their macros, stopping at their ends"""
         vals = self.vals if vals is None else vals
         by = self.macro_by()
         if not by:
             return vals
         v = dict(vals)
         for key, d in by.items():
-            if abs(d) > 1e-12:  # (nothing added: its own value as it is, not through the knob and back)
+            if abs(d) > 1e-12:  # nothing added: keep its own value, no round trip through the knob
                 v[key] = self.timed(key, turned(key, v[key], d))
         return v
 
     def macro_moves(self, i):
-        """Macro i adds something to a knob right now (at 0, a link made or taken away changes no line)."""
+        """whether macro i adds to a knob now (at 0 it adds nothing)"""
         m = self.extra.get("macro") or {}
         return bool(m and m["values"][i] and any(j == i and a for j, _, a in m["links"]))
 
     @property
     def pv(self):
-        """The knobs' values as the sound has them (the pictures draw these, hunt: not the knobs' own)."""
+        """knob values as the sound has them (what the pictures draw)"""
         return self.macro_vals()
 
     def bases_read(self, read):
-        """The linked knobs' own values for the knobs read from the lines (read = every knob as read): as kept,
-        unless the line isn't what that and the macros make (drawn by hand, e.g. on the Draw tab): then the value
-        that with the macros makes the line, as an unlinked knob follows the line (hunt)."""
+        """linked knobs' own values; a line drawn by hand (e.g. on the Draw tab) sets its knob's own value instead"""
         out = self.bases()
         if not out:
             return out
@@ -206,7 +200,7 @@ class SynthMacros:
         return out
 
     def macro_write(self, keys):
-        """The boxes of these knobs written again (a macro or a link changed), then everything shown."""
+        """rewrite these knobs' boxes, then redraw and show all"""
         for box in sorted({KNOBS[k][0] for k in keys if k in KNOBS}):
             self.write(box, show=False)
         self.keep_vals()
@@ -214,8 +208,8 @@ class SynthMacros:
         self.show_knobs()
 
     def macro_step(self, change, keys, quiet=False):
-        """One change of the macros (change(m) edits a copy of hz["macro"]): the knobs' lines again (keys: those
-        knobs' boxes; none = no line changes), one undo step (quiet: saved without one)."""
+        """one macro change: change(m) edits a copy of hz["macro"]; keys = knobs whose lines get rewritten; quiet = no
+        undo step"""
         before = self.fx.state()
         m = self.macro()
         change(m)
@@ -225,7 +219,7 @@ class SynthMacros:
             self.macro_commit(before, quiet)
 
     def macro_commit(self, before, quiet):
-        """The change saved in the shape: one undo step, or (quiet: a macro moving nothing, hunt) none."""
+        """save the change: one undo step, or none when quiet"""
         if quiet:
             self.hz.fx.tidy()
             self.hz.commit(tr("hz.step_fx"), copy.deepcopy(self.hz.tones), before, push=False)
@@ -240,8 +234,7 @@ class SynthMacros:
             self.show_macros()
 
     def on_macro(self, i, k, done):
-        """A macro knob turned (done: let go / one wheel or arrow step = one undo step): every knob linked to it
-        turns with it."""
+        """a macro knob turned; done = let go or one wheel / arrow step (one undo step); linked knobs follow"""
         if self.turning is None:
             self.turning, self.turn_vals = self.fx.state(), dict(self.vals)
         self.macro_pick = i
@@ -253,16 +246,16 @@ class SynthMacros:
         if done:
             before, self.turning = self.turning, None
             if self.fx.now() != before:
-                self.macro_commit(before, not keys)  # (linked to nothing: no undo step, hunt)
+                self.macro_commit(before, not keys)  # no undo step when linked to nothing
 
     def on_macro_box(self, i):
-        """A macro's value typed (or stepped) in the box under it (in %)."""
+        """a macro's typed value, in %"""
         e, var = self.macro_boxes[i], self.macro_vars[i]
         e.config(style=ENTRY)
         if var.get() == self.macro_text[i]:
             return
         v = read_number(var.get(), 0, 100)
-        if v is None:  # (back to the last good value, as the other knobs' boxes)
+        if v is None:  # reset to the last good value, as the other boxes
             var.set(self.macro_text[i] or "0")
             return
         self.macro_text[i] = var.get()
@@ -273,8 +266,7 @@ class SynthMacros:
     # ------------------------------------------------------------ linking
 
     def knob_at(self, x, y):
-        """The knob (its key) at the screen point x, y: one shown on the tab showing, not scrolled out of sight (never
-        the Pitch box's Range: a set-up, as a synth's bend range)."""
+        """key of the visible knob at screen x, y; never bend_range (a set-up, like a synth's bend range)"""
         for key, k in self.dials.items():
             if key != "bend_range" and k.winfo_viewable() and inside(k, x, y):
                 page = self.knobs_canvas if str(k).startswith(str(self.knobs_canvas)) else self.rack_canvas
@@ -284,12 +276,12 @@ class SynthMacros:
 
     def macro_press(self, i):
         self.pick_macro(i)
-        self.macro_held = [i, None, False]  # (macro, the knob under the mouse, rested on long enough)
+        self.macro_held = [i, None, False]
         self.macro_wait = None
 
     def macro_motion(self, e):
-        """A macro's name dragged: a knob the mouse rests on for REST_MS is lit in its colour, and only then a let-go
-        links it (user: passing over knobs linked them by mistake)."""
+        """a dragged name: a knob rested on for REST_MS lights up; only then a let-go links it (passing over knobs
+        linked them by mistake, user)"""
         held = self.macro_held
         if not held:
             return
@@ -302,7 +294,7 @@ class SynthMacros:
             self.macro_wait = self.after(REST_MS, self.macro_arm) if key else None
 
     def macro_arm(self):
-        """The mouse rested on a knob long enough: let go = linked."""
+        """rest time passed: a let-go on this knob now links it"""
         self.macro_wait = None
         held = self.macro_held
         if held and held[1]:
@@ -315,7 +307,7 @@ class SynthMacros:
             self.dials[key].draw()
 
     def macro_drop(self):
-        """The name's drag ended or called off (Ctrl+Z): no knob lit any more."""
+        """drag ended or called off: no knob stays lit"""
         held, self.macro_held = self.macro_held, None
         if getattr(self, "macro_wait", None):
             self.after_cancel(self.macro_wait)
@@ -324,13 +316,12 @@ class SynthMacros:
             self.macro_hover(held[1], None)
 
     def macro_cancel(self):
-        """Ctrl+Z / Esc while a macro's name is dragged: the drag ends, nothing linked, no step taken back."""
+        """Ctrl+Z / Esc during a drag: ends it, links nothing, takes no step back"""
         self.macro_drop()
         return True
 
     def macro_release(self):
-        """A macro's name let go on a knob it rested on: linked (LINK_AMOUNT), one undo step; already linked: just
-        picked."""
+        """let-go on a rested knob: links it at LINK_AMOUNT (one undo step); already linked = just picked"""
         held = self.macro_held
         self.macro_drop()
         if not held or not held[1] or not held[2]:
@@ -339,41 +330,42 @@ class SynthMacros:
         i, key = held
         if any(j == i and k == key for j, k, _ in self.macro()["links"]):
             return self.show_macros()
-        self.macro_step(lambda m: (m["links"].append([i, key, LINK_AMOUNT]),  # (macro at 0: no line written
-                                   m["base"].__setitem__(key, self.vals[key])),  # again, hunt: a drawn one stays)
+        self.macro_step(lambda m: (m["links"].append([i, key, LINK_AMOUNT]),  # at 0 no line is written
+                                   m["base"].__setitem__(key, self.vals[key])),  # base = the knob's current value, so a
+                                   # hand-drawn line stays
                         {key} if self.extra.get("macro", {}).get("values", [0.0] * MACROS)[i] else set())
 
     def link_amount(self, i, key):
         return next((a for j, k, a in self.macro()["links"] if j == i and k == key), None)
 
     def ring_drag(self, key, dy, fine, done):
-        """A knob's ring dragged (dy = pixels up since the press; None at the let-go): how far the picked macro
-        moves it; let go at 0 = unlinked. One undo step."""
+        """ring dragged: dy = pixels up since the press (None at let-go); the picked macro's link follows; 0 unlinks.
+        One undo step."""
         i = self.macro_pick
         if self.turning is None:
             self.turning, self.turn_vals = self.fx.state(), dict(self.vals)
             self.ring_from = self.link_amount(i, key) or 0.0
         m = self.macro()
         link = next((link for link in m["links"] if link[0] == i and link[1] == key), None)
-        if link is None:  # (unlinked meanwhile, e.g. by Ctrl+Z)
+        if link is None:  # unlinked meanwhile, e.g. by Ctrl+Z
             return
         if dy is not None:
             link[2] = max(-1.0, min(1.0, self.ring_from + dy * (0.001 if fine else 0.005)))
-            if abs(link[2]) < 0.01:  # (sticks at 0 on the way past)
+            if abs(link[2]) < 0.01:  # a near-zero value snaps to 0
                 link[2] = 0.0
         elif link[2] == 0.0:
             m["links"].remove(link)
             if key not in {k for _, k, _ in m["links"]}:
                 m["base"].pop(key, None)
         self.set_extra("macro", m)
-        self.macro_write({key} if m["values"][i] else set())  # (macro at 0: the lines stay as they are)
+        self.macro_write({key} if m["values"][i] else set())  # at macro 0, lines stay as they are
         if done:
             before, self.turning = self.turning, None
             if self.fx.now() != before:
                 self.commit_fx(before)
 
     def macro_menu(self, i, e):
-        """A macro's name right-clicked: its links, each to unlink, and Unlink all."""
+        """right-click menu: each link to unlink, and unlink all"""
         self.pick_macro(i)
         menu = tk.Menu(self, tearoff=0)
         dark_menu(menu)
@@ -389,24 +381,23 @@ class SynthMacros:
         menu.tk_popup(e.x_root, e.y_root)
 
     def knob_label(self, key):
-        """A knob's box and name, e.g. "Tone: End"."""
+        """knob's box and name for menus, e.g. "Tone: End"."""
         box = KNOBS[key][0]
         return tr("hz.synth_macro_knob", box=tr(f"hz.rack_{box}" if box in RACK else f"hz.synth_{box}"),
                   knob=tr(f"hz.synth_{text_key(key)}"))
 
     def unlink(self, i, keys):
-        """Macro i no longer moves these knobs (they stay at their own values), one undo step."""
+        """macro i stops moving these knobs; they keep their own values. One undo step."""
         def change(m):
             m["links"] = [link for link in m["links"] if not (link[0] == i and link[1] in keys)]
             still = {k for _, k, _ in m["links"]}
             m["base"] = {k: v for k, v in m["base"].items() if k in still}
-        self.macro_step(change, keys if self.macro_moves(i) else set())  # (adding nothing: no line written again)
+        self.macro_step(change, keys if self.macro_moves(i) else set())  # at 0 no line is written again
 
     # ------------------------------------------------------------ showing them
 
     def show_macros(self):
-        """The macro knobs, their boxes and link counts, the picked one's name lit, and each linked knob's ring."""
-        if not hasattr(self, "macro_box"):  # (not built yet)
+        if not hasattr(self, "macro_box"):  # before build_macros runs
             return
         m = self.macro()
         for i in range(MACROS):
@@ -431,7 +422,7 @@ class SynthMacros:
         now = self.macro_vals()
         held = self.macro_held
         for key, k in self.dials.items():
-            if k.hover and not (held and held[1] == key and held[2]):  # (no outline left over from a drag)
+            if k.hover and not (held and held[1] == key and held[2]):  # clears an outline left from a drag
                 k.hover = None
                 k.draw()
             mine = [(j, a) for j, kk, a in m["links"] if kk == key]

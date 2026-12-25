@@ -30,12 +30,12 @@ from notes.hz_settings import stretched_hz
 from notes.mask import is_mask
 from notes.passengers import pack_cc, rides_of
 
-TIME_KEYS = ("gate", "edge", "by_snap")  # (settings in beats: stretched with the shape)
+TIME_KEYS = ("gate", "edge", "by_snap")  # settings in beats, stretched with the shape
 
 
 def classify(app, pl):
-    """{shape index: "before" / "after" / ("run", run index) / "cut"} by the shape's notes as they sound (rendered;
-    a shape without notes by its drawing). None + reason for a refusal."""
+    """{shape index: "before" / "after" / ("run", n) / "cut"} from the notes as they sound (drawing when none); None +
+    reason if refused."""
     ppq = app.ppq
     r = app.rendered
     a_t, b_t = round(pl["a"] * ppq), round(pl["b"] * ppq)
@@ -45,7 +45,7 @@ def classify(app, pl):
     reasons = out.reasons
     for i, sh in enumerate(app.shapes):
         lo, hi = np.searchsorted(whose, [i, i + 1])
-        # (its own notes too: another shape's note can hide one of them, or stretch one over the edge)
+        # its own notes too: another shape's note can hide one, or stretch one over the edge
         own = np.asarray(app.notes_of(sh), np.int64).reshape(-1, 4)[:, :2]
         rows = np.concatenate([r[order[lo:hi], :2], own])
         if len(rows):
@@ -73,8 +73,8 @@ def classify(app, pl):
 
 
 def plain_why(sh):
-    """Why a shape inside the bars becomes plain notes rather than stretched (user 2026-11-12): "gliss" (its grids
-    are note lengths), "fixed" (a Hz bass with Fixed gates: whole ticks, rounded again = off pitch), else None."""
+    """Why a shape in the bars becomes plain notes (user 2026-11-12): "gliss" (note-length grids), "fixed" (Hz bass with
+    Fixed gates: whole ticks, rounded again = off pitch), else None."""
     if sh.get("kind") == "gliss":
         return "gliss"
     hz = sh.get("hz")
@@ -86,13 +86,13 @@ def plain_why(sh):
 
 
 def becomes_plain(sh):
-    """Is the shape something else than plain notes now (a plain / pasted notes shape cut stays notes)?"""
+    """True when the shape is not plain notes now (a cut plain notes shape stays notes)."""
     return "notes" not in sh
 
 
 def forecast(app, pl):
-    """{reason: shapes} that will become plain notes (cheap: no notes made; a test run finds the rest) or a refusal
-    {"why", "at"}. Reasons: "edge" (sticking out of the bars), "gliss", "fixed"."""
+    """{reason: count} of shapes that become plain notes (no notes made), or a refusal {"why", "at"}. Reasons: "edge",
+    "gliss", "fixed"."""
     if app.notes_late:
         app.shapes_changed(now=True)
     kinds, why = classify(app, pl)
@@ -102,28 +102,26 @@ def forecast(app, pl):
     for i, r in kinds.reasons.items():
         if becomes_plain(app.shapes[i]):
             out[r] = out.get(r, 0) + 1
-    ppq, r = app.ppq, app.rendered  # (notes the change brings under a tick apart: "dense", counted apart)
+    ppq, r = app.ppq, app.rendered  # "dense": notes the change brings under a tick apart
     ticks, own, s, e = dense_ticks(app, pl)
     groups = R.dense_spots(pl, ticks, ppq)
-    total = len(own) + len(s)  # (notes, a chord's each one: hunt 2026-11-14, a loaded MIDI's counted by ticks)
+    total = len(own) + len(s)  # each note counts, a chord's notes each; a loaded MIDI's by start
     if groups:
         g = np.concatenate([np.array(x, np.int64) for x in groups])
         out["dense"] = n = int(np.isin(own, g).sum()) + int((np.isin(s, g) | np.isin(e, g)).sum())
-        if n >= DENSE_MOST * total:  # (user 2026-11-12: a 1-tick spam squashed = short BPM changes everywhere,
-            out["dense_most"] = ppq_times(pl, ticks, ppq)  # undoing the change: say a higher PPQ is needed instead)
+        if n >= DENSE_MOST * total:  # user 2026-11-12: a 1-tick spam squashed = short BPM changes everywhere
+            out["dense_most"] = ppq_times(pl, ticks, ppq)  # then the box asks for a higher PPQ, as a multiple
     n = between_count(app, pl)
-    if n:  # (user 2026-11-14: notes landing between ticks, their own line + tick)
+    if n:  # user 2026-11-14: notes between ticks get their own line + tick
         out["between"] = n
-        if n >= DENSE_MOST * max(1, total):  # (user 2026-11-14: most notes = say the PPQ it needs too; the tick
-            out["between_most"] = between_times(app, pl)  # stays: short BPM changes still work there)
+        if n >= DENSE_MOST * max(1, total):  # user 2026-11-14: most notes = the box asks for a higher PPQ too;
+            out["between_most"] = between_times(app, pl)  # the tick stays: short BPM changes still work there
     return out
 
 
 def dense_ticks(app, pl):
-    """(ticks "under a tick apart" looks at + its short BPM changes keep apart, the shapes' note starts, the loaded
-    notes' starts, their ends that count): the shapes' starts + the loaded MIDI's starts / ends in the bars, except
-    an end that only meets its OWN note's start (a 1-tick note squeezed: it ends a tick later instead, link_of;
-    hunt 2026-11-14: they made the box say "most notes" and asked for short BPM changes)."""
+    """shapes' starts + loaded MIDI's starts / ends in the bars; an end meeting its own start (a squeezed 1-tick note)
+    is left out."""
     ppq, r = app.ppq, app.rendered
     a_t, b_t = round(pl["a"] * ppq), round(pl["b"] * ppq)
     own = np.asarray(r[(r[:, 0] >= a_t) & (r[:, 0] < b_t), 0], np.int64)
@@ -134,15 +132,13 @@ def dense_ticks(app, pl):
         short = new[len(s):] <= new[:len(s)]
         if short.any():
             more = np.setdiff1d(more, np.setdiff1d(e[short], np.concatenate([s, e[~short]])))
-            e = np.where(short, -1, e)  # (-1 = not counted; kept in place: forecast pairs s and e note by note)
+            e = np.where(short, -1, e)  # -1 = not counted; kept in place so s and e stay paired
     ticks = np.concatenate([own, np.setdiff1d(more, own)]) if len(more) else own
     return ticks, own, s, e
 
 
 def loaded_pairs(app, a_t, b_t, cancel=None):
-    """The loaded MIDI's notes starting in a_t .. b_t - 1 as SHOWN: (starts, ends) int64 arrays, each note once
-    (hidden ones left out: their Extract shape has them). Read once per bars + moves + hidden set (ConductorMarks.
-    loaded_ticks_wait reads it on a thread first); empty without a loaded MIDI there."""
+    """Loaded notes starting in a_t..b_t-1 as shown: (starts, ends) arrays; hidden ones left out."""
     lm = app.loaded
     none = (np.zeros(0, np.int64), np.zeros(0, np.int64))
     if lm is None or not lm.notes or not moves_loaded(app, a_t):
@@ -162,9 +158,9 @@ def loaded_pairs(app, a_t, b_t, cancel=None):
 
 
 def between_times(app, pl, most=16):
-    """How many times the PPQ the change needs so no note lands between ticks (2 = twice), or 0 (more than most)."""
+    """PPQ multiple so no note lands between ticks (2 = twice); 0 = more than most."""
     u = between_ticks(app, pl)[1]
-    pl = dict(pl, sound=None, sound_spans=None)  # (the beat map only: by-sound spans are in this PPQ's ticks)
+    pl = dict(pl, sound=None, sound_spans=None)  # beat map only: by-sound spans are in this PPQ's ticks
     for k in range(2, most + 1):
         if not len(R.between_spots(pl, np.asarray(u, np.int64) * k, app.ppq * k)):
             return k
@@ -172,8 +168,7 @@ def between_times(app, pl, most=16):
 
 
 def between_ticks(app, pl):
-    """(The shapes' notes in the bars as rows, every note start / end there + the loaded MIDI's): between_fix's
-    ticks."""
+    """(rows, ticks): the shapes' notes in the bars, and the ticks between_fix checks."""
     ppq, r = app.ppq, app.rendered
     a_t, b_t = round(pl["a"] * ppq), round(pl["b"] * ppq)
     rows = np.asarray(r[(r[:, 0] >= a_t) & (r[:, 0] < b_t), :2], np.int64)
@@ -182,8 +177,7 @@ def between_ticks(app, pl):
 
 
 def between_count(app, pl):
-    """How many notes will land between two ticks (a note counted once, start or end; a loaded MIDI's each note
-    too, hunt 2026-11-14: a chord was one)."""
+    """Notes landing between two ticks, each counted once (start or end), loaded ones too."""
     rows, ticks = between_ticks(app, pl)
     offs = R.between_spots(pl, ticks, app.ppq)
     if not len(offs):
@@ -194,12 +188,12 @@ def between_count(app, pl):
     return n + int((np.isin(s, offs) | np.isin(e, offs)).sum())
 
 
-DENSE_MOST = 0.5  # (share of the bars' notes under a tick apart from which the box says "most notes": my pick)
+DENSE_MOST = 0.5  # share of notes under a tick apart that makes the box say "most notes" (MY PICK)
 
 
 def moves_loaded(app, a_t):
-    """Does the change move a loaded MIDI's notes (some shown at the bars' start or later)? A project whose MIDI
-    is missing (Go on without it) counts: its notes can't be seen, so the bars move them anyway."""
+    """Does the change move loaded notes? A project with its MIDI missing (Go on without it) counts: the bars move them
+    anyway."""
     lm = app.loaded
     if lm is None:
         return getattr(app, "midi_link", None) is not None
@@ -210,8 +204,7 @@ def moves_loaded(app, a_t):
 
 
 def loaded_ticks(app, a_t, b_t):
-    """The loaded MIDI's note ticks (every start / end: LoadedMidi.anchors, read first by ConductorMarks.rebar) as
-    SHOWN in a_t .. b_t - 1; empty without one (or not read)."""
+    """Loaded note ticks shown in a_t..b_t-1; empty without a loaded MIDI or before its anchors are read."""
     lm = app.loaded
     if lm is None or not lm.notes or lm._anchors is None or not moves_loaded(app, a_t):
         return np.zeros(0, np.int64)
@@ -222,8 +215,7 @@ def loaded_ticks(app, a_t, b_t):
 
 
 def with_loaded(app, starts, a_t, b_t):
-    """The shapes' note starts in the bars + the loaded MIDI's note ticks there (each tick once more at most: an
-    Extract's notes are in both)."""
+    """Shape note starts + loaded ticks in the bars, each tick once (an Extract's notes are in both)."""
     more = loaded_ticks(app, a_t, b_t)
     if not len(more):
         return starts
@@ -231,10 +223,9 @@ def with_loaded(app, starts, a_t, b_t):
 
 
 def ppq_times(pl, starts, ppq, most=16):
-    """How many times the PPQ the change needs so no note comes under a tick apart (2 = twice), or 0 (more than
-    `most`)."""
+    """PPQ multiple so no note comes under a tick apart (2 = twice); 0 = more than most."""
     u = np.unique(np.asarray(starts, np.int64))
-    pl = dict(pl, sound=None)  # (the beat map only: by-sound spans are in this PPQ's ticks)
+    pl = dict(pl, sound=None)  # beat map only: by-sound spans are in this PPQ's ticks
     for k in range(2, most + 1):
         if not R.dense_spots(pl, u * k, ppq * k):
             return k
@@ -250,26 +241,26 @@ class Kinds(dict):
 
 
 def scaled(sh, f):
-    """sh's settings in beats stretched f times (the spam gate, Range's second gate, the outline gate, Notes by
-    snap's step; Hz bass's kept gate)."""
+    """sh with its beat settings stretched f times: gates, Range's second gate, Notes by snap's step, Hz bass's kept
+    gate."""
     for k in TIME_KEYS:
         if isinstance(sh.get(k), (int, float)) and not isinstance(sh.get(k), bool):
             sh[k] = sh[k] * f
-    sh.pop("by_snap_name", None)  # (a note length typed: no longer that length)
+    sh.pop("by_snap_name", None)  # a typed note length no longer fits once stretched
     for k in ("range", "range_kept"):
         if isinstance(sh.get(k), dict) and isinstance(sh[k].get("to"), (int, float)):
             sh[k]["to"] = sh[k]["to"] * f
     bh = sh.get("before_hz")
     if isinstance(bh, dict):
         scaled(bh, f)
-    for st in sh.get("fx") or ():  # (note tool pages: their lengths in beats)
+    for st in sh.get("fx") or ():  # note tool pages: their lengths in beats
         _times(st.get("cfg"), PAGE_KEYS.get(st.get("tool"), ()), f)
         if st.get("tool") == "chop" and isinstance(st.get("cfg"), dict):
-            st["cfg"]["snap"] = ""  # (picked as a note length: no longer that length)
+            st["cfg"]["snap"] = ""  # a picked note length no longer fits once stretched
         if st.get("tool") == "path" and isinstance(st.get("cfg"), dict):
             _path(st["cfg"], f)
         if st.get("tool") == "turn" and isinstance(st.get("r"), (int, float)):
-            st["r"] = st["r"] * f  # (beats per key on screen then: the same look stretched)
+            st["r"] = st["r"] * f  # beats per key: stretched, the look stays the same
     _times(sh.get("sustain"), ("gap", "most", "every", "from"), f)
     for k in ("subtract", "extend"):
         g = sh.get(k)
@@ -280,7 +271,7 @@ def scaled(sh, f):
 
 
 PAGE_KEYS = {"chop": ("len",), "claw": ("period",), "strum": ("time", "end_time"), "trim": ("length",),
-             "path": ("every", "k")}  # (each page's settings in beats)
+             "path": ("every", "k")}  # each page's settings in beats
 
 
 def _times(d, keys, f):
@@ -293,7 +284,7 @@ def _times(d, keys, f):
 
 
 def _path(c, f):
-    """Copy along a path's points / middle points / group box: their beats stretched."""
+    """A path's points, middle points and group box: beats stretched by f."""
     c["pts"] = [[b * f, k] for b, k in c.get("pts") or ()]
     c["mids"] = [None if m is None else [m[0] * f, m[1]] for m in c.get("mids") or ()]
     g = c.get("grp")
@@ -306,7 +297,7 @@ def stretched(app, sh, pl, k):
     oa, ob, na, nb, f = pl["runs"][k]
     new = app.stretched(sh, oa, f, 0.0, 1.0)
     new["pts"] = [[round(b + na - oa, 9) + 0.0, p] for b, p in new["pts"]]
-    if new.get("hz"):  # (a Hz bass: its notes, lines, rates and tempo with it, so it stays in tune)
+    if new.get("hz"):  # a Hz bass: its notes, lines, rates and tempo stretch too, so it stays in tune
         new["hz"] = stretched_hz(new["hz"], f)
     return scaled(new, f)
 
@@ -318,8 +309,8 @@ def moved(sh, d):
 
 
 def _abs_rows(sh, ppq):
-    """A plain notes shape only moved since made: its notes (start, end, key, velocity, track) where they are + its
-    CC events [(tick, track, tag, body)] at their ticks; None when its box isn't simply moved."""
+    """A plain notes shape's notes (start, end, key, velocity, track) and CC events where they are now; None unless only
+    moved."""
     rows = unpack_notes(sh["notes"])
     got = block_shift(sh, ppq, rows)
     if got is None:
@@ -331,12 +322,12 @@ def _abs_rows(sh, ppq):
 
 
 def _piece(base, rows, cc, ppq):
-    """base (a plain notes shape) holding these notes (absolute rows) and CC events instead."""
+    """base (a plain notes shape) holding these notes (absolute rows) and CC events."""
     made = notes_shape(np.column_stack([rows[:, 0], rows[:, 1] - rows[:, 0], rows[:, 2], rows[:, 3], rows[:, 4]]),
                        ppq, base.get("name") or "")
     new = copy.deepcopy({k: v for k, v in base.items() if k not in ("notes", "pts", "cc", "rebar_whole")})
     new["notes"], new["pts"] = made["notes"], made["pts"]
-    if isinstance(new.get("own_slots"), list):  # (its notes' channels kept while its first point is there: here now)
+    if isinstance(new.get("own_slots"), list):  # its notes' channels: own_slots follow the new first point
         new["own_slots"] = [float(v) for v in made["pts"][0]]
     if cc:
         t0 = int(rows[:, 0].min())
@@ -345,10 +336,8 @@ def _piece(base, rows, cc, ppq):
 
 
 def base_of(app, i, plain, pl):
-    """What shape i is moved / stretched from: a Domino paste (only moved) = itself, kept ONE shape with its stored
-    notes moved, when the notes it makes then are its old ones moved (nothing else changing them: its own overlaps
-    fixed the same way); its tracks keep taking channels together (a plain copy or pieces outside Multi took other
-    channels, and Single cut notes against them). Else its plain copy (as it sounds). None when neither works."""
+    """Shape i's base for moving / stretching: a Domino paste itself when its notes move exactly (channels kept
+    together); else its plain copy; None when neither works."""
     sh, ppq = app.shapes[i], app.ppq
     if pasted_notes(sh) and not sh.get("picture") and _abs_rows(sh, ppq) is not None:
         base = copy.deepcopy(sh)
@@ -358,16 +347,17 @@ def base_of(app, i, plain, pl):
                       np.asarray(app.notes_of(made), np.int64).reshape(-1, 4), pl, ppq):
             return base
     if plain is not None and _abs_rows(plain, ppq) is not None:
-        if app.channel_mode.get() != "auto":  # (pinned, it joined the pastes' channel pass outside Multi: a paste's
-            plain = dict(plain)               # track took another channel and Single cut notes against it; the
-            plain.pop("own_slots", None)      # drawn shape it was sat on the one channel, as this does)
+        if app.channel_mode.get() != "auto":  # pinned: copies drop own_slots so they keep one channel, like a drawn
+        # shape
+            plain = dict(plain)
+            plain.pop("own_slots", None)
         return plain
     return None
 
 
 def cut_mapped(plain, pl, ppq, whole=False):
-    """A plain notes shape (only moved) cut at the stretch's edges by note start, every note's start and end moved
-    by the change: [pieces] (each piece's CC events go with the piece playing their track there)."""
+    """A plain notes shape (only moved) cut at the stretch's edges by note start: pieces, each with the CC events of its
+    tracks."""
     got = _abs_rows(plain, ppq)
     rows, cc = got
     a_t, b_t = round(pl["a"] * ppq), round(pl["b"] * ppq)
@@ -382,8 +372,8 @@ def cut_mapped(plain, pl, ppq, whole=False):
     ev_k = np.array([k for _, k, *_ in cc], np.int64)
     ev_to = np.full(len(cc), -1, np.int64)
     present = sorted(set(part.tolist()))
-    for k in np.unique(ev_k).tolist() if len(cc) else []:  # (to the piece playing that track there: its latest
-        at = np.flatnonzero(ev_k == k)                        # note start at or before the event, else its first)
+    for k in np.unique(ev_k).tolist() if len(cc) else []:  # an event goes to the piece playing its track there:
+        at = np.flatnonzero(ev_k == k)  # the latest note start at or before it, else the first
         mine = rows[:, 4] == k
         if not mine.any():
             ev_to[at] = present[0]
@@ -402,7 +392,7 @@ def cut_mapped(plain, pl, ppq, whole=False):
 
 
 def box_ticks(pl, ppq, link, ticks):
-    """Shown ticks moved by the change the way the loaded notes are (its link: rewrite's rule), else the plan's."""
+    """Shown ticks moved like the loaded notes (their link's rule), else by the plan."""
     t = np.asarray(ticks, np.int64)
     if link is None:
         return R.map_ticks(pl, t, ppq)
@@ -410,9 +400,8 @@ def box_ticks(pl, ppq, link, ticks):
 
 
 def moved_groups(groups, pl, ppq, link):
-    """Extract-like groups ({"boxes": [[t0, t1, k0, k1]], ...}, SHOWN ticks) on the same loaded notes after the
-    change: t0 -> its new tick, t1 -> past the new tick of t1 - 1 (a note on the box's last tick stays in when a
-    squeeze puts it with t1). A box left with nothing between = one tick."""
+    """Extract-like groups with SHOWN-tick boxes [t0, t1, k0, k1]: t0 to its new tick, t1 past the new tick of t1 - 1 (a
+    note squeezed onto t1 stays in); an empty box = one tick."""
     out = []
     for g in groups:
         b = np.array(g["boxes"], np.int64).reshape(-1, 4)
@@ -428,14 +417,14 @@ def moved_groups(groups, pl, ppq, link):
 
 
 def with_boxes_moved(sh, pl, ppq, link):
-    """sh with its Extract boxes (and its merge parts' at any depth) moved like the loaded notes; sh itself when it
-    holds none (no copy)."""
+    """sh with its Extract boxes (merge parts too, at any depth) moved like the loaded notes; sh itself when it has
+    none."""
     from notes.loaded import extract_groups
     new = None
     if sh.get("extract") is not None:
         groups = extract_groups(sh["extract"])
         moved_g = moved_groups(groups, pl, ppq, link)
-        if any(a["boxes"] != b["boxes"] for a, b in zip(groups, moved_g)):  # (before the bars: kept as it is)
+        if any(a["boxes"] != b["boxes"] for a, b in zip(groups, moved_g)):  # boxes before the bars are kept as they are
             new = dict(sh)
             new["extract"] = moved_g[0] if isinstance(sh["extract"], dict) and len(moved_g) == 1 else moved_g
     for k in ("merge", "unmerge"):
@@ -455,17 +444,16 @@ def rows_by_owner(r):
 
 
 def same_notes(old, new, pl, ppq, f=1.0):
-    """Do new rows (start, end, key, velocity) sound as old ones moved by the change? Each start / end within ONE
-    tick of where it exactly belongs now (user 2026-11-12: every note within a tick of when it sounded; the exact
-    place, not the rounded one, else a shape's own rounding added another tick), the same count, keys, velocities."""
+    """Do new rows (start, end, key, velocity) sound as the old ones moved? Each start / end within a tick of its exact,
+    unrounded place (else the shape's own rounding adds a tick; user 2026-11-12), same count, keys, velocities."""
     if len(old) != len(new):
         return False
     if not len(old):
         return True
-    m = np.column_stack([old[:, :4].astype(float), np.ones((len(old), 2))])  # (+ each end's leeway in ticks)
+    m = np.column_stack([old[:, :4].astype(float), np.ones((len(old), 2))])  # + each start / end's leeway in ticks
     for c in (0, 1):
         exact = R.map_beats(pl, old[:, c] / ppq) * ppq
-        if pl.get("sound"):  # (ramps placed by when they sound: there the sound's own nearest tick)
+        if pl.get("sound"):  # ramps placed by when they sound: their nearest tick there
             snd = np.zeros(len(old), bool)
             for lo, hi in pl["sound_spans"]:
                 snd |= (old[:, c] >= lo) & (old[:, c] < hi)
@@ -474,16 +462,16 @@ def same_notes(old, new, pl, ppq, f=1.0):
                 ro, rn = pl["sound"]
                 exact[snd] = ticks_at(rn, ppq, seconds_at(ro, ppq, old[snd, c].astype(float)))
         done = pl.get("between_done")
-        if done is not None and len(done):  # (kept exact in time by short BPM changes on THAT tick: exactly there,
-            hit = np.isin(old[:, c], done)  # a shape's own rounding a tick off would sound off: plain notes)
+        if done is not None and len(done):  # kept exact by short BPM changes on that tick: put exactly there
+            hit = np.isin(old[:, c], done)  # a shape's own rounding a tick off would sound off: zero leeway
             exact[hit] = R.map_ticks(pl, old[hit, c], ppq)
             m[hit, 4 + c] = 0.0
         dm = pl.get("dense_map")
-        if dm:  # (kept apart by short BPM changes: exactly there)
+        if dm:  # short BPM changes keep these apart: exactly there
             i = np.minimum(np.searchsorted(dm[0], old[:, c]), len(dm[0]) - 1)
             hit = dm[0][i] == old[:, c]
             exact[hit] = dm[1][i[hit]]
-            m[hit, 4 + c] = 0.0  # (its own tick exactly: a shape's rounding put it back on its neighbour's)
+            m[hit, 4 + c] = 0.0  # exact tick: a shape's rounding would put it on its neighbour's; zero leeway
         m[:, c] = exact
     a = m[np.lexsort((m[:, 3], m[:, 0], m[:, 2]))]
     n = np.asarray(new[:, :4], np.int64)
@@ -493,9 +481,8 @@ def same_notes(old, new, pl, ppq, f=1.0):
 
 
 def kept_sound(sh, old, new, pl, ppq, f):
-    """same_notes, or for a Hz bass: its repeats are made again at the stretched gates, so their count and ticks may
-    differ by rounding (Fixed gates are whole ticks: rounded again). Kept when its notes cover the same time (first
-    start, last end within rounding), as many within 2 %, on the same keys."""
+    """same_notes, or for a Hz bass (repeats remade at the stretched gates): same span within rounding, count within 2
+    %, same keys."""
     if same_notes(old, new, pl, ppq, f):
         return True
     if not sh.get("hz") or not len(old) or not len(new):
@@ -507,7 +494,7 @@ def kept_sound(sh, old, new, pl, ppq, f):
 
 
 def _rounded(pl, ticks, ppq):
-    """Of ticks inside the bars: (their new ticks, which ones land between ticks: rounded to the nearest)."""
+    """Ticks in the bars -> (new ticks, flags for those that land between ticks and were rounded)."""
     t = np.asarray(ticks, np.int64)
     ta = np.array([round(r[0] * ppq) for r in pl["runs"]], np.int64)
     f = np.array([r[4] for r in pl["runs"]], float)
@@ -517,23 +504,22 @@ def _rounded(pl, ticks, ppq):
 
 
 def spots_of(app, pl, old_r):
-    """Where the change can't be exact (user 2026-11-12: shown like Keep timing's limit texts on the changed bars
-    until the next step): {"rebar_round": beats of notes moved to the nearest tick, "rebar_dense": notes a tick or
-    more apart now on one tick, "rebar_cc": pasted CC events moved to the nearest tick}, new beats."""
+    """Where the change can't be exact, in beats: {"rebar_round": notes moved to the nearest tick, "rebar_dense": notes
+    now on one tick, "rebar_cc": CC events moved to the nearest tick} (user 2026-11-12: shown like Keep timing's
+    limits)."""
     ppq = app.ppq
     a_t, b_t = round(pl["a"] * ppq), round(pl["b"] * ppq)
     on = (old_r[:, 0] >= a_t) & (old_r[:, 0] < b_t)
-    # (+ the loaded MIDI's note starts / ends there: they move the same way)
     ticks = np.unique(np.concatenate([old_r[on, 0], old_r[on, 1], loaded_ticks(app, a_t, b_t + 1)]))
     ticks = ticks[(ticks >= a_t) & (ticks <= b_t)]
     out = {"rebar_round": [], "rebar_dense": [], "rebar_cc": []}
     if len(ticks):
         new, off = _rounded(pl, ticks, ppq)
         done = pl.get("between_done")
-        if done is not None and len(done):  # (kept exact by short BPM changes: not moved in time)
+        if done is not None and len(done):  # kept exact by short BPM changes: not moved in time
             off &= ~np.isin(ticks, done)
         out["rebar_round"] = (np.unique(new[off]) / ppq).tolist()
-        same = np.flatnonzero(new[1:] == new[:-1])  # (two old ticks on one new tick)
+        same = np.flatnonzero(new[1:] == new[:-1])  # two old ticks on one new tick
         out["rebar_dense"] = (np.unique(new[same]) / ppq).tolist()
     from notes.passengers import placed
     cc = [t for sh in app.shapes if sh.get("cc") and "notes" in sh
@@ -545,13 +531,10 @@ def spots_of(app, pl, old_r):
 
 
 def apply(app, pl, name, dry=False, dense=True, between=False, push=True):
-    """The change done on the project in one undo step: {"ok": True, "plain": shapes made plain notes by the safety
-    net, "cut": shapes cut at the edges, "off": shapes whose notes still differ, "id": its record (rebar_edit)} or
-    {"why", "at"} (nothing changed). dry: a test run (OK first, user 2026-11-12) taken back from its OWN copy, never
-    through undo / redo, so Cancel leaves the History, Ctrl+Y, a half-drawn shape and the tool windows' tries exactly
-    as they were. dense / between: "Short BPM changes for exact timing" for notes under a tick apart / landing between
-    ticks. push=False: the undo step is the caller's (rebar_edit: an edit = taken back + made again, one step).
-    Bars another editable change is on: refused (user 2026-11-14: two never overlap)."""
+    """Apply the change in one undo step: {"ok", "plain", "cut", "off", "id"} or {"why", "at"}. dry: a test run (OK
+    first, user 2026-11-12) taken back from its own saved shapes + tempo, never through undo / redo, so History and
+    Ctrl+Y stay as they were. dense / between: short BPM changes for close / between-tick notes. push=False: the caller
+    owns the undo step. Refused if another change is on the same bars (user 2026-11-14: never overlap)."""
     from window import rebar_edit
     clash = rebar_edit.overlap(app, pl)
     if clash:
@@ -572,7 +555,7 @@ def apply(app, pl, name, dry=False, dense=True, between=False, push=True):
 
 
 def _apply(app, pl, name, dry, dense, between=False, push=True):
-    old_tempo = dict(app.tempo)  # (its lists as they are: replaced below, never changed in place; the record's)
+    old_tempo = dict(app.tempo)  # the record keeps these lists: changes replace them, never edit in place
     new_tempo = R.tempo_of(app.tempo, app.tempo_pane.base(), pl, app.ppq)
     if "why" in new_tempo:
         return new_tempo
@@ -586,45 +569,47 @@ def _apply(app, pl, name, dry, dense, between=False, push=True):
     olds = rows_by_owner(old_r)
     a_t, b_t = round(pl["a"] * ppq), round(pl["b"] * ppq)
     starts = dense_ticks(app, pl)[0]
-    pl["dense_map"] = None  # (user 2026-11-12: "Short BPM changes for exact timing" ticked = notes kept apart)
-    pl["between_done"] = None  # (user 2026-11-14: the same for notes landing between ticks; first: dense_fix keeps
-    between_n = (R.between_fix(app.tempo, new_tempo, app.tempo_pane.base(), ppq, pl,  # the times it finds there)
+    pl["dense_map"] = None  # user 2026-11-12: with "Short BPM changes for exact timing" ticked, notes are kept apart
+    pl["between_done"] = None  # user 2026-11-14: the same for notes landing between ticks; runs before dense_fix, which
+    # keeps the times it finds
+    between_n = (R.between_fix(app.tempo, new_tempo, app.tempo_pane.base(), ppq, pl,
                                between_ticks(app, pl)[1]) if between else 0)
     dense_n = R.dense_fix(app.tempo, new_tempo, app.tempo_pane.base(), ppq, pl, starts) if dense else 0
     link, new_map = None, app.loaded_map
     was_map = list(app.loaded_map or [])
-    if moves_loaded(app, a_t):  # (the loaded MIDI's notes: shown moved through one more link, same undo step)
-        link = loaded_map.link_of(pl, ppq, loaded_ticks(app, a_t, b_t + 1),  # (each of its notes exactly placed,
-                                  loaded_pairs(app, a_t, b_t))               # never 0 ticks long)
+    if moves_loaded(app, a_t):  # loaded MIDI notes: moved through one more link, same undo step
+        link = loaded_map.link_of(pl, ppq, loaded_ticks(app, a_t, b_t + 1),  # each of its notes placed exactly
+                                  loaded_pairs(app, a_t, b_t))  # each link at least 1 tick long
         new_map = loaded_map.add(app.loaded_map, link)
-    if new_map:  # (a Keep timing part in bars changed over the loaded MIDI: refused, user 2026-11-14)
+    if new_map:  # user 2026-11-14: a Keep timing part in bars changed over the loaded MIDI is refused
         clash = loaded_map.keep_clash(new_map, new_tempo, ppq)
         if clash:
             return clash
     spots = None if dry else spots_of(app, pl, old_r)
-    for i, k in kinds.items():  # (a shape after the bars whose notes hang on a grid from the song's start (spam
-        if k == "after":         # Aligned, Chop "from the song's start", a Hz bass without tones...) and change when
-            sh = app.shapes[i]   # moved: plain notes, moved, so it keeps its sound)
+    for i, k in kinds.items():  # "after" shapes whose notes hang on the song's start grid and change when moved
+        if k == "after":  # e.g. spam Aligned, Chop "from the song's start", Hz bass without tones
+            sh = app.shapes[i]  # moved as is (its sound stays) when its notes come out the same
             was = np.asarray(app.notes_of(sh), np.int64).reshape(-1, 4)
             if len(was) and not same_notes(was, np.asarray(app.notes_of(moved(sh, pl["shift"])), np.int64)
                                            .reshape(-1, 4), pl, ppq):
                 kinds[i] = "cut"
                 kinds.reasons[i] = "grid"
     loose = [i for i, k in kinds.items() if k == "cut" or isinstance(k, tuple)]
-    plains = app.plain_copies(set(loose)) if loose else {}  # (as they sound now: the cut pieces + the net's way back)
+    plains = app.plain_copies(set(loose)) if loose else {}  # plain copies as they sound now: the cut pieces + the
+    # safety net's way back
     bases = {i: base_of(app, i, plains.get(i), pl) for i in loose}
     if not dry:
         from window import track_tempo
         track_tempo.visual(app)
         app.roll.end_typing()
-        app.roll.cancel_draft()  # (a half-drawn shape goes, as with undo: the shapes change under it)
+        app.roll.cancel_draft()  # a half-drawn shape goes, as with undo: shapes change under it
         if push:
             app.push_undo(name=name)
     old_shapes, old_deleted = list(app.shapes), app.deleted
     if not dry:
         if new_map is not app.loaded_map:
-            app.loaded_map = new_map  # (sync_extract, from shapes_changed below, reads the boxes again under it)
-        if app.deleted:  # (Delete loaded notes' boxes: on the same notes)
+            app.loaded_map = new_map  # sync_extract (from shapes_changed below) reads the boxes again
+        if app.deleted:  # Delete boxes of loaded notes move on the same notes
             app.deleted = moved_groups(app.deleted, pl, ppq, link)
     shapes, extra, cut, owners = list(app.shapes), [], 0, []
     was_plain = {i: not becomes_plain(sh) for i, sh in enumerate(app.shapes)}
@@ -641,15 +626,15 @@ def _apply(app, pl, name, dry, dense, between=False, push=True):
             owners += [i] * (len(pieces) - 1)
             cut += 1
     app.shapes[:] = shapes + extra
-    if not dry:  # (Extract boxes: on the same loaded notes; a test run changes no notes by them)
+    if not dry:  # Extract boxes move with the same loaded notes; a test run leaves them
         app.shapes[:] = [with_boxes_moved(sh, pl, ppq, link) for sh in app.shapes]
     app.tempo.clear()
     app.tempo.update(new_tempo)
     tempo_changed_now()
-    if not dry:  # (a test run only adds shapes at the end: the picks still point at the same ones)
+    if not dry:  # a test run only adds shapes at the end, so the picks stay valid
         app.select_many([], None)
     app.shapes_changed(now=True)
-    # the safety net: a stretched shape whose notes aren't the old ones moved = plain notes, cut and moved
+    # stretched shape whose notes did not come out as the old ones moved: plain notes, cut and moved
     news = rows_by_owner(np.array(app.rendered[:, :6], np.int64))
     back = []
     for i, k in kinds.items():
@@ -676,19 +661,19 @@ def _apply(app, pl, name, dry, dense, between=False, push=True):
         if k in ("after",) or isinstance(k, tuple):
             off += not kept_sound(app.shapes[i], olds(i), news(i), pl, ppq, max(r[4] for r in pl["runs"]))
     whys = {}
-    for i, r in kinds.reasons.items():  # (shapes that were something else than notes, by why)
+    for i, r in kinds.reasons.items():  # shapes that were not plain notes, counted by reason
         if not was_plain[i] and (r != "net" or i in back):
             whys[r] = whys.get(r, 0) + 1
     got = {"ok": True, "plain": plain_n, "cut": cut, "off": off, "whys": whys, "dense": dense_n, "between": between_n,
            "loaded": link is not None and len(new_map) > len(was_map)}
-    if dry:  # (a test run: put back by apply)
+    if dry:  # test run: apply's finally puts shapes and tempo back
         return got
-    from window import rebar_edit  # (kept so it can be taken back / edited / moved later, user 2026-11-14)
+    from window import rebar_edit  # user 2026-11-14: kept so it can be taken back, edited or moved later
     added = link if link is not None and len(new_map) > len(was_map) else None
     cut_from = {i: b for i, b in bases.items() if b is not None and (kinds[i] == "cut" or i in back)}
     got["id"] = rebar_edit.record(app, pl, kinds, old_shapes, owners, cut_from, old_tempo, added, old_deleted, dense,
                                   between)
-    app.playhead = max(0.0, R.map_beat(pl, app.playhead))  # (on the same music)
+    app.playhead = max(0.0, R.map_beat(pl, app.playhead))  # playhead stays on the same music
     app.roll.show_playhead()
     app.tempo_changed()
     app.meter_changed()

@@ -32,22 +32,21 @@ from files.folder_zip import EXE, Refused, listed, remove, remove_listed  # noqa
 from files.update_check import TIMEOUT, version_tuple
 
 ZIP = "Spiderweb-source.zip"
-FOLDER_ZIP = "Spiderweb-%s.zip"  # (the folder version's download: Spiderweb/Spiderweb.exe + Spiderweb/data/<version>/)
-DATA = os.path.join(HERE, "data")  # (the folder version's data/: version folders + version.txt)
+FOLDER_ZIP = "Spiderweb-%s.zip"  # folder version's download: Spiderweb.exe + data/<version>/
+DATA = os.path.join(HERE, "data")  # version folders + version.txt
 VERSION_TXT = os.path.join(DATA, "version.txt")
-CLEAN_AFTER_S = 60  # old version folders deleted this long after a start (a start that fails never deletes them;
-# until then the starter can offer the previous version)
-STAGE = re.compile(r"[0-9A-Za-z._-]+\.part-[0-9a-f]{8}")  # (data/<version>.part-<random>: an unpacking's own name)
-SMALL_MOST = 64 * 1024  # the list and its signature (a few hundred bytes)
-BIG_MOST = 1 << 30  # the exe / zip (~90 MB)
-UPDATED = "--updated"  # the new exe's start argument
-OPEN = urllib.request.urlopen  # (tests put a pretend GitHub here)
-STALE_PART_S = 3600  # a Downloads part file older than this at start = a dropped download (another folder's
-_busy = threading.Lock()  # Spiderweb may be downloading a younger one right now)
+CLEAN_AFTER_S = 60  # seconds before old version folders go (a failed start keeps them)
+STAGE = re.compile(r"[0-9A-Za-z._-]+\.part-[0-9a-f]{8}")  # an unpacking's own folder name: data/<version>.part-<random>
+SMALL_MOST = 64 * 1024  # bytes: the list and its signature (a few hundred)
+BIG_MOST = 1 << 30  # bytes: the exe / zip (~90 MB)
+UPDATED = "--updated"
+OPEN = urllib.request.urlopen  # tests swap in a fake GitHub
+STALE_PART_S = 3600  # seconds: an older Downloads part file = a dropped download
+_busy = threading.Lock()  # a younger part may be another Spiderweb's live download
 
 
 def exe_mode():
-    """True = running as the exe (it can swap itself); False = from the scripts (the zip is only downloaded)."""
+    """True when running as the exe (it can swap itself); False from the scripts."""
     from files.about import FROZEN
     return FROZEN and sys.platform == "win32"
 
@@ -58,7 +57,7 @@ def exe_path():
 
 
 def wanted(version=None):
-    """The release file this Spiderweb takes: the folder version's zip, or the source zip."""
+    """The release file this one takes: folder zip or source zip."""
     return FOLDER_ZIP % version if exe_mode() else ZIP
 
 
@@ -78,8 +77,7 @@ def _writable(folder):
 
 
 def possible(release):
-    """None when this release can be updated from here, else why not (an "updates.fail.*" key end): no PyNaCl, no
-    public key, a release without signed files, or a folder Spiderweb can't write in."""
+    """None if this release can be updated from here, else why not: no_check, unsigned, not_writable."""
     if not signing.PUBLIC_KEY or not signing.have_nacl():
         return "no_check"
     assets = release.get("assets") or {}
@@ -94,8 +92,8 @@ def possible(release):
 
 
 def _fetch(url, most, path=None, progress=None, cancel=None):
-    """Download url: its bytes (path None), or into path, returning its SHA-256. Bigger than most / cancelled =
-    Refused (the part file deleted); can't write the file = Refused("disk"); network trouble = OSError."""
+    """Downloads url: bytes, or into path (returns its SHA-256). Raises Refused (too big, cancelled, disk) or OSError
+    (network)."""
     req = urllib.request.Request(url, headers={"User-Agent": "Spiderweb/" + VERSION})
     h = hashlib.sha256()
     got = bytearray()
@@ -116,7 +114,7 @@ def _fetch(url, most, path=None, progress=None, cancel=None):
                     raise Refused("cancelled")
                 try:
                     block = r.read(1 << 16)
-                except http.client.HTTPException as e:  # (cut off mid-file: a network problem)
+                except http.client.HTTPException as e:
                     raise ConnectionError(str(e)) from None
                 if not block:
                     break
@@ -133,7 +131,7 @@ def _fetch(url, most, path=None, progress=None, cancel=None):
                     got += block
                 if progress:
                     progress(done, size)
-            if size and done != size:  # (cut off by the other end: a connection problem, not a "bad file" alarm)
+            if size and done != size:  # cut short = connection trouble, not a bad file
                 raise ConnectionError("download cut short")
         if cancel is not None and cancel.is_set():
             raise Refused("cancelled")
@@ -160,15 +158,14 @@ def _fetch(url, most, path=None, progress=None, cancel=None):
 
 
 def target(version):
-    """Where the checked file goes: data/Spiderweb-<version>.zip (unpacked, then deleted), or
-    Downloads/Spiderweb-<version>-source.zip."""
+    """Where the checked file goes: data/ (folder version) or Downloads (scripts)."""
     if exe_mode():
         return os.path.join(DATA, FOLDER_ZIP % version)
     return os.path.join(downloads_folder(), "Spiderweb-%s-source.zip" % version)
 
 
 def download(release, progress=None, cancel=None):
-    """Runs on a thread. The checked file's path. Raises Refused, or OSError (no connection)."""
+    """Runs on a thread; returns the checked file's path. Raises Refused or OSError (no connection)."""
     if not _busy.acquire(blocking=False):
         raise Refused("busy")
     try:
@@ -186,13 +183,13 @@ def _download(release, progress, cancel):
     sig = _fetch(assets[signing.SIG_NAME]["url"], SMALL_MOST, cancel=cancel)
     try:
         version, hashes = signing.check(listed, sig.decode("ascii", "replace"))
-    except signing.Unreadable:  # (ours, in a newer list format: calm, not the alarm)
+    except signing.Unreadable:  # a list from a newer format: not an alarm
         raise Refused("newer_list") from None
     except ValueError:
         raise Refused("bad_signature") from None
     mine, theirs = version_tuple(VERSION), version_tuple(version)
     if theirs is None or theirs != version_tuple(release.get("version", "")) or theirs <= mine:
-        raise Refused("wrong_version")  # (a real older list put on a newer release: never goes backwards)
+        raise Refused("wrong_version")  # an older list on a newer release: never goes backwards
     name = wanted(version)
     if name not in hashes or name not in assets:
         raise Refused("unsigned")
@@ -205,10 +202,10 @@ def _download(release, progress, cancel):
         except OSError:
             pass
         raise Refused("bad_file")
-    if exe_mode():  # (unpacked straight from the checked part file, then it goes)
+    if exe_mode():
         try:
             if progress:
-                progress(-1, 0)  # (the popup says "Unpacking…")
+                progress(-1, 0)  # -1 = the popup says Unpacking...
             return unpack(part, version, cancel, (lambda n, total: progress(-1, total, n)) if progress else None)
         finally:
             try:
@@ -227,16 +224,15 @@ def _download(release, progress, cancel):
 
 
 def unpack(zip_path, version, cancel=None, progress=None):
-    """The checked zip's data/<version>/ beside the running one (files/folder_zip.py: own folder until whole); its
-    Spiderweb.exe saved as <exe>.new, README / licences beside the exe updated. progress(files done, all). Returns
-    <exe>.new. Raises Refused (nothing left behind)."""
+    """Unpacks the checked zip into data/<version>/; its exe goes to <exe>.new, which is returned. Raises Refused
+    (nothing left behind)."""
     new_exe = folder_zip.unpack(zip_path, version, DATA, exe_path() + ".new", cancel, keep=BUNDLE,
                                 top_to=os.path.dirname(exe_path()), progress=progress)
     UNPACKED[new_exe] = version
     return new_exe
 
 
-UNPACKED = {}  # <exe>.new -> the version unpacked with it (swap_in switches version.txt to it)
+UNPACKED = {}  # <exe>.new -> its version (swap_in switches version.txt to it)
 
 
 def _read(path):
@@ -258,12 +254,11 @@ def _put_version(text):
 
 
 NOT_SWITCHED = object()
-_was_version = [NOT_SWITCHED]  # (version.txt as it was before the switch, None = there was none: give_back puts it
-# back)
+_was_version = [NOT_SWITCHED]  # version.txt before the switch; None = there was none
 
 
 def _retry(job, tries=25):
-    """job() until it works (a file another program holds for a moment: antivirus, cloud folders); True if it did."""
+    """Runs job() until it works (antivirus or cloud sync may hold a file); True if it did."""
     for n in range(tries):
         try:
             job()
@@ -275,26 +270,24 @@ def _retry(job, tries=25):
 
 
 def swap_in(new_path, exe=None):
-    """THE SWITCH: puts the checked starter in the running one's place (it becomes .old) and, for an unpacked
-    folder version, data/version.txt names the new version. Returns undo(): True when the old starter and
-    version.txt are back; False when they couldn't be (the folder then has the new starter + version: checked, used
-    at the next start). Raises OSError (nothing changed then). Works under Wine 10 (checked 2026-11-26)."""
+    """Puts the checked starter in place of the running one (it becomes .old) and names the new version in version.txt.
+    Returns undo(). Raises OSError with nothing changed."""
     exe = exe or exe_path()
     old = exe + ".old"
     version = UNPACKED.get(new_path)
     was = _read(VERSION_TXT) if version else None
     if os.path.exists(old):
-        remove(old)  # (a past update's, if its cleanup couldn't)
+        remove(old)  # left over from an earlier update's cleanup
     os.replace(exe, old)
 
-    def back():  # (the old starter back; failing that the checked new one: never a folder without an exe)
+    def back():  # failing that the new one: never a folder without an exe
         if not _retry(lambda: os.replace(old, exe)):
             _retry(lambda: os.replace(new_path, exe))
     if not _retry(lambda: os.replace(new_path, exe)):
         back()
         raise OSError("the new starter couldn't be put in place")
     if version:
-        if not _retry(lambda: _put_version(version + "\n")):  # (the starter back, nothing switched)
+        if not _retry(lambda: _put_version(version + "\n")):  # starter back, nothing switched
             if _retry(lambda: os.replace(exe, new_path)):
                 back()
             raise OSError("version.txt couldn't be written")
@@ -302,23 +295,23 @@ def swap_in(new_path, exe=None):
 
     def undo():
         if version and not _retry(lambda: _put_version(was)):
-            return False  # (the new version stays named: whole and checked, used at the next start)
+            return False  # new version stays named: whole and checked, used at next start
         if os.path.exists(exe) and not _retry(lambda: os.replace(exe, new_path)):
-            return False  # (the new exe stays in place: checked, used at the next start)
+            return False  # new exe stays: checked, used at next start
         if _retry(lambda: os.replace(old, exe)):
             try:
                 remove(new_path)
             except OSError:
                 pass
             return True
-        if os.path.exists(new_path):  # (never a folder without an exe)
+        if os.path.exists(new_path):
             _retry(lambda: os.replace(new_path, exe))
         return False
     return undo
 
 
 def new_ready(new_size, exe=None):
-    """Just before closing: the swapped-in exe is still there, whole (an antivirus may take it away)."""
+    """True if the swapped-in exe is still there, whole (antivirus may remove it)."""
     exe = exe or exe_path()
     try:
         return os.path.getsize(exe) == new_size
@@ -327,14 +320,13 @@ def new_ready(new_size, exe=None):
 
 
 def start_new(exe=None):
-    """Starts the new exe as a program of its own, told to wait for the lock this one still holds. Raises OSError
-    when Windows refuses (e.g. an antivirus)."""
+    """Starts the new exe on its own, told to wait for our lock. Raises OSError when Windows refuses."""
     exe = exe or exe_path()
     subprocess.Popen([exe, UPDATED], cwd=os.path.dirname(exe), close_fds=True)
 
 
 def give_back(exe=None):
-    """The new exe couldn't start after closing: the old one back in its place (True if it is)."""
+    """Puts the old exe back after the new one failed to start; True if it is back."""
     exe = exe or exe_path()
     old = exe + ".old"
     if not os.path.exists(old):
@@ -343,19 +335,18 @@ def give_back(exe=None):
         return False
     if not _retry(lambda: os.replace(old, exe)):
         return False
-    if exe_mode() and _was_version[0] is not NOT_SWITCHED:  # (the old version named again (none: removed again):
-        # its folder is untouched)
+    if exe_mode() and _was_version[0] is not NOT_SWITCHED:  # the old version named again (none: removed); its folder is
+        # untouched
         return _retry(lambda: _put_version(_was_version[0]))
     return True
 
 
 def clean_leftovers():
-    """At start: an update's <exe>.old (the old program may still be ending: retried for a while on a thread) and
-    <exe>.new / part files (exe; older data/<version> folders: clean_after_start, once the window is up); a dropped
-    source zip download's part files in Downloads (scripts)."""
+    """At start: removes update leftovers: exe.old (retried on a thread while the old program may still be ending),
+    exe.new and part files (exe); scripts: old source-zip parts."""
     if exe_mode():
         exe = exe_path()
-        for p in glob.glob(glob.escape(exe) + ".new*"):  # (once, now: a download started later uses these names)
+        for p in glob.glob(glob.escape(exe) + ".new*"):  # now only: a later download uses these names
             try:
                 remove(p)
             except OSError:
@@ -377,17 +368,16 @@ def clean_leftovers():
 
 
 def clean_after_start(app):
-    """(Folder version) Old version folders go CLEAN_AFTER_S after the main window is up (hunt 2026-11-26: counted
-    from the launch, a new version failing at start lost its fallback while its message was still showing)."""
+    """(Folder version) Old version folders go CLEAN_AFTER_S after the main window is up (keeps a failing new one's
+    fallback)."""
     if exe_mode():
         app.after(int(CLEAN_AFTER_S * 1000), lambda: threading.Thread(target=clean_old_versions, daemon=True,
                                                                  name="old versions").start())
 
 
 def clean_old_versions(now=None):
-    """(Folder version, CLEAN_AFTER_S after a start: this version is up) In data/: version folders OLDER than this
-    one (never this run's, never a newer one an update just unpacked) deleted by their own checksum.txt only; an
-    unpacking's own data/<version>.part-<random>/ folder and part files older than STALE_PART_S. How many folders."""
+    """Deletes older version folders in data/ (by their checksum.txt) and stale unpack parts; returns the count of
+    folders."""
     if not exe_mode() or not os.path.isdir(DATA):
         return 0
     now = now or time.time()
@@ -398,8 +388,10 @@ def clean_old_versions(now=None):
         try:
             if os.path.isdir(p):
                 if STAGE.fullmatch(name):
-                    if now - os.path.getmtime(p) > STALE_PART_S:  # (a version folder set aside: only its own
-                        if os.path.isfile(os.path.join(p, folder_zip.LIST)):  # files; no list = an unpacking's own)
+                    if now - os.path.getmtime(p) > STALE_PART_S:  # set-aside version folder: only the files its list
+                    # names
+                        if os.path.isfile(os.path.join(p, folder_zip.LIST)):  # no list = an unpacking's own folder:
+                        # dropped whole
                             remove_listed(p)
                         else:
                             folder_zip.drop(p)
@@ -415,7 +407,7 @@ def clean_old_versions(now=None):
                     remove(p)
         except OSError:
             continue
-    if BUNDLE:  # (files a repair renamed aside while Windows held them: free now)
+    if BUNDLE:  # repair leftovers, free now that Windows let go
         for d, _, names in os.walk(BUNDLE):
             for n in names:
                 if ".repair-old-" in n:
@@ -427,7 +419,7 @@ def clean_old_versions(now=None):
 
 
 def _source_parts():
-    def parts():  # (on a thread: finding Downloads may ask a small system program on Linux)
+    def parts():  # on a thread: finding Downloads can run a system program on Linux
         try:
             found = glob.glob(os.path.join(glob.escape(downloads_folder()), "Spiderweb-*-source.zip.*.part"))
         except OSError:

@@ -14,10 +14,8 @@ SETTINGS_FILE = os.path.join(USER, "settings.ini")
 
 
 def _lines(writing=False, path=None):
-    """The file's lines ([] when it's missing). Saved by an editor in another text format ("Unicode", the system's
-    own code page): read in that one, so a single odd line never makes the others count as missing. A file that's
-    there but can't be opened reads as empty, and raises OSError when writing (it would be emptied). path: another
-    file read the same way (files/shape_defaults.py)."""
+    """The file's lines ([] when missing); an unreadable file reads empty, or raises OSError when writing. path: another
+    file, read the same way."""
     try:
         with open(path or SETTINGS_FILE, "rb") as f:
             data = f.read()
@@ -38,7 +36,7 @@ def _lines(writing=False, path=None):
 
 
 def _entries(lines):
-    """(line number, section, key, value) of every setting line (sections and keys in any capitals)."""
+    """(line number, section, key, value) of each setting line."""
     section = None
     for i, line in enumerate(lines):
         s = line.strip()
@@ -60,8 +58,7 @@ def get(section, key, default=None):
 
 
 def old_keep_colours():
-    """"Overlapping shapes keep their colours" as 1.8.3 and older saved it here, for every project (now saved with
-    each project): what a project without its own answer opens with, so it looks as it did."""
+    """Old 1.8.3 setting for overlapping shapes' colours; used by projects without their own answer."""
     return _read_value(get("channels", "keep_colours", "no"), bool) is True
 
 
@@ -73,7 +70,7 @@ def put(section, key, value):
 
 
 def put_quiet(section, key, value):
-    """put, but a file that can't be written is left as it is without a word (window picks: not worth a message)."""
+    """put, but silently skips a file that can't be written."""
     try:
         put(section, key, value)
     except OSError:
@@ -81,8 +78,8 @@ def put_quiet(section, key, value):
 
 
 def put_many(values, lines=None):
-    """Saves {(section, key): value, ...} in one write, only when one of them differs from the file's (OSError when
-    the file can't be written). lines = the file's, just read."""
+    """Saves {(section, key): value} in one write, only if one differs (OSError when unwritable). lines: the file's
+    lines, just read."""
     lines = _lines(writing=True) if lines is None else lines
     now = {(sec, k): v for _, sec, k, v in _entries(lines)}
     changed = False
@@ -100,12 +97,12 @@ def _put_line(lines, section, key, value):
     for i, sec, k, _ in _entries(lines):
         if sec == section.casefold() and k == key.casefold():
             at = i
-    if at is not None:  # (the one that counts: the last)
+    if at is not None:
         lines[at] = new
     else:
         heads = [i for i, line in enumerate(lines) if line.strip().startswith("[") and line.strip().endswith("]")
                  and line.strip()[1:-1].strip().casefold() == section.casefold()]
-        if heads:  # after the section's last line that isn't blank
+        if heads:
             end = next((i for i in range(heads[-1] + 1, len(lines)) if lines[i].strip().startswith("[")),
                        len(lines))
             while end > heads[-1] + 1 and not lines[end - 1].strip():
@@ -117,47 +114,48 @@ def _put_line(lines, section, key, value):
             lines += [f"[{section}]", new]
 
 
-PATHS = "paths"  # a kind: file paths, " | " between them (a "|" can't be in a Windows file name)
+PATHS = "paths"  # list of paths joined by " | " ("|" is not allowed in Windows file names)
 
 
-# The program's own settings that older versions kept in the autosave's window settings (user, 2026-10-11): read
-# from here when this file has them (the autosave's value only while it hasn't: an older version's, copied over at
-# the next autosave), and left out of the autosave once saved here. Window key -> (section, key, kind).
+# Settings the autosave's window settings kept (user 2026-10-11): read from here when present, then left out of the
+# autosave. Window key -> (section, key, kind).
 APP_KEYS = {
     "midi_device": ("sound", "midi_out", str),
     "play_voices": ("sound", "voice_limit", int),
     "play_voice_guard": ("sound", "lower_by_itself", bool),
-    "play_limiter": ("sound", "omnimidi_limiter", bool),  # (the old tick: read only, project.py turns it into...)
-    # (user 2026-11-30: ... Built-in's Limiter list, synth.LIMIT_*: 0 off / 1 brickwall / 2 balanced / 3 omnimidi)
+    "play_limiter": ("sound", "omnimidi_limiter", bool),  # old tick, read only (project.py)
+    # Built-in limiter: 0 off / 1 brickwall / 2 balanced / 3 omnimidi (synth.LIMIT_*; user 2026-11-30)
     "play_limiter_mode": ("sound", "builtin_limiter_mode", int),
     "play_ceiling_db": ("sound", "builtin_limiter_ceiling_db", float),
-    "play_omni_linked": ("sound", "builtin_omnimidi_both_sides_together", bool),  # (user 2026-11-30)
+    "play_omni_linked": ("sound", "builtin_omnimidi_both_sides_together", bool),  # both sides together (user
+    # 2026-11-30)
     "edo10_piano": ("sound", "edo31_channel_10_as_piano", bool),
-    "stop_mode": ("sound", "when_playback_stops", str),  # (app_playback.STOP_MODES, user 2026-11-23)
-    "backup_count": ("files", "backups_per_project", int),  # (files/recent.BACKUP_COUNT, user 2026-11-23)
-    "backup_gb": ("files", "backups_most_gb", float),  # (... BACKUP_GB)
-    "edo31_pin_a": ("sound", "edo31_tuned_to_a", bool),  # (off = C pinned, user 2026-11-12)
+    "stop_mode": ("sound", "when_playback_stops", str),  # app_playback.STOP_MODES (user 2026-11-23)
+    "backup_count": ("files", "backups_per_project", int),  # files/recent.BACKUP_COUNT (user 2026-11-23)
+    "backup_gb": ("files", "backups_most_gb", float),  # files/recent.BACKUP_GB
+    "edo31_pin_a": ("sound", "edo31_tuned_to_a", bool),  # off = C pinned (user 2026-11-12)
     "edo31_a_hz": ("sound", "edo31_a_hz", float),
     "loaded_synths": ("sound", "loaded_midi_synths", int),
     "kestrel_voices": ("sound", "kestrel_max_voices", int),
     "kestrel_lower": ("sound", "kestrel_lower_by_itself", bool),
     "kestrel_block": ("sound", "kestrel_block_size", int),
-    # (user 2026-11-02: 0 off / 1 brickwall / 2 balanced; a new name so an old "kestrel_limiter = yes" line is just
-    # left there, the autosave's old tick read instead: App.take_kestrel_opts)
+    # 0 off / 1 brickwall / 2 balanced (user 2026-11-02); a new name, so an old line is ignored and the autosave's old
+    # tick is read (App.take_kestrel_opts)
     "kestrel_limiter": ("sound", "kestrel_limiter_mode", int),
     "kestrel_ceiling_db": ("sound", "kestrel_limiter_ceiling_db", float),
     "kestrel_dc_blocker": ("sound", "kestrel_dc_blocker", bool),
-    "kestrel_omni_linked": ("sound", "kestrel_omnimidi_both_sides_together", bool),  # (user 2026-11-30)
-    "kestrel_card": ("sound", "kestrel_graphics_card", str),  # (13g: "backend:name", empty = Kestrel's pick)
+    "kestrel_omni_linked": ("sound", "kestrel_omnimidi_both_sides_together", bool),  # both sides together (user
+    # 2026-11-30)
+    "kestrel_card": ("sound", "kestrel_graphics_card", str),  # backend:name; empty = Kestrel's pick
     "kestrel_interpolation": ("sound", "kestrel_interpolation", int),
     "kestrel_min_velocity": ("sound", "kestrel_velocity_threshold", int),
     "kestrel_slow_down": ("sound", "kestrel_slow_down", bool),
     "play_slow_down": ("sound", "slow_down", bool),
-    "ahead_engine": ("sound", "rendered_ahead_engine", str),  # (files/render_ahead.ENGINES)
+    "ahead_engine": ("sound", "rendered_ahead_engine", str),  # files/render_ahead.ENGINES
     "ahead_seconds": ("sound", "rendered_ahead_seconds", int),
     "ahead_slow_down": ("sound", "rendered_ahead_slow_down", bool),
-    "ahead_voices": ("sound", "rendered_ahead_max_voices", int),  # (R1b: render_ahead.DEFAULTS; the card is
-    "ahead_block": ("sound", "rendered_ahead_block_size", int),  # Kestrel's, kestrel_graphics_card)
+    "ahead_voices": ("sound", "rendered_ahead_max_voices", int),  # render_ahead.DEFAULTS
+    "ahead_block": ("sound", "rendered_ahead_block_size", int),  # same card as Kestrel's (kestrel_graphics_card)
     "ahead_interpolation": ("sound", "rendered_ahead_interpolation", int),
     "ahead_min_velocity": ("sound", "rendered_ahead_velocity_threshold", int),
     "ahead_limiter": ("sound", "rendered_ahead_limiter_mode", int),
@@ -166,56 +164,58 @@ APP_KEYS = {
     "ahead_lower": ("sound", "rendered_ahead_lower_by_itself", bool),
     "ahead_while_stopped": ("sound", "rendered_ahead_make_while_stopped", bool),
     "ahead_dc_blocker": ("sound", "rendered_ahead_dc_blocker", bool),
-    "ahead_omni_linked": ("sound", "rendered_ahead_omnimidi_both_sides_together", bool),  # (user 2026-11-30)
-    "soundfont": ("sound", "soundfont", str),  # (the Hz bass preview's "font": shared with Built-in BASSMIDI)
-    "more_soundfonts": ("sound", "more_soundfonts", PATHS),  # (the ones under it in the list, user 2026-10-25)
+    "ahead_omni_linked": ("sound", "rendered_ahead_omnimidi_both_sides_together", bool),  # both sides together (user
+    # 2026-11-30)
+    "soundfont": ("sound", "soundfont", str),  # Hz bass preview's font; shared with Built-in BASSMIDI
+    "more_soundfonts": ("sound", "more_soundfonts", PATHS),  # extra fonts listed under it (user 2026-10-25)
     "hz_on": ("hz_preview", "on", bool),
     "hz_voices": ("hz_preview", "voice_limit", int),
     "hz_nofx": ("hz_preview", "without_effects", bool),
-    "hz_engine": ("hz_preview", "engine", str),  # (the preview's own Engine, user 2026-11-03)
+    "hz_engine": ("hz_preview", "engine", str),  # the preview's own engine (user 2026-11-03)
     "hz_volume": ("hz_preview", "volume", float),
     "hz_live_mb": ("hz_preview", "live_keys_memory_mb", int),
-    "hz_ring": ("hz_preview", "auto_run_on_seconds", float),  # (Auto's CC run-on measured, App.ring_check)
-    "hz_ring_font": ("hz_preview", "auto_run_on_soundfont", str),  # (... for this soundfont: size, time, path)
+    "hz_ring": ("hz_preview", "auto_run_on_seconds", float),  # Auto's CC run-on, measured (App.ring_check)
+    "hz_ring_font": ("hz_preview", "auto_run_on_soundfont", str),  # Auto's run-on for this soundfont: size, time, path
     "update_check": ("updates", "how_often", str),
     "update_last": ("updates", "last_check", float),
     "seen_version": ("updates", "seen_version", str),
-    "seen_build": ("updates", "seen_build", str),  # (its build's commit + day: the settings backup's folder name)
+    "seen_build": ("updates", "seen_build", str),  # build's commit + day: the settings backup's folder name
     "tips_on": ("tips", "show_tips", bool),
     "tips_seen": ("tips", "seen", list),
-    "hover_tips": ("tips", "hover_tips", str),  # (widgets_tips.HOVER_CHOICES: "0.4" / "1" / "2" / "off", user 2026-11-30)
+    "hover_tips": ("tips", "hover_tips", str),  # widgets_tips.HOVER_CHOICES: "0.4" / "1" / "2" / "off" (user
+    # 2026-11-30)
     "domino_256": ("domino", "keys_256", bool),
     "domino_remember": ("domino", "remember_shapes", bool),
     "domino_onion": ("domino", "take_onion_skin_notes", bool),
     "copy_domino": ("domino", "with_ctrl_c", bool),
     "copy_notes": ("copying", "spiderweb_notes", bool),
-    "default_pins": ("defaults", "show_use_as_default_pins", bool),  # (window/default_pin.py)
-    "loud_on_top": ("look", "louder_notes_on_top", bool),  # (old tick: read when stacked_notes isn't there yet)
-    "stacked_notes": ("look", "stacked_notes", str),  # (roll_draw.STACK_MODES)
+    "default_pins": ("defaults", "show_use_as_default_pins", bool),  # window/default_pin.py
+    "loud_on_top": ("look", "louder_notes_on_top", bool),  # old tick: read only while stacked_notes is missing
+    "stacked_notes": ("look", "stacked_notes", str),  # roll_draw.STACK_MODES
     "hidden_shade": ("look", "hidden_note_shade", bool),
-    "space_keys": ("view", "space_past_the_keys", int),  # (keyboard heights; SPACE_KEYS)
-    "space_bars": ("view", "space_before_the_start_bars", int),  # (SPACE_BARS)
-    "even_rows": ("view", "even_key_rows", bool),  # (roll_shared.even_rows)
-    "even_cols": ("view", "even_tick_columns", bool),  # (roll_shared.even_cols)
-    "keep_offrange": ("view", "keep_notes_made_there", bool),  # (App.offrange_tracks)
-    "offrange_opacity": ("view", "kept_notes_opacity", int),  # (% 1-100; roll_draw.OFF_FADE)
-    "wrap_offrange": ("view", "wrap_kept_notes_around", bool),  # (App.outgoing)
-    "show_wrapped": ("view", "show_wrapped_notes", str),  # (WRAP_SHOWN; App.wrapped_rows)
+    "space_keys": ("view", "space_past_the_keys", int),  # keyboard heights
+    "space_bars": ("view", "space_before_the_start_bars", int),  # bars
+    "even_rows": ("view", "even_key_rows", bool),
+    "even_cols": ("view", "even_tick_columns", bool),
+    "keep_offrange": ("view", "keep_notes_made_there", bool),
+    "offrange_opacity": ("view", "kept_notes_opacity", int),  # % 1-100
+    "wrap_offrange": ("view", "wrap_kept_notes_around", bool),
+    "show_wrapped": ("view", "show_wrapped_notes", str),  # one of WRAP_SHOWN
 }
-OFFRANGE_OPACITY = (1, 100, 50)  # Settings → Piano roll "Opacity" of the notes kept there: least, most, default (user)
-WRAP_SHOWN = ("selected", "always", "off")  # ... "Show wrapped notes": Selected shapes (default) / Always / Off (user)
-SPACE_KEYS = (0, 1, 2, 3, 4)  # Settings → General "Space past the keys": keyboard heights past each end
-SPACE_BARS = (0, 1, 2, 4, 8, 16)  # ... "Space before the start": bars before beat 0 (user 2026-11-06)
-NOT_HERE = "not_in_settings_ini"  # (window key: the app settings this file couldn't take, kept in the autosave)
-# the ones the autosave keeps inside its "hz_preview" settings (1.5.1 sweep: all app-wide): window key -> key there
+OFFRANGE_OPACITY = (1, 100, 50)  # least, most, default (Settings: Piano roll "Opacity"; user)
+WRAP_SHOWN = ("selected", "always", "off")  # Settings "Show wrapped notes": Selected shapes (default) / Always / Off
+# (user)
+SPACE_KEYS = (0, 1, 2, 3, 4)  # Settings "Space past the keys": keyboard heights past each end
+SPACE_BARS = (0, 1, 2, 4, 8, 16)  # Settings "Space before the start": bars before beat 0 (user 2026-11-06)
+NOT_HERE = "not_in_settings_ini"  # Window key listing the settings this file couldn't take (kept in the autosave)
+# Settings the autosave keeps inside its "hz_preview" dict (all app-wide): window key -> key there
 IN_HZ = {"soundfont": "font", "more_soundfonts": "more_fonts", "hz_on": "on", "hz_voices": "voices", "hz_nofx": "nofx", "hz_volume": "volume",
          "hz_engine": "engine",
          "hz_live_mb": "live_mb", "hz_ring": "ring", "hz_ring_font": "ring_font"}
 
 
 def _read_value(text, kind):
-    """A saved text as kind, or None when it doesn't read as one (then the autosave's / the default is used).
-    Anything but a path / name may have a " # note" after it."""
+    """Saved text as kind (None if it doesn't read as one); a " # note" after a number, bool or list is dropped."""
     if kind == PATHS:
         return [s.strip() for s in text.split("|") if s.strip()]
     if kind is not str:
@@ -239,7 +239,7 @@ def _read_value(text, kind):
 
 
 def _write_value(value, kind):
-    """value as the file's text, or None when it can't be saved there safely (then it stays in the autosave)."""
+    """value as the file's text; None when it can't be saved safely (it stays in the autosave)."""
     if kind is bool:
         return "yes" if value is True else "no" if value is False else None
     if kind == PATHS:
@@ -256,18 +256,19 @@ def _write_value(value, kind):
         text = repr(kind(value))
     else:
         text = None
-    if text is None or text != text.strip() or "".join(text.splitlines()) != text:  # (any line end the reading sees)
+    if text is None or text != text.strip() or "".join(text.splitlines()) != text:  # a line break would break the
+    # setting
         return None
     return text
 
 
-_known = {}  # (section, key) -> the text last read from / saved in the file: only values changed since (or gone from
-#             the file) are saved, so lines edited by hand while Spiderweb runs stay unless changed in the program too
+_known = {}  # (section, key) -> text last read or saved; only changed values are written, so hand edits stay unless the
+# program changes them.
 
 
 def with_app_settings(win):
-    """The autosave's window settings with this file's app settings put in. The autosave's value only wins while
-    this file has none, or when it's one this file couldn't take last time (listed in NOT_HERE)."""
+    """Window settings with this file's app settings put in (the autosave's value only where this file has none or
+    couldn't take it)."""
     win = dict(win) if isinstance(win, dict) else {}
     hz = dict(win.get("hz_preview")) if isinstance(win.get("hz_preview"), dict) else {}
     kept = win.pop(NOT_HERE, None)
@@ -290,8 +291,8 @@ def with_app_settings(win):
 
 
 def save_app_settings(win):
-    """Saves the app settings found in the window settings win here and takes them out of win; ones that can't be
-    saved here (or all, when the file can't be written) stay in win, named in win[NOT_HERE]."""
+    """Saves the app settings from win here and removes them from win; those this file can't take stay, listed in
+    win[NOT_HERE]."""
     hz = win.get("hz_preview")
     hz = hz if isinstance(hz, dict) else {}
     found = dict(win, **{wkey: hz[k] for wkey, k in IN_HZ.items() if k in hz})

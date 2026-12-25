@@ -17,32 +17,29 @@ from notes.custom import (_inner, _inner_room, area_inner, area_inner_lines, are
 
 
 def spam_gate(sh, ppq):
-    """The spam gate in ticks: a whole number; for Hz bass the exact one as a float (chop_even), or with placed
-    tones the array of its repeats (chop_grid), or a KeyGrid when they have effects (chop_keys)."""
+    """Shape -> its spam gate: whole ticks, a float (Hz bass), or a repeat grid (chop_grid / chop_keys)."""
     if sh.get("hz"):
         if sh["hz"].get("tones"):
             return squares(sh, ppq)
         got = even_squares(sh, ppq) if sh["hz"].get("tempo") else None
-        if got is not None:  # (made under a changing tempo: the waves follow it)
+        if got is not None:  # waves follow a changing tempo
             return got
         gate = max(1.0, float(sh["gate"] * ppq))
         limit = threshold(sh["hz"])
         whole = sh["hz"].get("fixed") or (limit is not None and off_cents(gate) <= limit + 1e-9)
         return float(math.floor(gate + 0.5)) if whole else gate
-    if sh.get("range"):  # the gate goes from one to another across the shape (gaterange.py)
+    if sh.get("range"):  # gate Range: the gate changes across the shape
         return range_grid(sh, ppq)
     return gate_ticks(sh["gate"], ppq)
 
 
 def gate_ticks(beats, ppq):
-    """A spam gate in beats -> the whole ticks its notes use (what the boxes show, user: never a fraction)."""
+    """Beats -> whole ticks, never a fraction (user's choice)."""
     return max(1, math.floor(beats * ppq + 0.5))
 
 
 def chop_even(stretches, g, count=False):
-    """chop for Hz bass: g = the exact gate in ticks (a float, at least 1). One grid for every stretch, counted
-    from tick 0: square n runs from round(n × g) to round((n + 1) × g). A stretch gets the squares whose middle is
-    inside it; one too short for any stays one note as it is."""
+    """Stretches -> notes on one grid counted from tick 0 (g = exact gate, a float); count=True: counts only."""
     s0, e0, q = stretches[:, 0], stretches[:, 1], stretches[:, 2]
     lo = np.ceil(s0 / g - 0.5).astype(np.int64)
     n = np.ceil(e0 / g - 0.5).astype(np.int64) - lo
@@ -60,12 +57,10 @@ def chop_even(stretches, g, count=False):
 
 
 def chop_grid(stretches, squares, count=False, fit=False, keep=False):
-    """chop for Hz bass with placed tones: squares = its repeats, (start, end) ticks in order (hzbass.squares).
-    A stretch gets the squares whose middle is inside it, whole. keep (a gate Range): one too short for any square
-    stays one note as it is (a steep line's pieces don't vanish). fit (a gate Range's "fit"): keep, and its first
-    note starts and its last ends at the stretch's edges."""
+    """Stretches -> the repeats (squares) whose middle is in each; keep: short ones stay; fit: keep, and reach the
+    stretch edges."""
     s0, e0, q = stretches[:, 0], stretches[:, 1], stretches[:, 2]
-    mids = squares[:, 0] + squares[:, 1]  # (twice the middle, so it stays whole numbers)
+    mids = squares[:, 0] + squares[:, 1]  # twice the middle: whole numbers
     lo = np.searchsorted(mids, 2 * s0, "left")
     n = np.maximum(np.searchsorted(mids, 2 * e0, "left") - lo, 0)
     short = n == 0
@@ -87,9 +82,7 @@ def chop_grid(stretches, squares, count=False, fit=False, keep=False):
 
 
 def chop_keys(stretches, grid, count=False, fit=False, keep=False):
-    """chop for Hz bass whose tones have effects: every key has its own repeats (hzbass.KeyGrid). A Height over
-    100 % grows past the shape's keys (KeyGrid.reach): its lowest / highest row's stretches copied onto the keys
-    below / above, each copy's notes counted as its row's (so the stretches' order and counts still hold)."""
+    """Stretches -> notes per key (KeyGrid); a Height over 100 % copies the edge rows onto the keys beyond."""
     below, above = grid.reach() if hasattr(grid, "reach") else (0, 0)
     if not (below or above) or not len(stretches):
         return keys_chopped(stretches, grid, count, fit, keep)
@@ -109,22 +102,22 @@ def chop_keys(stretches, grid, count=False, fit=False, keep=False):
     if count:
         return np.bincount(owner, n, len(stretches)).astype(np.int64)
     notes = keys_chopped(ext, grid, False, fit, keep)
-    o = np.argsort(owner, kind="stable")  # (each stretch's own notes, then its copies')
+    o = np.argsort(owner, kind="stable")  # own notes first, then the copies'
     first, m = (np.cumsum(n) - n)[o], n[o]
     return notes[np.repeat(first, m) + np.arange(int(m.sum())) - np.repeat(np.cumsum(m) - m, m)]
 
 
-KEY_TOP = 127  # the highest key a Height can grow onto: the project's top key (set_key_top)
+KEY_TOP = 127  # highest key a Height grows onto (set_key_top)
 
 
 def set_key_top(keys):
-    """The project's key count changed (App): a Height grows only onto keys it has (none made and counted past)."""
+    """Project key count changed: Height grows only onto existing keys."""
     global KEY_TOP
     KEY_TOP = keys - 1
 
 
 def keys_chopped(stretches, grid, count=False, fit=False, keep=False):
-    """chop_keys on the stretches as they are."""
+    """chop_keys for the stretches as given, no Height copies."""
     q = stretches[:, 2]
     n = np.zeros(len(stretches), np.int64)
     parts = []
@@ -137,7 +130,7 @@ def keys_chopped(stretches, grid, count=False, fit=False, keep=False):
         return n
     if not parts:
         return np.zeros((0, 3), np.int64)
-    # (each key's notes put straight where they go, in the stretches' order: no sort of every note)
+    # each key's notes written straight into place: no sort
     out = np.empty((int(n.sum()), 3), np.result_type(*(p.dtype for _, p in parts)))
     first = np.cumsum(n) - n
     for rows, part in parts:
@@ -147,8 +140,7 @@ def keys_chopped(stretches, grid, count=False, fit=False, keep=False):
 
 
 def range_spans(stretches, join):
-    """Where a Range along each key row runs for each stretch: (t0s, t1s) = its own ends, or join: its key's first
-    stretch's start to last one's end (gaps included)."""
+    """Stretch -> (t0, t1) the Range runs over: its own ends, or with join its key's first start to last end."""
     s0, e0 = stretches[:, 0], stretches[:, 1]
     if not join or not len(stretches):
         return s0, e0
@@ -161,10 +153,8 @@ def range_spans(stretches, join):
 
 
 def chop_rows(stretches, grid, count=False, fit=False):
-    """chop for a gate Range along each key row (gaterange.RangeRows): the whole graph over each stretch's own
-    length (join: over its key's stretches together), squares whose middle is inside it, as chop_grid. One too
-    short for any square = one note of the first gate from its start (user; with fit: the stretch as it is).
-    The squares only depend on the length the graph runs over, so all stretches of one length go at once."""
+    """Stretches -> notes for a gate Range along each key row; too short = one note from its start (user; fit: the
+    stretch as it is)."""
     if not len(stretches):
         return np.zeros(0, np.int64) if count else np.zeros((0, 3), np.int64)
     s0, e0, q = stretches[:, 0], stretches[:, 1], stretches[:, 2]
@@ -173,7 +163,7 @@ def chop_rows(stretches, grid, count=False, fit=False):
     parts = []
     for length, rows in _same(t1 - t0):
         sq = grid.squares(0, length)
-        rel = np.column_stack([s0[rows] - t0[rows], e0[rows] - t0[rows], rows])  # (from t0; key = the row's number)
+        rel = np.column_stack([s0[rows] - t0[rows], e0[rows] - t0[rows], rows])  # from t0; key = row number
         got = chop_grid(rel, sq, True)
         none = got == 0
         n[rows] = np.maximum(got, 1)
@@ -186,7 +176,7 @@ def chop_rows(stretches, grid, count=False, fit=False):
     if count:
         return n
     out = np.concatenate(parts)
-    out = out[np.argsort(out[:, 2], kind="stable")]  # (back in the stretches' order)
+    out = out[np.argsort(out[:, 2], kind="stable")]  # back in stretch order
     owner = out[:, 2].copy()
     out[:, :2] += t0[owner][:, None]
     out[:, 2] = q[owner]
@@ -194,7 +184,7 @@ def chop_rows(stretches, grid, count=False, fit=False):
 
 
 def _same(values):
-    """(value, indices) for each different value, in one sort (not a scan of all of them per value)."""
+    """(value, indices) per distinct value, one sort"""
     vals, inv = np.unique(values, return_inverse=True)
     inv = inv.reshape(-1)
     order = np.argsort(inv, kind="stable")
@@ -202,10 +192,8 @@ def _same(values):
 
 
 def stretch_of(st, notes):
-    """Which of the (start, end, key) stretches st each (start, end, key) note was cut from: the one its start is
-    inside, else the one its middle is in (a note reaching back over a gap: "Across gaps in a row" cuts its squares
-    along the whole key, so one can start before its stretch, user's hunt). Both = the last stretch on its key
-    starting at or before that tick; -1 = none on its key."""
+    """Note -> the stretch it came from (by start, else middle; -1 = none on its key). Across-gaps notes can start
+    before it."""
     o = np.lexsort((st[:, 0], st[:, 2]))
     big = np.int64(1) << 40
     keyed = st[o, 2].astype(np.int64) * big + st[o, 0]
@@ -222,12 +210,11 @@ def stretch_of(st, notes):
 
 
 def chop(sh, stretches, g, count=False):
-    """stretches: NumPy array of (start, end, key) rows in ticks -> each filled with back-to-back notes of gate g,
-    as an array of (start, end, key) rows in the same order. Where they start: ALIGNS; what happens to the bit that
-    doesn't fit a whole gate: ENDS. count: just how many notes each stretch gets."""
-    if sh.get("_even") is not None and isinstance(g, (int, np.integer)):  # Even steps (even_steps.py)
+    """Stretches -> back-to-back notes of gate g, same order; count=True: counts only."""
+    if sh.get("_even") is not None and isinstance(g, (int, np.integer)):  # Even steps: widen to the grid (on_grid)
         stretches = on_grid(stretches, int(g), int(sh["_even"]))
-    elif sh.get("_even_space") or sh.get("_even_rows"):  # (... with a gate Range: by keys / along time)
+    elif sh.get("_even_space") or sh.get("_even_rows"):  # Even steps with a gate Range: by keys or along time
+    # (range_chop)
         from notes.even_steps import range_chop
         got = range_chop(sh, stretches, g, count)
         if got is not None:
@@ -246,20 +233,20 @@ def chop(sh, stretches, g, count=False):
     size = e0 - s0
     ends, align = sh.get("ends", "drop"), sh.get("align", "auto")
 
-    def number(n):  # note number inside its stretch
+    def number(n):  # 0, 1, 2... inside each stretch
         return np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
 
     if ends in ("round", "stretch"):
-        n = np.maximum(1, (2 * size + g) // (2 * g))  # whole gates, rounded (half up)
+        n = np.maximum(1, (2 * size + g) // (2 * g))  # whole gates, rounded half up
         if ends == "stretch":
             if count:
                 return n
             k, a, m, length = number(n), np.repeat(s0, n), np.repeat(n, n), np.repeat(size, n)
             return np.column_stack([a + length * k // m, a + length * (k + 1) // m, np.repeat(q, n)])
-        if align == "aligned":  # the gate grid's squares with at least half a gate of the stretch in them
+        if align == "aligned":  # grid squares holding at least half a gate of the stretch
             lo = -((g - 2 * s0) // (2 * g))
             n = (2 * e0 + g) // (2 * g) - lo
-            none = n <= 0  # (none: the square the stretch's middle is in)
+            none = n <= 0  # none: use the square its middle is in
             first = np.where(none, (s0 + e0) // 2 // g, lo) * g
             n = np.where(none, 1, n)
         else:
@@ -269,12 +256,12 @@ def chop(sh, stretches, g, count=False):
         starts = np.repeat(first, n) + number(n) * g
         return np.column_stack([starts, starts + g, np.repeat(q, n)])
     if align == "aligned":
-        s = -(-s0 // g) * g  # the first gate line at or after s0
+        s = -(-s0 // g) * g  # first gate line at or after s0
     else:
-        # (centred: a stretch shorter than one gate stays one note, user; it was cut in two halves with "keep")
+        # centred: shorter than one gate stays one note (user's choice)
         s = np.where(size < g, s0, s0 + size % g // 2) if align == "centred" else s0
     n = np.maximum(0, (e0 - s) // g)
-    if ends == "keep":  # a shorter note before the first whole gate (aligned / centred) and after the last
+    if ends == "keep":  # keep: a shorter note before the first whole gate and after the last (aligned / centred)
         head_end = np.minimum(s, e0)
         head = head_end > s0
         tail = np.where(s < e0, s + n * g, e0) < e0
@@ -288,7 +275,7 @@ def chop(sh, stretches, g, count=False):
         starts = np.where(first, np.repeat(s0, c), starts)
         stops = np.where(first, np.repeat(head_end, c), np.where(last, np.repeat(e0, c), stops))
         return np.column_stack([starts, stops, np.repeat(q, c)])
-    short = n == 0  # too short for even one gate: stays one note as it is ("min": at least a quarter gate)
+    short = n == 0  # too short for one gate: stays one note ("min" grows it to a quarter gate)
     n = np.where(short, 1, n)
     if count:
         return n
@@ -307,8 +294,7 @@ def chop(sh, stretches, g, count=False):
 
 
 def on_grid(stretches, g, start):
-    """Even steps: each (start, end, key) stretch widened to whole gates on the grid counted from tick start
-    (its start back to a gate line, its end on to one; at least one gate), so no row has a leftover."""
+    """Stretches -> widened to whole gates on the grid from tick start (at least one gate each)."""
     st = np.array(stretches, np.int64).reshape(-1, 3)
     st[:, 0] = start + (st[:, 0] - start) // g * g
     st[:, 1] = np.maximum(start - (start - st[:, 1]) // g * g, st[:, 0] + g)
@@ -316,15 +302,13 @@ def on_grid(stretches, g, start):
 
 
 def chop_count(sh, stretches, g):
-    """How many notes chop makes of stretches (a list or array of (start, end, key))."""
+    """Stretches -> how many notes chop makes."""
     st = np.asarray(stretches, np.int64).reshape(-1, 3)
     return int(chop(sh, st, g, count=True).sum()) if len(st) else 0
 
 
 def stroke_groups(sh):
-    """{group: [stroke numbers]} of a custom shape whose strokes came from different shapes (convert.py: each
-    shape's strokes make their notes on their own, like the shapes did) or have outline colours of their own
-    (colour_of), or None if they're all one."""
+    """Shape -> {group: stroke numbers} by source shape and outline colour; None when all strokes are one group."""
     groups = {}
     for k, st in enumerate(sh["strokes"]):
         groups.setdefault((st.get("src", -1), colour_of(st)), []).append(k)
@@ -332,13 +316,12 @@ def stroke_groups(sh):
 
 
 def coloured_strokes(sh):
-    """Some stroke has an outline colour of its own (its notes then go on a channel of their own)."""
+    """Some stroke has its own outline colour (its notes go on their own channel)."""
     return not sh.get("text") and "notes" not in sh and any(colour_of(st) for st in sh["strokes"])
 
 
 def outline_groups(sh, ppq, spam=False):
-    """The outline's notes (spam: chopped like Outline spam) and which stroke group each belongs to (None if the
-    strokes are all one group, see stroke_groups)."""
+    """Shape -> (outline notes, group per note); group None when all strokes are one group."""
     groups = stroke_groups(sh)
     g = edge_gate(sh, ppq)
     spans = inside_rows(sh, ppq) if g else None
@@ -346,10 +329,9 @@ def outline_groups(sh, ppq, spam=False):
         notes = thicker(sh, outline_notes(sh, ppq), spans, g, ppq)
         return (chop_outline(sh, notes, ppq) if spam else notes), None
     parts, ids = [], []
-    paths = custom_strokes(sh)  # (once for every group: a live shape of 1,000 lines made them 1,000 times, speed
-    # hunt 2026-10-29)
+    paths = custom_strokes(sh)  # once, not per group: a big shape would redo them for each
     for n, (_, strokes) in enumerate(sorted(groups.items())):
-        # (the even band goes with the first group: it's the whole shape's)
+        # the even band goes with the first group
         notes = outline_notes(sh, ppq, strokes, paths)
         notes = thicker(sh, notes, spans, g, ppq) if n == 0 or sh.get("edge_mode") == "sideways" else notes
         if spam:
@@ -360,12 +342,12 @@ def outline_groups(sh, ppq, spam=False):
 
 
 def edge_gate(sh, ppq):
-    """The shape's smallest outline gate in ticks (sh["edge"], in beats; 0 = off)."""
+    """Shape -> smallest outline gate in ticks (edge is in beats; 0 = off)."""
     return max(1, int(round(sh["edge"] * ppq))) if sh.get("edge") else 0
 
 
 def inside_rows(sh, ppq):
-    """The inside's stretches as (start, end, key) ticks (none when the shape can't be filled)."""
+    """Shape -> the inside's (start, end, key) stretches; none if it can't be filled."""
     if not fillable(sh["strokes"]):
         return np.zeros((0, 3), np.int64)
     if has_areas(sh):
@@ -374,7 +356,7 @@ def inside_rows(sh, ppq):
 
 
 def span_of(notes, spans):
-    """For each (start, end, key) note, the inside stretch on its key that holds its middle: (a, b, found)."""
+    """Notes -> (a, b, found): the inside stretch on each note's key that holds its middle."""
     n = len(notes)
     if not n or spans is None or not len(spans):
         return np.zeros(n, np.int64), np.zeros(n, np.int64), np.zeros(n, bool)
@@ -390,10 +372,8 @@ def span_of(notes, spans):
 
 
 def grow_inward(notes, spans, g):
-    """Outline notes shorter than g ticks made g long, growing into the inside (user: the shape's edge stays where
-    it is): a note in the left half of its key's inside grows right, one in the right half grows left, never past
-    the middle (so a gate too big for the shape is cut to what fits). Notes with no inside beside them (open
-    lines) stay as they are."""
+    """Notes shorter than g grow to g into the inside (user: the shape's edge stays put): left half grows right, right
+    half left, never past the middle."""
     if not g or not len(notes):
         return notes
     a, b, found = span_of(notes, spans)
@@ -407,15 +387,13 @@ def grow_inward(notes, spans, g):
 
 
 def near_edge(notes, spans, g):
-    """Spam "Outline" with a smallest outline gate: the spam notes that start or end within g ticks of their
-    key's inside edge (so the outline is at least g thick, all of it when the shape is thinner)."""
+    """Spam notes starting or ending within g ticks of their inside edge (outline at least g thick)."""
     a, b, found = span_of(notes, spans)
     return found & ((notes[:, 0] - a < g) | (b - notes[:, 1] < g))
 
 
 def edge_loops(sh):
-    """The lines the inside is made of (fill_plan's loops; text: its letters), and fill_test (None: even-odd; then
-    every line given is part of a loop, else it's walls(sh)). Ripples: only its frames (ripples.edge_outline)."""
+    """Shape -> (the lines its inside is made of, walled flag); ripples: their frames only."""
     if has_ripples(sh):
         from notes.ripples import edge_outline
         return edge_outline(sh)
@@ -425,16 +403,16 @@ def edge_loops(sh):
 
 
 def inner_ticks(sh, ppq, g, spans):
-    """The shape shrunk inward by the outline gate g (ticks) as (start, end, key) notes on the keys of its inside
-    (shrink.inner_rows: a smaller copy of its own outline). Remembered. An inside filling nothing: none."""
+    """Shape shrunk inward by g ticks -> (start, end, key) notes on its inside keys; cached; none if the inside is
+    empty."""
     if not len(spans):
         return np.zeros((0, 3), np.int64)
     keys = sorted(set(spans[:, 2].tolist()))
     key = (json.dumps([sh["strokes"], sh["pts"], sh.get("text")]), bool(sh.get("union")), ppq, g, keys[0], keys[-1],
            drawn_view(sh))
-    if has_areas(sh):  # (what the coloured areas fill, shrunk from its own edge)
+    if has_areas(sh):  # coloured areas: each shrunk from its own edge
         key += (json.dumps(sh["areas"]), bool(sh.get("borders")))
-    if has_ripples(sh):  # (Ripples: its frames, + its sources with Inside the sources "empty")
+    if has_ripples(sh):  # ripples: their frames, plus sources when Inside the sources is "empty"
         key += ("ripples", json.dumps({k: v for k, v in sh["ripples"].items() if k not in ("colours", "skip")}))
     got = _inner.get(key)
     if got is None:
@@ -448,16 +426,15 @@ def inner_ticks(sh, ppq, g, spans):
 
 
 def with_band(notes, spans, inner):
-    """Outline notes and the band between the inside's edge and the inner shape, as notes merged per key."""
+    """Outline notes + the band from the inside's edge to the inner shape -> merged per key."""
     band = cut_out(spans, inner)
     ks, ss, es = merged_by_key(np.concatenate([np.asarray(notes, np.int64).reshape(-1, 3), band]))
     return np.column_stack([ss, es, ks]).astype(np.int64).reshape(-1, 3)
 
 
 def edge_inner(sh, ppq):
-    """How far in sh's outline gate reaches, for the piano roll's preview line: ("lines", pieces (b0, k0, b1, k1)
-    of the shrunk shape's outline) for the even band, ("rows", (start, end, key) notes of the inside left) for Grow
-    sideways, or None where the outline gate does nothing."""
+    """Shape -> the preview line: ("lines", pieces) for the even band, ("rows", notes) for Grow sideways, None if the
+    gate does nothing."""
     if not (sh.get("fill") in ("empty", "outline_spam") or sh.get("apart") and sh.get("fill") in ("fill", "spam")):
         return None
     g = edge_gate(sh, ppq)
@@ -469,8 +446,8 @@ def edge_inner(sh, ppq):
     loops, walled = edge_loops(sh)
     if not loops:
         return None
-    if has_areas(sh):  # (worked out exactly on the notes' lines across each key and joined up: the grid over the
-        # whole shape was too coarse for hairline gaps between areas, user saw it zigzag)
+    if has_areas(sh):  # worked out per key on the notes' lines, not a grid: a grid was too coarse for hairline gaps
+        # between areas (user saw it zigzag)
         keys = list(range(int(spans[:, 2].min()), int(spans[:, 2].max()) + 1))
         key = ("lines", json.dumps([sh["strokes"], sh["pts"], sh["areas"]]), bool(sh.get("union")),
                bool(sh.get("borders")), ppq, g, drawn_view(sh))
@@ -483,8 +460,7 @@ def edge_inner(sh, ppq):
 
 
 def thicker(sh, notes, spans, g, ppq):
-    """Outline notes with the smallest outline gate: the even band (default: down to the shape shrunk inward) or
-    each note grown sideways (the first way, kept as a second option: sh["edge_mode"] = "sideways")."""
+    """Outline notes at the smallest outline gate: the even band (default) or grown sideways (edge_mode "sideways")."""
     if not g or not len(spans):
         return notes
     if sh.get("edge_mode") == "sideways":
@@ -493,11 +469,10 @@ def thicker(sh, notes, spans, g, ppq):
 
 
 def chop_outline(sh, notes, ppq):
-    """Outline notes chopped into back-to-back notes of the spam gate (spam start and ends like Spam; a note too
-    short for even one gate never vanishes, so steep parts of the outline stay)."""
+    """Outline notes -> back-to-back notes of the spam gate; a note too short for one gate stays as it is."""
     return chop(sh, np.asarray(notes, np.int64).reshape(-1, 3), spam_gate(sh, ppq))
 
 
 def outline_spam(sh, ppq):
-    """The outline in notes of the spam gate (chop_outline)."""
+    """Shape -> its outline as spam-gate notes."""
     return outline_groups(sh, ppq, spam=True)[0]

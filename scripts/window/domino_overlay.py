@@ -15,18 +15,18 @@ import tkinter as tk
 from files import domino_view as dv
 from files import system
 
-SEE_THROUGH = "#ff00fe"  # the colour Windows leaves see-through (never used for drawing)
+SEE_THROUGH = "#ff00fe"  # colour Windows makes see-through; never drawn with
 TICK_MS = 16
-SHOW_AFTER_MS = 40  # (the overlay shown again stays see-through this long: painted meanwhile)
-FIND_MS = 500  # how often the front-most Domino is looked for again
+SHOW_AFTER_MS = 40  # wait before a shown window is made visible (painted by then)
+FIND_MS = 500
 
 
 def available():
-    return system.REAL_WINDOWS  # (not under a Windows-compatible layer either, user 2026-11-12)
+    return system.REAL_WINDOWS  # not under Wine either (user 2026-11-12)
 
 
 def start_domino(path, *files):
-    """Start Domino (a Domino.exe chosen by the user); returns the process or None."""
+    """Starts the Domino.exe the user chose at path with files; returns the process or None."""
     if not available() or not os.path.isfile(path):
         return None
     try:
@@ -36,20 +36,20 @@ def start_domino(path, *files):
 
 
 def front_domino(pid=None):
-    """The front-most Domino we can read (or the one with that process id), else (None, reason)."""
+    """Front-most Domino we can read (or the one with that pid): (domino, None) or (None, reason)."""
     ds = dv.find_all()
     if pid is not None:
         ds = [d for d in ds if d.pid == pid]
     if not ds:
         return None, "not running"
-    known = [d for d in ds if d.build is not None and not d.odd]  # (odd: its numbers didn't add up = not known)
+    known = [d for d in ds if d.build is not None and not d.odd]  # odd = its numbers didn't add up
     if not known:
         return None, "unknown build"
     return known[0], None
 
 
 def double_click():
-    """(ms, (x px, y px)): how quick and how close a second click must be to make a double click (Windows')."""
+    """Double-click time (ms) and max move (x, y px), from Windows."""
     if not system.WINDOWS:
         return 500, (4, 4)
     import ctypes
@@ -58,8 +58,7 @@ def double_click():
 
 
 def no_keyboard(win):
-    """win (a Toplevel of ours) never takes the keyboard when clicked: the window that has it keeps it (the
-    floating bar: Domino's own keys go on working, user 2026-11-06). Its buttons still work."""
+    """win never takes the keyboard on click (the floating bar; user 2026-11-06); its buttons still work."""
     if not system.WINDOWS:
         return
     import ctypes
@@ -73,22 +72,22 @@ def no_keyboard(win):
 
 
 class DominoOverlay:
-    """overlay = DominoOverlay(root, on_view=..., on_state=...); overlay.stop() ends it."""
+    """DominoOverlay(root, on_view, on_state, ...): follows Domino over its grid; stop() ends it."""
 
     def __init__(self, root, on_view=None, on_state=None, pid=None, make_canvas=None, on_tick=None):
         self.root = root
-        self.on_view = on_view      # (ViewState) when what Domino shows changed
-        self.on_state = on_state    # (reason or None) when following starts / stops working
-        self.on_tick = on_tick      # () each tick while following (after the windows were placed)
-        self.pid = pid              # follow only this Domino (None = the front-most one)
-        self.may_switch = None      # (old, new) -> False = keep following old for now (what was drawn on it goes in)
-        self.after_middle = None    # () a middle drag handed to Domino is over while drawing (keyboard back to us)
-        self.above = []             # more windows of ours kept above Domino (the floating bar), top-most first
+        self.on_view = on_view  # ViewState when what Domino shows changes
+        self.on_state = on_state  # reason, or None when following starts or stops
+        self.on_tick = on_tick  # called each tick while following, after the windows are placed
+        self.pid = pid  # None = the front-most Domino
+        self.may_switch = None  # (old, new) -> False keeps following old for now (what was drawn on old goes in first)
+        self.after_middle = None  # called when a middle drag handed to Domino ends while drawing
+        self.above = []  # our windows kept above Domino, top-most first (the floating bar)
         self.domino = None
         self.view = None
         self.state = "starting"
         self.drawing = False
-        self.keys_px = 0            # how far both windows reach left over Domino's keyboard (set_keys)
+        self.keys_px = 0  # pixels both windows reach over Domino's keyboard (set_keys)
         self._last = None
         self._job = None
         self._found_at = -FIND_MS
@@ -98,30 +97,28 @@ class DominoOverlay:
         self.win.overrideredirect(True)
         self.win.configure(bg=SEE_THROUGH)
         self.win.attributes("-transparentcolor", SEE_THROUGH)
-        # (make_canvas(parent): what draws on it, e.g. roll.overlay_roll; a plain canvas otherwise)
+        # make_canvas(parent): what draws, e.g. roll.overlay_roll; else a plain canvas
         self.canvas = (make_canvas(self.win) if make_canvas else
                        tk.Canvas(self.win, bg=SEE_THROUGH, highlightthickness=0, bd=0))
-        # (fills the window until _place puts it over the grid inside a screen-sized window)
         self.canvas.place(x=0, y=0, relwidth=1, relheight=1)
-        self._host = None  # (the overlay window's own spot: Domino's monitor)
-        # Windows lets clicks on see-through pixels go through whatever the style says, so while drawing a
-        # nearly invisible window (1/255) lies over the overlay and takes the mouse: bind drawing on .mouse
+        self._host = None  # the monitor Domino is on
+        # see-through pixels pass clicks, so while drawing a nearly invisible catcher (alpha 1/255) takes the mouse
         self.catch = tk.Toplevel(root)
         self.catch.withdraw()
         self.catch.overrideredirect(True)
         self.catch.attributes("-alpha", 1 / 255)
         self.mouse = tk.Canvas(self.catch, bg="#000000", highlightthickness=0, bd=0, cursor="crosshair")
         self.mouse.pack(fill="both", expand=True)
-        # the held piano key's row while picking Glissando keys, a little darker / lighter over Domino's own row
-        # (user 2026-11-21, like the main piano roll's): a faint window right under the overlay (our notes on top)
+        # shade over the held piano key's row while picking Glissando keys
+        # faint window under the overlay, our notes on top (user 2026-11-21)
         from window import look
         self.shade = tk.Toplevel(root)
         self.shade.withdraw()
         self.shade.overrideredirect(True)
         self.shade.configure(bg=look.ROW_HELD_TINT)
         self.shade.attributes("-alpha", look.ROW_HELD_DOMINO)
-        self.shade_span = None  # (top, bottom) canvas pixels of the row shaded, or None
-        self._shade_at = None   # (where it was put: geometry string)
+        self.shade_span = None  # (top, bottom) canvas pixels, or None
+        self._shade_at = None  # geometry string last put
         self.win.update_idletasks()
         self.catch.update_idletasks()
         self.shade.update_idletasks()
@@ -132,18 +129,16 @@ class DominoOverlay:
         self._style(self.catch_hwnd, click_through=False)
         self._style(self.shade_hwnd, click_through=True)
         self.forwarded = None
-        self._middle = False  # (a middle press handed to Domino: the catcher click-through until it's up)
-        self._job = root.after(1, self._tick)  # (not at once: the caller gets the overlay first)
+        self._middle = False  # a middle press handed to Domino: the catcher is click-through until it's up
+        self._job = root.after(1, self._tick)  # later, so the caller gets the overlay first
 
     # --- the mouse while drawing: from the catcher to what draws ---
     FORWARD = ("ButtonPress-1", "ButtonPress-2", "ButtonPress-3", "ButtonRelease-1", "ButtonRelease-2",
                "ButtonRelease-3", "Motion")
 
     def forward_to(self, widget, wheel=None, pressed=None):
-        """The catcher's mouse goes on to widget as if it happened there (drags as usual); its pointer copies
-        widget's. wheel(e): the wheel; pressed(): before each press. DOUBLE CLICKS made here by hand: Tk never
-        sees one in passed-on presses (the catcher's own events sit between them), so a quick second left / right
-        press goes to widget.forwarded_double(e) instead (user 2026-11-06: double right-click did nothing)."""
+        """Sends the catcher's mouse to widget as if it happened there; wheel(e) and pressed() before each press. Double
+        clicks are made here, as Tk never sees them (user 2026-11-06)."""
         self.forwarded = widget
         self._click = None
         m = self.mouse
@@ -153,20 +148,20 @@ class DominoOverlay:
             if m.cget("cursor") != (cur or "crosshair"):
                 m.configure(cursor=cur or "crosshair")
 
-        # (every pointer change of widget shows at once, not only on the next mouse event: after a let go, undo,
-        # Delete the pointer seen is the catcher's, hunt 2026-11-21; OverlayRoll.set_cursor)
+        # the pointer copies widget's at once (else the catcher's shows after a let go); widget's set_cursor calls
+        # cursor_out
         widget.cursor_out = copy_cursor
 
         def send(e, seq):
-            if seq == "ButtonPress-2" and system.WINDOWS:  # (Domino's own middle button: its pan, user 2026-11-18)
+            if seq == "ButtonPress-2" and system.WINDOWS:  # Domino's middle button: its pan (user 2026-11-18)
                 if not self._middle:
                     self.pass_middle()
                 return "break"
             if seq == "ButtonRelease-2" and self._middle:
-                if self._middle == "letting go":  # (our own release: Tk let the mouse go, now the press for Domino)
+                if self._middle == "letting go":  # our own release: Tk let go, so the press now goes to Domino
                     self._middle = True
                     self._press_middle(True)
-                elif self._middle == "tap":  # (the quick tap's own release: Tk let go, Domino gets a whole click)
+                elif self._middle == "tap":  # quick tap's release: Domino gets the whole click
                     self._middle = True
                     self._press_middle(True)
                     self._press_middle(False)
@@ -192,18 +187,13 @@ class DominoOverlay:
     MIDDLE_WAIT_S = 0.5
 
     def pass_middle(self):
-        """A middle press on the catcher goes to Domino (user 2026-11-18: its middle-drag pan while drawing): the
-        catcher lets the mouse go and turns click-through, the press is made again for Windows, so Domino gets
-        it and keeps the drag + release; the catcher takes the mouse back once the middle button is up (_tick).
-        Tk holds the mouse for the catcher while its button is down, and Windows sends a press to whoever holds it
-        when the press is MADE: so first a release (Tk lets go when it gets it), then the press (send() above).
-        (Measured 2026-11-18 on our Domino copy, real mouse: press-only went back to the catcher.)"""
+        """Hands a middle press to Domino (user 2026-11-18); a press alone went back to the catcher, so release
+        first."""
         import time
         self._middle_at = time.monotonic()
         self._style(self.catch_hwnd, click_through=True)
-        if not self._middle_down():  # (a QUICK TAP: the real button already up before we got to its press; its own
-            # release comes next: then Domino gets press + release, never a press alone; hunt 2026-11-18, live:
-            # a release made after it never came back to Tk, Domino stayed panning)
+        if not self._middle_down():  # quick tap: the button was already up, so Domino gets press + release, never a
+            # press alone
             self._middle = "tap"
             return
         self._middle = "letting go"
@@ -220,8 +210,8 @@ class DominoOverlay:
         return bool(ctypes.windll.user32.GetAsyncKeyState(0x04) & 0x8000)  # VK_MBUTTON
 
     def middle_done(self):
-        """The middle button is up again: the catcher takes the mouse back (while drawing). Our release never came
-        back to Tk (MIDDLE_WAIT_S): given up, the catcher back too (never left click-through)."""
+        """Middle button up: the catcher takes the mouse back while drawing, also when Tk's release never came
+        (MIDDLE_WAIT_S)."""
         import time
         if self._middle in ("letting go", "tap") and time.monotonic() - self._middle_at > self.MIDDLE_WAIT_S:
             self._middle = True
@@ -233,8 +223,8 @@ class DominoOverlay:
                     self.after_middle()
 
     def _doubled(self, e):
-        """This press and the one before: the same button, quick and close enough for Windows' double click (a 3rd
-        quick one counts again, like Tk: the piano roll pairs right clicks itself)."""
+        """True if this press and the one before are a double click (Windows' time and distance; a 3rd press counts
+        again)."""
         ms, near = double_click()
         last, self._click = self._click, (e.num, e.time, e.x_root, e.y_root)
         return bool(last) and last[0] == e.num and 0 <= e.time - last[1] <= ms and \
@@ -253,13 +243,13 @@ class DominoOverlay:
         import ctypes
         u = ctypes.windll.user32
         ex = u.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
-        ex |= 0x80000 | 0x80 | 0x8000000  # layered, tool window (no taskbar button), never activated
-        ex = ex | 0x20 if click_through else ex & ~0x20  # WS_EX_TRANSPARENT = clicks go through
+        ex |= 0x80000 | 0x80 | 0x8000000  # layered, tool window, never activated
+        ex = ex | 0x20 if click_through else ex & ~0x20  # WS_EX_TRANSPARENT: clicks go through
         u.SetWindowLongW(hwnd, -20, ex)
 
     def _keep_above(self):
-        """Right above Domino in the stack: in front of it, behind whatever is in front of it; the mouse
-        catcher (while drawing) right above the overlay."""
+        """Stacks our windows right above Domino; while drawing, the catcher sits right above the overlay, under the
+        floating bar."""
         import ctypes
         from files.system import wintypes as W
         u = ctypes.windll.user32
@@ -277,8 +267,8 @@ class DominoOverlay:
             now.append(h)
             h = u.GetWindow(h, 3)
         if now != want:
-            # (GWL_HWNDPARENT owning put it BEHIND Domino in the 11-04 test, so the stack is kept by hand)
-            for w in reversed(want):  # top-most first: each goes under the window above Domino
+            # an owner window put it behind Domino, so the stack is set by hand
+            for w in reversed(want):  # top-most first; each goes under the one before
                 u.SetWindowPos(w, above or 0, 0, 0, 0, 0, 0x13)  # no move / size / activate
                 above = w
 
@@ -288,7 +278,7 @@ class DominoOverlay:
         self.drawing = bool(on)
         if self.drawing and self._last is not None:
             self.catch.deiconify()
-            self._style(self.catch_hwnd, click_through=self._middle)  # (Domino's middle drag goes on)
+            self._style(self.catch_hwnd, click_through=self._middle)  # keeps Domino's middle drag going
         else:
             self.catch.withdraw()
         self._place()
@@ -301,8 +291,8 @@ class DominoOverlay:
         return round(d.build.keys_w * v.scale)
 
     def set_keys(self, on):
-        """On = both windows reach left over Domino's keyboard too (picking Glissando keys there, user 2026-11-06);
-        the canvas then starts at the keyboard's left edge. Returns the pixels reached over."""
+        """On: both windows reach over Domino's keyboard too (Glissando keys, user 2026-11-06); returns the pixels
+        reached."""
         px = self.keyboard_px() if on else 0
         if px != self.keys_px:
             self.keys_px = px
@@ -329,20 +319,18 @@ class DominoOverlay:
         self._set_state(reason)
 
     def _place(self):
-        """Both windows exactly over the grid (the catcher only while drawing); + the keyboard while keys_px."""
+        """Puts both windows over the grid (the catcher only while drawing), plus the keyboard when keys_px."""
         if self.view is None or self._last is None:
             return
         g = self.view.grid
         x0 = g[0] - self.keys_px
         w, h = max(1, g[2] - x0), max(1, g[3] - g[1])
         spot = f"{w}x{h}+{x0}+{g[1]}"
-        # THE OVERLAY WINDOW STAYS PUT (user's video 2026-11-21: a see-through window RESIZED shows black until
-        # painted = black blocks while Domino's event list edge was dragged): it covers Domino's whole monitor
-        # (re-sized only when that changes) and only the canvas moves inside it. The catcher (1/255) stays sized
-        # to the grid: its black never shows and the mouse goes to the grid only.
+        # stays put: resized, it shows black until painted (user 2026-11-21); it covers Domino's whole monitor
+        # resized only when the monitor changes; only the canvas moves inside. Catcher stays grid-sized: mouse reaches
+        # only the grid.
         host = self._screen_of((x0, g[1], x0 + w, g[1] + h))
-        # (update_idletasks at once: else the z-order SetWindowPos made Tk forget a move, the catcher stayed over
-        # Domino's keyboard after picking Glissando keys there; same as the bar's GOTCHA)
+        # update now: SetWindowPos otherwise makes Tk forget a move
         if host != self._host:
             self._host = host
             self.win.geometry(f"{host[2] - host[0]}x{host[3] - host[1]}+{host[0]}+{host[1]}")
@@ -354,8 +342,7 @@ class DominoOverlay:
         self._place_shade()
 
     def shade_row(self, span):
-        """span = (top, bottom) in canvas pixels: that row shaded over Domino's grid (the held piano key's); None =
-        none."""
+        """span: (top, bottom) canvas pixels of the row to shade; None = none."""
         if span != self.shade_span:
             self.shade_span = span
             self._place_shade()
@@ -380,7 +367,7 @@ class DominoOverlay:
                 self.shade.update_idletasks()
         except tk.TclError:
             return
-        self._shade_at = at  # (put right under the overlay by the next tick's _keep_above)
+        self._shade_at = at  # _keep_above puts it under the overlay on the next tick
 
     def _painted(self):
         try:
@@ -391,7 +378,7 @@ class DominoOverlay:
             pass
 
     def _screen_of(self, r):
-        """(left, top, right, bottom) of the monitor holding most of screen rect r, grown to hold all of r."""
+        """(left, top, right, bottom) of the monitor holding most of rect r, grown to hold all of r."""
         import ctypes
         from files.system import wintypes as W
 
@@ -431,12 +418,12 @@ class DominoOverlay:
                 return self._hide(why)
             if self.domino is None or d.pid != self.domino.pid:
                 if self.domino is not None and self.may_switch and not self.may_switch(self.domino, d):
-                    self._found_at = self._clock - FIND_MS + 100  # (asked again soon)
+                    self._found_at = self._clock - FIND_MS + 100  # look again in 100 ms
                 else:
                     self.domino = d
         v, why = dv.view(self.domino)
         if v is None:
-            if why == "busy":  # Domino mid-change: keep what's shown, the next tick reads again
+            if why == "busy":  # Domino busy: keep what's shown; the next tick reads again
                 return
             if why == "closed":
                 self.domino.close()
@@ -448,8 +435,7 @@ class DominoOverlay:
             self._last = self.view = v
             self._place()
             if first:
-                # (shown again = Windows shows it BLACK until Tk has painted it (seen in the user's video,
-                # 2026-11-21): shown fully see-through first, made visible once painted)
+                # shown see-through first: Windows shows it black until Tk paints it (user 2026-11-21)
                 self.win.attributes("-alpha", 0.0)
                 self.win.deiconify()
                 self.root.after(SHOW_AFTER_MS, self._painted)

@@ -20,13 +20,13 @@ EPS = 1e-9
 
 
 def crossings(path, a, b, whole_line=False):
-    """Where the polyline path ((N, 2) points) crosses the segment a-b, in path order: [(point, s along a-b)].
-    whole_line: the infinite line through a and b instead (s may then be outside 0..1)."""
+    """Path (N, 2) points and segment a-b -> [(point, s along a-b)] in path order; whole_line: the infinite line
+    instead."""
     return [(pt, s) for pt, s, _, _ in _crossings(path, a, b, whole_line)]
 
 
 def _crossings(path, a, b, whole_line):
-    """crossings, each with the piece of the path it's on and how far along that piece: (point, s, piece, t)."""
+    """Like crossings, plus the path piece index and t along it: (point, s, piece, t)."""
     p = np.asarray(path, float).reshape(-1, 2)
     if len(p) < 2:
         return []
@@ -37,10 +37,10 @@ def _crossings(path, a, b, whole_line):
     ok = np.abs(den) > EPS
     den = np.where(ok, den, 1)
     w = a - q
-    t = (w[:, 0] * d[1] - w[:, 1] * d[0]) / den  # along the path's piece
-    s = (w[:, 0] * r[:, 1] - w[:, 1] * r[:, 0]) / den  # along a-b
+    t = (w[:, 0] * d[1] - w[:, 1] * d[0]) / den  # 0..1 along the path's piece
+    s = (w[:, 0] * r[:, 1] - w[:, 1] * r[:, 0]) / den  # 0..1 along a-b
     hit = ok & (t >= -EPS) & (t < 1 - EPS) & (whole_line | ((s >= -EPS) & (s <= 1 + EPS)))
-    if len(p) >= 2:  # (the very last point counts too)
+    if len(p) >= 2:  # the path's last point counts too
         hit[-1] |= ok[-1] & (abs(t[-1] - 1) <= EPS) & (whole_line | ((s[-1] >= -EPS) & (s[-1] <= 1 + EPS)))
     out = []
     for j in np.flatnonzero(hit):
@@ -51,7 +51,7 @@ def _crossings(path, a, b, whole_line):
 
 
 def cut_pieces(path, a, b):
-    """The polyline cut wherever it crosses the segment a-b: a list of polylines (lists of points)."""
+    """The polyline cut where it crosses segment a-b -> list of polylines."""
     p = [tuple(map(float, pt)) for pt in path]
     if len(p) < 2:
         return [p]
@@ -69,7 +69,7 @@ def cut_pieces(path, a, b):
             if EPS < t < 1 - EPS and -EPS <= s <= 1 + EPS:
                 cuts.append(t)
             elif abs(t - 1) <= EPS and -EPS <= s <= 1 + EPS and q1 != p[-1]:
-                cuts.append(1.0)  # (right on a point: cut there)
+                cuts.append(1.0)  # a point exactly on the line: cut there
         for t in cuts:
             pt = tuple(q + r * t)
             cur.append(pt)
@@ -84,20 +84,18 @@ def cut_pieces(path, a, b):
 
 
 def exact(st):
-    """Is the stroke cut as itself (a curve into curves, an arc into arcs, a polyline into polylines) rather than
-    as the points it's drawn with? Not with formulas (they're laid along the whole stroke), not an ellipse or a
-    freehand stroke made perfect."""
+    """Stroke cut as itself (curves, arcs, polylines), not as its drawn points: no formulas, ellipses or freehand made
+    perfect."""
     return st["kind"] in ("curve", "arc", "poly") and not has_formula(st) and not st.get("smooth")
 
 
 def curve_cuts(pts, a, b):
-    """Where a curve stroke (bezier.py points) crosses the line through a-b, found on the points it's drawn with,
-    then exactly on the curve: [(u = segment + how far along it, point, s along a-b)]."""
+    """Crossings of a curve's points with line a-b: [(u, point, s along a-b)], found exactly on the curve."""
     d = np.asarray(b, float) - np.asarray(a, float)
     a = np.asarray(a, float)
     segs = segments(pts)
 
-    def f(sg, t):  # (which side of the line, and how far)
+    def f(sg, t):  # signed: side of the line times distance
         x, y = seg_point(*segs[sg], t)
         return d[0] * (y - a[1]) - d[1] * (x - a[0])
     out = []
@@ -105,7 +103,7 @@ def curve_cuts(pts, a, b):
         sg, i = divmod(j, CURVE_STEPS)
         lo, hi = i / CURVE_STEPS, (i + 1) / CURVE_STEPS
         flo, fhi = f(sg, lo), f(sg, hi)
-        if flo == 0 or fhi == 0 or flo * fhi > 0:  # (right on a drawn point, or only touching it): there
+        if flo == 0 or fhi == 0 or flo * fhi > 0:  # a drawn point on the line, or a mere touch: use that point
             lo = hi = lo if flo == 0 else hi if fhi == 0 else lo + (hi - lo) * min(1.0, max(0.0, t))
         for _ in range(60):
             if hi - lo < 1e-14:
@@ -122,20 +120,19 @@ def curve_cuts(pts, a, b):
 
 
 def curve_pieces(st, us):
-    """A curve stroke cut at these spots along it (u = segment + how far along it) -> its pieces, each a curve of
-    the same shape (bezier.split), corners kept."""
+    """Curve cut at spots us (u values) -> its curve pieces, corners kept."""
     nseg = len(segments(st["pts"]))
     us = sorted({round(u, 12) for u in us if 1e-9 < u < nseg - 1e-9})
     at_anchor = [u for u in us if abs(u - round(u)) < 1e-9]
     splits = [u for u in us if u not in at_anchor]
     pts = [list(p) for p in st["pts"]]
     done = {}
-    for u in reversed(splits):  # (the last first: the earlier segments stay as they were)
+    for u in reversed(splits):  # last first, so earlier segment indexes stay valid
         sg = int(u)
         pts = split(pts, sg, (u - sg) / done.get(sg, 1.0))
         done[sg] = u - sg
 
-    def anchor(u):  # (an anchor's number once split: one there already, or the new one)
+    def anchor(u):  # anchor's index after the splits (an existing one or a new one)
         return round(u) + sum(x < u for x in splits) if u not in splits else int(u) + 1 + sum(x < u for x in splits)
     ends = [0] + [anchor(u) for u in us] + [anchor_count(pts) - 1]
     sharp = [anchor(m) for m in st.get("sharp", ())]
@@ -149,8 +146,8 @@ def curve_pieces(st, us):
 
 
 def joined_curve(c0, c1):
-    """Two curve pieces where c0 ends and c1 starts (a closed curve's last and first pieces) made one; that anchor a
-    corner unless its handles lie on a line through it."""
+    """Joins two curve pieces (a closed curve's last and first) into one; the join is a corner unless the handles line
+    up."""
     n = anchor_count(c0["pts"]) - 1
     pts = c0["pts"] + c1["pts"][1:]
     p, h0, h1 = (np.asarray(pts[k], float) for k in (3 * n, 3 * n - 1, 3 * n + 1))
@@ -161,7 +158,7 @@ def joined_curve(c0, c1):
 
 
 def side(pts, a, b):
-    """Which side of the line a-b the points lie on (+1 / -1): the point furthest from it decides; 0 = on it."""
+    """+1 / -1: side of line a-b (the farthest point decides); 0 = on it."""
     p = np.asarray(pts, float).reshape(-1, 2)
     d = np.asarray(b, float) - np.asarray(a, float)
     c = d[0] * (p[:, 1] - a[1]) - d[1] * (p[:, 0] - a[0])
@@ -170,7 +167,7 @@ def side(pts, a, b):
 
 
 def inside(polys, pt):
-    """Is pt inside the drawing (even-odd: how many times a ray to the right crosses its strokes)?"""
+    """Is pt inside the drawing (even-odd rule over its strokes)?"""
     x, y = pt
     n = 0
     for poly in polys:
@@ -189,11 +186,10 @@ def is_closed(poly):
 
 
 def stroke_pieces(st, poly, a, b, us=None):
-    """One stroke (poly = its stroke_points) cut where it crosses the segment a-b -> its pieces (strokes without
-    role / colour). us: a curve cut as itself, at these spots (curve_cuts' u). Closed: its last and first pieces
-    are one."""
-    return [pen_kept(st, p) for p in _stroke_pieces(st, poly, a, b, us)]  # (each piece keeps a wide pen: hunt
-    # 2026-11-19, a sliced live shape's halves went thin once edited)
+    """One stroke cut at segment a-b (us: curve cut spots) -> its pieces without role or colour; closed: first and last
+    pieces joined."""
+    return [pen_kept(st, p) for p in _stroke_pieces(st, poly, a, b, us)]  # each piece keeps its wide pen (else halves
+    # go thin once edited)
 
 
 def _stroke_pieces(st, poly, a, b, us):
@@ -206,7 +202,7 @@ def _stroke_pieces(st, poly, a, b, us):
     pieces = cut_pieces(st["pts"] if st["kind"] == "poly" and exact(st) else poly, a, b)
     if joins and len(pieces) > 1:
         pieces = [pieces[-1] + pieces[0][1:]] + pieces[1:-1]
-    if st["kind"] == "arc" and exact(st):  # (an arc's piece is an arc: its ends and a point between)
+    if st["kind"] == "arc" and exact(st):  # an arc's piece stays an arc: both ends and a middle point
         return [{"kind": "arc", "pts": [list(p[0]), list(p[len(p) // 2]), list(p[-1])], "k": st.get("k", 1.0)}
                 if len(p) > 2 else {"kind": "poly", "pts": [list(pt) for pt in p]} for p in pieces]
     keep = {k: st[k] for k in ("free", "k") if k in st and st["kind"] == "poly" and exact(st)}
@@ -214,11 +210,8 @@ def _stroke_pieces(st, poly, a, b, us):
 
 
 def slice_stroke(st, a, b, slack=0.0):
-    """The drawer's Slice: one stroke cut along the segment a-b -> its pieces (keeping its role, colour and layer),
-    or None when it isn't cut. A closed stroke (circle, square...) is cut only when the segment goes all the way
-    across it (user, like the piano roll); an open one wherever the segment crosses it (not at its own ends).
-    slack: how far past its ends (board units) the segment still counts, for a curve (an end stuck onto the
-    points it's drawn with lies a hair off the curve itself)."""
+    """One stroke cut along a-b -> its pieces (role, colour, layer kept), or None. Closed: only when a-b crosses all the
+    way across (user). slack: board units past its ends (curves)."""
     poly = stroke_points(st)
     if len(poly) < 2:
         return None
@@ -226,7 +219,7 @@ def slice_stroke(st, a, b, slack=0.0):
     length = np.hypot(*(b - a))
     if length < EPS:
         return None
-    far = 1e-6 + slack / length  # (in s along a-b)
+    far = 1e-6 + slack / length  # tolerance, in s along a-b
     closed = is_closed(poly)
     if closed:
         got = crossings(poly, a, b, whole_line=True)
@@ -244,15 +237,14 @@ def slice_stroke(st, a, b, slack=0.0):
     if len(pieces) < 2:
         return None
     keep = {k: copy.deepcopy(st[k]) for k in ("role", "colour", "layer") if k in st}
-    for p in pieces:  # (plain numbers, like drawn points)
+    for p in pieces:  # plain floats, like drawn points
         p["pts"] = [[float(u), float(v)] for u, v in p["pts"]]
     return [dict(keep, **p) for p in pieces]
 
 
 def slice_custom(sh, a, b, ppq):
-    """A custom shape cut along the segment a-b (beats, keys) -> its two halves, or None when the segment doesn't
-    go all the way across it (or misses it). A spam gate Range is shared out: each half gets its part of it. Glue
-    boxes are left as they were: the caller moves them (glue.for_part)."""
+    """Custom shape cut along a-b (beats, keys) -> its two halves, or None when a-b doesn't cross all the way across. A
+    spam gate Range is shared out between the halves. Glue boxes stay: the caller moves them."""
     to_uv = frame_to_uv(sh["pts"])
     if to_uv is None:
         return None
@@ -264,20 +256,21 @@ def slice_custom(sh, a, b, ppq):
     for n, (st, poly) in enumerate(zip(sh["strokes"], polys)):
         got = crossings(poly, a, b, whole_line=True)
         if any(s < -1e-6 or s > 1 + 1e-6 for _, s in got):
-            return None  # (the line crosses the shape past the segment's end: not all the way across)
-        if st["kind"] == "curve" and exact(st):  # (where it really crosses: the halves keep the curve)
+            return None  # line passes beyond a-b's end: not all the way across
+        if st["kind"] == "curve" and exact(st):  # exact crossing points, so curve halves stay curves
             cuts[n] = curve_cuts(st["pts"], a, b)
             got = [(pt, s) for _, pt, s in cuts[n]]
         each[n] = [s for _, s in got]
-        for pt, s in got:  # (the cut lines end exactly where the pieces do: a hair's gap left Overlaps cancel out
-            at.setdefault(round(s, 9), [float(x) for x in pt])  # off filling nothing, its loops open)
+        for pt, s in got:  # cut-line ends match the pieces exactly (a hair's gap, with Overlaps cancel out off, fills
+        # nothing and opens its loops)
+            at.setdefault(round(s, 9), [float(x) for x in pt])
     if sum(map(len, each.values())) < 2:
         return None
     amap = shape_areas(sh)
     groups = [list(range(len(polys)))]
     if sh.get("union") and sh.get("fill") in ("fill", "spam") and not has_areas(sh):
-        # (Overlaps cancel out off: each closed stroke closed along the cut by lines of its own, so its pieces stay
-        # a loop like the whole's; one lid for all left the inner ones lines ending on a line = notes of their own)
+        # Overlaps cancel out off: each closed stroke its own cut lines (else not loops; one shared lid makes extra
+        # notes).
         groups = [[n] for n, p in enumerate(polys) if is_closed(p) and "role" not in sh["strokes"][n]]
         rest = [n for n in range(len(polys)) if [n] not in groups]
         groups += [rest] if rest else []
@@ -292,18 +285,18 @@ def slice_custom(sh, a, b, ppq):
             line = {"kind": "poly", "pts": [list(at[s0]), list(at[s1])]}
             if inside(mine, mid) or (len(groups) == 1 and sh.get("union")
                                      and filled_uv(sh, [mid[0]], [mid[1]])[0]):
-                # (Overlaps cancel out off: the bands even-odd leaves out are filled too, so they need their edge)
+                # Overlaps cancel out off: filled bands even-odd leaves out still need their edge.
                 pass
             elif len(groups) == 1 and amap is not None and int(amap.cell([mid[0]], [mid[1]])[0]) not in (-1, amap.outside()):
-                # (a closed-in area even-odd leaves out: closed by a fill line, so its colour stays in it, user
-                # 2026-10-17; a plain line there doubled notes where the cut lines' ends meet)
+                # closed-in area: closed by a fill line so its colour stays in it (user 2026-10-17); a plain line
+                # doubled notes where cut ends meet.
                 line["role"] = "cut"
             else:
                 last = None
                 continue
             if last is not None and last.get("role") == line.get("role"):
-                # (one line on from the last: ends meeting doubled notes; a point at every crossing it passes, or
-                # the faces where other lines end on it got lost)
+                # extend the last same-role line (separate lines double notes where ends meet); a point per crossing
+                # keeps faces.
                 last["pts"].append(line["pts"][-1])
             else:
                 cut_lines.append(line)
@@ -314,7 +307,7 @@ def slice_custom(sh, a, b, ppq):
         keep = {k: st[k] for k in ("role", "colour") if k in st}
         ends = np.array(list(at.values()), float).reshape(-1, 2)
         for piece in pieces:
-            for i in (0, -1):  # (a curve split at a crossing ends a hair off the point found: onto it)
+            for i in (0, -1):  # snap a curve piece's end onto the crossing point it was split at (a hair off otherwise)
                 d = np.hypot(*(ends - piece["pts"][i]).T)
                 if len(d) and d.min() < 1e-6:
                     piece["pts"][i] = list(ends[int(np.argmin(d))])
@@ -340,7 +333,7 @@ def slice_custom(sh, a, b, ppq):
 
 
 def clip_segment(a, b, box):
-    """The part of the segment a-b inside box (b0, p0, b1, p1 in any order), or None."""
+    """The part of segment a-b inside box (any corner order), or None."""
     lo = np.array([min(box[0], box[2]), min(box[1], box[3])], float)
     hi = np.array([max(box[0], box[2]), max(box[1], box[3])], float)
     a, b = np.asarray(a, float), np.asarray(b, float)
@@ -359,8 +352,7 @@ def clip_segment(a, b, box):
 
 
 def open_end(notes, end, ppq):
-    """True if the Slice tool's line end (beat, key) is in empty space: on the key rows it touches, it's before the
-    row's first note or after its last end (or the row is empty)."""
+    """True if the line end (beat, key) is in empty space on its key rows (or its row is empty)."""
     t, k = end[0] * ppq, end[1]
     for r in range(int(np.floor(k - 0.5 + EPS)), int(np.floor(k + 0.5 + EPS)) + 1):
         if abs(r - k) > 0.5 + EPS:
@@ -372,43 +364,37 @@ def open_end(notes, end, ppq):
 
 
 def slice_notes(sh, notes, tracks, a, b, ppq, box=None, seen=None):
-    """Pasted notes (a custom shape holding notes, custom.py) cut by the Slice tool along a-b (beats, keys), by time
-    (user, 2026-10-10: it needn't go all the way across): on each key row the line crosses, the notes before the
-    spot it crosses at go to a new shape (user), a note sounding there cut in two at that tick; rows it doesn't cross
-    stay whole with the notes after it. notes: its (start, end, key, velocity) notes as they sound now (rows above
-    the top key too), tracks: each one's track. -> (the two halves, each a pasted-notes shape around its own notes
-    with sh's other settings, or None: the line touches no note's row between its first note and last end, or one
-    side would be empty; crossed: the line went over the notes' box, for the status line). A flat line cuts by key
-    instead: flat_cut (box, seen: its kept Select box and the piano roll's key count)."""
+    """Pasted notes cut by time along a-b (beats, keys) -> (halves, crossed): two pasted-notes shapes, or None when no
+    crossed row has notes on both sides; crossed = the line touched the notes' box (user 2026-10-10: needn't cross all
+    the way)."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     dk = b[1] - a[1]
     if not len(notes):
         return None, False
     notes = np.asarray(notes, np.int64)[:, :4]
-    if abs(dk) < EPS:  # (a flat line runs between key rows: it crosses none)
+    if abs(dk) < EPS:  # a flat line lies between key rows and crosses none: flat_cut instead
         return flat_cut(sh, notes, tracks, a, b, ppq, box, seen)
     lo, hi, keys = notes[:, 0], notes[:, 1], notes[:, 2]
     t0, t1, k0, k1 = int(lo.min()), int(hi.max()), int(keys.min()), int(keys.max())
     if (max(a[0], b[0]) * ppq <= t0 or min(a[0], b[0]) * ppq >= t1 or max(a[1], b[1]) < k0
-            or min(a[1], b[1]) > k1):  # (nowhere near them: quick, a paste can be millions of notes)
+            or min(a[1], b[1]) > k1):  # quick out: a paste can hold millions of notes
         return None, False
-    base = min(0, k0)  # (rows under key 0 kept, "Keep notes made there": counted from the lowest)
+    base = min(0, k0)  # rows below key 0 count too (Keep notes made there)
     rows = np.arange(base, k1 + 1)
-    s = (rows - a[1]) / dk  # (where along a-b it crosses each row's middle)
+    s = (rows - a[1]) / dk  # s along a-b where the line crosses each row's middle
     row_on = (s >= -EPS) & (s <= 1 + EPS)
     row_x = np.round((a[0] + (b[0] - a[0]) * s) * ppq).astype(np.int64)
     inside = row_on[k0 - base:] & (row_x[k0 - base:] > t0) & (row_x[k0 - base:] < t1)
     crossed = bool(inside.any())
     on, x = row_on[keys - base], row_x[keys - base]
-    # (it has to go through a note or between a row's notes somewhere: a note starting before it on the row, and one
-    # ending after it)
+    # some row needs a note starting before the line and one ending after it
     early = np.bincount(keys[on & (lo < x)] - base, minlength=k1 + 1 - base) > 0
     late = np.bincount(keys[on & (hi > x)] - base, minlength=k1 + 1 - base) > 0
     if not (early & late).any():
         return None, crossed
     tracks = np.zeros(len(notes), np.int64) if tracks is None else np.asarray(tracks, np.int64)
-    # rows past an end in empty space (user, 2026-10-12): each note goes to the side of the line carried on, by its
-    # middle, never cut. Past an end inside the notes (cutting a corner off): they stay whole after it.
+    # notes past an end in empty space go by their middle, never cut (user 2026-10-12); past an end among notes they
+    # stay whole.
     sk = s[keys - base]
     past = ~on & (((sk < 0) & open_end(notes, a, ppq)) | ((sk > 1) & open_end(notes, b, ppq)))
     side = past & (lo + hi < 2 * x)
@@ -416,42 +402,37 @@ def slice_notes(sh, notes, tracks, a, b, ppq, box=None, seen=None):
     cols = notes[:, 3], tracks
     return _halves(sh, [np.column_stack([s0, s1 - s0, keys, *cols])[keep] for keep, s0, s1 in
                         ((rest, np.where(on, np.maximum(lo, x), lo), hi),
-                         (before, lo, np.where(on, np.minimum(hi, x), hi)))],  # (past an end: whole, never cut)
+                         (before, lo, np.where(on, np.minimum(hi, x), hi)))],
                    ppq), crossed
 
 
 def flat_cut(sh, notes, tracks, a, b, ppq, box=None, seen=None):
-    """slice_notes with a flat line (user, 2026-10-18): the notes above it, only within its length, go to a new shape;
-    the rest (left, right and below) stays one piece; a note across one of its ends is cut in two at that tick.
-    Only cut with notes on both sides of it there: rows past the top key (seen) don't count, a kept Select box
-    (b0, p0, b1, p1) = only the rows inside it. notes: int (start, end, key, velocity). -> (halves or None,
-    crossed: it touched the notes' box)."""
+    """Flat line (user 2026-10-18): notes above it within its length go to a new shape, the rest stays; a note across an
+    end is cut there. -> (halves or None, crossed)"""
     tracks = np.zeros(len(notes), np.int64) if tracks is None else np.asarray(tracks, np.int64)
     lo, hi, keys = notes[:, 0], notes[:, 1], notes[:, 2]
     ta, tb = sorted((int(round(a[0] * ppq)), int(round(b[0] * ppq))))
-    if ta >= tb:  # (a drag that snapped to one spot: no line)
+    if ta >= tb:  # a drag snapped to one spot: no line
         return None, False
     k = a[1]
     crossed = bool(ta < hi.max() and tb > lo.min() and keys.min() - 0.5 - EPS <= k <= keys.max() + 0.5 + EPS)
-    along = (lo < tb) & (hi > ta)  # (sounding somewhere along it)
+    along = (lo < tb) & (hi > ta)  # sounding somewhere along the line
     if box is not None:
         along &= (keys > min(box[1], box[3])) & (keys < max(box[1], box[3]))
     up = along & (keys > k + EPS)
     shown = keys < seen if seen else True
     if not (up & shown).any() or not (along & ~up & shown).any():
-        return None, crossed  # (nothing to see on one side of it there; nothing left behind: _halves)
+        return None, crossed  # nothing on one side: no cut
     cols = keys, notes[:, 3], tracks
     stay = [np.column_stack([lo, hi - lo, *cols])[~up]]
     for keep, s0, s1 in ((up & (lo < ta), lo, np.minimum(hi, ta)), (up & (hi > tb), np.maximum(lo, tb), hi)):
-        stay.append(np.column_stack([s0, s1 - s0, *cols])[keep])  # (the bits of notes sticking out past its ends)
+        stay.append(np.column_stack([s0, s1 - s0, *cols])[keep])  # parts of notes sticking out past its ends stay
     s0, s1 = np.maximum(lo, ta), np.minimum(hi, tb)
     return _halves(sh, [np.concatenate(stay), np.column_stack([s0, s1 - s0, *cols])[up]], ppq), crossed
 
 
 def laid_part(half, whole, tracks):
-    """A piece of a paste laid on tracks (sh["into"]: one entry per colour = per pasted track, in track order) keeps
-    only its own tracks' entries (hunt 2026-11-01: a piece without the first track had every note one row up, its
-    colours counted from its own first track)."""
+    """A paste piece keeps only its own tracks' colour entries (into lists, one per pasted track)."""
     into = half.get("into")
     if not isinstance(into, list) or not into:
         return
@@ -464,36 +445,36 @@ def laid_part(half, whole, tracks):
 
 
 def _halves(sh, parts, ppq):
-    """slice_notes' two pieces: each (start, length, key, velocity, track) array -> a pasted-notes shape with sh's
-    other settings, sharing its paste id. None if one is empty."""
+    """Each (start, length, key, velocity, track) part -> a pasted-notes shape with sh's other settings and the same
+    paste id; None if one part is empty."""
     if any(not len(n) for n in parts):
         return None
-    paste = sh.get("paste") or uuid.uuid4().hex[:12]  # (its tracks keep their channels across the pieces: render)
+    paste = sh.get("paste") or uuid.uuid4().hex[:12]  # tracks keep their channels across the pieces (render)
     from notes.gateflip import colours_back
-    mirrored = bool(colours_back(sh))  # (a gate flipped paste: the pieces keep its colours' channels)
+    mirrored = bool(colours_back(sh))  # gate-flipped paste: pieces keep its colour channels
     from notes.passengers import shared_out
-    rides = shared_out(sh, parts, ppq) if "cc" in sh else [None] * len(parts)  # (its CCs by time per track)
+    rides = shared_out(sh, parts, ppq) if "cc" in sh else [None] * len(parts)  # CCs split by time per track
     from notes.sustain import sustain_on
-    held = sustain_on(sh) or sh.get("held") is True  # (Sustain done in its notes: they keep their overlaps)
-    whole = np.unique(np.concatenate([np.asarray(n[:, 4], np.int64) for n in parts]))  # (its colours, in order)
+    held = sustain_on(sh) or sh.get("held") is True  # Sustain made in the notes: overlaps kept.
+    whole = np.unique(np.concatenate([np.asarray(n[:, 4], np.int64) for n in parts]))  # the colours (tracks) of all
+    # parts, in order
     out = []
     for n, cc in zip(parts, rides):
         half = {k: copy.deepcopy(v) for k, v in sh.items()
                 if k not in ("notes", "pts", "vel_env", "fx", "glue", "between", "gate_flip", "flip_colours", "unmerge",
                               "leftover_of", "cc", "sustain", "subtract", "extend", "recolour", "order", "off")}
-        # (pages / glue / a velocity line / a gate aware flip / Sustain / Gate subtract / Recolour: in its notes, as
-        # they sound (user 2026-10-23); a merge's notes cut: no Split back)
+        # those settings are baked into the notes as they sound (user 2026-10-23), not copied
         half.update(notes_shape(n, ppq, sh.get("name")), paste=paste)
         laid_part(half, whole, n[:, 4])
         if held:
             half["held"] = True
         if cc:
             half["cc"] = cc
-        if "unmerge" in sh:  # (no Split back any more: not called "Merged notes", hunt)
+        if "unmerge" in sh:  # a merge's halves don't Split back: plain name, not "Merged notes"
             from files.lang import tr
             half["name"] = tr("join_split.plain_name", name=sh.get("name") or "")
             from notes.loaded import held_extract
-            ex = held_extract(sh)  # (its parts' Extracts: taken over, their notes stay out of the loaded MIDI)
+            ex = held_extract(sh)  # take over the parts' Extracts (their notes stay out of the loaded MIDI)
             if ex:
                 half["extract"] = ex
         if mirrored:
@@ -507,9 +488,8 @@ def _halves(sh, parts, ppq):
 # ---------------------------------------------------------------- cookie cutter (user, 2026-10-12)
 
 def cutter_loops(sh):
-    """The closed loops (beat, key arrays) that make a shape's inside, for "Cut with this shape": a custom shape's
-    filled loops (as Fill sees them), a closed polyline / curve / arc. [] = no inside (an open line, text, a picture,
-    pasted notes)."""
+    """Closed loops (beat, key arrays) making a shape's inside, for Cut with this shape; [] when none (open line, text,
+    picture, pasted notes)."""
     from notes.between import closed
     from notes.custom import fill_plan
     from notes.engine import cached_path

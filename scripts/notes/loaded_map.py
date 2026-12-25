@@ -18,8 +18,8 @@ import numpy as np
 
 from files.midi_scan import MOST_TICK
 
-MOST_ANCHORS = 1 << 24  # (a link's anchors: 16 M = 128 MB a side; a by-sound span gives one a tick)
-_known = {}  # (text -> array, the last few: undo steps share the very same texts)
+MOST_ANCHORS = 1 << 24  # anchors a link may hold (16 M = 128 MB a side; a by-sound span gives one a tick)
+_known = {}  # text -> array, the last few (undo steps share texts)
 _KNOWN_MOST = 64
 
 
@@ -31,7 +31,7 @@ def pack(a):
 
 
 def unpack(text):
-    """pack's text -> int64 array; None when it can't be read (damaged, too big)."""
+    """pack's text -> int64 array; None when unreadable or too big."""
     got = _known.get(text)
     if got is not None:
         return got
@@ -52,19 +52,18 @@ def unpack(text):
 
 
 def make_link(n, f):
-    """Anchors (n -> f) as a saved link."""
+    """anchors (n, f) -> saved link dict."""
     return {"n": pack(n), "f": pack(f)}
 
 
 def _good(n, f):
     return (n is not None and f is not None and len(n) == len(f) and len(n) >= 1 and int(n[0]) >= 0
             and bool(np.all(n[1:] > n[:-1])) and bool(np.all(f[1:] >= f[:-1])) and int(f[0]) >= 0
-            and int(n[-1]) <= MOST_TICK and int(f[-1]) <= MOST_TICK)  # (no tick past any MIDI's: a damaged file)
+            and int(n[-1]) <= MOST_TICK and int(f[-1]) <= MOST_TICK)  # damaged file: no tick past any MIDI's end
 
 
 def clean(raw):
-    """A project's / undo step's "loaded_map" as read -> the list of good links (a damaged one: all dropped, they
-    only work as a chain; None / anything else = [])."""
+    """saved loaded_map -> list of good links; a damaged one drops them all (they work only as a chain)."""
     if not isinstance(raw, list):
         return []
     out = []
@@ -77,13 +76,11 @@ def clean(raw):
     return out
 
 
-_chain = [((), [])]  # (the last map: (its texts, its arrays), set as one: the notes thread reads it too)
+_chain = [((), [])]  # last map as (texts, arrays), set in one step: the notes thread reads it too.
 
 
 def links(saved):
-    """app.loaded_map -> [(n, f)] int64 arrays, oldest first. The last map's arrays kept as one (33+ changes = more
-    texts than _known holds: every redraw unpacked them all again, and the drawing's kept bounds, compared by the
-    arrays themselves, were worked out again too: audit 2026-12-06)."""
+    """app.loaded_map -> [(n, f)] int64 arrays, oldest first; the last map is cached (redraws reuse it)."""
     key = tuple((ln["n"], ln["f"]) for ln in saved or ())
     had, got = _chain[0]
     if had != key:
@@ -93,11 +90,7 @@ def links(saved):
 
 
 def apply_link(n, f, ticks):
-    """ticks through one link: EXACTLY midi_scan.rewrite's map (Python + compiled): the anchor at or before the
-    tick (the first one for ticks before it), its own move; between two anchors that don't move alike, the same
-    share of the way, rint((t - n_i) * fd / gd) (the product in floats from the two exact numbers = the whole-number
-    product rounded once, never wrapping past 64 bits; then a float divide), never onto the
-    anchor before (then one tick on, when the next anchor leaves room). Past the last anchor: its move."""
+    """ticks through one link, exactly as midi_scan.rewrite (Python and compiled); floats avoid 64-bit wrap."""
     t = np.asarray(ticks, np.int64)
     i = np.maximum(np.searchsorted(n, t, "right") - 1, 0)
     ni, fi = n[i], f[i]
@@ -113,8 +106,7 @@ def apply_link(n, f, ticks):
 
 
 def map_ticks(chain, ticks):
-    """File ticks -> where they're SHOWN (and exported): every link in turn (chain = links()). Scalar in = int out.
-    No links = the ticks as they are."""
+    """file ticks -> shown ticks through every link in turn; scalar in = int out."""
     scalar = np.ndim(ticks) == 0
     t = np.asarray(ticks, np.int64)
     for n, f in chain:
@@ -125,15 +117,14 @@ def map_ticks(chain, ticks):
 
 
 def changed_spans(chain):
-    """[(a, b)] SHOWN ticks (after the whole chain) where some link doesn't just shift the ticks (stretched,
-    squeezed, by sound, dense): the bars a change made. Sorted, joined."""
+    """[(a, b)] shown spans where a link does more than shift ticks; sorted, joined."""
     spans = []
     for k, (n, f) in enumerate(chain):
         gd, fd = np.diff(n), np.diff(f)
         bad = np.flatnonzero(gd != fd)
         if not len(bad):
             continue
-        # (rows next to each other joined: a by-sound span gives one a tick)
+        # adjacent rows joined (a by-sound span gives one a tick)
         cut = np.flatnonzero(np.diff(bad) > 1) + 1
         lo = bad[np.concatenate([[0], cut])]
         hi = bad[np.concatenate([cut - 1, [len(bad) - 1]])] + 1
@@ -152,10 +143,8 @@ def changed_spans(chain):
 
 
 def keep_clash(saved, tempo, ppq):
-    """A Keep timing part lying (even partly) in bars a change moved over the loaded MIDI: its notes can't keep
-    the time they have in the file exactly there (the file's tempo, moved, isn't whole microseconds a tick), so the
-    change is REFUSED (user 2026-11-14: refuse the change, never the export). Returns {"why": "keep_loaded", "at":
-    beat} or None. saved = the links the change would leave (old ones + its own)."""
+    """saved = links after the change -> {"why": "keep_loaded", "at": beat} or None. Keep timing there can't stay exact
+    (tempo isn't whole us a tick); user 2026-11-14: refuse the change, never the export."""
     from notes import tempo as T
     spans = changed_spans(links(saved))
     if not spans:
@@ -172,9 +161,8 @@ def keep_clash(saved, tempo, ppq):
 
 
 def heard(saved, file_tempo):
-    """The loaded MIDI's own tempo [(tick, us)] as SHOWN: each change moved to its shown tick; in a stretched /
-    squeezed piece its microseconds a tick scaled by the piece's old / new ticks (rounded: only near, which is why
-    keep_clash refuses Keep timing there). No links = file_tempo itself."""
+    """file tempo [(tick, us)] -> as shown: ticks moved, us scaled by the stretch (rounded, so keep_clash refuses Keep
+    timing there)."""
     chain = links(saved)
     if not chain or not file_tempo:
         return file_tempo
@@ -197,22 +185,13 @@ def heard(saved, file_tempo):
     return out
 
 
-FIT_ROUNDS = 6  # (link_of: rounds of anchors added where the link's rule misses a note's place)
+FIT_ROUNDS = 6
 
 
 def link_of(pl, ppq, ticks=None, pairs=None):
-    """A rebar plan (notes/rebar.py plan(), after tempo_of: its "sound_spans" / "dense_map" filled in) as one link
-    over the loaded MIDI's ticks (the SHOWN ticks before this change). Anchors: tick 0, each run's start, the bars'
-    end (moving on by the ticks the bars grew); every tick of a span placed by when it sounds; each note a dense fix
-    gave its own tick (with the ticks either side of it kept on the run's own rule, so the rest of the run isn't
-    bent). Between anchors rewrite's rule = the run's stretch.
-    ticks (the loaded MIDI's note starts / ends in the bars, shown): each must land EXACTLY where the plan puts it
-    (the shapes' place, and when it sounds): where rewrite's rule between the anchors misses one (an anchor after a
-    dense spot bends the rest of the run by a tick or so: notes heard ~6 ms late, stage E), it gets an anchor of its
-    own, a few rounds until none is missed (only the missed ones: a link stays small).
-    pairs ((starts, ends) of the loaded notes starting in the bars, shown): a note whose end would land on its own
-    start's tick (a 1-tick note in bars squeezed to half) ends a tick later when the next tick leaves room, like
-    drawn notes (cut_mapped; hunt 2026-11-14: they came out 0 ticks long, on screen and in the export)."""
+    """Rebar plan (after tempo_of) -> one link over the loaded MIDI's shown ticks. ticks: note starts / ends that must
+    land where the plan puts them; extra anchors where the run's rule misses one. pairs: (starts, ends) of loaded notes;
+    an end lands one tick after its start when the room allows."""
     link = _link_of(pl, ppq)
     if ticks is None or not len(ticks):
         return link
@@ -229,9 +208,9 @@ def link_of(pl, ppq, ticks=None, pairs=None):
         miss = apply_link(n, f, t) != want
         if not miss.any():
             break
-        if k == FIT_ROUNDS:  # (still bending: every note an anchor)
+        if k == FIT_ROUNDS:  # still bending after the last round: every note gets an anchor.
             miss[:] = True
-        nn = np.concatenate([t[miss], n])  # (a missed note's own place wins on its tick)
+        nn = np.concatenate([t[miss], n])  # a missed note's own place wins on its tick.
         ff = np.concatenate([want[miss], f])
         prio = np.concatenate([np.zeros(int(miss.sum())), np.ones(len(n))])
         order = np.lexsort((prio, nn))
@@ -240,8 +219,7 @@ def link_of(pl, ppq, ticks=None, pairs=None):
 
 
 def _ends_kept(t, want, pairs, n, f):
-    """want (t's new places, never falling) with each note end that lands on or before its own start's place moved
-    to one tick after it, where the next tick (t's next, or the link's next anchor) isn't placed before that."""
+    """want with each short note end moved one tick past its start, where the room after it allows."""
     s, e = np.asarray(pairs[0], np.int64), np.asarray(pairs[1], np.int64)
     ok = e > s
     s, e = s[ok], e[ok]
@@ -254,7 +232,7 @@ def _ends_kept(t, want, pairs, n, f):
         return want
     j, goal = j[short], ws[short] + 1
     room = np.where(j + 1 < len(t), want[np.minimum(j + 1, len(t) - 1)], np.iinfo(np.int64).max)
-    k = np.searchsorted(n, t[j], "right")  # (the link's next anchor after that end: the bars' end, a run start...)
+    k = np.searchsorted(n, t[j], "right")  # the link's next anchor after that end (bars' end, a run start).
     room = np.minimum(room, np.where(k < len(n), f[np.minimum(k, len(n) - 1)], np.iinfo(np.int64).max))
     fit = goal <= room
     if not fit.any():
@@ -270,7 +248,7 @@ def _link_of(pl, ppq):
     rf = [0] + [round(r[2] * ppq) for r in pl["runs"]] + [round(pl["new_b"] * ppq)]
     base_n, base_f = _rising(*_firsts(np.array(rn, np.int64), np.array(rf, np.int64)))
     extra = []
-    for lo, hi in pl.get("sound_spans") or ():  # (a ramp placed by sound: every tick its own anchor)
+    for lo, hi in pl.get("sound_spans") or ():  # a ramp placed by sound: every tick its own anchor.
         if hi > lo:
             extra.append(np.arange(int(lo), int(hi), dtype=np.int64))
     dm = pl.get("dense_map")
@@ -283,7 +261,7 @@ def _link_of(pl, ppq):
         near_f = apply_link(base_n, base_f, near)
         n = np.concatenate([base_n, own, near])
         f = np.concatenate([base_f, own_f, near_f])
-        # (on one tick: the dense / by-sound place wins over the run's own rule)
+        # on one tick, the dense / by-sound place wins over the run's rule.
         prio = np.concatenate([np.zeros(len(base_n)), np.full(len(own), 2), np.ones(len(near))])
         order = np.lexsort((-prio, n))
         base_n, base_f = _rising(*_firsts(n[order], f[order]))
@@ -291,23 +269,23 @@ def _link_of(pl, ppq):
 
 
 def _firsts(n, f):
-    """Sorted anchors with one per tick (the first of each)."""
+    """sorted anchors, one per tick (the first of each)."""
     first = np.concatenate([[True], n[1:] != n[:-1]])
     return n[first], f[first]
 
 
 def _rising(n, f):
-    """Anchors kept never falling (a rounding nearer the old place can't put a later tick before an earlier one)."""
+    """anchors kept never falling (rounding can't put a later tick before an earlier one)."""
     return n, np.maximum.accumulate(f)
 
 
 def is_shift(n, f):
-    """The link only moves ticks along (no anchors stretching / squeezing): nothing to do."""
+    """True when the link only shifts ticks (nothing to stretch)."""
     return bool(np.all(np.diff(n) == np.diff(f))) and int(f[0]) == int(n[0])
 
 
 def add(saved, link):
-    """The links after one more change (a new list: undo keeps the old one). A link that moves nothing = none."""
+    """saved links + one more -> new list (undo keeps the old); a link that only shifts adds nothing."""
     n, f = unpack(link["n"]), unpack(link["f"])
     if is_shift(n, f):
         return list(saved or [])
@@ -315,16 +293,15 @@ def add(saved, link):
 
 
 def scaled(saved, old_ppq, new_ppq):
-    """The links for the same MIDI saved at another PPQ ("Use it as it is now", hunt 2026-11-14): every anchor and
-    move x new / old, when all land on whole ticks; None when one doesn't (the moves can't follow exactly)."""
+    """links at another PPQ: every anchor and move x new / old; None when one doesn't land on a whole tick."""
     out = []
     for n, f in links(saved):
         if n is None or f is None:
             return None
-        if max(int(n[-1]), int(f[-1])) * new_ppq // old_ppq > MOST_TICK:  # (past any MIDI's ticks: can't follow)
+        if max(int(n[-1]), int(f[-1])) * new_ppq // old_ppq > MOST_TICK:  # past any MIDI's ticks: can't follow.
             return None
         moved = []
-        for a in (n, f):  # (x new / old without the product: n * new ran past 64 bits far out, garbage anchors)
+        for a in (n, f):  # x new / old via divmod: n * new could pass 64 bits far out (garbage anchors).
             q, r = np.divmod(a, old_ppq)
             r = r * new_ppq
             if np.any(r % old_ppq):
@@ -335,12 +312,9 @@ def scaled(saved, old_ppq, new_ppq):
 
 
 def export_bp(saved, keep_bp=None, ticks=None, loose=None):
-    """The one map Export MIDI hands midi_scan.rewrite (Retime.bp): file ticks -> written ticks. keep_bp = Keep
-    timing's (file_plan "bp": shown -> written; None = none). One link and no Keep timing = that link, exact for
-    every event. Stacked links / Keep timing on top: anchors at every given file tick (ticks = the notes' starts /
-    ends, loose = CC messages: LoadedMidi.anchors) + the first link's own, each sent through the whole chain (+ Keep
-    timing), so every note and CC lands exactly where the screen shows it (other events in between: the same
-    share of the way, a tick or so off at most). None = nothing moves."""
+    """Map for midi_scan.rewrite (Retime.bp): file ticks -> written ticks; None = none. keep_bp: Keep timing's map;
+    ticks: note starts / ends; loose: CC ticks. Stacked links: anchors at every given tick, so notes and CCs land
+    exactly where shown."""
     chain = links(saved)
     if not chain:
         return keep_bp

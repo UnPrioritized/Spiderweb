@@ -18,31 +18,29 @@ from window.hz_effects import AMOUNT
 from window.widgets import REDO_KEYS, UNDO_KEYS, Scrub, bad, good, read_number, remember_place, traced, unit_word
 
 
-GATE_MODES = ("auto", "mixed", "fixed")  # the Gates dropdown's choices, in order
-LENGTH_UNITS = ("wave", "pct", "ticks")  # the Note length's units, in order (hzbass.clean_length; % of a wave first,
-# user)
+GATE_MODES = ("auto", "mixed", "fixed")  # in the Gates dropdown's order
+LENGTH_UNITS = ("wave", "pct", "ticks")  # units in order; % of a wave first (user)
 
 
 def wave_text(share):
-    """A share of a wave as its box shows it: % with up to 3 decimals, no trailing zeros (1/8 = "12.5")."""
+    """Share of a wave -> box text: % with up to 3 decimals, no trailing zeros."""
     return f"{share * 100:.3f}".rstrip("0").rstrip(".")
 
 
 def as_made(length):
-    """100 % of a wave = the notes as made (FULL_LENGTH: left out of the save, like 100 % of the note)."""
+    """Length -> FULL_LENGTH if it is 100 % of a wave, else the same length (FULL_LENGTH is left out of saves)."""
     return FULL_LENGTH if length == {"wave": 1.0} else length
 
 
 def gate_mode(hz):
-    """A Hz bass's gates: "mixed", "fixed" or "auto"."""
+    """Hz settings -> "mixed", "fixed" or "auto"."""
     hz = hz or {}
     return "fixed" if hz.get("fixed") else "auto" if hz.get("auto") is not None else "mixed"
 
 
 def ask_live(win, app, prompt, value, lo, hi, steps, on_change):
-    """A small window asking for a number (a note's tune / Auto threshold, in cents): its box can be typed in,
-    stepped (Up / Down, wheel) or dragged sideways, its label too (user). on_change(value) for every valid value
-    on the way, so it can be tried out. Returns the value (OK / Enter) or None (Cancel / Escape / closed)."""
+    """Ask a number (cents) in a small window, box typed or dragged, label too (user): on_change runs on each valid
+    value; returns it, or None on Cancel."""
     top = tk.Toplevel(win)
     top.title(tr("hz.window_title"))
     top.transient(win)
@@ -73,7 +71,7 @@ def ask_live(win, app, prompt, value, lo, hi, steps, on_change):
 
     def ok(e=None):
         v = read()
-        if v is None:  # (back to its last good value: tried at once, OK again closes it)
+        if v is None:  # wrong value: the window stays open
             bad(entry)
             return
         on_change(v)
@@ -87,7 +85,7 @@ def ask_live(win, app, prompt, value, lo, hi, steps, on_change):
     ttk.Button(btns, text=tr("hz.live_cancel"), command=top.destroy).pack(side="left", padx=(6, 0))
     top.bind("<Return>", ok)
     top.bind("<Escape>", lambda e: top.destroy())
-    for k in UNDO_KEYS + REDO_KEYS:  # (the main undo would change the shape under the window)
+    for k in UNDO_KEYS + REDO_KEYS:  # the main undo would change the shape under this window
         top.bind(k, lambda e: "break")
     top.geometry(f"+{win.winfo_pointerx() - 40}+{win.winfo_pointery() - 40}")
     remember_place(top, "hz_number")
@@ -99,37 +97,35 @@ def ask_live(win, app, prompt, value, lo, hi, steps, on_change):
 
 
 def hz_made(sh):
-    """True for a Hz bass made with the Hz bass tool (hz["own"]): a box that is nothing but its placed tones."""
+    """Shape -> True when its Hz bass was made with the Hz bass tool (hz["own"]) and holds only placed tones."""
     hz = (sh or {}).get("hz") or {}
     return bool(hz.get("own") and all_tones(hz))
 
 
 def hz_keys(sh):
-    """The lowest and highest key a custom shape's box covers, as app.hz_defaults ({"lo", "hi"})."""
+    """Custom shape -> {"lo", "hi"}: the lowest and highest key its box covers."""
     ps = [p for _, p in sh["pts"]]
     ps.append(ps[1] + ps[2] - ps[0])
     return {"lo": round(min(ps)), "hi": round(max(ps))}
 
 
-KEPT_SHAPE = ("length", "main_trace", "stick", "cc_own", "ring", "fine")  # a Hz bass made here losing its last note: kept for the next
-# one there
+KEPT_SHAPE = ("length", "main_trace", "stick", "cc_own", "ring", "fine")  # settings kept when a Hz bass loses its last
+# note, for the next one
 
 
 class HzGates:
-    kept_shape = None  # (start beat, its KEPT_SHAPE settings): see commit
+    kept_shape = None  # (start beat, KEPT_SHAPE settings)
 
     def live_edit(self, i, prompt, get, put, lo, hi, steps, name):
-        """A number of note i (the selected notes' too when it's one of them) in a small window whose box can be
-        typed in or dragged (user): every valid value is tried out at once (the notes here, the shape, the
-        preview), one undo step in all; Cancel puts it back. The others move by as much as note i, each from its
-        own value, stopping at the ends (like dragging the tune)."""
+        """Note i's number in a live window (ask_live), box typed or dragged (user): values tried at once, one undo
+        step; Cancel puts it back; selected notes move by the same amount."""
         if i >= len(self.tones):
             return
         held = self.tones[i]["id"]
         orig = {self.tones[j]["id"]: get(self.tones[j]) for j in (self.sel if i in self.sel else {i})}
         before = copy.deepcopy(self.tones)
         state = {"pushed": False}
-        redo = self.app.redo_stack[:]  # (Cancel leaves no step behind, not even one to redo)
+        redo = self.app.redo_stack[:]  # Cancel leaves no step behind, not even a redo one
 
         def apply(v):
             moved = v - orig[held]
@@ -139,9 +135,9 @@ class HzGates:
                     put(n, max(lo, min(hi, round(orig[n["id"]] + moved, 6))))
             if self.tones != was:
                 top = self.app.last_step()
-                # (a copy: a No to the many-notes question puts these back as the window's own notes)
+                # copy, so a No to the many-notes question can put these back
                 self.commit(name, copy.deepcopy(before), push=not state["pushed"])
-                if self.app.last_step() is not top:  # (only a step really made is taken out by Cancel)
+                if self.app.last_step() is not top:  # Cancel only takes out a step really made
                     state["pushed"] = True
 
         got = ask_live(self, self.app, prompt, orig[held], lo, hi, steps, apply)
@@ -149,19 +145,18 @@ class HzGates:
             self.live_drop(before, redo)
 
     def live_drop(self, before, redo):
-        """Cancel in a window trying values live (live_edit, Simplify): the shape back as it was, the step it made
-        taken out, the redo list as before. Not app.undo: that drops a slide's first mark or a half drawn shape
-        instead (user)."""
+        """Cancel of a live window (live_edit, Simplify): shape, step and redo list back as before; not app.undo, which
+        drops a slide's first mark instead (user)."""
         app = self.app
         aside = app.kept_aside()
         shapes = load_state(app.undo_stack.pop()[0])
-        app.put_back_kept(aside)  # (the oldest steps the 300 limit cut for it come back)
+        app.put_back_kept(aside)  # steps the 300 limit cut come back
         sh = self.target()
         if sh is not None and app.sel < len(shapes):
             sh.clear()
             sh.update(shapes[app.sel])
         app.redo_stack[:] = redo
-        self.tones = copy.deepcopy(before)  # (the same notes as the shape's: the selection stays)
+        self.tones = copy.deepcopy(before)  # same notes as the shape's; the selection stays
         app.shapes_changed()
         app.sync_hz_panels()
         app.sync_history()
@@ -169,15 +164,14 @@ class HzGates:
         self.sync()
 
     def type_tune(self, i):
-        """A note's own tune in cents (live_edit)."""
+        """Note i -> its own tune in cents (live_edit)."""
         def put(n, v):
             n["cents"] = float(v)
         self.live_edit(i, tr("hz.tune_ask", most=f"{TUNE:g}"), lambda n: n["cents"], put, -TUNE, TUNE,
                        (1, 10, 0.1), tr("hz.step_tune"))
 
     def reset_tune(self, i):
-        """A double click on note i's red line: its tune back to 0 cents, the selected notes' too when it's one of
-        them (as Tune… does). One undo step."""
+        """Double-click on note i's red line: tune back to 0 cents (selected notes too), one undo step."""
         self.drop_drag()
         before = copy.deepcopy(self.tones)
         for j in self.sel if i in self.sel else {i}:
@@ -186,7 +180,7 @@ class HzGates:
             self.commit(tr("hz.step_tune"), before)
 
     def type_auto(self, i):
-        """A note's own Auto gates threshold in cents (live_edit)."""
+        """Note i -> its own Auto threshold in cents (live_edit)."""
         hz = (self.target() or {}).get("hz") or {}
         if hz.get("auto") is None:
             return
@@ -198,8 +192,7 @@ class HzGates:
                        AUTO_MOST, (1, 5, 0.1), tr("hz.step_auto"))
 
     def set_auto(self, i, cents):
-        """Note i's own Auto gates threshold (the selected notes' too when it's one of them); None = back to the
-        Hz bass's."""
+        """Note i -> its own Auto threshold (selected notes too); None = the Hz bass's."""
         if i >= len(self.tones):
             return
         before = copy.deepcopy(self.tones)
@@ -212,16 +205,15 @@ class HzGates:
             self.commit(tr("hz.step_auto"), before)
 
     def gate_items(self, menu, i):
-        """The menu's own-gates items for note i (the selected notes when it's one of them): the other gates than
-        the ones they get now; both when they get different ones (either one then goes to all, user); and back to
-        the Hz bass's when some have their own."""
+        """Menu -> own-gate items for note i: the other modes, both if they differ (either goes to all: user), and back
+        to the Hz bass's when some have their own."""
         sh = self.target()
         if sh is None or not sh.get("hz") or i >= len(self.tones):
             return
         hz = sh["hz"]
         picked = [self.tones[j] for j in (self.sel if i in self.sel else {i})]
         now = {held_fixed(hz, self.app.ppq, n) for n in picked}
-        menu.add_separator()  # (a group of their own, user)
+        menu.add_separator()  # own group (user)
         for fixed in (True, False):
             if now != {fixed}:
                 mode = "fixed" if fixed else "mixed"
@@ -232,8 +224,8 @@ class HzGates:
         menu.add_separator()
 
     def set_gate(self, i, mode):
-        """Note i's own gates while held, "fixed" / "mixed" (the selected notes' too when it's one of them); None =
-        back to the Hz bass's. With the Hz bass's own Alternating / Fixed the same as picked, a note just follows it."""
+        """Note i -> own gates "fixed" / "mixed" (selected notes too); None = the Hz bass's. Same as the Hz bass's mode:
+        the note follows it."""
         if i >= len(self.tones):
             return
         hz = (self.target() or {}).get("hz") or {}
@@ -251,12 +243,12 @@ class HzGates:
         sh = self.target()
         if sh is None:
             return
-        if not all_tones(sh.get("hz") or {}):  # (nothing placed yet in any layer: just how it'll be when there is)
+        if not all_tones(sh.get("hz") or {}):  # nothing placed yet: redraw only
             return self.redraw()
         self.commit(tr("hz.grow"), copy.deepcopy(self.tones))
 
     def auto_limit(self):
-        """The threshold box's cents (a wrong value: back to its last good one), or None when there's none."""
+        """Threshold box -> cents; a wrong value falls back to the last good one; None if no valid value."""
         for again in (False, True):
             limit = read_number(self.auto_var.get(), 0, AUTO_MOST)
             if limit is not None:
@@ -267,8 +259,7 @@ class HzGates:
         return None
 
     def fixed(self):
-        """What the dropdown (and threshold box) say, as hz settings ({"fixed": True}, {"auto": cents} or nothing):
-        for a Hz bass that's still to be made."""
+        """Dropdown + threshold -> hz settings ({"fixed": True}, {"auto": cents} or {})."""
         mode = GATE_MODES[self.gates.current()]
         if mode == "auto":
             limit = self.auto_limit()
@@ -276,7 +267,7 @@ class HzGates:
         return {"fixed": True} if mode == "fixed" else {}
 
     def new_hz(self, bpm):
-        """The settings of a Hz bass that isn't there yet, as the first note would make it."""
+        """Bpm -> settings of a Hz bass not made yet, as its first note would make it."""
         hz = dict(self.app.custom_defaults.get("hz") or HZ_DEFAULTS, bpm=float(bpm or 120))
         hz.pop("fixed", None)
         hz.pop("auto", None)
@@ -284,7 +275,7 @@ class HzGates:
         return dict(hz, **self.fixed(), **({} if cents is None else {"cents": cents}))
 
     def show_auto(self):
-        """The threshold box: there only with Auto gates."""
+        """Show the threshold box only with Auto gates."""
         if GATE_MODES[self.gates.current()] == "auto":
             self.auto_row.pack(side="left", padx=(0, 6))
             self.auto_row.entry.config(state="normal" if self.can_place() else "disabled")
@@ -293,18 +284,17 @@ class HzGates:
         self.after_idle(self.layout)
 
     def on_gates(self, e=None):
-        """The gates dropdown: Alternating ("mixed"), Fixed or Auto for the Hz bass shown (one undo step), or for the one to be
-        made."""
+        """Gates dropdown -> the Hz bass shown's mode (one undo step), or the one to be made."""
         sh = self.target()
         if sh is not None and sh.get("hz"):
             mode = GATE_MODES[self.gates.current()]
-            self.app.set_hz_gates(mode, self.fixed().get("auto"), every=True)  # (the notes' own gates go: user)
+            self.app.set_hz_gates(mode, self.fixed().get("auto"), every=True)  # notes' own gates go (user)
         self.show_auto()
         self.canvas.focus_set()
         self.redraw()
 
     def on_auto(self):
-        """The threshold box typed, stepped or dragged."""
+        """Threshold box changed -> sets the Auto threshold."""
         limit = self.auto_limit()
         if limit is None:
             return
@@ -316,11 +306,8 @@ class HzGates:
     # ------------------------------------------------------------ Note length (Settings…)
 
     def length_of(self, var, row, now):
-        """A Note length box as a Hz bass's length ({"wave": share} / {"pct": whole} / {"beats": whole ticks at this
-        PPQ}; a wrong value: back to its last good one), or None. now = the length it has: the same number shown
-        gives it back (after a PPQ change the ticks shown are rounded: leaving the box mustn't change it). % of a
-        wave: any number from LENGTH_WAVE (as %) to 100, a typed fraction ("1/8", at most 1) = that share of a wave,
-        kept exact (user)."""
+        """Length box text -> {"wave": share} / {"pct": n} / {"beats": ticks / PPQ}, or None; now = the length it has,
+        kept when its shown number matches; a typed fraction ("1/8") = that share of a wave (user)."""
         unit = LENGTH_UNITS[row.unit.current()]
         ppq = self.app.ppq
         hi = 100 if unit != "ticks" else math.floor(LENGTH_BEATS * ppq)
@@ -330,18 +317,19 @@ class HzGates:
                 if unit == "wave":
                     text = var.get()
                     v = float(calc(text))
-                    share = v if "/" in text and 0 < v <= 1 else v / 100  # (a fraction of a wave: 1/8 = 12.5 %)
+                    share = v if "/" in text and 0 < v <= 1 else v / 100  # fraction of a wave: 1/8 = 12.5 %
                     if LENGTH_WAVE - 1e-12 <= share <= 1:
                         good(row.entry)
                         if now and "wave" in now and wave_text(now["wave"]) == wave_text(share):
-                            share = now["wave"]  # (the box shows it rounded: left unchanged = kept exact)
+                            share = now["wave"]  # box shows it rounded: unchanged = kept exact
                         if wave_text(share) != text:
                             var.set(wave_text(share))
                         return {"wave": share}
-                    raise ValueError  # (past 100: 100, below)
+                    raise ValueError  # past 100 -> 100, then retried
                 raw = float(calc(var.get()))
-                v = max(1, int(round(raw))) if raw > 0 else int(round(raw))  # (0.1 % of a wave -> 1 % / 1 tick: a
-                if 1 <= v <= hi:  # unit switched from a tiny share never stays refused under the new name, hunt)
+                v = max(1, int(round(raw))) if raw > 0 else int(round(raw))  # min 1 (0.1 % -> 1 % / 1 tick): a tiny
+                # share switched to % or ticks is not refused
+                if 1 <= v <= hi:
                     good(row.entry)
                     if str(v) != var.get():
                         var.set(str(v))
@@ -353,7 +341,7 @@ class HzGates:
             except (ValueError, ZeroDivisionError, OverflowError):
                 pass
             if not again:
-                if unit != "ticks":  # (ticks -> %: a number past 100 isn't wrong, just too big)
+                if unit != "ticks":  # ticks -> %: past 100 is too big, not wrong
                     try:
                         if float(calc(var.get())) > 100:
                             var.set("100")
@@ -364,8 +352,8 @@ class HzGates:
         return None
 
     def put_length(self, var, row, length):
-        """A Note length shown in its box. As made (FULL_LENGTH) = 100 % of a wave (the first choice; they look the
-        same, as_made) or of the note, whichever the dropdown shows (picking one at 100 % never flips it)."""
+        """Length -> box text and unit. FULL_LENGTH shows as wave 100 %, or as % when the dropdown says %; a ticks
+        dropdown switches to wave. It looks like {"wave": 1.0} (as_made tells them apart)."""
         if length == FULL_LENGTH:
             unit = "pct" if LENGTH_UNITS[max(0, row.unit.current())] == "pct" else "wave"
         else:
@@ -378,23 +366,20 @@ class HzGates:
         good(row.entry)
 
     def length_target(self):
-        """The Hz bass the Note length rows change (any: one without placed notes still makes notes, hunt), or
-        None."""
+        """The Hz bass the Note length rows change, or None (one with no placed notes still counts)."""
         sh = self.target()
         return sh if sh is not None and sh.get("hz") else None
 
     def layered(self, hz):
-        """2+ layers: the Note length box is the layer picked's (its own once changed; user 2026-10-14)."""
+        """hz -> True with 2+ layers: the Note length box then follows the layer picked (user 2026-10-14)."""
         return len(hz.get("layers") or ()) > 1
 
     def shown_length(self, hz):
-        """The Note length the layer picked plays: its own, else the Hz bass's main one (100 % with none)."""
+        """hz -> the Note length the layer picked plays (its own, else the main one, else 100 %)."""
         return self.extra.get("own_length") or hz.get("own_length") or hz.get("length") or FULL_LENGTH
 
     def put_lengths(self, name, others=(), **what):
-        """Hz shape settings of the Hz bass shown changed, one undo step of this window (made here whatever has the
-        keyboard, hunt): "length" / "stick" / "main_trace" every layer's, "own_length" / "trace" the layer picked's
-        (None = left out); others = keys no other layer keeps ("own_length", "trace": Use for all layers)."""
+        """Set hz keys (None = removed) on the Hz bass shown, one undo step; others = keys the other layers drop."""
         sh = self.length_target()
         if sh is None:
             return
@@ -411,9 +396,9 @@ class HzGates:
         if hz == sh["hz"]:
             return
         app = self.app
-        trial = dict(sh, hz=hz)  # (a zigzag line / Square makes many times the notes: asked like other edits)
+        trial = dict(sh, hz=hz)  # a zigzag line / Square can make many times the notes: asked first
         if app.notes_about(trial) > app.notes_about(sh) and not app.confirm_big([trial]):
-            self.sync()  # (No: everything as the shape has it, the Hz shape line too once its drag is over)
+            self.sync()  # No: back to the shape's settings, the Hz shape line too once its drag is over
             tw = self.trace_win
             if tw and tw.winfo_exists():
                 self.after_idle(lambda: tw.winfo_exists() and tw.refresh())
@@ -430,8 +415,8 @@ class HzGates:
         app.schedule_autosave()
 
     def on_length(self):
-        """The Note length box typed, stepped or dragged, or its unit picked. 2+ layers: the layer picked's own
-        (the same as the main length = none); one layer: the main length (an own one from before goes)."""
+        """Note length changed -> set it: 2+ layers = the picked layer's own (none when equal to the main one); one
+        layer = the main length."""
         sh = self.length_target()
         hz = sh["hz"] if sh is not None else {}
         got = self.length_of(self.length_var, self.length_row, self.shown_length(hz) if sh is not None else None)
@@ -448,7 +433,7 @@ class HzGates:
         self.put_lengths(tr("hz.step_stick"), stick=True if self.stick.get() else None)
 
     def on_length_all(self):
-        """Use for all layers: the layer picked's length becomes the main one, no layer keeps its own."""
+        """Use for all layers: the picked layer's length becomes the main one; no layer keeps its own."""
         sh = self.length_target()
         if sh is not None:
             got = self.shown_length(sh["hz"])
@@ -456,16 +441,15 @@ class HzGates:
                              length=None if got == FULL_LENGTH else got)
 
     def on_length_back(self):
-        """Back to the main length: the layer picked's own length goes."""
+        """Back to the main length: drops the picked layer's own length."""
         self.put_lengths(tr("hz.step_length"), own_length=None)
 
     def main_trace(self, hz):
-        """The Hz bass's main drawn line (every layer without its own plays it): points, straight up with none."""
+        """hz -> the main drawn line as points; straight up if none."""
         return hz.get("main_trace") or [list(p) for p in START_TRACE]
 
     def put_trace(self, pts):
-        """The line drawn in Hz shape… kept like the Note length (user 2026-10-14): 2+ layers = the layer picked's
-        own (the same as the main one = none); one layer = the main line (an own one from before goes)."""
+        """Drawn line -> set it like the Note length (2+ layers: the picked layer's own; user 2026-10-14)."""
         sh = self.length_target()
         if sh is None:
             return
@@ -477,7 +461,7 @@ class HzGates:
                              main_trace=None if pts == [list(p) for p in START_TRACE] else pts)
 
     def on_trace_all(self):
-        """Use for all layers (the line): the layer picked's line becomes the main one, no layer keeps its own."""
+        """Use for all layers (line): the picked layer's line becomes the main one."""
         sh = self.length_target()
         if sh is not None:
             pts = self.extra.get("trace") or self.main_trace(sh["hz"])
@@ -485,13 +469,12 @@ class HzGates:
                              main_trace=None if pts == [list(p) for p in START_TRACE] else pts)
 
     def on_trace_back(self):
-        """Back to the main line: the layer picked's own line goes."""
+        """Back to the main line: drops the picked layer's own line."""
         self.put_lengths(tr("hz.step_wave"), trace=None)
 
     def reset_shape(self):
-        """Reset in Hz shape…: the layer picked back to the main line and length; one layer: the main line straight,
-        the main length back to 100 % and the last note not sticking out too. One undo step. False: no Hz bass
-        holds them."""
+        """Reset Hz shape: picked layer back to the main line and length; one layer also straight line, 100 %, no stick.
+        One undo step; False if no Hz bass."""
         sh = self.length_target()
         if sh is None:
             return False
@@ -502,9 +485,8 @@ class HzGates:
         return True
 
     def show_own(self, row, layered, own, any_own):
-        """A line under a Hz shape setting (row = (frame, mark, Use for all layers, Back to the main), 2+ layers):
-        whose it is + the buttons that do something. Empty without layers (the frame keeps its height: the
-        drawing never jumps, user)."""
+        """Line under a Hz shape setting: whose it is, plus the buttons that act; empty without layers (keeps its
+        height: no jumping, user)."""
         frame, mark, every, back = row
         if layered:
             mark.config(text=tr("hz.own_mark" if own else "hz.main_mark"), foreground=look.VALUE if own else look.HINT)
@@ -520,9 +502,7 @@ class HzGates:
         return any(e.get(key) for i, e in enumerate(hz.get("layers") or ()) if i != picked)
 
     def show_length(self, sh, hz):
-        """The Note length rows as the Hz bass shown has them (greyed with no Hz bass). The box = what the layer
-        picked plays; with 2+ layers a line under it says whose length it is, with Use for all layers (any layer
-        has its own) and Back to the main length (this one has)."""
+        """Note length rows as the Hz bass shown has them (greyed with none); 2+ layers show whose length it is."""
         ok = sh is not None and bool(hz)
         own = (self.extra.get("own_length") or hz.get("own_length")) if ok else None
         self.put_length(self.length_var, self.length_row, own or hz.get("length") or FULL_LENGTH)
@@ -538,7 +518,7 @@ class HzGates:
         self.stick_box.config(state="normal" if ok and not funnel else "disabled")
 
     def pitch(self):
-        """The Pitch box in cents (a wrong value, not -1200 to 1200: back to its last good one), or None."""
+        """Pitch box -> cents (-1200 to 1200), or None if no valid value."""
         for again in (False, True):
             cents = read_number(self.pitch_var.get(), -1200, 1200)
             if cents is not None:
@@ -549,8 +529,8 @@ class HzGates:
         return None
 
     def on_pitch(self):
-        """The Pitch box typed, stepped or dragged: the Hz bass shown moves by that many cents (one undo step); with
-        none yet, the one the first note makes gets it."""
+        """Pitch box changed: the Hz bass shown moves by those cents, one undo step; a Hz bass not made yet gets it with
+        its first note."""
         cents = self.pitch()
         sh = self.target()
         if cents is not None and sh is not None and sh.get("hz"):
@@ -562,19 +542,18 @@ class HzGates:
         self.app.schedule_autosave()
 
     def on_fx(self, save=True):
-        """The Effects button: shows / hides the effects pane (off to start with, user). save False: a project opened
-        (only the pane follows its button)."""
+        """Effects button: show / hide the effects pane (off to start, user). save=False: no autosave."""
         if self.app.hz_fx.get():
             self.fx.canvas.pack(side="bottom", fill="x", before=self.notes_box)
         else:
             self.fx.drag = None
-            self.fx.sel = set()  # (hidden points stay out of copy / cut / Delete)
+            self.fx.sel = set()  # hidden points can't stay selected
             self.fx.canvas.pack_forget()
         if save:
             self.app.schedule_autosave()
 
     def on_loud(self, save=True):
-        """The Loudness button: shows / hides the loudness pane (off to start with, user), under the effects pane."""
+        """Loudness button: show / hide the loudness pane, under the effects pane (off to start, user)."""
         pane = self.loudness
         if self.app.hz_loud.get():
             pane.box.pack(side="bottom", fill="x",
@@ -587,13 +566,12 @@ class HzGates:
             self.app.schedule_autosave()
 
     def commit_fx(self, before):
-        """The effects' lines changed: one undo step. before = FxPane.state() to go back to if it's
-        called off."""
+        """Effects' lines changed: one undo step. before: FxPane.state() to restore on call-off."""
         self.fx.tidy()
         self.commit(tr("hz.step_fx"), copy.deepcopy(self.tones), before)
 
     def set_fx(self, hz):
-        """The effects' lines here from a Hz bass's settings (fx_settings' own, checked; a preset's too)."""
+        """Load the effects' lines from a Hz bass's settings (or a preset's), checked."""
         self.fxl = clean_fx(hz.get("fx") or {})
         self.loops = clean_loop(hz.get("loop"), self.fxl)
         self.fxl.update({k + AMOUNT: v for k, v in clean_fx(hz.get("amount") or {}).items() if k in self.loops})
@@ -605,9 +583,8 @@ class HzGates:
         self.extra = clean_extra(hz)
 
     def fx_settings(self):
-        """The effects' lines here as a Hz bass's settings (hz["fx"], "loop", "off", "amount", "from", "fit",
-        "sustain"), checked; {} without any."""
-        fx = {"fx": clean_fx(self.fxl)} if self.fxl else {}  # (amount lines: below)
+        """Effects' lines as Hz bass settings (fx, loop, off, amount, from, fit, sustain), checked; {} if none."""
+        fx = {"fx": clean_fx(self.fxl)} if self.fxl else {}
         loops = clean_loop(self.loops, fx["fx"]) if fx else {}
         if loops:
             fx["loop"] = loops
@@ -634,28 +611,27 @@ class HzGates:
         return fx
 
     def commit(self, name, before, before_fx=None, push=True):
-        """The notes (and effects' lines) here become the shape's: one undo step of the main window (push=False:
-        part of the step taken already, e.g. the Tune window trying values). before = the tones (and before_fx the
-        lines) to go back to if it's called off (too many notes)."""
+        """Notes and effects' lines become the shape's: one undo step. before / before_fx: restored if called off;
+        push=False: step already taken."""
         app = self.app
-        more, self.more_layers = self.more_layers, None  # (notes pasted from Domino for the layers under this one)
-        # the undo step keeps the selection from before the edit (the notes are still numbered as in `before`)
+        more, self.more_layers = self.more_layers, None  # notes for the layers under this one
+        # undo step keeps the selection from before the edit; numbers as in `before`
         was = self.sel_before[1] if self.sel_before and self.sel_before[0] is before else self.sel_state()
         self.sel_before = None
         picked = {id(self.tones[i]) for i in self.sel if i < len(self.tones)}
         boxed = self.box_kept is not None and self.box_kept[1] == self.sel
-        for n in self.tones:  # (each wobble ends back on its line, whatever changed its length: hunt 2026-10-28)
+        for n in self.tones:  # wobbles end on their line after length changes
             fit_wobbles(n)
         self.tones.sort(key=lambda n: (n["t"], n["key"]))
         self.sel = {i for i, n in enumerate(self.tones) if id(n) in picked}
-        if boxed:  # (the same notes, numbered anew: the Select box stays, user)
+        if boxed:  # the Select box stays on renumbered notes (user)
             self.box_kept = (self.box_kept[0], set(self.sel))
         tones = clean_tones(copy.deepcopy(self.tones))
         fx = self.fx_settings()
         sh = self.target()
         bpm = app.current_bpm()
-        if bpm is None and tones and not (sh or {}).get("hz"):  # (the first notes: the tone is worked out for the
-            self.bell()                                          # BPM, so it must be a number)
+        if bpm is None and tones and not (sh or {}).get("hz"):  # first notes need a BPM: the tone is worked out from it
+            self.bell()
             self.call_off(before, before_fx)
             return self.say(tr("hz.bpm_needed"))
         if sh is None:
@@ -669,28 +645,29 @@ class HzGates:
                                **copy.deepcopy(fx), **({"loud": copy.deepcopy(self.loud)} if self.loud else {}),
                                **copy.deepcopy(self.kept_shape[1] if self.kept_shape
                                                and abs(self.kept_shape[0] - app.hz_start) < 1e-9 else {})))
-            new.pop("range", None)  # (no gate Range with Hz bass, user)
+            new.pop("range", None)  # no gate Range with Hz bass (user)
             if more:
                 new["hz"] = self.layers.with_more(new["hz"], more)
                 fit_length(new)
-            new["hz"] = app.hz_retimed(new, new["hz"])  # (made now: for the tempo heard under it, user 2026-10-23)
+            new["hz"] = app.hz_retimed(new, new["hz"])  # retimed for the tempo heard under it (user 2026-10-23)
             if not app.confirm_big([new]):
                 return self.call_off(before, before_fx)
-            # (the sound set before the first note: back if that note is undone, hunt: the line drawn was lost)
+            # the sound set before the first note: restored if that note is undone
             self.first_fx = (app.hz_start, self.fx.state(), copy.deepcopy(self.loud))
             app.hz_start = None
-            self.tones = tones  # (so the selection stays when the main window's selection changes to the new shape)
+            self.tones = tones  # keeps the selection when the main window switches to the new shape
             self.own_step = True
             try:
                 app.add_shape(new)
             finally:
                 self.own_step = False
-        elif not sh.get("hz") and not tones:  # (a spam shape not a Hz bass yet, no notes: lines drawn wait here for
-            self.fx_of = ("waiting", id(sh))  # its first note, nothing changes, no step; sync keeps them)
+        elif not sh.get("hz") and not tones:  # spam shape, no notes yet: drawn lines wait for its first note (sync
+        # keeps them); no step
+            self.fx_of = ("waiting", id(sh))
             return self.redraw()
         else:
-            hz = dict(sh.get("hz") or self.new_hz(bpm))  # (none yet: the window's Gates and Pitch boxes)
-            others = len(all_tones(hz)) > len(hz.get("tones") or ())  # (other layers' notes: the Hz bass stays)
+            hz = dict(sh.get("hz") or self.new_hz(bpm))  # no Hz bass yet: Gates and Pitch boxes of the window
+            others = len(all_tones(hz)) > len(hz.get("tones") or ())  # other layers' notes: keep the Hz bass
             for k in ("tones", "grow", "fx", "loop", "off", "amount", "from", "fit", "sustain", "lfo", "loud") + EXTRAS:
                 hz.pop(k, None)
             new = copy.deepcopy(sh)
@@ -700,14 +677,15 @@ class HzGates:
                                  **({"loud": copy.deepcopy(self.loud)} if self.loud else {}))
                 if more:
                     new["hz"] = self.layers.with_more(new["hz"], more)
-                if new["kind"] == "custom" and new["fill"] not in SPAM_FILLS:  # (a funnel's own fill doesn't count)
+                if new["kind"] == "custom" and new["fill"] not in SPAM_FILLS:  # a funnel's own fill doesn't count: it
+                # turns into spam
                     new["fill"] = "spam"
-                if not sh.get("hz"):  # (a spam shape's first notes: its gate and Range come back if Hz bass is
-                    new["before_hz"] = {"gate": sh["gate"]}  # unticked; no Range with Hz bass, user)
-                    new.pop("gate_flip", None)  # (no gate aware flip on a Hz bass: it couldn't be switched off)
+                if not sh.get("hz"):  # spam shape's first notes: gate and Range come back if Hz bass is unticked
+                    new["before_hz"] = {"gate": sh["gate"]}  # no Range with Hz bass (user)
+                    new.pop("gate_flip", None)  # no gate-aware flip with Hz bass: it couldn't be switched off
                     from notes.custom import shelve_patterns
-                    shelve_patterns(new)  # (Nested / Tiles / Ripples don't mix with Hz bass, as the side panel's)
-                    if new.get("range"):  # (asked first, like the side panel's Hz bass box)
+                    shelve_patterns(new)  # Nested / Tiles / Ripples don't mix with Hz bass
+                    if new.get("range"):  # asked first, like the side panel's Hz bass box
                         if not messagebox.askokcancel(tr("panel_custom.spiderweb"), tr("panel_custom.hz_range_off"),
                                                       icon="warning", parent=self):
                             return self.call_off(before, before_fx)
@@ -715,9 +693,9 @@ class HzGates:
                         new["before_hz"]["range"] = True
                 if self.grow.get():
                     fit_length(new)
-                if not sh.get("hz"):  # (made now: for the tempo heard under it, user 2026-10-23)
+                if not sh.get("hz"):  # retimed for the tempo heard under it (user 2026-10-23)
                     new["hz"] = app.hz_retimed(new, new["hz"])
-                else:  # (notes reaching new ground: made for the tempo there, the rest as it was, hunt 2026-10-23)
+                else:  # notes reaching new ground: retimed for the tempo there; the rest kept
                     new["hz"] = app.hz_reached(sh, new)
                 if not app.confirm_big([new]):
                     return self.call_off(before, before_fx)
@@ -728,16 +706,15 @@ class HzGates:
                 finally:
                     self.pushing, self.own_step = None, False
             if tones or others or not hz_made(sh):
-                if not tones and not others:  # the last note deleted from a shape of its own: back to its one tone;
-                    new["hz"] = dict(hz, **copy.deepcopy(fx))  # the sound kept for the next notes (hunt: a line
-                    # drawn before any note went back at once)
+                if not tones and not others:  # last note gone from its own shape: back to one tone
+                    new["hz"] = dict(hz, **copy.deepcopy(fx))  # the sound kept for the next notes
                 sh.clear()
                 sh.update(new)
-            else:  # ... from a Hz bass made here: it goes, a new one can start at the same spot, same keys
+            else:  # Hz bass made here is removed; a new one can start at the same spot
                 app.hz_start, app.hz_defaults = left_edge(sh), hz_keys(sh)
-                # its sound waits for the next first note there (user: every note cut and pasted back lost the
-                # knobs and lines): the lines / knobs stay in the window (sync leaves them), its Note length and Hz
-                # shape line are kept for it
+                # its sound waits for the next first note there (user: a cut and pasted back note lost the knobs and
+                # lines): lines / knobs stay in the window (sync leaves them), its Note length and Hz shape line are
+                # kept for it
                 self.first_fx = (app.hz_start, self.fx.state(), copy.deepcopy(self.loud))
                 self.kept_shape = (app.hz_start, {k: copy.deepcopy(sh["hz"][k]) for k in KEPT_SHAPE if k in sh["hz"]})
                 self.fx_of = None
@@ -751,7 +728,7 @@ class HzGates:
 
     def call_off(self, before, before_fx=None):
         self.tones, self.sel = before, set()
-        if self.target() is not None:  # (the layer's loudness line: the shape's, unchanged)
+        if self.target() is not None:  # the layer's loudness line: the shape's, unchanged
             self.loud = clean_line((self.target().get("hz") or {}).get("loud"))
         if before_fx is not None:
             self.fxl, self.loops, self.off, self.froms, self.fits, self.sustains, self.lfo, self.extra = before_fx

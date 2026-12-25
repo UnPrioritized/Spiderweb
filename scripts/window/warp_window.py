@@ -22,7 +22,7 @@ from notes import warp as wp_
 from notes import warp_presets as pr
 from notes.recolour import KEEP, STIR_EDGES, clean_recolour, new_seed
 from window.drawer_library import clean_name
-from window.widgets import help_page  # (THE CONTROL SCHEME)
+from window.widgets import help_page
 from window import look
 from window.default_pin import DefaultPin
 from window.edit_line import EditLine
@@ -32,27 +32,26 @@ from window.widgets_tips import greyed_why
 from window import warp_own as wo
 from window.widgets import name_index, name_list, set_names, unhighlight
 
-BENDS = (True, False)  # (Smooth, Straight cells: the Bend dropdown by place)
-CELLS = ("cols", "rows")  # (the Custom boxes: cells across, cells up)
-MIRRORS = ("off", "side", "up", "both", "half")  # (the Mirror dropdown by place; both = 4-way, half = Half turn)
-SPLITS = ("across", "down", "both")  # (the Split buttons: a line side to side / top to bottom / both, as seen)
+BENDS = (True, False)  # index = place in the Cells dropdown: Smooth first
+CELLS = ("cols", "rows")  # Custom boxes: cells across, then cells up
+MIRRORS = ("off", "side", "up", "both", "half")  # Mirror dropdown order; both = 4-way, half = Half turn
+SPLITS = ("across", "down", "both")  # Split buttons: across = side to side, down = top to bottom, both
 
 
 def put(name, value):
-    """Only Mirror (a drawing aid) is kept in settings.ini; the picks for shapes without a Warp start from the
-    program's own (or the user's pinned default) at every open (user 2026-11-23, replacing 2026-11-09's kept picks)."""
+    """Writes a setting to settings.ini only for mirror: the other picks are not kept (user 2026-11-23)."""
     if name == "mirror":
         settings.put_quiet("warp", name, value)
 
 
-# the picks a shape without a Warp takes (its first drag / a preset), as the program has them
+# Picks for a shape with no Warp yet; the user's pinned default overrides these.
 PROGRAM = {"cols": 4, "rows": 4, "custom": False, "smooth": True, "edge": "escape", "edges": wp_.DEFAULTS["edges"],
            "folds": wp_.DEFAULTS["folds"], "moves": "colours", "bend_colours": True, "chop": True, "preset": "arc",
            "preset_bend": 50.0, "preset_way": "across"}
 
 
 def clean_picks(v):
-    """A saved Warp default: only usable picks (None: none)."""
+    """Saved default -> only its usable picks, or None if none are left."""
     if not isinstance(v, dict):
         return None
     out = {}
@@ -73,18 +72,17 @@ def clean_picks(v):
 
 
 def fit_key(w):
-    """A Warp as a dict key (_fit): every setting and point."""
+    """Warp -> a JSON key for _fit: all settings and points."""
     return json.dumps(wp_.clean_warp(w), sort_keys=True)
 
 
 class WarpWindow(DefaultPin, tk.Toplevel):
-    notes_pass = True  # (its clicks / keys don't wait for notes made in the background: notes_wait.pass_window)
-    KEY = "warp"  # (its section in shape-defaults.ini)
+    notes_pass = True  # Clicks and keys don't wait for notes made in the background (notes_wait).
+    KEY = "warp"  # Section name in shape-defaults.ini.
     ATTR = "warp_window"
 
     # ---- the user's own default ("use as default" pin, window/default_pin.py): the picks a shape without a Warp
-    # takes (grid size, Cells, edges, folds, At the edges, Moves + ticks, Preset + Bend % + way); never points,
-    # handles, split lines (placed on the piano roll), Strength / show (a Warp's own) or Mirror (a drawing aid)
+    # The pinned default holds the picks only: not points, handles, split lines, Strength, shown or Mirror.
 
     @classmethod
     def clean_saved(cls, v):
@@ -112,7 +110,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
                 "preset_bend": self.preset_bend, "preset_way": self.preset_way}
 
     def default_now(self):
-        """The first selected Warp's settings (a shape without one: the window's picks)."""
+        """Settings of the first selected Warp, or the window's picks if it has none."""
         out = self.picks()
         tgts = self.targets()
         w = self.cleaned(tgts[0])[1] if tgts else None
@@ -144,27 +142,27 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         self.title(tr("warp.title"))
         self.transient(app)
         self.resizable(False, False)
-        # (a shape's first drag / preset takes these: the program's own, or the user's pinned default)
+        # What a shape's first drag or preset takes: the program's own, or the pinned default.
         p = dict(PROGRAM, **(self.saved_default() or {}))
         self.cols, self.rows, self.custom, self.smooth = p["cols"], p["rows"], p["custom"], p["smooth"]
         self.edge, self.edges, self.folds = p["edge"], p["edges"], p["folds"]
-        # (Moves: Colours / Shape, PLAN.md "Deform shapes" stage F; + Colours bend too / Cut notes where bent)
+        # Moves: Colours or Shape; the two ticks apply only under Shape.
         self.moves, self.bend_colours_pick, self.chop_pick = p["moves"], p["bend_colours"], p["chop"]
-        self._fit = {}  # fit_key(the Warp a size change left) -> the Warp before the first size change
-        # (Preset: the last one picked + its Bend % / way, for shapes without one yet)
+        self._fit = {}  # fit_key of a Warp after a size change -> the Warp before the first size change.
+        # Last preset picked, with its Bend % and way, for shapes that have none yet.
         self.preset, self.preset_bend, self.preset_way = p["preset"], p["preset_bend"], p["preset_way"]
-        self._warps = {}  # id(a shape's recolour) -> (that recolour, its Warp in full): each cleaned once (hunt 11-10)
-        self._keys = {}  # id(a Warp from warps()) -> (it, fit_key(it))
-        self._seen = {}  # fit_key(a Warp) -> pr.matches (what the Preset row shows for it)
-        self._own_seen = {}  # (fit_key(a Warp), its frame) -> the own bend (warp_own) it is as seen, or None
-        self.own = wo.load_presets()  # the user's own bends (QoL K), newest last
+        self._warps = {}  # id(recolour) -> (recolour, its full Warp): cached so each one is cleaned once.
+        self._keys = {}  # id(Warp) -> (Warp, its fit_key): cache.
+        self._seen = {}  # fit_key -> the preset it matches, as the Preset row shows it.
+        self._own_seen = {}  # (fit_key, frame) -> the user's own bend it matches (warp_own), or None.
+        self.own = wo.load_presets()  # The user's own bends, newest last.
         box = ttk.Frame(self, padding=12)
         box.pack(fill="both", expand=True)
         self.what = ShortLabel(box, text="", foreground=look.HINT)
         self.what.pack(anchor="w", fill="x")
         form = ttk.Frame(box)
         form.pack(anchor="w", fill="x", pady=(8, 0))
-        # (Moves: Colours / Shape on top (row 0), like the Stir window's; Colours bend too beside it, live on Shape)
+        # Moves on row 0; the Colours bend tick matters only under Shape.
         word = ttk.Label(form, text=tr("stir.moves"))
         word.grid(row=0, column=0, sticky="w", pady=(0, 6))
         Tooltip(word, tr("warp.moves_tip"))
@@ -182,15 +180,14 @@ class WarpWindow(DefaultPin, tk.Toplevel):
                                                      command=self.on_bend_colours)
         t.pack(side="left", padx=(12, 0))
         Tooltip(t, tr("warp.bend_colours_tip"))
-        # (Cut notes where bent under Moves, like the Stir window's; live on drawn shapes set to Shape)
+        # Cut notes where bent: only under Shape.
         self.chop = tk.BooleanVar(value=True)
         t = self.chop_tick = ttk.Checkbutton(top, text=tr("stir.chop"), variable=self.chop, command=self.on_chop)
         t.pack(anchor="w", pady=(2, 0))
         Tooltip(t, tr("warp.chop_tip"))
         self.boxes = {}
         grids = [tr("warp.grid_n", cols=c, rows=r) for c, r in wp_.GRIDS] + [tr("warp.custom")]
-        # (rows: Grid size, its Custom boxes, Preset, its Bend % + way, then Cells (the old "Bend:" row, renamed so
-        # the preset's Bend % has the editors' name; user 2026-11-10 "cells probably works"), ...)
+        # Top to bottom: Grid size, Preset, Cells, edges, folds, At the edges. Cells was "Bend:" (user 2026-11-10).
         rows = (("grid", grids, self.on_grid, 0),
                 ("preset", [tr(f"warp.preset_{k}") for k in pr.PRESETS], self.on_preset, 2),
                 ("bend", [tr("warp.smooth"), tr("warp.straight")], self.on_bend, 4),
@@ -207,24 +204,23 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             b.bind("<<ComboboxSelected>>", lambda e, act=act: act())
             Tooltip(b, tr(f"warp.{name}_tip"))
             self.boxes[name] = b
-        # (own bends, QoL K, user 2026-11-23: at the TOP of the Preset list under a line, like Stir's presets;
-        # Save… / Delete beside it)
+        # Own bends at the top of the Preset list under a line (user 2026-11-23); Save and Delete beside it.
         b = name_list(self.boxes["preset"])
         b.config(postcommand=self.fill_presets)
         self.fill_presets()
-        orow = ttk.Frame(form)  # (the box + its buttons on one line: a third column widened the whole window)
+        orow = ttk.Frame(form)  # Box and buttons share one row: a third column widened the whole window.
         orow.grid(row=3, column=1, columnspan=2, sticky="w", padx=(6, 0), pady=2)
         b.grid_forget()
         b.pack(in_=orow, side="left")
-        b.lift()  # (made before the row's frame: kept over it)
+        b.lift()  # Made before the row's frame, so lift() keeps it on top.
         self.own_save = ttk.Button(orow, text=tr("warp.own_save"), command=self.save_own)
         self.own_save.pack(side="left", padx=(6, 0))
         Tooltip(self.own_save, tr("warp.own_save_tip"))
         self.own_del = ttk.Button(orow, text=tr("warp.own_delete"), command=self.delete_own)
         self.own_del.pack(side="left", padx=(4, 0))
         Tooltip(self.own_del, tr("warp.own_delete_tip"))
-        # (the preset's Bend % (-100 .. 100, a number box like Strength) + Across / Up (greyed for the round ones);
-        # each change lays the preset again: one undo step, a held label drag one step too)
+        # Preset's Bend % (-100..100) and way (greyed for the round ones); each change lays the preset again as one undo
+        # step.
         word = ttk.Label(form, text=tr("warp.amount"))
         word.grid(row=4, column=0, sticky="w", pady=2)
         Tooltip(word, tr("warp.amount_tip"))
@@ -246,8 +242,8 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             b.pack(side="left", padx=(12 if not k else 6, 0))
             Tooltip(b, tr("warp.way_tip"))
             self.way_buttons.append(b)
-        # (Mirror: a drawing aid (user 2026-11-09, PLAN C3): a dragged point's twins move mirrored across the grid's
-        # middle as shown on the piano roll; settings.ini only, never the shapes')
+        # Mirror (user 2026-11-09): a dragged point's twins move mirrored across the grid's middle; settings.ini only,
+        # never the shapes.
         word = ttk.Label(form, text=tr("warp.mirror"))
         word.grid(row=9, column=0, sticky="w", pady=2)
         Tooltip(word, tr("warp.mirror_tip"))
@@ -260,7 +256,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         mode = settings.get("warp", "mirror", "off")
         self.mirror = mode if mode in MIRRORS else "off"
         b.current(MIRRORS.index(self.mirror))
-        # (Custom…: cells across and up, number boxes like the Liquify window's; shown under Grid size)
+        # Custom boxes: cells across and up, shown under Grid size.
         self.cells_row = ttk.Frame(form)
         self.cells = {}
         for k, name in enumerate(CELLS):
@@ -277,9 +273,9 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             e.bind("<FocusOut>", lambda ev, name=name: self.on_cells(name), add="+")
             self.cells[name] = (e, var)
         self.cells_shown = False
-        self.cells_said = {}  # (what sync last put in each box: a box still showing it isn't being typed in)
-        # (Strength % + the show tick: the shapes' own (user 2026-11-09: inside this window, not the side panel);
-        # one undo step each, several picked and different = blank box / half tick, typing sets all)
+        self.cells_said = {}  # What sync last put in each box; a box still showing it isn't being typed in.
+        # Strength and shown are per shape (user 2026-11-09, kept in this window); several different = blank box / half
+        # tick.
         word = ttk.Label(form, text=tr("warp.strength"))
         word.grid(row=10, column=0, sticky="w", pady=2)
         Tooltip(word, tr("warp.strength_tip"))
@@ -299,8 +295,8 @@ class WarpWindow(DefaultPin, tk.Toplevel):
                                               command=lambda: self.on_shown("on"))
         t.pack(side="left", padx=(12, 0))
         Tooltip(t, tr("warp.shown_tip"))
-        # (Split, PLAN.md "Warp Split" B: a button picked = the next click on a grid on the piano roll adds the
-        # line(s) there; it lets go after one click, a second click on it or Esc lets go too)
+        # A picked Split button: the next click on a grid adds the line(s); one click lets go, as does a second click on
+        # it or Esc.
         word = ttk.Label(form, text=tr("warp.split"))
         word.grid(row=11, column=0, sticky="w", pady=2)
         Tooltip(word, tr("warp.split_tip"))
@@ -328,10 +324,10 @@ class WarpWindow(DefaultPin, tk.Toplevel):
                               wraplength=int(280 * app.scale), justify="left")
         self.hint.pack(anchor="w", fill="x", pady=(10, 0))
         self.warn = ttk.Label(box, text="", foreground=look.WARN, wraplength=int(280 * app.scale), justify="left")
-        self.edit_line = EditLine(box, app, "warp", self.hint, 200)  # (later colour steps hidden: PLAN.md stage C)
+        self.edit_line = EditLine(box, app, "warp", self.hint, 200)  # Later colour steps hidden.
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Escape>", lambda e: self.set_split("") if self.split_mode else self.close())
-        help_page(self, self.app, "warp")  # (THE CONTROL SCHEME: F1 = this window's page)
+        help_page(self, self.app, "warp")  # F1 opens this window's help page.
         self.sync()
         remember_place(self, "warp")
         self.deiconify()
@@ -340,13 +336,12 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         return self.app.recolour_targets()
 
     def warps(self):
-        """The selected shapes' Warps (clean, every setting filled in), None for a shape without one."""
+        """Warp per selected shape, full settings; None where there is none."""
         return [self.cleaned(t)[1] for t in self.targets()]
 
     def cleaned(self, t):
-        """(clean_recolour of shape t, its Warp in full or None), each recolour cleaned once (a refresh cleaned every
-        shape's 3 times: 2 s at 60 shapes with 20 x 20 presets; hunt 2026-11-10). A shape's recolour is replaced on
-        every change, never edited in place."""
+        """Returns (clean recolour, full Warp or None) of shape t, cached per recolour object: changes replace it, never
+        edit it."""
         rc = t.get("recolour")
         memo = self._warps
         hit = memo.get(id(rc))
@@ -359,8 +354,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         return hit[1:]
 
     def key_of(self, w):
-        """fit_key(w), worked out once for each Warp warps() gave (a refresh asked it 3 times per shape: 2 s at 60
-        shapes with 20 x 20 presets; hunt 2026-11-10)."""
+        """fit_key(w), cached per Warp object."""
         hit = self._keys.get(id(w))
         if hit is None or hit[0] is not w:
             hit = self._keys[id(w)] = (w, fit_key(w))
@@ -369,13 +363,13 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         return hit[1]
 
     def hint_text(self):
-        """The hint: bending the shape (every selected Warp, or the window's pick, set to Shape) or its colours."""
+        """Hint text: shape wording when the selected Warps (or the pick) are Shape, else colours wording."""
         kinds = set(self.kinds()) or {self.moves}
         return tr("warp.hint_shape" if kinds == {"shape"} else "warp.hint")
 
     def kind_of(self, sh):
-        """What shape sh's Warp bends ("colours" / "shape"): its own; none yet = the window's pick; a picture can't
-        bend = always Colours (hunt 2026-11-17)."""
+        """What sh's Warp bends, 'colours' or 'shape': its own, else the window's pick; pictures are always
+        'colours'."""
         from notes.shape_bend import can_bend
         if not can_bend(sh):
             return "colours"
@@ -386,8 +380,8 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         return [self.kind_of(t) for t in self.targets()]
 
     def kind_picks(self, sh=None):
-        """What a shape's first drag takes from the window: Moves (+ Colours bend too / Cut notes where bent off), as
-        saved in a Warp (a picture: nothing, it stays Colours)."""
+        """Moves keys a new Warp takes: {} unless Moves is Shape; then moves=shape, plus bend_colours / chop=False for
+        each tick off. {} for pictures."""
         from notes.shape_bend import can_bend
         if self.moves != "shape" or (sh is not None and not can_bend(sh)):
             return {}
@@ -395,8 +389,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
                 **({} if self.chop_pick else {"chop": False})}
 
     def on_moves(self):
-        """Moves: Colours / Shape picked: the selected shapes' Warps bend that (one undo step); the window's pick for
-        shapes without a Warp yet."""
+        """Moves changed: selected Warps bend that way (one undo step); the pick goes to shapes with no Warp."""
         i = self.moves_box.current()
         if i < 0:
             return
@@ -406,10 +399,10 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         from notes.shape_bend import can_bend
 
         def set_to(w, sh):
-            if not can_bend(sh):  # (a picture in the selection keeps its colour Warp: hunt 2026-11-17)
+            if not can_bend(sh):  # A picture keeps its colour Warp.
                 return w
             out = {k: v for k, v in w.items() if k not in wp_.KIND_KEYS}
-            return dict(out, **self.kind_picks(sh)) if self.moves == "shape" else out  # (+ the window's ticks)
+            return dict(out, **self.kind_picks(sh)) if self.moves == "shape" else out  # Plus the window's two ticks.
         self._change(set_to, tr("warp.undo_moves"), keep_kind=False)
 
     def on_chop(self):
@@ -439,8 +432,8 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         self._change(set_to, tr("warp.undo_bend_colours"), keep_kind=False)
 
     def _change(self, set_to, name, keep_kind=True):
-        """Every selected shape's Warp changed by set_to(its warp, the shape) -> new warp (None = no Warp); one undo
-        step. keep_kind: the new Warp bends what the old one did (Colours / Shape)."""
+        """Applies set_to(warp, shape) -> new warp (None = none) to each selected Warp in one undo step; keep_kind keeps
+        the old bend kind."""
         def change(old, sh):
             got = (old or {}).get("warp")
             if not got:
@@ -458,21 +451,20 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         self.sync()
 
     def _resize(self, cols=None, rows=None):
-        """Every selected warped shape's grid made cols x rows cells (None = that way as it is), re-fitted from its
-        bend before the first of these size changes (a point dragged since = from the bend now). The picked point
-        goes (its handles show again only after a click)."""
+        """Sets selected warped shapes to cols x rows (None keeps that side), re-fitted from the bend before the first
+        size change (a point dragged since starts from the bend now); drops the picked point."""
         self.app.roll.warp_drop_pick()
 
         def set_to(w, sh):
             c, r = wp_.size(w)
             p = self.preset_of(w)
-            if p:  # (still a preset: laid again on the new grid, exactly, instead of re-fitted)
+            if p:  # A preset is laid again on the new grid, not re-fitted.
                 flat = {k: v for k, v in w.items() if k not in ("xs", "ys")}
                 return pr.make(dict(flat, cols=cols or c, rows=rows or r), *p)
-            # (looked up by the Warp itself, not the shape: undo / redo makes new shape objects; hunt 2026-11-09)
+            # Looked up by the Warp, not the shape: undo / redo makes new shape objects.
             base = self._fit.get(fit_key(w))
             src = base if base is not None else w
-            # (the other way as it is NOW: across set, then up = both kept)
+            # The other side as it is now, so sizes set one after another keep both.
             got = wp_.refit(src, cols or c, rows or r)
             if len(self._fit) > 200:
                 self._fit.pop(next(iter(self._fit)))
@@ -484,7 +476,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         i = self.boxes["grid"].current()
         if i < 0:
             return
-        if i == len(wp_.GRIDS):  # (Custom…: the boxes show, nothing changes till a number is set)
+        if i == len(wp_.GRIDS):  # Custom...: boxes show; nothing changes until a number is set.
             self.custom = True
             put("custom", "1")
             self.sync()
@@ -500,14 +492,14 @@ class WarpWindow(DefaultPin, tk.Toplevel):
     def on_cells(self, name):
         e, var = self.cells[name]
         text = var.get().strip()
-        if not text:  # (a blank box for shapes with different numbers: left as they are)
+        if not text:  # Blank = shapes differ: left as they are.
             return
         try:
             v = calc(text)
             ok = wp_.cells_ok(v)
         except (ValueError, ZeroDivisionError):
             ok = False
-        if not ok:  # (back to the last good one)
+        if not ok:  # Bad input: back to the last good value.
             good(e)
             sizes = {(w or {"cols": self.cols, "rows": self.rows})[name] for w in self.warps()} or {getattr(self, name)}
             var.set(fmt(sizes.pop()) if len(sizes) == 1 else "")
@@ -533,7 +525,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
     # ---- presets (PLAN.md "Warp several points + presets" B, user 2026-11-10: a starting point, the editors' set)
 
     def preset_of(self, w):
-        """[name, bend, way] of the preset a shape's Warp still is, or None (none / edited since = Custom)."""
+        """[name, bend, way] of the preset the Warp still is, or None if edited or absent."""
         if not w:
             return None
         key = self.key_of(w)
@@ -544,12 +536,11 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         return self._seen[key]
 
     def _lay(self, name, bend, way, undo):
-        """The preset laid on every selected shape's grid as it is (a shape without a Warp: a grid with the window's
-        picks), its hand edits replaced; one undo step. bend / way None = each shape's own (several picked with
-        different ones: only the other number changes)."""
+        """Lays the preset on each selected shape's grid, replacing hand edits; one undo step. bend / way None = each
+        shape keeps its own."""
         self.preset = name
         put("preset", name)
-        if bend:  # (0 % is never remembered as the next pick's bend: picking then did nothing; hunt 2026-11-10)
+        if bend:  # 0 % is not remembered: picking it then did nothing.
             self.preset_bend = bend
             put("preset_bend", fmt(bend))
         if way is not None:
@@ -561,13 +552,13 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             got = (old or {}).get("warp")
             base = wp_.full(got) if got else dict(wp_.empty(self.cols, self.rows), smooth=self.smooth,
                                                      edge=self.edge, edges=self.edges, folds=self.folds,
-                                                     **self.kind_picks(sh))  # (a first Warp: Moves, like a drag)
+                                                     **self.kind_picks(sh))  # A first Warp takes Moves like a drag.
             own = self.preset_of(got) or [name, self.preset_bend, self.preset_way]
             new = pr.make(base, name, own[1] if bend is None else bend, own[2] if way is None else way)
             new = wp_.kind_kept(new, base)
             out = dict(old) if old else {"mode": KEEP, "seed": new_seed()}
             if new:
-                new.pop("on", None)  # (a preset laid = the bend shown again, like a drag; hunt 2026-11-10)
+                new.pop("on", None)  # A laid preset shows its bend again, like a drag.
                 out["warp"] = new
             else:
                 out.pop("warp", None)
@@ -578,28 +569,27 @@ class WarpWindow(DefaultPin, tk.Toplevel):
     # ---- own bends (QoL K, user 2026-11-23; window/warp_own.py)
 
     def reload_own(self):
-        """The own bends read again from the file; which shape is which bend is worked out anew (a bend saved over
-        the same name kept its old matches: hunt 2026-11-23)."""
+        """Re-reads the own bends from file and clears the shape matches made so far."""
         self.own = wo.load_presets()
         self._own_seen = {}
 
     def own_names(self):
-        """The own bends as the list shows them: newest first."""
+        """Own bends as the list shows them: newest first."""
         return list(reversed(self.own))
 
     def fill_presets(self):
-        """The Preset list: own bends (newest first), a line, the ready-made presets."""
+        """Fills the Preset list: own bends, a line, the ready-made presets."""
         self.reload_own()
         set_names(self.boxes["preset"], [p["name"] for p in self.own_names()],
                   [tr(f"warp.preset_{k}") for k in pr.PRESETS])
 
     def own_of(self, t):
-        """The own bend shape t's Warp is as seen (its newest match), or None."""
+        """The own bend t's Warp matches (newest match), or None."""
         rc, w = self.cleaned(t)
         if not w or not self.own:
             return None
         frame = tuple((rc or {}).get("frame") or ())
-        key = (self.key_of(w), frame)  # (forgotten at every reload of the list: reload_own; hunt 11-23)
+        key = (self.key_of(w), frame)  # forgotten on every reload_own
         if key not in self._own_seen:
             if len(self._own_seen) > 200:
                 self._own_seen.pop(next(iter(self._own_seen)))
@@ -608,13 +598,12 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         return self._own_seen[key]
 
     def shown_own(self):
-        """The one own bend every selected shape is (None: mixed, none, or not one)."""
+        """The one own bend all selected shapes are, else None."""
         got = [self.own_of(t) for t in self.targets()]
         return got[0] if got and got[0] and all(p is got[0] for p in got) else None
 
     def lay_own(self, p):
-        """Own bend p on every selected shape, as it looks there (one undo step); each keeps its Strength / Moves /
-        Colour edges / Folds / At the edges, a shape without a Warp takes the window's picks."""
+        """Lays own bend p on every selected shape in one undo step; each keeps its own settings."""
         self.app.roll.warp_drop_pick()
 
         def change(old, sh):
@@ -633,7 +622,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         self.sync()
 
     def save_own(self):
-        """The selected shapes' bend (as seen) kept as an own bend under a name (asked)."""
+        """Saves the selected shapes' bend as an own bend under a name asked for."""
         tgts = self.targets()
         if not tgts:
             return
@@ -652,7 +641,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
                                           initialvalue=name)
             if not self.winfo_exists() or not name or not name.strip():
                 return
-            name = clean_name(name)  # (any character; cut to NAME_MAX letters: hunt 11-24)
+            name = clean_name(name)  # any character; cut to NAME_MAX letters
             if any(name.casefold() == tr(f"warp.preset_{k}").casefold() for k in pr.PRESETS):
                 messagebox.showinfo(tr("warp.own_save_title"), tr("warp.own_built_in", name=name), parent=self)
                 continue
@@ -665,8 +654,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         self.sync()
 
     def delete_own(self):
-        """The own bend the box names deleted from the list (asked; the shapes keep their Warps); naming none = a
-        menu of them to pick from."""
+        """Deletes the named own bend (asked; shapes keep their Warps); none named = a menu to pick from."""
         p = self.shown_own()
         if p:
             return self.delete_named(p)
@@ -698,11 +686,11 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             return self.lay_own(own[k])
         name = pr.PRESETS[k - len(own)]
         way = "across" if name in pr.NO_WAY else self.way_var.get() or self.preset_way
-        # (a box at 0 % (the shown preset flattened) never lays the new one flat: the last bend picked instead)
+        # At 0 % a bend would lay flat: the last bend picked is used instead.
         self._lay(name, self.shown_bend() or self.preset_bend, way, tr("warp.undo_preset"))
 
     def shown_bend(self):
-        """The Bend % box's number, else the last one picked (blank / not a number)."""
+        """The Bend % box's number, else the last one picked."""
         try:
             v = calc(self.amount_var.get().strip().rstrip("%"))
             if -pr.MOST_BEND <= v <= pr.MOST_BEND:
@@ -712,12 +700,12 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         return self.preset_bend
 
     def shown_preset(self):
-        """The one preset every selected shape still is (None: mixed, none or Custom)."""
+        """The one preset all selected shapes still are, else None."""
         got = {tuple(p[:1]) if p else None for p in (self.preset_of(w) for w in self.warps())}
         return next(iter(got))[0] if len(got) == 1 and None not in got else None
 
     def on_amount(self, left=None):
-        """Bend % typed / stepped: the shown preset laid again at it (each shape keeps its own way)."""
+        """Bend % typed or stepped: lays the shown preset again at that bend."""
         if self.app._loading or (left is not None and unchanged(left)):
             return
         e, var = self.amount_entry, self.amount_var
@@ -770,7 +758,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         self._change(lambda w, sh: dict(w, edge=edge), tr("warp.undo_edge"))
 
     def mirrored(self):
-        """The Mirror pick (MIRRORS), as on the piano roll."""
+        """The Mirror pick (from MIRRORS)."""
         return self.mirror
 
     def on_mirror(self):
@@ -783,22 +771,21 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             self.app.roll.draw_warp_grid()
 
     def on_split(self, mode):
-        """A Split button clicked: picked (the next click on a grid adds the line), or let go when it was picked."""
+        """Split button clicked: picks it, or lets go when it is already picked."""
         self.set_split("" if self.split_mode == mode else mode)
 
     def set_split(self, mode):
-        """The Split button picked ("" = none): the hint says what a click does, the piano roll's pointer follows."""
+        """"" = none: sets the hint and the piano roll cursor."""
         self.split_mode = mode
         self.split_var.set(mode)
         self.hint.config(text=tr("warp.split_hint") if mode else self.hint_text())
         roll = self.app.roll
         roll.configure(cursor="crosshair" if mode else "")
         if mode:
-            roll.focus_set()  # (Esc on the piano roll lets go)
+            roll.focus_set()  # Esc on the piano roll lets go.
 
     def on_shown(self, what, left=None):
-        """The show tick (what = "on": the bend shown / hidden, the grid kept either way) or Strength ("strength").
-        Only shapes with a Warp change; several picked keep their own strengths until one is typed."""
+        """what: "on" (show tick) or "strength"; only shapes with a Warp change."""
         if self.app._loading or (left is not None and unchanged(left)):
             return
         if what == "on":
@@ -821,8 +808,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
                      tr("warp.undo_show" if what == "on" else "warp.undo_strength"))
 
     def on_reset(self):
-        """Every point of the selected shapes back where it started (the Warp gone). The window keeps their grid
-        size / bend / edge when they all had the same, so the next drag starts as they were."""
+        """Puts every point back (Warp gone); keeps the shared grid / bend / edge settings."""
         ws = [w for w in self.warps() if w]
         if not ws:
             return
@@ -836,14 +822,14 @@ class WarpWindow(DefaultPin, tk.Toplevel):
 
     def sync(self):
         app = self.app
-        app.roll.warp_check_pick()  # (the selection changed since a point was picked: it goes)
+        app.roll.warp_check_pick()  # a picked point goes when the selection changed
         tgts = self.targets()
         self.what.config(text=tr("warp.nothing") if not tgts else
                          tr("warp.shape", name=app.shape_label(tgts[0])) if len(tgts) == 1 else
                          tr("warp.n_shapes", n=len(tgts)))
         rcs = [self.cleaned(t)[0] for t in tgts]
         ws = self.warps()
-        # (Moves: each shape's own, a shape without a Warp = the window's pick; Shape greys the colour-only rows)
+        # Moves: each shape's own; Shape greys the colour-only rows.
         each = self.kinds()
         kinds = set(each) or {self.moves}
         shape = kinds == {"shape"}
@@ -851,10 +837,8 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             self.moves_box.set("")
         else:
             self.moves_box.current(("colours", "shape").index(next(iter(kinds))))
-        # (Cut notes where bent: drawn shapes set to Shape (pasted notes are always cut); Colours bend too only where
-        # the outline bends, user 2026-11-17)
-        # (cut anyway: pasted notes / funnels / Glissandos..., or a Stir tab set to Shape already cuts: ticked +
-        # greyed, hunt 2026-11-17 #3 / #5)
+        # Drawn shapes on Shape cut notes where bent; Colours bend only where the outline bends (user 2026-11-17).
+        # Always-cut shapes (pasted notes, funnels, Glissandos) or a Stir tab on Shape already cut: ticked and greyed.
         from notes.shape_bend import always_cut, cut_before
         shaped = [(w, t) for w, k, t in zip(ws, each, tgts) if k == "shape"]
         drawn = [(w, t) for w, t in shaped if not always_cut(t) and not cut_before(self.cleaned(t)[0], t, "warp")]
@@ -870,12 +854,12 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         self.bend_colours_tick.state(["alternate" if len(bends_) > 1 else "!alternate",
                                       "!disabled" if laid or not tgts and self.moves == "shape" and not self.chop_pick
                                       else "disabled"])
-        pictures = tgts and all("picture" in t or "picture_notes" in t for t in tgts)  # (pictures: Shape greyed, user)
+        pictures = tgts and all("picture" in t or "picture_notes" in t for t in tgts)  # Pictures: Shape greyed (user
+        # decided).
         self.moves_box.config(state="readonly" if tgts and not pictures else "disabled")
-        for name in ("edges", "folds", "edge"):  # (which colour a note takes: nothing to do with a bent shape)
+        for name in ("edges", "folds", "edge"):  # Colour-taking boxes do nothing for a bent shape.
             self.boxes[name].config(state="disabled" if shape else "readonly")
             greyed_why(self.boxes[name], tr("deform.why_edges"))
-        # (QoL H: greyed controls say why)
         greyed_why(self.moves_box, tr("deform.why_select") if not tgts else tr("deform.why_pictures"))
         greyed_why(self.chop_tick, tr("deform.why_chop"))
         greyed_why(self.bend_colours_tick, tr("deform.why_bend_colours"))
@@ -883,7 +867,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             text = tr("warp.hint_shape" if shape else "warp.hint")
             if self.hint.cget("text") != text:
                 self.hint.config(text=text)
-        if shape:  # (any Channels mode, any colours: the shape bends; orange when its outline stays as it was)
+        if shape:  # Shape: the outline bends in any mode; orange when it stays as it was.
             from notes.shape_bend import warp_shape
             from window.stir_window import outline_kept_soon
             lonely = single = False
@@ -900,7 +884,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
                 self.warn.pack(anchor="w", fill="x", pady=(6, 0), after=self.hint)
             else:
                 self.warn.pack_forget()
-        # (each box: the shapes' own, a shape without a Warp yet = the window's pick for its first drag)
+        # Each box: the shapes' own; a shape without a Warp uses the window's picks.
         mine = {"cols": self.cols, "rows": self.rows, "smooth": self.smooth, "edge": self.edge, "edges": self.edges,
                 "folds": self.folds}
         every = [w or mine for w in ws] or [mine]
@@ -912,10 +896,10 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             if v in values:
                 b.current(values.index(v))
             else:
-                b.set("")  # (mixed)
+                b.set("")
         self.sync_preset(ws)
         sizes = {(w["cols"], w["rows"]) for w in every}
-        # (a split grid's lines aren't even: Custom with its counts; a ready size evens them out)
+        # Split grid lines are uneven: show Custom with its counts.
         odd = any(s not in wp_.GRIDS for s in sizes) or any(w.get("xs") or w.get("ys") for w in every)
         show = self.custom or odd
         b = self.boxes["grid"]
@@ -924,19 +908,19 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         elif len(sizes) == 1:
             b.current(wp_.GRIDS.index(next(iter(sizes))))
         else:
-            b.set("")  # (mixed ready sizes)
+            b.set("")
         try:
             typing = self.focus_get()
-        except (KeyError, tk.TclError):  # (a pop-up's widget Tk can't name)
+        except (KeyError, tk.TclError):  # a pop-up's widget Tk can't name
             typing = None
         for k, name in enumerate(CELLS):
             vals = {s[k] for s in sizes}
             e, var = self.cells[name]
             text = fmt(vals.pop()) if len(vals) == 1 else ""
-            if typing is not e or var.get() == self.cells_said.get(name):  # (never under the typing)
+            if typing is not e or var.get() == self.cells_said.get(name):  # never over what is being typed
                 var.set(text)
                 self.cells_said[name] = text
-        # (Strength + tick: greyed while no selected shape has a Warp yet (a first drag starts at 100 %, shown))
+        # Strength and tick greyed while no selected shape has a Warp (first drag starts at 100 %).
         have = [w for w in ws if w]
         e = self.strength_entry
         app._loading = True
@@ -944,7 +928,7 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             ons = {w["on"] for w in have} or {True}
             self.shown.set(ons == {True})
             self.shown_tick.state(["alternate" if len(ons) > 1 else "!alternate"])
-            if typing is not e or unchanged(e):  # (never under the typing)
+            if typing is not e or unchanged(e):  # never over what is being typed
                 same_or_blank(e, self.strength_var, [fmt(w["strength"]) for w in have] or ["100"])
         finally:
             app._loading = False
@@ -957,17 +941,16 @@ class WarpWindow(DefaultPin, tk.Toplevel):
                 self.cells_row.grid(row=2, column=1, sticky="w", padx=(6, 0), pady=2)
             else:
                 self.cells_row.grid_remove()
-        if not getattr(app.roll, "wp", None):  # (the grid on the piano roll: as the shapes are now)
+        if not getattr(app.roll, "wp", None):
             app.roll.draw_warp_grid()
 
     def sync_preset(self, ws):
-        """The Preset row: the one preset the selected shapes still are, "None" (no Warp), "Custom" (edited since a
-        preset / dragged by hand) or blank (mixed); Bend % + Across / Up only while one preset shows."""
+        """Preset row: the shared preset, "None", "Custom" (edited by hand) or blank (mixed)."""
         ps = [self.preset_of(w) for w in ws]
         kinds = {p[0] if p else ("custom" if w else "none") for p, w in zip(ps, ws)}
         b = self.boxes["preset"]
         one = next(iter(kinds)) if len(kinds) == 1 else None
-        own = self.shown_own() if one == "custom" else None  # (an own bend laid and not edited since: its name)
+        own = self.shown_own() if one == "custom" else None  # The own bend's name, if one is laid and not edited since.
         if one in pr.PRESETS:
             b.set(tr(f"warp.preset_{one}"))
         elif own:
@@ -987,15 +970,15 @@ class WarpWindow(DefaultPin, tk.Toplevel):
             typing = None
         self.app._loading = True
         try:
-            if typing is not e or unchanged(e):  # (never under the typing)
+            if typing is not e or unchanged(e):  # never over what is being typed
                 same_or_blank(e, self.amount_var, [fmt(p[1]) for p in ps if p] if live else [fmt(self.preset_bend)])
             ways = {p[2] for p in ps if p} if live else {self.preset_way}
             self.way_var.set(next(iter(ways)) if len(ways) == 1 else "")
         finally:
             self.app._loading = False
         e.state(["!disabled"] if live else ["disabled"])
-        why = tr("warp.why_own_bend") if own else tr("warp.why_bend")  # (own bends: no Bend % / way, user)
-        greyed_why(e, why)  # (QoL H: greyed controls say why)
+        why = tr("warp.why_own_bend") if own else tr("warp.why_bend")  # Own bends have no Bend % or way (user's pick).
+        greyed_why(e, why)
         for w in self.way_buttons:
             w.state(["!disabled"] if live and one not in pr.NO_WAY else ["disabled"])
             greyed_why(w, why if not live else tr("warp.why_way"))
@@ -1004,29 +987,27 @@ class WarpWindow(DefaultPin, tk.Toplevel):
         roll = self.app.roll
         if (roll.drag or ("",))[0] in ("warp", "warp_none"):
             roll.warp_release(None)
-        # (numbers typed without Enter count, like the Stir window: X / Esc never lose them; hunt 2026-11-09)
+        # Typed numbers count without Enter, like the Stir window: closing never loses them.
         for name in CELLS:
             if self.cells[name][1].get() != self.cells_said.get(name):
                 self.on_cells(name)
         if not unchanged(self.strength_entry):
             self.on_shown("strength", self.strength_entry)
-        if not unchanged(self.amount_entry):  # (Bend % too, like Strength; hunt 2026-11-10)
+        if not unchanged(self.amount_entry):  # Bend % too, as with Strength.
             self.on_amount(self.amount_entry)
         if self.split_mode:
             self.set_split("")
-        roll.warp_drop_pick()  # (opened again: no point picked; Warp Split hunt 2026-11-10)
+        roll.warp_drop_pick()  # No picked point survives a close.
         setattr(self.app, self.ATTR, None)
-        self.app.colour_edit_leave("warp")  # (its later colour steps worked out again, PLAN.md stage C)
-        self.app.colour_window_closed()  # (quick drags' kept work let go: memory use, user 2026-11-10)
+        self.app.colour_edit_leave("warp")  # Later colour steps are worked out anew.
+        self.app.colour_window_closed()  # Quick drags' kept work is let go (memory; user 2026-11-10).
         self.destroy()
         roll.focus_set()
         roll.draw_warp_grid()
 
 
 def warp_editor(cls):
-    """The Warp window changing the user's DEFAULT only (Settings → User set defaults; like
-    default_pin.default_editor): no shape at all, so it shows and changes only the picks for shapes without a Warp;
-    Split greyed; OK saves, Esc / X change nothing."""
+    """Class for the default Warp editor (no shape; OK saves, Esc / X change nothing)."""
     class Editor(cls):
         ATTR = cls.ATTR + "_defaults"
         editing_default = True
@@ -1045,10 +1026,10 @@ def warp_editor(cls):
             return []
 
         def pin_row(self, row):
-            """(no pin here: OK is what saves)"""
+            """No pin row in a default: OK saves."""
 
         def _change(self, set_to, name, keep_kind=True):
-            self.sync()  # (no shape: only the window's picks changed)
+            self.sync()  # No shape: only the picks change.
 
         def _lay(self, name, bend, way, undo):
             self.preset = name
@@ -1061,27 +1042,27 @@ def warp_editor(cls):
         def sync(self):
             super().sync()
             self.what.config(text="")
-            self.moves_box.config(state="readonly")  # (greyed with nothing selected in the real window)
+            self.moves_box.config(state="readonly")  # Greyed, as with nothing selected.
             for b in list(self.split_buttons.values()) + [self.reset_button]:
                 b.state(["disabled"])
                 greyed_why(b, tr("deform.why_default_shape"))
-            self.boxes["mirror"].state(["disabled"])  # (a drawing aid, never in a default: hunt)
+            self.boxes["mirror"].state(["disabled"])  # A drawing aid, never in a default.
             greyed_why(self.boxes["mirror"], tr("deform.why_default_brush"))
-            for b in (self.own_save, self.own_del):  # (own bends are the shapes' bends, never a default)
+            for b in (self.own_save, self.own_del):  # Own bends are shape bends, never a default.
                 b.state(["disabled"])
                 greyed_why(b, tr("deform.why_default_shape"))
 
         def own_names(self):
-            return []  # (the default lays a ready-made preset only)
+            return []  # A default lays ready-made presets only.
 
         def sync_preset(self, ws):
-            """The preset a shape without a Warp gets: picked, its Bend % and way changeable."""
+            """The preset a shape without a Warp gets; its Bend % and way can change."""
             self.boxes["preset"].current(pr.PRESETS.index(self.preset))
             try:
                 typing = self.focus_get() is self.amount_entry
             except (KeyError, tk.TclError):
                 typing = False
-            if not typing:  # (never under the typing)
+            if not typing:  # never over what is being typed
                 self.amount_var.set(fmt(self.preset_bend))
             self.way_var.set(self.preset_way)
             self.amount_entry.state(["!disabled"])
@@ -1117,4 +1098,4 @@ def warp_editor(cls):
 
 def open_warp(app):
     if open_or_lift(app, "warp_window", lambda: WarpWindow(app)):
-        app.tips.show("warp", wait=True)  # (the first time: what it does, Help → Warp)
+        app.tips.show("warp", wait=True)  # First time: shows the tip (Help → Warp).

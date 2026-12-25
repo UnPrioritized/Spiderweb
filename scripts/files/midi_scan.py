@@ -18,41 +18,34 @@ Readers skip an event whose first byte (its gap) is at one; st keeps where in sk
 
 import numpy as np
 
-# walk(): st = [tick, running status (0 = none), End of Track seen, flags, bytes after End of Track, last meta /
-# sysex (1 = the event before was one), where the last call's good events end (BAD / CUT: the bytes from there on
-# aren't events)]
+# st: running status (0 = none), flags, bytes after End of Track, last meta / sysex (1 = yes), good end (BAD / CUT: not
+# events)
 ST_TICK, ST_RUN, ST_EOT, ST_FLAGS, ST_AFTER, ST_META, ST_GOOD = range(7)
 ST_SIZE = 7
-# flags
-BAD = 1  # unreadable from here on (running status before any status, a system message, a gap past 8 bytes,
-#   ticks past MOST_TICK)
-CUT = 2  # the track ends in the middle of an event
-NO_EOT = 4  # no End of Track (set by the reader once the track is done)
-LONG_GAP = 8  # a gap (or length) written in more than 4 bytes
-RUN_AFTER_META = 16  # running status right after a meta / sysex event (programs read these differently)
-AFTER_EOT = 32  # bytes after End of Track
-ODD_TEMPO = 64  # a tempo event that isn't 3 bytes long
-HIGH_DATA = 128  # a data byte over 127 (keys 128-255 of 256 keys MIDIs)
-# a track reaching a later tick is damaged (BAD). 2^52: ticks stay exact as decimals (2^53) with room to spare; the
-# song clock is exact that far (playback.TimeMap's origin)
+BAD = 1  # unreadable from here on: bad status, system message, gap over 8 bytes, tick past MOST_TICK
+CUT = 2  # track ends mid-event
+NO_EOT = 4  # set by the reader once the track is done
+LONG_GAP = 8  # gap or length written in over 4 bytes
+RUN_AFTER_META = 16  # running status right after a meta / sysex (programs read these differently)
+AFTER_EOT = 32
+ODD_TEMPO = 64  # tempo event not 3 bytes long
+HIGH_DATA = 128  # a data byte over 127 (256-key MIDIs)
+# past this a track is damaged (BAD); the song clock stays exact up to here (playback.TimeMap)
 MOST_TICK = 1 << 52
-# cnt: counts of each kind
 C_EVENTS, C_ON, C_OFF, C_ON0, C_POLY, C_CC, C_PROG, C_PRESS, C_BEND, C_TEMPO, C_META, C_SYSEX, C_CHANNELS = range(13)
-C_ADDED = 12  # (counts before this one add up over tracks; the rest are bits / states)
-# Instruments (user 2026-10-25: playback follows a loaded MIDI's program changes; their sounds are loaded before
-# playing, never while): programs used as bits (C_PROGS: channels but 10, C_KITS: channel 10's drum kits; 2 x 64
-# bits each), each channel's bank select now (C_BANK + channel: msb | lsb << 7) and its last program change
-# (C_PTICK + channel: its tick + 1, 0 = none; C_PVAL + channel: program | bank << 7, the bank in effect then) and
-# its last bank select (C_BTICK + channel: its tick + 1, 0 = none)
+C_ADDED = 12  # counts before this add up over tracks; the rest are bits / states
+# playback follows a loaded MIDI's program changes (user 2026-10-25); sounds load before playing, never while. Programs
+# used as bits (C_PROGS, C_KITS for channel 10), bank select now (msb | lsb << 7), last program change.
+# C_PTICK / C_BTICK: tick + 1 of the last program change / bank select (0 = none); C_PVAL: program | bank << 7 (bank
+# then).
 C_PROGS, C_KITS = 13, 15
 C_BANK, C_PTICK, C_PVAL, C_BTICK = 17, 33, 49, 65
 C_SIZE = 81
 
 
 def walk(b, p, end, final, rest, st, cnt):
-    """Reads the whole events in b[p:end] (one track's bytes; final = the track ends at end; rest = how many more
-    bytes the track has after end). Returns where it stopped: at end, or at the start of an event not wholly in b
-    yet (call again with more). An event that can't end inside the track = CUT at once (never waited for)."""
+    """Counts the whole events in b[p:end] (final: track ends at end; rest: its bytes after end); returns where it
+    stopped."""
     tick = st[ST_TICK]
     run = st[ST_RUN]
     flags = st[ST_FLAGS]
@@ -60,7 +53,7 @@ def walk(b, p, end, final, rest, st, cnt):
     good = p
     while True:
         good = p
-        if st[ST_EOT]:  # (whatever comes after End of Track is kept as it is, never read)
+        if st[ST_EOT]:  # bytes after End of Track: kept as they are, never read
             if end > p:
                 st[ST_AFTER] += end - p
                 flags |= AFTER_EOT
@@ -72,7 +65,7 @@ def walk(b, p, end, final, rest, st, cnt):
         d = 0
         n = 0
         whole = True
-        beyond = False  # (an event running past the track's end)
+        beyond = False  # runs past the track's rest too: CUT at once
         while True:
             if q >= end:
                 whole = False
@@ -112,7 +105,7 @@ def walk(b, p, end, final, rest, st, cnt):
                 if q + need > end:
                     whole = False
                     beyond = q + need > end + rest
-                else:  # (a data byte over 127 = 256 keys black MIDIs' keys: read as data, like they do)
+                else:  # 256-key MIDIs: keys 128+ read as data, like those programs do
                     if b[q] >= 128 or (need == 2 and b[q + 1] >= 128):
                         flags |= HIGH_DATA
                     ch = s & 15
@@ -194,7 +187,7 @@ def walk(b, p, end, final, rest, st, cnt):
                                 st[ST_EOT] = 1
                         q += ln
                         meta = 1
-            else:  # (F1-FE but F7 / FF: not allowed in a file)
+            else:  # F1-FE (not F7 / FF): not allowed in a file
                 flags |= BAD
                 p = end
                 break
@@ -204,7 +197,7 @@ def walk(b, p, end, final, rest, st, cnt):
                 p = end
             break
         tick += d
-        if tick > MOST_TICK:  # (a damaged file's gaps adding up past any song)
+        if tick > MOST_TICK:  # gaps adding up past any song: damaged
             flags |= BAD
             p = end
             break
@@ -218,25 +211,17 @@ def walk(b, p, end, final, rest, st, cnt):
     return p
 
 
-# rewrite(): st = [tick read, running status read, tick written, running status written, End of Track seen, next
-# event to put in (ins_t)]
+# st: read / written tick and running status, End of Track seen, next put-in, place in skip
 RW_TICK, RW_RUN, RW_DONE, RW_WRUN, RW_EOT, RW_INS, RW_SKIP = range(7)
 RW_SIZE = 7
 
 
 def rewrite(b, p, end, final, bp_n, bp_f, use_map, drop, ins_t, ins_at, ins_b, out, o, st, base, skip, chan=-1,
             keep=0xFFFF, meta=1):
-    """Writes the whole events in b[p:end] (a track walk() read without BAD) into out from o. use_map: each event's
-    tick moved through the Keep timing map (bp_n -> bp_f: tempo_file.file_plan's to_file, the very same rule:
-    anchors exactly, between two the same share of the way). drop[type] = 1: meta events of that type left
-    out (a tempo list written anew), their time carried on. ins_t / ins_at / ins_b: events put in (ticks written,
-    in order; event k = ins_b[ins_at[k]:ins_at[k + 1]]), each before the first event at or after its tick; the
-    ones past the track's end before its End of Track (which then moves later). Hidden events (Extract: skip, b[0]
-    = the track's byte base) left out, their time carried on. chan 0-15: every channel event written on that channel
-    (Track Properties on a loaded track, group E; -1 = as it is). keep = bits of the channels whose events are
-    written, meta 0 = no meta / SysEx events but its End of Track (a loaded track's PART, PLAN #11 D: the track
-    written once per part, each with its own channels; the left out ones' time carried on). Stops at the first event not wholly in b, or one
-    that wouldn't fit in out. Returns (where it stopped in b, where it stopped in out)."""
+    """Writes b[p:end] (a track walk() read without BAD) into out from o; returns (stop in b, stop in out). use_map:
+    ticks mapped as tempo_file.file_plan's to_file. drop: per meta type, 1 = left out. put-ins (ins_t, ins_at, ins_b)
+    before their tick. chan: channel written on (-1 = as it is). keep: channel bits written; meta 0 = no meta / SysEx,
+    End of Track kept. skip: hidden events (Extract); b[0] = byte base"""
     tick = st[RW_TICK]
     run = st[RW_RUN]
     done = st[RW_DONE]
@@ -246,7 +231,7 @@ def rewrite(b, p, end, final, bp_n, bp_f, use_map, drop, ins_t, ins_at, ins_b, o
     n_ins = len(ins_t)
     room = len(out)
     while p < end:
-        if st[RW_EOT]:  # (bytes after End of Track: copied as they are)
+        if st[RW_EOT]:  # copied as they are
             c = min(end - p, room - o)
             out[o:o + c] = b[p:p + c]
             o += c
@@ -307,7 +292,7 @@ def rewrite(b, p, end, final, bp_n, bp_f, use_map, drop, ins_t, ins_at, ins_b, o
             break
         t = tick + d
         nt = t
-        if use_map:  # (the map: written out here, the compiled loop can't call a helper)
+        if use_map:  # map inline: the compiled loop can't call a helper
             lo = 0
             hi = len(bp_n)
             while lo < hi:
@@ -322,12 +307,12 @@ def rewrite(b, p, end, final, bp_n, bp_f, use_map, drop, ins_t, ins_at, ins_b, o
             gd = bp_n[j] - bp_n[i]
             fd = bp_f[j] - bp_f[i]
             if j > i and t > bp_n[i] and gd > 0 and fd != gd:
-                # (product in floats: = the whole-number one rounded once where it fit, never wraps past 64 bits)
+                # float product: rounded once, never wraps past 64 bits
                 share = bp_f[i] + np.int64(np.rint(np.float64(t - bp_n[i]) * np.float64(fd) / gd))
                 if share == bp_f[i]:
                     share = bp_f[i] + min(fd, 1)
                 nt = share
-        # events put in before this one (all that are left before End of Track)
+        # put-ins before this event; at End of Track, all the rest
         full = False
         while k < n_ins and (ins_t[k] <= nt or eot):
             size = ins_at[k + 1] - ins_at[k]
@@ -350,26 +335,27 @@ def rewrite(b, p, end, final, bp_n, bp_f, use_map, drop, ins_t, ins_at, ins_b, o
             for m in range(ins_at[k], ins_at[k + 1]):
                 out[o] = ins_b[m]
                 o += 1
-            if chan >= 0 and o > at and 0x80 <= out[at] < 0xF0:  # (put in on the track's channel too)
+            if chan >= 0 and o > at and 0x80 <= out[at] < 0xF0:  # put-ins go on the track's channel too
                 out[at] = (out[at] & 0xF0) | chan
             done += gap
             k += 1
-            wrun = -1  # (a meta event ends running status: the next channel event writes its status, hunt 2026-10-24)
+            wrun = -1  # a meta event ends running status: the next channel event writes its status
         if full:
             break
-        if mt >= 0 and mt < len(drop) and drop[mt]:  # (left out: its time goes on to the next event)
+        if mt >= 0 and mt < len(drop) and drop[mt]:  # left out: its time goes on to the next event
             tick = t
             p = q
             continue
         while si < len(skip) and skip[si] < base + p:
             si += 1
-        if si < len(skip) and skip[si] == base + p and s < 0xF0:  # (an extracted note's on / off: left out too)
+        if si < len(skip) and skip[si] == base + p and s < 0xF0:  # an extracted note's on / off: left out too
             if explicit:
                 run = s
             tick = t
             p = q
             continue
-        if (s < 0xF0 and not (keep >> (s & 15)) & 1) or (s >= 0xF0 and meta == 0 and not eot):  # (another part's)
+        if (s < 0xF0 and not (keep >> (s & 15)) & 1) or (s >= 0xF0 and meta == 0 and not eot):  # another part's
+        # channel, or meta not wanted
             if explicit and s < 0xF0:
                 run = s
             tick = t
@@ -379,14 +365,14 @@ def rewrite(b, p, end, final, bp_n, bp_f, use_map, drop, ins_t, ins_at, ins_b, o
         if dd < 0:
             dd = 0
             nt = done
-        ws = s  # (the status written)
+        ws = s
         if chan >= 0 and s < 0xF0:
             ws = (s & 0xF0) | chan
         add = 1 if (not explicit and s < 0xF0 and wrun != ws) else 0
         size = (gap_end - p if dd == d else 10) + add + (q - gap_end)
         if o + size > room:
             break
-        if dd == d:  # (an unchanged gap keeps its own bytes: odd long ones too)
+        if dd == d:  # an unchanged gap keeps its own bytes, odd long ones too
             for m in range(p, gap_end):
                 out[o] = b[m]
                 o += 1
@@ -429,17 +415,14 @@ def rewrite(b, p, end, final, bp_n, bp_f, use_map, drop, ins_t, ins_at, ins_b, o
     return p, o
 
 
-# note_ticks(): st = [tick, running status]
 NT_TICK, NT_RUN = range(2)
 NT_SIZE = 2
-NOTE_TICK, OTHER_TICK = 1, 2  # mark[tick]: a note-on / off there; another channel event (CC, bend...) there
+NOTE_TICK, OTHER_TICK = 1, 2  # mark[tick]: a note-on / off, or another channel event
 
 
 def note_ticks(b, p, end, final, mark, base, st):
-    """Marks the ticks of the whole events in b[p:end] (a track walk() read without BAD): mark[tick - base] |=
-    NOTE_TICK for a note-on / off, OTHER_TICK for any other channel event (ticks outside base .. base + len(mark):
-    not marked; a long song is read a window of ticks at a time). Keep timing's anchors on a loaded MIDI. Returns
-    where it stopped (an event not wholly in b: call again with more)."""
+    """Marks mark[tick - base] with NOTE_TICK / OTHER_TICK for the whole events in b[p:end] (a track walk() read without
+    BAD); ticks outside base .. base + len(mark) are skipped; returns where it stopped."""
     tick = st[NT_TICK]
     run = st[NT_RUN]
     top = base + len(mark)
@@ -500,22 +483,15 @@ def note_ticks(b, p, end, final, mark, base, st):
     return p
 
 
-# busy_hits(): st = [tick, running status, stopped at t_stop, place in skip]
 BH_TICK, BH_RUN, BH_STOP, BH_SKIP = range(4)
 BH_SIZE = 4
 
 
 def busy_hits(b, p, end, base, skip, t_stop, st, cnt, since, lane_at, own_s, own_e, own_top, hit, bp_n, bp_f,
               use_map):
-    """Spiderweb's own notes sounding at the same time as this track's notes on the same channel + key: hit[i] = 1.
-    Own notes by lane (channel x 256 + key): lane_at[q] .. lane_at[q + 1], sorted by start (own_s), own_e their
-    ends, own_top the latest end so far in the lane. cnt[q] = the track's notes sounding on lane q, since[q] = from
-    when (a track walk() read without BAD, from a checkpoint: its open counts). b[0] = the track's byte base;
-    skip = its hidden events (Extract). Stops at the first event at or after t_stop (st[BH_STOP] = 1) or one not
-    wholly in b; returns where. Lanes still sounding: the caller ends them.
-    use_map (Change visual time signature over a loaded MIDI): the track's ticks go through the map bp_n -> bp_f
-    first, EXACTLY rewrite's rule, so every tick compared (t_stop, since, own_s / own_e) is a SHOWN one = the ones
-    of the file exported with the change and loaded again; the tick walked on stays the file's."""
+    """Sets hit[i] = 1 for own notes sounding with this track's notes (same channel + key); returns where it stopped.
+    lane_at, own_s, own_e, own_top: own notes by lane. skip: hidden events; b[0] = byte base. t_stop: stop at or after
+    this tick. use_map: ticks through the Keep timing map, exactly as rewrite's."""
     tick = st[BH_TICK]
     run = st[BH_RUN]
     si = st[BH_SKIP]
@@ -541,7 +517,7 @@ def busy_hits(b, p, end, base, skip, t_stop, st, cnt, since, lane_at, own_s, own
             break
         t = tick + d
         nt = t
-        if use_map:  # (the map: written out here, the compiled loop can't call a helper; = rewrite's)
+        if use_map:  # map inline: the compiled loop can't call a helper; as rewrite's
             ml = 0
             mh = len(bp_n)
             while ml < mh:
@@ -583,11 +559,11 @@ def busy_hits(b, p, end, base, skip, t_stop, st, cnt, since, lane_at, own_s, own
                     cnt[ln] += 1
                 elif cnt[ln] > 0:
                     cnt[ln] -= 1
-                    if cnt[ln] == 0 and nt > since[ln]:  # (a stretch of time this lane sounded: own notes in it)
+                    if cnt[ln] == 0 and nt > since[ln]:  # a stretch the lane sounded: own notes in it
                         a = since[ln]
                         lo = lane_at[ln]
                         top = lane_at[ln + 1]
-                        while lo < top:  # (own notes starting before nt)
+                        while lo < top:  # last own note starting before nt
                             mid = (lo + top) // 2
                             if own_s[mid] < nt:
                                 lo = mid + 1
@@ -626,20 +602,15 @@ def busy_hits(b, p, end, base, skip, t_stop, st, cnt, since, lane_at, own_s, own
     return p
 
 
-# gather(): st = [tick, running status, notes found, of them still sounding, place in skip, done]
 GA_TICK, GA_RUN, GA_N, GA_OPEN, GA_SKIP, GA_DONE = range(6)
 GA_SIZE = 6
 
 
 def gather(b, p, end, base, skip, t0, t1, k0, k1, chans, st, old, newer, head, tail, nxt, o_s, o_e, o_k, o_v, o_on,
            o_off, o_was):
-    """A track's notes starting in ticks t0 .. t1 - 1 on keys k0..k1 of the channels chans[ch] = 1 (Extract), read
-    from a checkpoint (old = notes sounding per channel + key there: all older). Each found note i: o_s / o_e its
-    start / end tick (end -1 = not let go yet), o_k channel x 256 + key, o_v velocity, o_on / o_off its note-on /
-    note-off's byte place in the track (b[0] = byte base; o_off -1 until let go), o_was = 1 when it's hidden already
-    (skip). Paired first on, first off with EVERY note (newer = ones starting at t1 or later, never ending one of
-    the box's first). Done (st[GA_DONE] = 1) once past t1 with none of them sounding. Stops when o_* are full (st
-    [GA_N] = their length: call again with bigger ones) or at an event not wholly in b; returns where."""
+    """Notes of a track in ticks t0..t1-1, keys k0..k1, chans (Extract), from checkpoint old; returns byte place. o_s /
+    o_e: start / end tick (-1 = on); o_k: channel x 256 + key; o_v: velocity; o_on / o_off: byte places; o_was: 1 =
+    hidden. Stops when full (st[GA_N])."""
     tick = st[GA_TICK]
     run = st[GA_RUN]
     n = st[GA_N]

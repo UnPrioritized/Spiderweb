@@ -27,54 +27,51 @@ from files.system import wintypes as W
 @dataclass(frozen=True)
 class Build:
     name: str
-    p_slot: int      # fixed spot in Domino.exe -> the piano roll's view object P
-    p_vtable: int    # P's first 4 bytes (a check that P really is that object)
-    top_row: int     # P + this: rows scrolled from the top (key 127 = row 0)
-    row_px: int      # P + this: one row's height in Domino pixels
-    beat_px: int     # P + this: Domino pixels per beat (the zoom)
-    h_slot: int      # fixed spot -> the horizontal scroll object H
+    p_slot: int  # Domino.exe's fixed address of the piano roll view object P
+    p_vtable: int  # check: P's first 4 bytes
+    top_row: int  # rows scrolled from the top; key 127 = row 0
+    row_px: int  # a row's height (Domino pixels)
+    beat_px: int  # zoom: Domino pixels per beat
+    h_slot: int  # fixed address of H, the horizontal scroll object
     h_vtable: int
-    left: int        # H + this: left edge of the grid, in 1/24 beat
-    keys_w: int = 101   # keyboard width (Domino pixels) left of the grid
-    ruler_h: int = 17   # measure ruler height above the grid
-    c_slot: int = 0     # fixed spot -> the song position object C (0 = not known for this build)
+    left: int  # left edge of the grid, in 1/24 beat
+    keys_w: int = 101  # keyboard width (Domino pixels)
+    ruler_h: int = 17  # ruler height (Domino pixels)
+    c_slot: int = 0  # fixed address of C, the song position object; 0 = not known for this build
     c_vtable: int = 0
-    cursor: int = 0     # C + this: Domino's cursor (where it pastes), in ticks
-    song: int = 0       # C + this -> the song object S
-    ppq_at: int = 0     # S + this: the song's PPQ
-    tracks_at: int = 0  # S + this -> the track list (pointers; an MFC array: + 4 = how many, then its room)
-    track_now: int = 0  # S + this: the current track (0 = Conductor)
-    track_ch: int = 0   # a track + this: its channel (byte, 0-based)
-    events_at: int = 0  # a track + this -> its events (pointers, tick order, every kind; + 4 = how many)
-    note_vt: int = 0    # a note event's first 4 bytes (+4 tick, +8 selected byte, +0xC key, +0xD velocity, +0x10 gate)
-    undo_at: int = 0    # C + this -> the undo list; + 0x10 there = how many steps it holds
-    path_at: int = 0    # S + this -> an object whose + 4 -> the open song's file path (ANSI text, NUL-ended)
-    doc_path_at: int = 0  # C + this -> the song's own file path (ANSI; a .dms; for a .mid only "name.dms")
-    data_at: int = 0    # builds found by name (files/domino_builds.py): Domino's global data, where the slots are
-    data_size: int = 0  # looked for in the running Domino (slots 0 until then)
-    ptr: int = 4        # pointer size: 4 (32-bit Domino) or 8 (64-bit: also loaded somewhere else each start)
-    file_base: int = 0  # builds loaded elsewhere each start (64-bit, 1.45 x86): the load address the vtables /
-    #                     data_at are counted from (moved by the real one); 0 = never moves
-    image_size: int = 0  # a moving build: the program's size as loaded (file_base .. + this = not an object)
-    n_tick: int = 4     # a note + this: tick (u32); selected byte; key byte; velocity byte; gate (u32)
+    cursor: int = 0  # cursor: where it pastes, in ticks
+    song: int = 0  # the song object S
+    ppq_at: int = 0
+    tracks_at: int = 0  # track list: MFC array (+4 = count)
+    track_now: int = 0  # current track; 0 = Conductor
+    track_ch: int = 0  # channel byte, 0-based
+    events_at: int = 0  # events: pointers in tick order; +4 = count
+    note_vt: int = 0  # a note event's first 4 bytes (a check)
+    undo_at: int = 0  # undo list; +0x10 = step count
+    path_at: int = 0  # open song's file path (ANSI text)
+    doc_path_at: int = 0  # song's own file path (ANSI); a .mid gives only name.dms
+    data_at: int = 0  # global data block the slots sit in (builds found by name)
+    data_size: int = 0  # size of that block; slots stay 0 until found
+    ptr: int = 4  # pointer size: 4 (32-bit) or 8 (64-bit)
+    file_base: int = 0  # load address the vtables and data_at count from; moves each start (64-bit, 1.45 x86)
+    # 0 = never moves
+    image_size: int = 0  # program's size as loaded
+    n_tick: int = 4  # note offsets: tick (u32), selected, key, velocity, gate (u32)
     n_sel: int = 8
     n_key: int = 0xC
     n_vel: int = 0xD
     n_gate: int = 0x10
-    undo_n: int = 0x10  # the undo list + this: how many steps it holds
-    path_obj: int = 4   # [S + path_at] + this -> the path text
-    rows_at: int = 0    # P + this: rows it can scroll + (+ 4) rows on screen = how many keys (128 / 256: the
-                        # 256 keys mod); 0 = 128
-    ts_vt: int = 0      # a time signature event's vtable (its top / bottom numbers where a note's key / velocity
-    #                     sit); 0 = not known (bars taken as 4/4)
-    onion_at: int = 0   # a track + this -> its onion skin object (+ ptr: u32, byte 0 = on, byte 1 = mode; + 3 ptr ->
-    #                     picked track numbers (u16 each), + 4 ptr = how many); 0 = not known
-    colour_at: int = 0  # a track + this: its onion skin colour byte (0-6 Red..Purple, 0xFF Automatic)
-    custom_q: int = 0   # fixed spot of the Custom quantize bytes (custom_place); 0 = found by its marker
+    undo_n: int = 0x10  # undo list: step count
+    path_obj: int = 4  # offset of the path text in that object
+    rows_at: int = 0  # rows scrollable; +4 = rows on screen (128 or 256 keys); 0 = 128
+    ts_vt: int = 0  # time signature event's vtable; 0 = not known, bars taken as 4/4
+    onion_at: int = 0  # onion skin object: byte 0 = on, byte 1 = mode; +3 picked tracks (u16 each); +4 count; 0 = not
+    # known
+    colour_at: int = 0  # onion skin colour: 0-6 Red..Purple, 0xFF Automatic
+    custom_q: int = 0  # fixed address of the Custom quantize bytes; 0 = found by its marker
 
 
-# sha256 of Domino.exe -> Build, checked by hand. Other Domino versions: found by name (files/domino_builds.py,
-# measured 1.41b - 1.44 32-bit); what doesn't add up there = not known, never guessed.
+# program sha256 -> Build (checked by hand); other versions are found by name (files/domino_builds.py)
 BUILDS = {
     "ba4d007be174626387a59dd0f127d5fd63d0c67cab2219b71aa087ba6725db9d": Build(
         "Domino 1.43 (with dominohook)", p_slot=0x5B49C8, p_vtable=0x55F490, top_row=0xB8, row_px=0x1CC,
@@ -83,22 +80,20 @@ BUILDS = {
         tracks_at=0x14, track_now=0x24, track_ch=0x8, events_at=0x18, note_vt=0x55AB28, undo_at=0x188, path_at=0xA8,
         doc_path_at=0x18C, ts_vt=0x55B750, onion_at=0x34, colour_at=0x48, custom_q=0x5B4AB0),
 }
-# (shown when a Domino can't be read)
 KNOWN_VERSIONS = "Domino 1.41b, 1.42, 1.43, 1.44, and the 1.45 test builds, 32-bit and 64-bit (the 256 keys mod too)"
 UNITS_PER_BEAT = 24
 
 
 @dataclass(frozen=True)
 class ViewState:
-    """What Domino's piano roll shows right now. Beats = quarter notes from the song's start; x / y = real
-    screen pixels."""
-    left_beat: float   # beat at the grid's left edge
-    beat_px: float     # real pixels per beat
-    top_row: int       # rows hidden above the grid (row 0 = key 127)
-    row_px: float      # one row's height in real pixels
-    grid: tuple        # (left, top, right, bottom) of the note grid on the screen
+    """What the piano roll shows: beats (quarter notes) and real screen pixels."""
+    left_beat: float
+    beat_px: float  # real screen pixels per beat
+    top_row: int  # rows hidden above the grid; row 0 = key 127
+    row_px: float  # real screen pixels
+    grid: tuple  # (left, top, right, bottom) on screen
     scale: float = 1.0  # real pixels per Domino pixel
-    keys: int = 128    # key rows (256 in the 256 keys mod: row 0 = key 255)
+    keys: int = 128  # key rows: 128, or 256 in the 256 keys mod
 
     def x_of(self, beat):
         return self.grid[0] + (beat - self.left_beat) * self.beat_px
@@ -107,16 +102,16 @@ class ViewState:
         return self.left_beat + (x - self.grid[0]) / self.beat_px
 
     def y_of(self, key):
-        """Screen y of the top of a key's row."""
+        """Screen y of a key's row top."""
         return self.grid[1] + (self.keys - 1 - key - self.top_row) * self.row_px
 
     def key_of(self, y):
-        """The key whose row holds screen y (outside the keys when y is off them)."""
+        """The key at screen y; outside the key range when y is off the grid."""
         return self.keys - 1 - self.top_row - int((y - self.grid[1]) // self.row_px)
 
 
 def fingerprint(path):
-    """sha256 of a program file (hex), or None when it can't be read."""
+    """sha256 (hex) of a program file; None if unreadable."""
     try:
         h = hashlib.sha256()
         with open(path, "rb") as f:
@@ -131,8 +126,7 @@ _known = {}  # (path, size, mtime) -> Build or None
 
 
 def build_of(path):
-    """The Build for a Domino.exe, or None when it's a build we can't read. A build found by name has its slots
-    0 until with_slots finds them in a running Domino."""
+    """The Build for a Domino.exe, or None when unreadable; slots stay 0 until with_slots."""
     key = _key(path)
     if key is None:
         return None
@@ -153,21 +147,20 @@ def _key(path):
     return os.path.normcase(path), st.st_size, st.st_mtime_ns
 
 
-_slot_tries = {}  # exe key -> time of the last failed look (looked again after SLOT_AGAIN_S)
+_slot_tries = {}  # exe key -> time of the last failed look
 SLOT_AGAIN_S = 2.0
-# A Domino found by name whose numbers don't add up (hunt 2026-11-06): after ODD_AFTER failed looks WITH ITS PIANO
-# ROLL SHOWN (still starting doesn't count) it counts as a version not known: refused with the "isn't known" message,
-# never a forever "Can't read". The user may still say "Try anyway" (user 2026-11-06: their choice, warned in red):
-# then the spots found are used without the checks, for this run of that Domino only.
+# After ODD_AFTER failed looks with the piano roll shown: numbers that don't add up = refused, never a forever "Can't
+# read".
+# "Try anyway" is the user's choice (2026-11-06), warned in red: the spots found are used without the checks, this run
+# only.
 ODD_AFTER = 3
-_odd = {}        # exe key (+ load address) -> (failed looks, the build with its spots found or None)
-_forced = set()  # exe keys (+ load address) the user said "Try anyway" for (until Spiderweb closes)
+_odd = {}  # exe key (+ load address) -> (failed looks, build or None)
+_forced = set()  # exe keys the user chose "Try anyway" for, until Spiderweb closes
 
 
 def with_slots(d):
-    """A Domino whose build was found by name: its slots looked for in the running Domino (a 32-bit Domino: once
-    per program file, it never moves; a 64-bit one or 1.45 x86: once per load address). Not found yet (still starting, no
-    piano roll) = looked again later; till then reading answers "not readable"."""
+    """Looks for a found-by-name build's slots in the running Domino (once per load address when it moves); not found
+    yet = looked again later."""
     import time
     b = d.build
     if b is None or b.p_slot or not b.data_at:
@@ -176,12 +169,12 @@ def with_slots(d):
     ph = d.handle()
     if key is None or not ph:
         return d
-    if b.file_base:  # (64-bit / a 32-bit one that moves: everything moved by where Windows loaded it this time)
+    if b.file_base:  # 64-bit, or a moving 32-bit: addresses shift by where Windows loaded it this time
         base = _module_base(ph)
-        if not base:  # (e.g. Spiderweb run by a 32-bit Python: a 64-bit Domino can't be read from there)
+        if not base:  # a 32-bit Python can't read a 64-bit Domino
             from files import domino_builds
             domino_builds.last_found = "where Windows loaded it couldn't be read"
-            if sys.maxsize < 2 ** 32 and b.ptr == 8:  # (said plainly, not "this version isn't known")
+            if sys.maxsize < 2 ** 32 and b.ptr == 8:  # reason shown plainly, not "version not known"
                 d.why_unread = "bits"
             _new_run(d, key)
             return _failed(d, key, None) if time.monotonic() - _slot_tries.get(key, -1e9) >= SLOT_AGAIN_S else \
@@ -210,12 +203,11 @@ def with_slots(d):
     return _failed(d, key, got)
 
 
-_odd_pid = {}  # key -> the Domino (process number) its failed looks were counted for
+_odd_pid = {}  # key -> pid whose failed looks are counted
 
 
 def _new_run(d, key):
-    """A Domino started again counts its failed looks afresh: Windows often loads it at the same place until the PC
-    restarts, so the old count (by program file + place) called a fresh one unknown while it was still starting."""
+    """A restarted Domino starts its failed-look count afresh (Windows often loads it at the same place)."""
     if _odd_pid.get(key) != d.pid:
         _odd_pid[key] = d.pid
         _odd.pop(key, None)
@@ -223,7 +215,7 @@ def _new_run(d, key):
 
 
 def _failed(d, key, got):
-    """A look that found nothing readable: counted only while Domino shows its piano roll."""
+    """Counts a failed look, only while the piano roll shows."""
     import time
     _slot_tries[key] = time.monotonic()
     d.key = key
@@ -236,9 +228,8 @@ def _failed(d, key, got):
 
 
 def _log_unknown(d, got):
-    """A Domino just called unknown: the error log says which check failed, and enough to find out why without the
-    user's Domino (user 2026-11-18: "isn't known" until Domino was restarted; 2026-11-20: the line alone wasn't
-    useful): its version + sha256, how long it had run, and what the search for its reading spots found where."""
+    """Logs a Domino just called unknown (version, sha256, run time, spot search); user 2026-11-18: log enough to find
+    why without their Domino."""
     try:
         import time
         from files import domino_builds, errors
@@ -257,8 +248,7 @@ def _log_unknown(d, got):
 
 
 def _run_time(d):
-    """How long this Domino has been running ("4 min 12 s"), "?" when Windows won't say (unknown right after its
-    start or only later is the first thing to tell apart)."""
+    """How long this Domino has run ("4 min 12 s"); "?" when Windows won't say."""
     if not system.WINDOWS:
         return "?"
     try:
@@ -270,10 +260,10 @@ def _run_time(d):
         if not ph or not ctypes.windll.kernel32.GetProcessTimes(ph, ctypes.byref(c), ctypes.byref(e),
                                                                   ctypes.byref(k), ctypes.byref(u)):
             return "?"
-        start = ((c.dwHighDateTime << 32) | c.dwLowDateTime) / 1e7 - 11644473600  # (FILETIME: 100 ns from 1601)
+        start = ((c.dwHighDateTime << 32) | c.dwLowDateTime) / 1e7 - 11644473600  # FILETIME: 100 ns units from 1601
         s = max(0, int(time.time() - start))
         return f"{s // 60} min {s % 60} s"
-    except Exception:  # (only a log line)
+    except Exception:  # only a log line uses it
         return "?"
 
 
@@ -283,12 +273,12 @@ def _mark(d, key):
 
 
 def can_force(d):
-    """Can "Try anyway" read anything in this Domino (its spots were found, only the checks failed)?"""
+    """Can "Try anyway" read this Domino? (spots found, only the checks failed)"""
     return bool(d.odd and d.key is not None and _odd.get(d.key, (0, None))[1] is not None)
 
 
 def force(d):
-    """The user's "Try anyway" (warned first): the spots found are used without the checks, for this run."""
+    """Applies "Try anyway": the spots found, read without the checks, this run only."""
     if can_force(d):
         _forced.add(d.key)
         d.build, d.forced, d.odd = _odd[d.key][1], True, False
@@ -296,8 +286,7 @@ def force(d):
 
 
 def settle(d):
-    """At the button: a Domino whose spots aren't found yet is looked at again at once, so a version that doesn't
-    add up is told now (still starting = no answer yet: the overlay waits as before)."""
+    """At the button: looks again at once, so a bad version is told now; still starting = no answer yet."""
     import time
     for _ in range(ODD_AFTER):
         if d.build is None or d.build.p_slot or d.odd:
@@ -311,7 +300,7 @@ def settle(d):
 
 
 def moved(b, delta):
-    """A moving build's (64-bit, 1.45 x86) addresses moved to where this Domino was loaded."""
+    """The build's addresses moved to where this Domino was loaded."""
     from dataclasses import replace
     return replace(b, p_vtable=b.p_vtable + delta, h_vtable=b.h_vtable + delta, c_vtable=b.c_vtable + delta,
                    note_vt=b.note_vt + delta, data_at=b.data_at + delta, file_base=b.file_base + delta,
@@ -319,7 +308,7 @@ def moved(b, delta):
 
 
 def _module_base(ph):
-    """Where Windows loaded the program of a process (its first module), or 0."""
+    """Where Windows loaded a process's program (its first module), or 0."""
     try:
         psapi = ctypes.windll.psapi
         mods = (ctypes.c_void_p * 4)()
@@ -333,8 +322,7 @@ def _module_base(ph):
 
 
 def view_from(numbers, grid_win, scale, keys=128):
-    """ViewState from the raw numbers (top_row, row_px, beat_px, left units), the grid window's screen rect
-    (left, top, right, bottom; its right edge = the scroll bar's left) and the scale, + the build's edges."""
+    """ViewState from the raw numbers, the grid window's rect (right edge = scroll bar's left) and scale."""
     top_row, row_px, beat_px, left, keys_w, ruler_h = numbers
     x0 = grid_win[0] + keys_w * scale
     y0 = grid_win[1] + ruler_h * scale
@@ -343,12 +331,12 @@ def view_from(numbers, grid_win, scale, keys=128):
                      (round(x0), round(y0), grid_win[2], round(bottom)), scale, keys)
 
 
-ROWS_OFF_MOST = 40  # (reads: about 0.6 s of ticks)
-HID_GRACE_S = 0.3  # (the grid window not shown this long = another view (track list); shorter = mid-layout)
+ROWS_OFF_MOST = 40  # 40 reads = about 0.6 s
+HID_GRACE_S = 0.3  # grid hidden this long = another view (track list); shorter = mid-layout
 
 
 def rows_fit(nums, grid_h, scale, ruler_h):
-    """Do the rows Domino says are on screen fill its grid (within 2 rows)? 1.45: 57 rows x 12 px in 686 px."""
+    """Do the rows on screen fill the grid (within 2 rows)?"""
     row_px = nums[1]
     return abs(nums[5] - (grid_h / (scale or 1) - ruler_h) / row_px) <= 2
 
@@ -425,18 +413,18 @@ def _children(hwnd):
 
 @dataclass
 class Domino:
-    top: int          # its main window
+    top: int  # main window
     pid: int
     path: str
-    build: object     # Build or None
+    build: object
     _handle: int = 0
-    grid: object = None  # (grid window, its scroll bar) last found
-    key: object = None   # (its exe key, + load address when 64-bit: with_slots)
-    odd: bool = False    # found by name, but its numbers didn't add up (a version not known: refused)
-    forced: bool = False  # read anyway, the user's "Try anyway" (no checks)
-    rows_off: int = 0    # (reads in a row whose key rows didn't match the grid's height)
-    hid_at: float = 0.0  # (when its known grid window last stopped looking shown; 0 = shown)
-    cq_at: object = None  # (custom_place: None = not looked yet, 0 = not found)
+    grid: object = None  # grid window and its scroll bar, last found
+    key: object = None  # exe key (+ load address when 64-bit)
+    odd: bool = False  # found by name, numbers don't add up: refused
+    forced: bool = False  # read anyway: the user's "Try anyway", no checks
+    rows_off: int = 0  # reads in a row where key rows didn't match the grid height
+    hid_at: float = 0.0  # when the grid window last stopped showing; 0 = shown
+    cq_at: object = None  # None = not looked yet; 0 = not found
 
     def handle(self):
         if not self._handle:
@@ -450,14 +438,11 @@ class Domino:
             self._handle = 0
 
 
-_alive = {}  # pid -> Domino: kept between looks, so each running Domino has ONE process handle (hunt 2026-11-06:
-# a new one every half second was never closed); closed when that Domino is gone
+_alive = {}  # pid -> Domino; one process handle per running Domino, closed when it's gone
 
 
 def is_domino(path, saved=""):
-    """A program Spiderweb follows: named Domino*.exe (renamed copies like "Domino (2).exe", "Domino145.exe"), or
-    the Domino.exe picked in Spiderweb (settings.ini [domino] exe) whatever its name (hunt 2026-11-06). Its version
-    check still decides whether it can be read."""
+    """Is this a Domino program: a Domino*.exe name, or the one picked in settings; the version check comes later."""
     name = os.path.basename(path).lower()
     if name.startswith("domino") and name.endswith(".exe"):
         return True
@@ -475,9 +460,9 @@ def find_all():
     u.EnumWindows(_PROC(lambda h, _l: tops.append(h) or True), 0)
     found = []
     for h in tops:
-        if not u.IsWindowVisible(h) or u.GetParent(h) or u.GetWindow(h, 4):  # child / owned windows: skip
+        if not u.IsWindowVisible(h) or u.GetParent(h) or u.GetWindow(h, 4):  # not child or owned windows (GW_OWNER)
             continue
-        if u.GetWindowLongW(h, -16) & 0xC00000 != 0xC00000:  # no title bar (Domino's start-up windows)
+        if u.GetWindowLongW(h, -16) & 0xC00000 != 0xC00000:  # WS_CAPTION: Domino's start-up windows have none
             continue
         pid = _pid(h)
         if any(d.pid == pid for d in found):
@@ -497,9 +482,8 @@ def find_all():
     return found
 
 
-_GRID_CLASS = re.compile(r"Afx:[0-9A-Fa-f]+:8:")  # (32-bit "Afx:400000:8:", 64-bit the address in 16 digits)
-ZOOM_IDS = (32807, 32808, 32809, 32810)  # (Domino's zoom buttons: siblings of the piano roll's grid; the track list
-# holds its own)
+_GRID_CLASS = re.compile(r"Afx:[0-9A-Fa-f]+:8:")  # 32-bit: "Afx:400000:8:"; 64-bit: 16-digit address
+ZOOM_IDS = (32807, 32808, 32809, 32810)  # zoom buttons: siblings of the grid (the track list has its own)
 
 
 def _visible(hwnd):
@@ -515,17 +499,14 @@ def _parent(hwnd):
 
 
 def _in_roll(h):
-    """h sits in the piano roll's frame: its parent also holds Domino's zoom buttons. Domino's track list view (Tab)
-    has a big window with a scroll bar on its right too, but its zoom buttons are its OWN children (measured
-    2026-11-12 on 1.43 32-bit, 1.45 dev009 + dev002 (256 keys) 64-bit: same layout; test domino_grid_views)."""
+    """True when h sits in the piano roll's frame: its parent holds the zoom buttons, the track list's own children
+    don't (test: domino_grid_views)."""
     p = _parent(h)
     return bool(p) and any(_ctrl_id(c) in ZOOM_IDS and _visible(c) for c in _children(p))
 
 
 def grid_window(top):
-    """Domino's note grid window: the biggest visible 'Afx:<load address>:8:' window with a narrow child (its own
-    vertical scroll bar) on its right edge, inside the piano roll's frame. None when the piano roll isn't shown
-    (minimised, or another view such as the track list)."""
+    """The biggest visible note grid window in the piano roll's frame; None when the piano roll isn't shown."""
     best, area = None, 0
     todo = list(_children(top))
     while todo:
@@ -547,9 +528,7 @@ def grid_window(top):
 
 
 def scale_of(hwnd):
-    """Our pixels per Domino pixel: 1 unless Windows stretches Domino (not high DPI aware, or on a monitor with
-    another DPI) differently from us. "Our pixels" = what Windows tells this thread (Spiderweb is system DPI
-    aware, the checks in dev/scratch per-monitor aware)."""
+    """Real pixels per Domino pixel: Windows' stretch of Domino relative to ours; 1.0 if unknown."""
     u, _ = _api()
     try:
         own = u.GetDpiForWindow(hwnd) or 96
@@ -577,19 +556,19 @@ def _i32(ph, addr):
 
 
 def _p(ph, addr, b):
-    """A pointer (the build's size) read from Domino's memory, or 0."""
+    """Pointer at addr in Domino's memory (build's pointer size), or 0."""
     raw = _read(ph, addr, b.ptr) if addr else b""
     return int.from_bytes(raw, "little") if len(raw) == b.ptr else 0
 
 
 def _obj(ph, slot, vtable, b):
-    """The object a slot points at, when its vtable is the expected one, else 0."""
+    """Object in a slot, if its vtable matches, else 0."""
     o = _p(ph, slot, b)
     return o if o and _p(ph, o, b) == vtable else 0
 
 
 def read_numbers(d):
-    """(top_row, row_px, beat_px, left units, keys, rows on screen or 0) read from Domino's memory, or None."""
+    """(top row, row px, beat px, left, keys, rows shown) from Domino's memory, or None."""
     b, ph = d.build, d.handle()
     if b is None or not ph:
         return None
@@ -597,7 +576,7 @@ def read_numbers(d):
     if not p or not h:
         return None
     keys, shown = 128, 0
-    if b.rows_at:  # (rows it can scroll + rows on screen: exactly 128 or 256, anything else = not this place)
+    if b.rows_at:  # scroll rows + rows shown: 128 or 256, else not this place.
         a, c = _i32(ph, p + b.rows_at), _i32(ph, p + b.rows_at + 4)
         if a is None or c is None or a + c not in (128, 256) or c < 1:
             return None
@@ -607,8 +586,7 @@ def read_numbers(d):
 
 
 def song_place(d):
-    """(cursor tick, PPQ) read from Domino's memory, or None (unknown build / not readable). The cursor is where
-    Domino pastes; after a copy it is the copied stretch's start."""
+    """(cursor tick, PPQ) where Domino pastes, or None. After a copy: the copied stretch's start."""
     got = _song_obj(d)
     if got is None:
         return None
@@ -622,7 +600,7 @@ def song_place(d):
 
 
 def _song_obj(d):
-    """(process handle, C, S) or None: the song position object and the song, checked."""
+    """(process handle, position object, song) or None."""
     b = getattr(d, "build", None)
     if b is None or not b.c_slot:
         return None
@@ -635,8 +613,7 @@ def _song_obj(d):
 
 
 def undo_depth(d):
-    """How many steps Domino's undo list holds (changes with every edit, undo, redo), or None. Found 2026-11-06
-    (dev/scratch/dk_undo.py, dev/data/domino-notes-memory.md)."""
+    """Steps in Domino's undo list (changes on edit, undo, redo), or None."""
     got = _song_obj(d)
     if got is None or not d.build.undo_at:
         return None
@@ -646,9 +623,8 @@ def undo_depth(d):
 
 
 def song_mark(d):
-    """Something that changes whenever any track's events change (a paste always makes new event objects, even for
-    the same notes) or the undo list moves, or None (unreadable): compared before / after a paste to see it landed
-    (undo_depth alone stays put once Domino's undo list is full). A few ms at a million notes (pointer lists only)."""
+    """Changes when any event object or the undo list changes, or None. A paste makes new event objects even for the
+    same notes. undo_depth alone stalls once the undo list is full. A few ms at a million notes."""
     import zlib
     b = getattr(d, "build", None)
     got = _track_list(d) if b is not None and b.events_at else None
@@ -671,8 +647,7 @@ def song_mark(d):
 
 
 def track_mark(d, track):
-    """Something that changes when the track's events change (song_mark for one track: its event-pointer list
-    only, a few ms at a million notes), or None. A selection change alone doesn't move it."""
+    """Changes when one track's events change (its pointer list only), or None. A selection change doesn't move it."""
     import zlib
     b = getattr(d, "build", None)
     got = _track_list(d) if b is not None and b.events_at else None
@@ -704,21 +679,20 @@ def _track_list(d):
 
 
 def track_ids(d):
-    """Each track's object in Domino's memory, in track-list order (stays the same while the track exists and the
-    same Domino runs: tracks added / removed / moved above are found again by it), or None."""
+    """Each track's object in track-list order; stays the same while the track exists in the same Domino run, or
+    None."""
     got = _track_list(d)
     return got[1] if got else None
 
 
 def song_path(d):
-    """The file Domino has open (full path), "" for a song never saved, or None (unknown / unreadable). Found
-    2026-11-06 (dev/scratch/dk_path.py: [[S + 0xA8] + 4] = the path text, two files checked)."""
+    """Full path of the open file, "" if never saved, or None (unknown / unreadable)."""
     got = _song_obj(d)
     b = d.build if got else None
     if got is None or not (b.path_at or b.doc_path_at):
         return None
     ph, c, s = got
-    if b.doc_path_at:  # (2026-11-06: a .dms song's path is only here; a .mid's holds just "name.dms")
+    if b.doc_path_at:  # A .dms song's path is only here; a .mid's holds just the name.
         own = _text_at(ph, _p(ph, c + b.doc_path_at, b))
         if own:
             return own
@@ -732,7 +706,7 @@ def song_path(d):
 
 
 def _text_at(ph, p):
-    """A full file path (ANSI text) at p, or "" (none there / not a full path)."""
+    """Full file path (ANSI text) at p, or "" if none."""
     if not p:
         return ""
     raw = _read(ph, p, 1040).split(b"\0", 1)[0]
@@ -753,23 +727,21 @@ def _read(ph, addr, size):
 
 
 def track_notes(d, track):
-    """Track's notes as an int64 array (tick, gate, key, velocity, selected 0/1), Domino's order (by tick), read from
-    its memory (read-only), or None. 100,000 notes ~0.04 s: the pointer list in one read, then only the memory
-    pages the notes sit on (dev/scratch/dk_big.py)."""
+    """Track's notes as an int64 array (tick, gate, key, velocity, selected), read-only, in Domino's order (by tick), or
+    None. 100,000 notes take ~0.04 s; only the memory pages the notes sit on are read."""
     out = _track_events(d, track)
     return None if out is None else out[out[:, 0] == d.build.note_vt, 1:]
 
 
 def track_others(d, track):
-    """The ticks of the track's events that aren't notes (control changes, track name, ...), or None. Their tick
-    sits where a note's does (measured 2026-11-06, dev/scratch/rm_others.py)."""
+    """The ticks of the track's non-note events, or None."""
     out = _track_events(d, track)
     return None if out is None else out[out[:, 0] != d.build.note_vt, 1]
 
 
 def _track_events(d, track):
-    """Every event of a track: (vtable, tick, gate, key, velocity, selected) rows (only notes' last four mean
-    anything), or None."""
+    """Every event of a track: (vtable, tick, gate, key, velocity, selected) rows, or None. Only notes' last four mean
+    anything."""
     import numpy as np
     b = d.build
     got = _track_list(d) if b is not None and b.events_at else None
@@ -788,7 +760,7 @@ def _track_events(d, track):
     if len(raw) != b.ptr * m:
         return None
     ptrs = np.frombuffer(raw, np.uint64 if b.ptr == 8 else np.uint32).astype(np.int64)
-    span = max(b.n_gate, b.n_tick) + 4  # (a note's bytes read)
+    span = max(b.n_gate, b.n_tick) + 4  # bytes a note's fields cover
     pages = np.unique(np.concatenate([ptrs >> 12, (ptrs + span - 1) >> 12]))
     blobs = []
     for run in np.split(pages, np.flatnonzero(np.diff(pages) > 1) + 1):
@@ -796,7 +768,7 @@ def _track_events(d, track):
         data = _read(ph, lo, size)
         if len(data) == size:
             blobs.append((lo, np.frombuffer(data, np.uint8)))
-        else:  # (a page that can't be read: page by page, unreadable ones as zeros = not notes)
+        else:  # A page that can't be read is read page by page; unreadable ones count as zeros (not notes).
             for pg in run:
                 blobs.append((int(pg) << 12, np.frombuffer(_read(ph, int(pg) << 12, 4096).ljust(4096, b"\0"), np.uint8)))
     los = np.array([lo for lo, _ in blobs], np.int64)
@@ -808,7 +780,7 @@ def _track_events(d, track):
         off = off[off + span <= len(data)]
         sel = sel[:len(off)]
         word = lambda o: data[(off + o)[:, None] + np.arange(4)].copy().view(np.uint32).ravel()  # noqa: E731
-        if b.ptr == 8:  # (the vtable: 8 bytes)
+        if b.ptr == 8:
             out[sel, 0] = data[off[:, None] + np.arange(8)].copy().view(np.uint64).ravel().astype(np.int64)
         else:
             out[sel, 0] = word(0)
@@ -821,9 +793,7 @@ def _track_events(d, track):
 
 
 def track_selected(d, track):
-    """(selected notes, selected other events) of a track, or None (unreadable). Domino's piano roll keeps a
-    selection made on another track (Copy / Delete act on it), the track list's Select All selects every track's
-    events, the Conductor's tempos too (measured 2026-11-12, dev/scratch/sa_probe.py, 1.43 + 1.45 64-bit)."""
+    """(selected notes, other selected events) or None. Selection may sit on another track."""
     out = _track_events(d, track)
     if out is None:
         return None
@@ -833,9 +803,8 @@ def track_selected(d, track):
 
 
 def song_sigs(d):
-    """The song's time signatures [(tick, top, bottom)] (bottom 4 = quarters) from the Conductor track, or None
-    (build without the time signature class: bars then read as 4/4). Their numbers sit where a note's key /
-    velocity do (measured 2026-11-12, dev/scratch/sb_probe4.py: 1.43 + 1.45 32-bit, 1.45 64-bit)."""
+    """[(tick, top, bottom)] from the Conductor track (bottom 4 = quarters), or None. The numbers sit in the key and
+    velocity fields. None on builds without the class (bars read 4/4)."""
     b = getattr(d, "build", None)
     if b is None or not b.ts_vt:
         return None
@@ -846,15 +815,13 @@ def song_sigs(d):
     return [(int(r[1]), int(r[3]), int(r[4])) for r in ts if r[3] > 0 and r[4] > 0]
 
 
-ONION_PREVIOUS, ONION_NEXT, ONION_PICKED, ONION_COLOUR = 0, 1, 2, 3  # (View > Onion Skin's modes)
-AUTOMATIC = 0xFF  # (Track > Onion Skin Color > Automatic)
+ONION_PREVIOUS, ONION_NEXT, ONION_PICKED, ONION_COLOUR = 0, 1, 2, 3  # Onion skin modes (View > Onion Skin).
+AUTOMATIC = 0xFF  # Colour byte meaning Automatic (no colour).
 
 
 def onion_setting(d):
-    """Domino's onion skin setting as the CURRENT track sees it: (on, mode, picked track numbers, every track's
-    onion colour byte), or None (unknown build / unreadable). Each track holds its own copy (Apply Only To This
-    Track); 1.45 dev002 only updates the current track's, so the current one is read (measured 2026-11-12,
-    dev/scratch/onion_mem.py, onion_pick.py, onion_c_check.py)."""
+    """(on, mode, picked track numbers, each track's colour byte) or None. Each track has its own copy; 1.45 dev002
+    updates only the current track's, so that one is read."""
     b = getattr(d, "build", None)
     if b is None or not b.onion_at or not b.colour_at:
         return None
@@ -885,15 +852,12 @@ def onion_setting(d):
             return None
         colours.append(one[0])
     if on > 1 or mode > ONION_COLOUR:
-        return None  # (not the numbers measured: never guessed)
+        return None  # Unknown values give None, never a guess.
     return bool(on), mode, picked, colours
 
 
 def onion_tracks(d):
-    """The tracks onion skin shows behind the current track now (track numbers, the current one and the Conductor
-    left out; [] when it's off), or None (unknown / unreadable). Same colour: tracks with the current track's colour;
-    an Automatic track never matches any (Domino's own "Next of Same Color" and its drawing both show none:
-    measured 2026-11-12 on 40 Automatic tracks, dev/scratch/onion_auto.py)."""
+    """Track numbers onion skin shows behind the current track ([] when off), or None. Automatic tracks match none."""
     got = onion_setting(d)
     now = (song_tracks(d) or (None,))[0]
     if got is None or now is None:
@@ -903,7 +867,7 @@ def onion_tracks(d):
 
 
 def shown_behind(now, on, mode, picked, colours):
-    """onion_tracks' rule on numbers already read (also for tests)."""
+    """onion_tracks' rule on numbers already read."""
     n = len(colours)
     if not on:
         return []
@@ -919,17 +883,17 @@ def shown_behind(now, on, mode, picked, colours):
     return [i for i in want if 1 <= i < n and i != now]
 
 
-QUANTIZE_BOX = 1004  # (the toolbar's quantize box: its item = files/domino_boxes.UNITS)
-SELECT_TOOL = 32851  # (the Select tool's command = its toolbar button)
+QUANTIZE_BOX = 1004  # Toolbar quantize box; its item indexes files/domino_boxes.UNITS.
+SELECT_TOOL = 32851  # Select tool's toolbar command.
 
 
 def _send(h, msg, wp=0, lp=0):
-    """SendMessage with a time limit (a Domino not answering never stops Spiderweb): the answer or None."""
+    """SendMessage with a 100 ms limit: the answer, or None if Domino doesn't answer."""
     u, _ = _api()
     out = ctypes.c_size_t()
     u.SendMessageTimeoutW.argtypes = [W.HWND, ctypes.c_uint, W.WPARAM, W.LPARAM, ctypes.c_uint, ctypes.c_uint,
                                       ctypes.POINTER(ctypes.c_size_t)]
-    if not u.SendMessageTimeoutW(h, msg, wp, lp, 0x2, 100, ctypes.byref(out)):  # SMTO_ABORTIFHUNG
+    if not u.SendMessageTimeoutW(h, msg, wp, lp, 0x2, 100, ctypes.byref(out)):  # Give up on a hung window.
         return None
     return ctypes.c_ssize_t(out.value).value
 
@@ -942,7 +906,7 @@ def _all_children(top):
 
 
 def quantize_item(d):
-    """The quantize box's item picked in Domino now (domino_boxes.UNITS index), or None."""
+    """The quantize box's picked item (domino_boxes.UNITS index), or None."""
     if not system.WINDOWS:
         return None
     u, _ = _api()
@@ -950,19 +914,17 @@ def quantize_item(d):
     if not h or not u.IsWindow(h):
         h = next((c for c in _all_children(d.top) if _ctrl_id(c) == QUANTIZE_BOX and _class(c) == "ComboBox"), None)
         d._quantize = h
-    got = _send(h, 0x147) if h else None  # CB_GETCURSEL
+    got = _send(h, 0x147) if h else None  # Combo box message: current selection.
     return got if got is not None and got >= 0 else None
 
 
-# The Custom quantize window's last OK'd values = 4 bytes: kind (0 one note, 1 count notes, 2 dotted, 3 double
-# dotted), count, note, divided by (dev/scratch/cq_scan.py, 2026-12-05). 1.45 (32 / 64-bit, nightlies, 256 keys
-# mod) and the 64-bit 1.43 mod keep them in the program's data right after these three numbers; 1.43 32-bit has
-# no such marker (Build.custom_q).
+# Custom quantize: kind (0 one, 1 count, 2 dotted, 3 dbl dotted), count, note, divided by. 1.43 32-bit: no marker,
+# Build.custom_q.
 CUSTOM_MARK = struct.pack("<3I", 1005, 1006, 1007)
 
 
 def custom_place(d):
-    """Where this Domino keeps its Custom quantize bytes, or 0 (looked for once per Domino)."""
+    """Address of the Custom quantize bytes in Domino, or 0. Looked up once per Domino."""
     if d.cq_at is None:
         d.cq_at = 0
         b, ph = d.build, d.handle()
@@ -974,15 +936,15 @@ def custom_place(d):
             pe = struct.unpack_from("<I", head, 0x3C)[0] if len(head) >= 0x40 else 0
             size = struct.unpack_from("<I", head, pe + 0x50)[0] if pe and len(head) >= pe + 0x54 else 0
             raw = b"".join(_read(ph, base + o, min(0x10000, size - o)) or bytes(min(0x10000, size - o))
-                           for o in range(0, min(size, 64 << 20), 0x10000))  # (an unreadable page = zeros)
+                           for o in range(0, min(size, 64 << 20), 0x10000))  # unreadable pages count as zeros
             at = raw.find(CUSTOM_MARK)
-            if at >= 0 and raw.find(CUSTOM_MARK, at + 1) < 0:  # (exactly one, else unknown)
+            if at >= 0 and raw.find(CUSTOM_MARK, at + 1) < 0:  # one match only; several = unknown
                 d.cq_at = base + at + len(CUSTOM_MARK)
     return d.cq_at
 
 
 def custom_quantize(d):
-    """Domino's Custom quantize step in beats (quarter notes), or None when unknown."""
+    """Custom quantize step in beats (quarter notes), or None."""
     at = custom_place(d)
     got = _read(d.handle(), at, 4) if at else b""
     if len(got) < 4:
@@ -995,16 +957,16 @@ def custom_quantize(d):
 
 
 def quantize_unit(d):
-    """Domino's quantize step now: beats (quarter notes) or "bar"; None = unknown (unreadable)."""
+    """Quantize step in beats (quarter notes), "bar", or None if unknown."""
     from files.domino_boxes import UNITS
     i = quantize_item(d) if d is not None else None
-    if i == len(UNITS) - 1:  # ("Custom...")
+    if i == len(UNITS) - 1:  # Last item is Custom...
         return custom_quantize(d)
     return UNITS[i] if i is not None and i < len(UNITS) else None
 
 
 def select_tool(d):
-    """Is Domino's Select tool picked (its toolbar button pressed)? None = no toolbar shows it."""
+    """Is the Select tool's toolbar button pressed? None if no toolbar shows it."""
     if not system.WINDOWS:
         return None
     u, _ = _api()
@@ -1013,17 +975,16 @@ def select_tool(d):
         bars = d._toolbars = [c for c in _all_children(d.top) if _class(c) == "ToolbarWindow32"]
     seen = None
     for h in bars:
-        st = _send(h, 0x412, SELECT_TOOL)  # TB_GETSTATE (-1: no such button there)
+        st = _send(h, 0x412, SELECT_TOOL)  # -1 = no such button on this toolbar.
         if st is not None and st != -1:
-            if st & 1:  # TBSTATE_CHECKED
+            if st & 1:
                 return True
             seen = False
     return seen
 
 
 def song_tracks(d):
-    """(current track, [each track's channel, 0-based]) read from Domino's memory, or None. Track 0 = Conductor.
-    Found 2026-11-06 on 1.43 (dev/scratch/di_probe.py: a MIDI with known channels, Domino's track commands)."""
+    """(current track, [each track's channel, 0-based]) or None. Track 0 = Conductor."""
     b = getattr(d, "build", None)
     got = _song_obj(d) if b is not None and b.tracks_at else None
     tl = _track_list(d) if got else None
@@ -1044,24 +1005,23 @@ def song_tracks(d):
 
 
 def view(d, tries=4):
-    """(ViewState, None) for a Domino, or (None, reason): "unknown build", "not readable", "hidden" (minimised),
-    "no roll" (another of its views shown)."""
+    """(ViewState, None) or (None, reason): unknown build, not readable, closed, hidden (minimised), busy, no roll
+    (another view shown)."""
     if not system.WINDOWS:
         return None, "not windows"
     if d.build is None:
         return None, "unknown build"
     u, _ = _api()
     last = None
-    for _ in range(tries):  # read until two reads in a row agree (Domino may be mid-update)
+    for _ in range(tries):  # Domino may be mid-update: read until two reads agree.
         if not u.IsWindow(d.top):
             return None, "closed"
         if u.IsIconic(d.top):
             return None, "hidden"
         g = d.grid
         if g and all(u.IsChild(d.top, h) for h in g) and not all(u.IsWindowVisible(h) for h in g):
-            # (Domino turns drawing off while it lays its windows out, e.g. the event list's edge dragged: its
-            # windows then say "not shown" for a moment, a third of the reads, measured 2026-11-21. Hiding the
-            # overlay each time flashed it black: a short gap = busy, keep the picture; longer = really gone)
+            # Domino hides its windows for a moment while it lays out: a short gap = busy (keep the picture), a longer
+            # one = gone.
             now_s = time.monotonic()
             if not d.hid_at:
                 d.hid_at = now_s
@@ -1070,8 +1030,8 @@ def view(d, tries=4):
         else:
             d.hid_at = 0.0
         if not g or not all(u.IsChild(d.top, h) and u.IsWindowVisible(h) for h in g):
-            g = d.grid = grid_window(d.top)  # (looked for again only when the old one is gone / hidden)
-        if g is None:  # (another view shown, e.g. the track list: Tab)
+            g = d.grid = grid_window(d.top)  # Looked up again only when the old one is gone or hidden.
+        if g is None:  # another view shown (e.g. the track list after Tab)
             return None, "no roll"
         nums = read_numbers(d)
         if nums is None:
@@ -1079,8 +1039,8 @@ def view(d, tries=4):
         win, bar = _rect(g[0]), _rect(g[1])
         now = (nums, (win[0], win[1], bar[0], win[3]), scale_of(d.top))
         if nums[5] and not rows_fit(nums, win[3] - win[1], now[2], d.build.ruler_h):
-            # (the rows on screen say how tall the grid is: a key count read from the wrong place shows here,
-            # measured 2026-11-06; a resize may be half done: wrong for a while = not readable)
+            # Rows on screen check the key count; a half-done resize may be wrong for a while, so misses count up to
+            # ROWS_OFF_MOST.
             d.rows_off += 1
             if d.rows_off > ROWS_OFF_MOST:
                 return None, "not readable"

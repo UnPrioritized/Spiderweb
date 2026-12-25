@@ -7,32 +7,30 @@ from tkinter import font as tkfont, ttk
 
 from files import settings
 from files.lang import tr
-from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
+from window.widgets import bind_double  # control scheme: double-click = straighten
 from window import look
 from window.widgets import Tooltip
 
-GRIP = 8  # px at 100 %: the strip holding the line between the piano roll and the panel; all of it grabs (user: no
-#           pixel hunting), the line drawn in its middle
-LINE = 2  # px at 100 %: that line
-LEAST = 120  # px at 100 %: the panel never gets narrower than this by dragging (stage C: snaps shut past it)
-ROOM_LEFT = 240  # px at 100 %: the piano roll / board keeps at least this much width beside a wide panel
-NEED_WAIT_MS = 60  # rows shown: their needed width checked this long after (once for a burst)
-NEED_SAMPLE = ("app.new_shape_defaults", "app.velocity", "app.last_note")  # (texts measured for need_mark)
-SNAP_SHARE = 1 / 3  # dragged narrower than this share of the no-cut width: the panel snaps shut (user)
-STRIP = 20  # px at 100 %: the shut panel's strip, a button all along (user: easy to bring back, no pixel hunting)
-STRIP_GAP = 3  # px at 100 %: plain room between the strip and the window's edge (its resize border)
-DRAG_START = 4  # px: a press on the strip moving less than this is a click
-HINT_PAD = 8  # px at 100 %: a hint line wraps this far in from the panel's right edge (its padding)...
-HINT_PAD_BOX = 10  # ... or from its box's (a titled box: padding + border)
-HINT_LEAST = 60  # px at 100 %: never wrapped narrower than this
-MOST_SAVED = 20000  # px at 100 %: a remembered width past this is no width (hand-edited settings.ini)
-STRIP_GUARD_MS = 500  # the strip opened the panel: a 2nd press near that spot this soon is the double-click's, eaten
-GUARD_TAG = "SideStripGuard"  # (the bind tag put first on the panel's widgets meanwhile)
+GRIP = 8  # px at 100 %: the grab strip around the line (user: all of it grabs)
+LINE = 2  # px at 100 %
+LEAST = 120  # px at 100 %: narrowest a drag goes (narrower snaps shut)
+ROOM_LEFT = 240  # px at 100 %: room kept for the piano roll beside a wide panel
+NEED_WAIT_MS = 60  # ms: needed width checked this long after rows show (a burst counts once)
+NEED_SAMPLE = ("app.new_shape_defaults", "app.velocity", "app.last_note")
+SNAP_SHARE = 1 / 3  # share of the no-cut width; dragged narrower, the panel snaps shut (user)
+STRIP = 20  # px at 100 %: the shut panel's strip (user: a button all along)
+STRIP_GAP = 3  # px at 100 %: room between the strip and the window's edge
+DRAG_START = 4  # px: a press moving less than this is a click
+HINT_PAD = 8  # px at 100 %: right padding of a hint line inside the panel
+HINT_PAD_BOX = 10  # px at 100 %: extra padding when the hint sits in a titled box
+HINT_LEAST = 60  # px at 100 %: a hint never wraps narrower than this
+MOST_SAVED = 20000  # px at 100 %: a remembered width past this is ignored (hand-edited settings)
+STRIP_GUARD_MS = 500  # ms: a press near the spot within this time after the strip opened is eaten
+GUARD_TAG = "SideStripGuard"
 
 
 def is_hint(w):
-    """A label of the panel made with a fixed wrap width (a hint / warning line), not one that wraps to the room
-    it's given by itself (widgets.wrap_to_room)."""
+    """True for a panel label with a fixed wrap width (a hint line), not one that wraps to its room."""
     if not isinstance(w, tk.Misc) or w.winfo_class() != "TLabel" or getattr(w, "wrap_measure", None):
         return False
     try:
@@ -42,25 +40,21 @@ def is_hint(w):
 
 
 class ScrollingSide:
-    """A window's side panel that scrolls (scrollbar, mouse wheel) when everything in it doesn't fit; otherwise it's
-    stretched to the window's height (the main window, the drawer). Its width can be dragged: side_name = the
-    settings.ini key it's remembered under ([view] <side_name>_panel_width, in px at 100 %)."""
-    SIDE_SKIP = (tk.Listbox, tk.Text)  # (they scroll themselves; value widgets clicked take the wheel: wheel_turns)
+    """A side panel that scrolls when its rows don't fit; side_name keys its remembered width."""
+    SIDE_SKIP = (tk.Listbox, tk.Text)  # widgets that scroll themselves: the wheel skips them
 
     def make_side(self, width, name=None, shuts=False):
-        """The panel, side_width pixels wide (wider by the scrollbar while it shows; wider still when the font
-        makes texts wider than the usual one, look.WIDE; the width dragged last time when there is one): its frame
-        to fill. Make it BEFORE the piano roll / board is packed (the line goes between them). shuts = dragged
-        narrow enough it snaps shut to a strip that brings it back (the main window; user 2026-11-09)."""
+        """Returns the panel's frame; make it before the piano roll is packed. shuts = may snap shut to a strip (user
+        2026-11-09)."""
         s = self.side_scale = getattr(self, "scale", 1) or 1
         self.side_name = name
         self.side_usual = int(width * look.WIDE)
-        self.side_fixed = self.saved_side_width()  # (None = never dragged: follows what the rows need)
-        self.side_need = self.saved_side_need()  # (the widest the rows have needed: none of their text cut)
+        self.side_fixed = self.saved_side_width()  # None = never dragged
+        self.side_need = self.saved_side_need()  # widest the rows have needed (no text cut)
         self.side_width = width = self.side_fixed or max(self.side_usual, self.side_need)
         self._need_wait = None
-        # (rows that move parts onto a line of their own when there's no room beside: (narrow, fit again) pairs;
-        # the double-click measures them narrow)
+        # (narrow, fit) pairs for rows that move parts to their own line when short of room; double-click measures them
+        # narrow
         self.side_narrows = []
         box = self.side_box = ttk.Frame(self, width=width)
         box.pack(side="right", fill="y")
@@ -70,7 +64,7 @@ class ScrollingSide:
                                        cursor="sb_h_double_arrow")
         g.pack(side="right", fill="y")
         self._grip_hot = False
-        self._grip_from = None  # (mouse x on the screen, width) while the line is held
+        self._grip_from = None  # (mouse x on screen, width) while the line is held
         self._grip_ghost = None
         g.bind("<Configure>", lambda e: self.draw_grip())
         g.bind("<Enter>", lambda e: self.grip_hot(True))
@@ -80,7 +74,7 @@ class ScrollingSide:
         g.bind("<ButtonRelease-1>", self.grip_release)
         bind_double(g, self.grip_double, self.grip_press)
         c = self.side_canvas = tk.Canvas(box, highlightthickness=0, bd=0, bg=bg)
-        c.notes_pass = True  # (its clicks / keys don't wait for notes made in the background: notes_wait.pass_window)
+        c.notes_pass = True  # clicks and keys here don't wait for background notes (notes_wait.pass_window)
         self.side_bar = ttk.Scrollbar(box, orient="vertical", command=c.yview)
         c.configure(yscrollcommand=self.side_bar.set)
         c.pack(side="left", fill="both", expand=True)
@@ -90,7 +84,7 @@ class ScrollingSide:
         side.bind("<Configure>", lambda e: self.after_idle(self.fit_side))
         self.bind("<MouseWheel>", self.side_wheel, add="+")
         self.bind("<Configure>", self.side_window_sized, add="+")
-        self.bind("<Map>", self.side_row_shown, add="+")  # (a row shown in the panel may need more width)
+        self.bind("<Map>", self.side_row_shown, add="+")  # a shown row may need more width
         self.side_shuts = shuts
         self._strip_from = None
         if shuts:
@@ -102,8 +96,7 @@ class ScrollingSide:
     # ------------------------------------------------------------ hint lines use the room (user 2026-11-10)
 
     def side_hints(self):
-        """The panel's hint lines: labels made with a fixed wrap width (look.font(8) notes, warnings). Lines that
-        wrap to the room they're given (widgets.wrap_to_room) look after themselves."""
+        """The panel's hint lines (labels with a fixed wrap width), as a list."""
         out = []
         todo = [self.side]
         while todo:
@@ -114,13 +107,13 @@ class ScrollingSide:
         return out
 
     def fit_hint(self, w):
-        """A hint line wraps at the panel's right edge (inside its box), however wide the panel is."""
+        """Wrap a hint line at the panel's right edge, inside its box."""
         if not w.winfo_ismapped() or getattr(self, "_side_measuring", False):
-            return  # (measuring: a wrap put back to the width now made each double-click one line narrower)
+            return  # not while measuring: a re-wrap then makes each double-click one line narrower
         box = w.master
         while box is not self.side and box.winfo_class() != "TLabelframe":
             box = box.master
-        # (from the panel's own width, known at once: its boxes take theirs a moment later)
+        # from the panel's own width, known at once (its boxes update a moment later)
         pad = round((HINT_PAD + (HINT_PAD_BOX if box is not self.side else 0)) * self.side_scale)
         room = self.side.winfo_rootx() + self.side_canvas.winfo_width() - pad - w.winfo_rootx()
         wrap = max(round(HINT_LEAST * self.side_scale), room)
@@ -134,7 +127,7 @@ class ScrollingSide:
     # ------------------------------------------------------------ shut to a strip (main window only)
 
     def side_open_var(self):
-        """The View menu's "Side panel" tick (made on first ask: the menu is built before the panel)."""
+        """The View menu's Side panel tick, made on first ask (the menu is built before the panel)."""
         var = getattr(self, "_side_open", None)
         if var is None:
             saved = settings.get("view", "side_panel_open", "yes") or "yes"
@@ -173,13 +166,13 @@ class ScrollingSide:
             return
         try:
             focus = self.focus_get()
-        except (KeyError, tk.TclError):  # (a dropdown's list has the keyboard)
+        except (KeyError, tk.TclError):  # a dropdown's list may have the keyboard
             focus = None
         if focus is not None and str(focus).startswith(str(self.side_box)):
-            # (a box of the panel kept the keyboard while hidden: keys changed a number nobody saw, hunt 2026-11-10)
+            # a hidden box must not keep the keyboard: keys would change numbers nobody saw
             commit = getattr(self, "commit_typing", None)
             if commit is not None:
-                commit()  # (typed without Enter: goes in as a piano roll click would take it)
+                commit()  # typed without Enter goes in, as a piano roll click would take it
             (getattr(self, "roll", None) or self).focus_set()
         gap = round(STRIP_GAP * self.side_scale)
         if self.side_strip.winfo_manager() != "pack":
@@ -190,7 +183,7 @@ class ScrollingSide:
         if save:
             self.save_side_open(False)
             tips = getattr(self, "tips", None)
-            if tips is not None:  # (the first time: how to bring it back)
+            if tips is not None:  # first time: shows how to bring it back
                 tips.show("side_panel")
 
     def open_side(self, width=None, save=True):
@@ -200,7 +193,7 @@ class ScrollingSide:
             self.side_box.pack(side="right", fill="y", before=self.side_strip)
             self.side_grip.pack(side="right", fill="y", after=self.side_box)
             self.side_strip.pack_forget()
-            self._strip_hot = False  # (hidden under the mouse: no "left" comes, it showed lit when shut again)
+            self._strip_hot = False  # hidden under the mouse, so no 'left' comes: reset the lit state
             self.draw_strip()
         self.show_side_width()
         if self.side_shuts:
@@ -209,7 +202,7 @@ class ScrollingSide:
                 self.save_side_open(True)
 
     def toggle_side(self):
-        """The View menu's tick (already flipped)."""
+        """The View menu's tick (already flipped): open or shut the panel."""
         if self.side_open_var().get():
             self.open_side()
         else:
@@ -222,17 +215,16 @@ class ScrollingSide:
             pass
 
     def shut_at(self):
-        """Dragged narrower than this, the panel snaps shut (user: past ~a third of the no-cut width)."""
+        """Width below which a drag snaps the panel shut (user: about a third of the no-cut width)."""
         return max(self.side_least(), round(max(self.side_need, self.side_usual) * SNAP_SHARE))
 
     def strip_x(self):
-        """Where the strip's left edge is / would be, in the window (px)."""
+        """Left edge of the strip in the window (px)."""
         return self.winfo_width() - round((STRIP + 2 * STRIP_GAP) * self.side_scale)
 
     def guard_strip_spot(self, e):
-        """The strip opened the panel on a click: a double-click's 2nd press lands on whatever the panel now shows
-        there (Export MIDI's end, "…", a tick; hunt 2026-11-10, user took A): presses near that spot within
-        STRIP_GUARD_MS do nothing. Opening stays at once."""
+        """Eats a double-click's 2nd press near the strip's spot: the panel now shows controls there. Opening stays at
+        once (user 2026-11-10: option A)."""
         x0, y0 = e.x_root, e.y_root
         until = time.monotonic() + STRIP_GUARD_MS / 1000
         reach = round(STRIP * self.side_scale)
@@ -257,7 +249,7 @@ class ScrollingSide:
             for w in guarded:
                 try:
                     w.bindtags(tuple(t for t in w.bindtags() if t != GUARD_TAG))
-                except tk.TclError:  # (gone meanwhile)
+                except tk.TclError:  # widget may be gone already
                     pass
         self.after(STRIP_GUARD_MS, unguard)
 
@@ -293,7 +285,7 @@ class ScrollingSide:
             self._grip_ghost.destroy()
         self.draw_strip()
         if not moved:
-            self.open_side()  # (a click: back at the width it had)
+            self.open_side()  # a click: reopens at its old width
             self.guard_strip_spot(e)
         elif self._grip_to is not None:
             self.open_side(self._grip_to)
@@ -302,16 +294,15 @@ class ScrollingSide:
     def fit_side(self):
         self.side_row_shown()
         c, side = self.side_canvas, self.side
-        if c.winfo_width() != getattr(self, "_hints_at", None):  # (the panel's width changed: hint lines follow)
+        if c.winfo_width() != getattr(self, "_hints_at", None):  # hint lines follow a width change
             self._hints_at = c.winfo_width()
             self.after_idle(self.fit_hints)
         need, have = side.winfo_reqheight(), c.winfo_height()
-        # room to spare: stretched to the panel's height; too tall: its own height (0), so
-        # it keeps following what it needs
+        # height 0 = own height; room to spare: stretched to the panel's height
         c.itemconfigure(self._side_win, width=c.winfo_width(), height=have if need < have else 0)
         c.configure(scrollregion=(0, 0, c.winfo_width(), max(need, have)))
         if need > have + 1:
-            if not self.side_bar.winfo_ismapped():  # the panel gets wider by the scrollbar, not narrower inside
+            if not self.side_bar.winfo_ismapped():  # the scrollbar takes room outside the panel width
                 self.side_bar.pack(side="right", fill="y", before=c)
                 self.show_side_width()
         elif self.side_bar.winfo_ismapped():
@@ -320,7 +311,7 @@ class ScrollingSide:
             c.yview_moveto(0)
 
     def scroll_side(self, e, anyway=False):
-        """The wheel over the panel scrolls it (not over SIDE_SKIP widgets unless anyway). True when it did."""
+        """The wheel over the panel scrolls it (not SIDE_SKIP widgets unless anyway); True when it did."""
         if (str(e.widget).startswith(str(self.side_canvas)) and self.side_bar.winfo_ismapped()
                 and (anyway or not isinstance(e.widget, self.SIDE_SKIP))):
             self.side_canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
@@ -333,7 +324,7 @@ class ScrollingSide:
     # ------------------------------------------------------------ the width
 
     def side_most(self):
-        """The widest the panel may be now: the piano roll / board keeps ROOM_LEFT (None before the window shows)."""
+        """Widest allowed width now, keeping ROOM_LEFT for the piano roll (None before the window shows)."""
         have = self.winfo_width()
         if have <= 1:
             return None
@@ -343,18 +334,19 @@ class ScrollingSide:
         return round(LEAST * self.side_scale)
 
     def show_side_width(self):
-        """The panel box at side_width (+ the scrollbar while it shows), never past side_most."""
+        """Set the panel box width: side_width plus the scrollbar, capped by side_most."""
         width = self.side_width
         most = self.side_most()
         if most is not None:
             width = min(width, most)
-        if self.side_bar.winfo_manager():  # (not "is mapped": it isn't while the panel is off screen for a moment,
-            width += self.side_bar.winfo_reqwidth()  # window/sizing.py, and the width came back without the bar)
+        if self.side_bar.winfo_manager():  # checks the manager, not is-mapped: off screen for a moment it reads
+        # unmapped
+            width += self.side_bar.winfo_reqwidth()  # else the width came back without the bar
         if int(self.side_box.cget("width")) != width:
             self.side_box.config(width=width)
 
     def side_window_sized(self, e):
-        if e.widget is self:  # (a smaller window: the panel gives way so the piano roll keeps its room)
+        if e.widget is self:  # a smaller window: the panel gives way, so the piano roll keeps its room
             self.show_side_width()
 
     def set_side_width(self, width):
@@ -362,14 +354,14 @@ class ScrollingSide:
         self.show_side_width()
 
     def saved_side_width(self):
-        """The width dragged last time (px), None when there's none or it doesn't read."""
+        """Width dragged last time (px), or None."""
         if not self.side_name:
             return None
-        try:  # (hand-written "inf" / "1e999" stopped the start, hunt 2026-11-10: any number past MOST_SAVED is no
-            px = float(settings.get("view", f"{self.side_name}_panel_width", "") or "")  # width)
+        try:  # not a number, or past MOST_SAVED (e.g. 'inf'): ignored, never stops the start
+            px = float(settings.get("view", f"{self.side_name}_panel_width", "") or "")
         except ValueError:
             return None
-        if not 0 < px <= MOST_SAVED:  # (also NaN)
+        if not 0 < px <= MOST_SAVED:  # NaN fails this too
             return None
         return max(self.side_least(), round(px * self.side_scale))
 
@@ -380,13 +372,12 @@ class ScrollingSide:
         try:
             settings.put_many({("view", f"{self.side_name}_panel_width"): round(self.side_width / self.side_scale)})
         except OSError:
-            pass  # (not remembered: the next start opens at the usual width)
+            pass  # not saved: the next start uses the usual width
 
     # ------------------------------------------------------------ the width the rows need (no text cut)
 
     def need_mark(self):
-        """What the needed width depends on besides the rows: screen scaling, font, language. A remembered width
-        made under another mark isn't used."""
+        """Key of the screen scale, font and language a remembered need was made under."""
         sample = " ".join(tr(k) for k in NEED_SAMPLE)
         return f"{self.side_scale:.3f}/{look.WIDE:.3f}/{tkfont.Font(font='TkDefaultFont').measure(sample)}"
 
@@ -401,31 +392,29 @@ class ScrollingSide:
             return 0
 
     def side_row_shown(self, e=None):
-        """A row of the panel came into view (or the panel changed size): its needed width checked a moment later
-        (once for a burst of rows)."""
+        """A row came into view or the panel resized: check the needed width soon (once per burst)."""
         if e is not None and not str(e.widget).startswith(str(self.side)):
             return
-        if e is not None and is_hint(e.widget):  # (a hint line shown: wrapped to the room at once)
+        if e is not None and is_hint(e.widget):  # a shown hint line wraps to the room at once
             self.fit_hint(e.widget)
         if self._need_wait is None:
             self._need_wait = self.after(NEED_WAIT_MS, self.check_side_need)
 
     def loosen_wraps(self):
-        """Lines that wrap to the room they get (widgets.wrap_to_room) stop asking for their one-line width, so
-        they never count as needing room. True when one changed."""
+        """Stop wrap-to-room labels asking for their one-line width; True when one changed."""
         changed = False
         todo = [self.side]
         while todo:
             w = todo.pop()
             todo.extend(w.winfo_children())
             if getattr(w, "wrap_measure", None) and str(w.cget("width")) != "1":
-                w.wrap_measure()  # (its edges measured while it still asks for one line)
+                w.wrap_measure()  # measure its edges while it still asks for one line
                 w.configure(width=1)
                 changed = True
         return changed
 
     def side_rows_need(self):
-        """The width the panel's rows ask for now (px, inside the panel; wrapping lines not counted)."""
+        """Width the rows ask for now (px), wrapping lines not counted."""
         if self.loosen_wraps():
             self.update_idletasks()
         return self.side.winfo_reqwidth()
@@ -434,8 +423,8 @@ class ScrollingSide:
         self._need_wait = None
         if not self.side.winfo_exists():
             return
-        if self.side_fixed is not None:  # (a width of the user's own: nothing grows; and a wide panel's rows
-            return  # spread beside each other, which isn't what they NEED)
+        if self.side_fixed is not None:  # a width the user set: nothing grows
+            return  # wide rows spread beside each other, which is no need
         need = self.side_rows_need()
         if need <= self.side_need:
             return
@@ -446,7 +435,7 @@ class ScrollingSide:
                                    f"{round(need / self.side_scale)} @ {self.need_mark()}"})
             except OSError:
                 pass
-        if self.side_fixed is None and need > self.side_width:  # (never dragged: it grows so nothing is cut)
+        if self.side_fixed is None and need > self.side_width:  # never dragged: it grows so nothing is cut
             self.set_side_width(need)
 
     # ------------------------------------------------------------ the line
@@ -464,16 +453,15 @@ class ScrollingSide:
         self._grip_hot = on
         self.draw_grip()
 
-    # While held, only a thin line follows the mouse; the panel takes its width on let go (moving every control of
-    # the panel costs ~130 ms a step, measured 2026-11-10: a live drag stuttered)
+    # while held, only a thin line follows the mouse: moving every control costs ~130 ms a step
 
     def side_shown_width(self):
-        """The width the panel shows now: side_width, unless the window squeezes it (side_most)."""
+        """Width shown now: side_width, squeezed by side_most."""
         most = self.side_most()
         return self.side_width if most is None else min(self.side_width, most)
 
     def grip_press(self, e):
-        shown = self.side_shown_width()  # (a squeezed panel: from what's seen, hunt 2026-11-10)
+        shown = self.side_shown_width()  # from what is shown, so a squeezed panel starts right
         self._grip_from = (e.x_root, shown)
         self._grip_to = shown
         self.draw_grip()
@@ -492,11 +480,11 @@ class ScrollingSide:
         if self._grip_from is None:
             return
         x0, w0 = self._grip_from
-        width = w0 - (e.x_root - x0)  # (the panel is on the right: dragging left makes it wider)
+        width = w0 - (e.x_root - x0)  # dragging left makes it wider (the panel is on the right)
         most = self.side_most()
         if most is not None:
             width = min(width, most)
-        if self.side_shuts and width < self.shut_at():  # (let go here = shut: the line shows where the strip goes)
+        if self.side_shuts and width < self.shut_at():  # letting go here shuts it: the line shows where the strip goes
             self._grip_to = None
             g = self.side_grip
             self._grip_ghost.place(x=self.strip_x(), y=g.winfo_y(), height=g.winfo_height())
@@ -512,25 +500,24 @@ class ScrollingSide:
         self._grip_ghost.destroy()
         self.draw_grip()
         if self._grip_to is None:
-            self.shut_side()  # (its width stays what it was: a click on the strip opens it there)
+            self.shut_side()  # width kept: a click on the strip reopens it there
             return
-        if self._grip_to == shown:  # (a click, or let go where it started: the width stays nobody's choice, hunt
-            return  # 2026-11-10: a plain click stopped a never-dragged panel growing for good)
+        if self._grip_to == shown:  # no real drag: the width stays unchosen
+            return  # so a never-dragged panel keeps growing
         self.set_side_width(self._grip_to)
         self.save_side_width()
 
     def grip_double(self, e):
-        """Double-click = the smallest width where nothing SHOWN NOW is cut (user 2026-11-10: "go back to smallest
-        visible things that won't get cut off"); rows that wrap measured wrapped."""
+        """Double-click: the smallest width where nothing shown is cut (user 2026-11-10)."""
         self._grip_from = None
         if self._grip_ghost is not None and self._grip_ghost.winfo_exists():
             self._grip_ghost.destroy()
         for narrow, _ in self.side_narrows:
             narrow()
         hints = self.side_hints()
-        self._side_measuring = True  # (waiting re-wraps would put them back to the width now first)
+        self._side_measuring = True  # no re-wraps while measuring: they would restore the wider width first
         try:
-            for w in hints:  # (hint lines wrap to any width: they never ask for room)
+            for w in hints:  # hint lines ask for no room, so they wrap to any width
                 w.configure(wraplength=round(HINT_LEAST * self.side_scale))
             self.update_idletasks()
             need = self.side_rows_need()
@@ -538,7 +525,7 @@ class ScrollingSide:
             self._side_measuring = False
         self.set_side_width(need)
         self.update_idletasks()
-        for _, fit in self.side_narrows:  # (back beside the dropdown where the new width has room)
+        for _, fit in self.side_narrows:  # back beside their dropdown where the new width has room
             fit()
         for w in hints:
             self.fit_hint(w)

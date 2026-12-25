@@ -14,7 +14,7 @@ from files.about import USER
 from files.safefile import UNREADABLE, write_text
 
 LIBRARY = os.path.join(USER, "shapes")
-# Always in the library (not files). A saved shape with the same name is used instead; deleting it brings these back.
+# a saved shape with the same name replaces one here; deleting that brings these back
 BUILT_IN = {
     "Circle": [{"kind": "ellipse", "box": [0, 0, 1, 1]}],
     "Square": [{"kind": "poly", "pts": [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]}],
@@ -23,27 +23,23 @@ BUILT_IN = {
 
 
 BAD_CHARS = '<>:"/\\|?*'
-NAME_MAX = 100  # (longer names: the file's full path can get too long for Windows)
+NAME_MAX = 100  # keeps the file path under Windows' length limit
 DEVICES = {"CON", "PRN", "AUX", "NUL", *(f"{d}{n}" for d in ("COM", "LPT") for n in list(range(1, 10)) + ["¹", "²", "³"])}
-# (COM¹ / LPT² ...: Windows refuses those too, hunt 11-24)
+# superscript device names too
 
 
 # ---------------------------------------------------------------- library
-# A saved shape's name is inside its file ({"name": ..., on the first line); the file is named after it with the
-# characters Windows refuses made "_" (user: names may have any character). Files without a name inside (made
-# before 1.5) go by their file name.
+# name inside the file; file name swaps refused characters for "_" (user: any character in names); no name inside: file
+# name
 
-_names = {}  # file path -> ((modified time, size), the name inside)
-# SUB FOLDERS (PLAN.md, user 2026-11-24): real folders inside the library, any depth, what File Explorer shows. A
-# shape's folder = "" at the top, else its path inside the library with "/" ("Spikes/Old"). Names stay unique over
-# the whole library (placed shapes, projects, Nested / Tiles / Stir find shapes by name): when two files hold the
-# same name, the FIRST one counts (top files, then folders A-Z, each folder's files before its sub folders); the
-# other is still listed, marked (library_entries "same").
-FOLDER_DEPTH = 32  # (deeper folders are left out: a loop of links can't hang the scan)
+_names = {}  # file path -> (stamp, name)
+# folders are real folders on disk, any depth; a name counts once over the whole library: first file wins (top files,
+# then folders A-Z); others are listed as "same" (user 2026-11-24)
+FOLDER_DEPTH = 32  # deeper folders are skipped: a loop of links can't hang the scan
 
 
 def stamp(path):
-    """(modified time, size) of a file, or None if it's gone: tells whether it changed since it was read."""
+    """(modified time, size) of a file, or None if it's gone"""
     try:
         st = os.stat(path)
     except OSError:
@@ -52,13 +48,13 @@ def stamp(path):
 
 
 def _name_in(path, stem):
-    """The name a saved shape's file holds (its first line; files made by hand: read whole), else its file name."""
+    """the name a shape file holds (first line; hand-made files read whole), else the file name"""
     try:
         with open(path, encoding="utf-8-sig") as f:
             line = f.readline().strip()
             if line.startswith('{"name": ') and line.endswith(","):
                 got = json.loads(line[:-1] + "}")
-            elif line.startswith('{"strokes"'):  # (made before names were kept inside)
+            elif line.startswith('{"strokes"'):  # older files have no name inside
                 return stem
             else:
                 f.seek(0)
@@ -70,22 +66,20 @@ def _name_in(path, stem):
 
 
 def folder_path(folder):
-    """A library folder ("" = the library itself, "A/B") as a path on disk."""
+    """folder path on disk; "" = the library"""
     return os.path.join(LIBRARY, *folder.split("/")) if folder else LIBRARY
 
 
 def folder_of(path):
-    """The library folder a file / folder on disk sits in ("" = the top)."""
+    """the library folder a path sits in ("" = top)"""
     rel = os.path.relpath(os.path.dirname(path), LIBRARY)
     return "" if rel in (".", "") else "/".join(rel.split(os.sep))
 
 
 def _scan():
-    """([(name, path, folder, (modified time, size))] of every saved shape in the order above, [every folder]).
-    Names come from _names (read again only when a file's stamp changed)."""
+    """(shapes as [(name, path, folder, stamp)], folders), in scan order"""
     files, folders, seen = [], [], set()
-    been = {os.path.normcase(os.path.realpath(LIBRARY))}  # (each real folder read once: two links back into the
-    #                                                        library doubled the work every level, hunt 2026-11-24)
+    been = {os.path.normcase(os.path.realpath(LIBRARY))}  # each real folder read once: links back would repeat the work
 
     def visit(full, rel, depth):
         try:
@@ -99,7 +93,7 @@ def _scan():
                 if e.is_dir():
                     subs.append(e)
                 elif e.name.lower().endswith(".json") and e.is_file():
-                    st = e.stat()  # (Windows: from the folder listing itself, no extra disk read)
+                    st = e.stat()  # from the listing itself: no extra disk read on Windows
                     now = (st.st_mtime_ns, st.st_size)
                     known = _names.get(e.path)
                     if not known or known[0] != now:
@@ -110,7 +104,7 @@ def _scan():
                 pass
         for e in subs:
             real = os.path.normcase(os.path.realpath(e.path))
-            if real in been:  # (a link to a folder read already, e.g. back to the library: left out)
+            if real in been:  # links back to a folder already read are skipped
                 continue
             been.add(real)
             sub = f"{rel}/{e.name}" if rel else e.name
@@ -119,14 +113,14 @@ def _scan():
                 visit(e.path, sub, depth + 1)
 
     visit(LIBRARY, "", 1)
-    if len(_names) > len(seen):  # (files moved / deleted: their names aren't kept forever)
+    if len(_names) > len(seen):
         for gone in [p for p in _names if p not in seen]:
             del _names[gone]
     return files, folders
 
 
 def _saved():
-    """The saved shapes: {name in lower case: (name, file path)} (the first file holding a name)."""
+    """{lower-case name: (name, path)}; first file holding a name wins"""
     out = {}
     for name, path, _, _ in _scan()[0]:
         out.setdefault(name.lower(), (name, path))
@@ -134,8 +128,7 @@ def _saved():
 
 
 def library_entries():
-    """Every saved shape's file, for the lists: [{"name", "path", "folder", "stamp", "same"}] in the scan's order;
-    "same" = the folder of the file whose name counts when this one holds a name already used (else None)."""
+    """one dict per file: name, path, folder, stamp, same (folder of the file that already holds the name, else None)"""
     first, out = {}, []
     for name, path, folder, now in _scan()[0]:
         key = name.lower()
@@ -146,12 +139,12 @@ def library_entries():
 
 
 def library_folders():
-    """Every folder in the library ("A", "A/B", ...), each before its sub folders, A-Z."""
+    """every library folder, parents before sub folders, A-Z"""
     return _scan()[1]
 
 
 def shape_folder(name):
-    """The folder of the saved shape called `name` ("" = the top), or None (not saved)."""
+    """folder of the saved shape `name` ("" = top), or None"""
     path = shape_path(name)
     return folder_of(path) if path else None
 
@@ -161,26 +154,24 @@ def saved_names():
 
 
 def shape_path(name):
-    """The file of the saved shape called `name` (any upper/lower case), or None."""
+    """file of the saved shape `name` (case ignored), or None"""
     got = _saved().get(name.lower())
     return got[1] if got else None
 
 
 def shape_stamp(name):
-    """What a library shape is right now: its file and (modified time, size), or the built-in it falls back to.
-    Equal stamps = the same drawing (panel_custom keeps the shape read until it changes)."""
+    """(file, stamp) of a library shape or ("built-in", name); equal stamps = same drawing"""
     path = shape_path(name)
     return (path, stamp(path)) if path else ("built-in", built_in_name(name))
 
 
 def built_in_name(name):
-    """The built-in shape's name if `name` is one (any upper/lower case), else None."""
+    """built-in name for `name` (case ignored), else None"""
     return next((b for b in BUILT_IN if b.lower() == name.lower()), None)
 
 
 def library_names():
-    """The built-in shapes first, in their own order (user: always on top; a saved one by that name takes its
-    place), then the saved shapes A-Z."""
+    """built-ins first (user: always on top; a saved shape with that name takes its place), then saved shapes A-Z"""
     names = saved_names()
     by_lower = {n.lower(): n for n in names}
     top = [by_lower.get(b.lower(), b) for b in BUILT_IN]
@@ -188,12 +179,10 @@ def library_names():
 
 
 def library_choices():
-    """The shape dropdowns with folders (Shape box, Nested, Tiles, Stir, Deform…; user 2026-11-24): (built-ins as
-    in library_names, the loose saved shapes newest first, [(heading, depth, names newest first)] per folder in the
-    drawer's order: a folder shown when it or a folder inside holds a shape). A second file with a used name is left
-    out (its name finds the other)."""
+    """shape dropdowns with folders (user 2026-11-24): (built-ins, loose shapes newest first, [(heading, depth, names)]
+    per folder); a second file with a used name is left out"""
     entries = [e for e in library_entries() if e["same"] is None]
-    every = library_folders()  # (read once: each call looks at the disk)
+    every = library_folders()  # read once: each call scans the disk
     by_lower = {e["name"].lower(): e["name"] for e in entries}
     top = [by_lower.get(b.lower(), b) for b in BUILT_IN]
     newest = lambda es: [e["name"] for e in sorted(es, key=lambda e: (-e["stamp"][0], e["name"].lower()))]
@@ -218,32 +207,29 @@ def library_choices():
 
 
 def placed_strokes(strokes):
-    """A drawing's strokes as a placed shape gets them: hidden ones left out (layers list), lines that meet end to
-    end joined (custom.join_strokes), no layer data. None if nothing is left."""
+    """strokes as placed: hidden layers left out, touching lines joined, no layer data; None if none left"""
     out = [{k: v for k, v in st.items() if k != "layer"} for st in strokes or []
            if not (st.get("layer") or {}).get("hidden")]
     return join_strokes(out) if out else None
 
 
 def load_drawing(name, layers=False):
-    """A library shape's strokes (None if it's missing or broken) and its areas coloured by hand (areas.py). A
-    broken file named like a built-in shape gives the built-in one. layers: as drawn, for the drawer (every stroke,
-    with its layer data); else as placed (placed_strokes)."""
+    """(strokes, areas) of a library shape; layers=True keeps hidden strokes and layer data (drawer), else
+    placed_strokes"""
     strokes, areas = load_layers(name)
     return (strokes if layers else placed_strokes(strokes)), areas
 
 
 def load_layers(name, path=None):
-    """load_drawing as drawn. path: that very file (a second file holding a name already used), not the one the
-    name finds."""
+    """load_drawing as drawn; path: that exact file instead of the one the name finds"""
     path, b = path or shape_path(name), built_in_name(name)
     strokes, areas = None, []
     if path:
         try:
-            with open(path, encoding="utf-8-sig") as f:  # (read whole, then let go: a big file held open while
-                text = f.read()                            # decoded blocked moving it, hunt 2026-11-24)
+            with open(path, encoding="utf-8-sig") as f:  # read whole, then closed (an open big file blocked moving it)
+                text = f.read()
             got = json.loads(text)
-            if sane(got):  # (an Infinity / NaN / 1e300 broke note making: the same check as shared drawings)
+            if sane(got):  # Infinity / NaN / huge numbers broke note making (same check as shared drawings)
                 strokes, areas = clean_strokes(got.get("strokes")) or None, clean_areas(got.get("areas"))
         except UNREADABLE:
             strokes, areas = None, []
@@ -253,8 +239,8 @@ def load_layers(name, path=None):
 
 
 def file_stem(name, what="shape"):
-    """A shape's (palette's...) name as a file name Windows takes: the characters it refuses -> "_", no dot / space
-    at the end, not one of its device names ("CON" -> "CON (shape)")."""
+    """a name as a file name Windows accepts: refused characters -> "_", no dot or space at the end, device names get a
+    suffix"""
     stem = "".join("_" if c in BAD_CHARS or c < " " else c for c in name).strip().rstrip(". ")
     base, dot, rest = stem.partition(".")
     if base.strip().upper() in DEVICES:
@@ -263,8 +249,7 @@ def file_stem(name, what="shape"):
 
 
 def _free_file(where, stem, keep=None):
-    """where/stem.json, or "stem (2).json"... when that file is taken. keep: the shape's own file now (it may stay
-    that one, e.g. only upper / lower case changed)."""
+    """where/stem.json, or "stem (2).json" if taken; keep: this shape's own file, which may stay"""
     path, k = os.path.join(where, stem + ".json"), 2
     while os.path.exists(path) and os.path.normcase(path) != os.path.normcase(keep or ""):
         path, k = os.path.join(where, f"{stem} ({k}).json"), k + 1
@@ -272,8 +257,7 @@ def _free_file(where, stem, keep=None):
 
 
 def free_path(name, keep=None, folder=""):
-    """A file for a shape called `name` in that library folder that no other shape uses ("x (2).json" if "x.json"
-    is taken). keep: as in _free_file."""
+    """a free file for `name` in that folder; keep as in _free_file"""
     return _free_file(folder_path(folder), file_stem(name), keep)
 
 
@@ -286,8 +270,7 @@ def shape_text(name, strokes, areas=()):
 
 
 def save_shape(name, strokes, areas=(), folder=""):
-    """Saves a library shape: over the one with that name if any (in ITS folder), else a new file in `folder`.
-    Returns its file."""
+    """saves over the shape with that name (in its folder), else a new file in `folder`; returns the file"""
     path = shape_path(name)
     if not path:
         path = free_path(name, folder=folder)
@@ -298,8 +281,8 @@ def save_shape(name, strokes, areas=(), folder=""):
 
 
 def rename_shape(old, new, path=None):
-    """A saved shape gets a new name (its file too, when it can; it stays in its folder). path: that very file (a
-    second file holding a name already used). Raises OSError; ValueError if it can't be read."""
+    """renames a saved shape and its file, staying in its folder; path: that exact file. Raises ValueError if
+    unreadable, OSError"""
     path = path or shape_path(old)
     strokes, areas = load_layers(old, path)
     if not path or strokes is None:
@@ -312,8 +295,8 @@ def rename_shape(old, new, path=None):
 
 
 def move_shape(path, folder):
-    """A saved shape's file moved into that library folder (its file name kept, " (2)" when taken there). Returns
-    the new file. Raises OSError (FileNotFoundError: the folder is gone)."""
+    """moves a shape file into a library folder; returns its new path. Raises OSError (FileNotFoundError: folder
+    gone)"""
     where = folder_path(folder)
     if os.path.normcase(os.path.dirname(path)) == os.path.normcase(where):
         return path
@@ -321,15 +304,15 @@ def move_shape(path, folder):
         raise FileNotFoundError(where)
     to = _free_file(where, os.path.basename(path)[:-5])
     long_check(to)
-    _retried(os.rename, path, to)  # (never over a file: _free_file found a free name)
+    _retried(os.rename, path, to)  # never over an existing file
     return to
 
 
-IN_USE_RETRY_S = 0.3  # (a file another program holds for a moment, e.g. a shape picture being read: tried again)
+IN_USE_RETRY_S = 0.3  # seconds to wait when another program holds the file
 
 
 def _retried(fn, *args):
-    """fn(*args), once more after IN_USE_RETRY_S when Windows says the file is in use."""
+    """fn(*args), retried once after IN_USE_RETRY_S when the file is in use"""
     try:
         return fn(*args)
     except PermissionError:
@@ -338,26 +321,25 @@ def _retried(fn, *args):
         return fn(*args)
 
 
-PATH_MOST = 259  # (Windows' path limit without its long-path setting: 260 with the ending)
+PATH_MOST = 259  # Windows' path limit (260 with the ending) without long paths on
 
 
 class PathTooLong(OSError):
-    """A new / renamed / moved file or folder would pass Windows' path limit (its text says so)."""
+    """a new, renamed or moved path would pass Windows' path limit"""
 
     def __str__(self):
         return tr("drawer.path_too_long")
 
 
 def long_check(path, inside=0):
-    """Raises PathTooLong when `path` (plus the longest path `inside` it adds) passes Windows' limit and long
-    paths aren't on (hunt 2026-11-24: deeper folders were skipped silently, their shapes gone from every list)."""
+    """raises PathTooLong if `path` (+ `inside`, the longest path under it) passes Windows' limit with long paths off"""
     from files import system
     if len(os.path.abspath(path)) + inside > PATH_MOST and not system.long_paths():
         raise PathTooLong(path)
 
 
 def _inside_most(path):
-    """The longest path under a folder, counted from the folder itself (0: empty / not there)."""
+    """longest path under a folder, relative to the folder (0 if empty or missing)"""
     most = 0
     for root, dirs, files in os.walk(path):
         for f in files + dirs:
@@ -366,12 +348,11 @@ def _inside_most(path):
 
 
 # ---------------------------------------------------------------- folders
-# Folder names ARE their names on disk (unlike shapes): characters Windows refuses are REFUSED, not swapped (user
-# 2026-11-24). folder_problem says why; the window shows it and keeps its box open.
+# folder names are the names on disk: refused characters are refused, not swapped (user 2026-11-24)
 
 def folder_problem(name):
-    """None when `name` can be a folder's name, else what's wrong: "empty", "chars" (one of BAD_CHARS or a hidden
-    character), "end" (ends with a dot or a space), "device" (a name Windows keeps for itself), "long"."""
+    """None if valid, else the problem: empty / chars (refused or hidden character) / end (dot or space) / device /
+    long"""
     if not name.strip():
         return "empty"
     if any(c in BAD_CHARS or c < " " for c in name):
@@ -394,8 +375,8 @@ def _check_name(name):
 
 
 def make_folder(name, parent=""):
-    """A new folder called `name` inside `parent` ("" = the top). Returns its folder ("A/name"). Raises ValueError
-    (folder_problem's word), FileExistsError (one with that name is there), OSError."""
+    """creates folder `name` in `parent` ("" = top); returns its folder path. Raises ValueError (problem word),
+    FileExistsError, OSError"""
     name = _check_name(name)
     rel = f"{parent}/{name}" if parent else name
     long_check(folder_path(rel))
@@ -405,8 +386,7 @@ def make_folder(name, parent=""):
 
 
 def rename_folder(folder, name):
-    """A folder gets a new name, in the same place (only upper / lower case changed works too). Returns its new
-    folder. Raises like make_folder."""
+    """renames a folder in place; returns the new folder. Raises like make_folder"""
     name = _check_name(name)
     parent = folder.rpartition("/")[0]
     rel = f"{parent}/{name}" if parent else name
@@ -419,8 +399,8 @@ def rename_folder(folder, name):
 
 
 def move_folder(folder, into):
-    """A folder (and all it holds) moved into another folder ("" = the top). Returns its new folder. Raises
-    ValueError("inside") when `into` is that folder or one inside it, FileExistsError, OSError."""
+    """moves a folder and its contents into `into` ("" = top); returns the new folder. Raises ValueError("inside") if
+    `into` is inside it"""
     if into == folder or into.startswith(folder + "/"):
         raise ValueError("inside")
     name = folder.rpartition("/")[2]
@@ -435,7 +415,7 @@ def move_folder(folder, into):
 
 
 def folder_count(folder):
-    """(saved shapes, sub folders) inside a folder, all the way down: the Delete question says them."""
+    """(shapes, sub folders) inside a folder, all levels down"""
     files, folders = _scan()
     inside = folder + "/"
     shapes = sum(1 for _, _, f, _ in files if f == folder or f.startswith(inside))
@@ -443,9 +423,8 @@ def folder_count(folder):
 
 
 def delete_folder(folder, for_good=False):
-    """A folder and all it holds deleted: to the Recycle Bin / trash (user 2026-11-24); for_good: deleted outright
-    (only after the window warned that there is no trash). True = gone; False = no trash here (nothing done: ask,
-    then call again with for_good); None = the system's own question was cancelled. Raises OSError."""
+    """deletes a folder: to the Recycle Bin (user 2026-11-24), or for_good outright (only after the no-trash warning).
+    Returns True = gone; False = no trash here, nothing done; None = cancelled. Raises OSError"""
     from files import system
     path = folder_path(folder)
     if for_good:
@@ -456,7 +435,7 @@ def delete_folder(folder, for_good=False):
 
 
 def free_name(name):
-    """`name`, or "name (2)", "name (3)"... when the library (built-ins too) already has it."""
+    """`name`, or "name (2)", "name (3)"... if the library (built-ins too) has it"""
     taken = {n.lower() for n in library_names()}
     out, k = name, 2
     while out.lower() in taken:
@@ -464,18 +443,17 @@ def free_name(name):
     return out
 
 
-SHAPE_FILE_MOST = 256 * 2 ** 20  # (bytes: a bigger .json is never read as a shape)
+SHAPE_FILE_MOST = 256 * 2 ** 20  # bytes; bigger files are never read as shapes
 
 
 def shape_file(path):
-    """A library shape's file from elsewhere (dropped / opened, hunt 2026-10-29 idea): (name, strokes, areas);
-    False = a shape file whose drawing can't be read; None = not a shape file (a project, anything else)."""
+    """a shape file from elsewhere: (name, strokes, areas); False = unreadable drawing; None = not a shape file"""
     from files.project import PROJECT_MARKS
     try:
         if os.path.getsize(path) > SHAPE_FILE_MOST:
             return None
         with open(path, "rb") as f:
-            # (shape files start with "name" or "strokes": a big project isn't read twice to find out)
+            # shape files open with "name" or "strokes": checked before the full read
             if not re.match(rb'(\xef\xbb\xbf)?\s*\{\s*"(name|strokes)"', f.read(4096)):
                 return None
             f.seek(0)
@@ -498,8 +476,8 @@ def shape_file(path):
 
 
 def offer_shape_file(app, path):
-    """Open project / a drop got a library shape's file: offered into the shape library (a taken name gets " (2)")
-    instead of "It isn't a Spiderweb project". True = it was one (handled here)."""
+    """offers a dropped / opened shape file to the library (a taken name gets " (2)"); True = it was one, handled
+    here"""
     got = shape_file(path)
     if got is None:
         return False
@@ -526,6 +504,6 @@ def offer_shape_file(app, path):
 
 
 def clean_name(name):
-    """A shape's name: no hidden characters (like Tab or line breaks), no spaces around it, at most NAME_MAX
-    letters. Any other character is fine (the file name is made safe by file_stem)."""
+    """shape name without hidden characters or outer spaces, at most NAME_MAX long; any other character is fine
+    (file_stem makes the file name safe)"""
     return "".join(c for c in name if c >= " ").strip()[:NAME_MAX].strip()

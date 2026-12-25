@@ -29,15 +29,15 @@ import copy
 FX = "fx"
 GLUE = "glue"
 GATE_FLIP = "gate_flip"
-LENGTHS = ("sustain", "extend", "subtract")  # (run in this order today: Sustain, then Gate extend, then subtract)
-OWN = (GLUE, GATE_FLIP) + LENGTHS  # (the steps whose place sh["order"] keeps)
-COLOURS = ("mode", "stir", "warp", "liquify", "turned")  # (recolour.ORDER_KINDS)
+LENGTHS = ("sustain", "extend", "subtract")  # run order: Sustain, Gate extend, subtract
+OWN = (GLUE, GATE_FLIP) + LENGTHS  # steps whose place sh["order"] keeps
+COLOURS = ("mode", "stir", "warp", "liquify", "turned")  # recolour.ORDER_KINDS
 KINDS = (FX,) + OWN + COLOURS
-MOST = 5000  # (entries a saved list may hold: fx.MAX_STEPS 2000 + the colour steps + some)
+MOST = 5000  # entries a saved list may hold (fx.MAX_STEPS 2000 + the colour steps + some)
 
 
 def tags_of(kinds):
-    """A list of kinds -> their tags: (kind, n) = the n-th of that kind."""
+    """Kinds -> tags: (kind, n) = the n-th of that kind."""
     seen = {}
     out = []
     for k in kinds:
@@ -46,13 +46,13 @@ def tags_of(kinds):
     return out
 
 
-_OWN_KEYS = ("glue", "gate_flip", "sustain", "extend", "subtract")  # (what own_steps reads)
+_OWN_KEYS = ("glue", "gate_flip", "sustain", "extend", "subtract")
 
 
 def own_steps(sh):
-    """Which of OWN shape sh has (a set of kinds)."""
-    if not any(k in sh for k in _OWN_KEYS):  # (most shapes: none, without the imports; asked of every shape at
-        return set()  # every change, ~8 s of the speed groups, 2026-12-18)
+    """The OWN kinds shape sh has, as a set."""
+    if not any(k in sh for k in _OWN_KEYS):  # cheap exit: most shapes have none of these keys (runs at every change)
+        return set()
     from notes.extend import is_extended
     from notes.fx import glue_from
     from notes.gateflip import is_flipped, is_pasted_flipped
@@ -71,20 +71,18 @@ def own_steps(sh):
 
 
 def _colour_order(sh, n_pages):
-    """The shape's colour steps + "page" entries as its Recolour runs them (recolour.full_order), or []."""
+    """The colour steps and "page" entries as the Recolour runs them; [] if none."""
     from notes.recolour import clean_recolour, full_order
     r = sh.get("recolour")
-    rc = clean_recolour(r) if isinstance(r, dict) and not sh.get("hz") else None  # (never a Hz bass: can_recolour)
+    rc = clean_recolour(r) if isinstance(r, dict) and not sh.get("hz") else None  # never a Hz bass: can_recolour
     if not rc:
         return []
     return full_order(rc, n_pages)[0]
 
 
 def core(sh, s=None):
-    """The fx entries and the colour steps in the order they run (tags): a colour step sits before the page its
-    Recolour puts it in front of, the rest after every page. Between two pages (or after the last), the flips /
-    turns / velocities / glue places there and the colour steps there go as the saved order s (tags) has them (one
-    missing from s: after the others; no s: the fx entries first, as engine.pages_coloured does)."""
+    """Tags of sh's fx entries and colour steps in run order; s (saved tags, optional) orders the steps between
+    pages."""
     from notes.fx import is_page
     from notes.recolour import PAGE
     fx = sh.get("fx") or []
@@ -124,10 +122,8 @@ def core(sh, s=None):
 
 
 def default_order(sh):
-    """Today's fixed order of shape sh's steps (tags; engine.fx_notes): Gate aware flip + glue first (no fx: the flip
-    first, glue after it; with fx and a flip: the flip after every fx entry but the velocities / glue places at the
-    end, the glue before the fx when a page comes before the flip, else after the flip), the fx entries and colour
-    steps (core), Sustain, Gate extend and subtract after the last fx entry, the colour steps after every page last."""
+    """Today's order of sh's steps (tags): flip and glue first, except with fx and a flip (flip after the fx, glue first
+    only if a page comes before it); then fx and colour steps; Sustain / extend / subtract after the last fx."""
     from notes.fx import pages
     have = own_steps(sh)
     out = core(sh)
@@ -151,7 +147,7 @@ def default_order(sh):
 
 
 def saved(sh):
-    """sh["order"] as tags, or None (none saved: the default)."""
+    """sh["order"] as tags, or None when none is saved."""
     o = sh.get("order")
     if not isinstance(o, list):
         return None
@@ -159,8 +155,7 @@ def saved(sh):
 
 
 def order_of(sh, kept=None):
-    """Shape sh's steps in the order they run (tags; see the module's notes). kept: a saved order to use (tags)
-    instead of sh["order"]."""
+    """Shape sh's steps in run order (tags); kept: a saved order (tags) to use instead of sh["order"]."""
     s = kept if kept is not None else saved(sh)
     if s is None:
         return default_order(sh)
@@ -182,41 +177,34 @@ def order_of(sh, kept=None):
     return out + [(k, 0) for k in OWN if k in have and k not in placed]
 
 
-# RUNNING IN THAT ORDER (stage B): a shape with an order of its own (sh["order"]) or steps switched off is made as
-# expanded(sh): every step one more entry of its note tool steps (the runner's own tools below, engine.fx_notes runs
-# them one after another like the pages, each made on top of the notes before it, remembered per step). A shape
-# without either goes the old way (engine.fx_notes as it was = old files and every shape made before, exactly).
-RUNNER = ("glue0", "gate_flip", "sustain", "extend", "subtract", "colours")  # ("colours": a group of colour steps)
+# A shape with its own order, steps switched off or an edit in progress runs through expanded(sh); any other keeps the
+# old engine.fx_notes way (old files must come out exactly).
+RUNNER = ("glue0", "gate_flip", "sustain", "extend", "subtract", "colours")  # "colours": a group of colour steps
 TURNS = ("flip", "turn")
-ALWAYS = [False]  # (checks only: every shape made by expanded, its default order too: the same notes as the old way)
+ALWAYS = [False]  # checks only: every shape goes through expanded
 
 
 def off_tags(sh):
-    """The steps of sh switched off (a set of tags; pages: their own "off", not here)."""
+    """Steps of sh switched off, as a set of tags (pages keep their own off flag)."""
     return {(k, n) for k, n in clean_off(sh.get("off")) or ()}
 
 
 def runs_own_way(sh):
-    """Is sh made by expanded (an order of its own, steps switched off, or a step being edited with the steps after
-    it skipped: "_upto", App.edit_view)?"""
+    """Is sh run by expanded: own order, steps off, or a step being edited (_upto, _before)?"""
     return not sh.get("_run") and (ALWAYS[0] or sh.get("order") is not None or bool(sh.get("off"))
                                    or sh.get("_upto") is not None or sh.get("_before") is not None)
 
 
 def before_view(sh, tag):
-    """sh made only up to the step BEFORE step tag (tag and every later one skipped): the notes tag gets (a note
-    tool page's window: Trim's longest row, Copy along a path's preview; fx.before_page). Never saved."""
+    """sh made up to the step before tag (never saved): the notes that tag's window shows."""
     return dict(sh, _before=[tag[0], tag[1]])
 
 
-# EDITING ONE STEP (stage C, user 2026-11-11: every step, like the colour effects): while a step's own window
-# changes it, the steps after it are skipped (sh["_upto"] = its tag, never saved; App.edit_view), so it's quick and
-# shows exactly what it does; they come back when the user leaves it.
+# Editing one step skips the steps after it while its window is open (sh["_upto"], never saved; user 2026-11-11: every
+# step, like the colour effects); they come back when it closes.
 
 def hidden_after(sh, tag):
-    """The steps of sh after step tag (kind, n) that run now (switched-off ones left out): what editing tag hides;
-    [] = none (tag is the last, or sh doesn't have it). Shape steps (Stir tabs / Warp / Liquify set to Shape) count
-    first, as they run (hunt 2026-11-17): a colour step never hides one, editing one hides every other step."""
+    """Steps after tag that run now (switched-off ones left out): what editing tag hides; [] when none."""
     from notes.shape_bend import shape_step_tags
     tags = order_of(sh)
     shape = [t for t in shape_step_tags(sh.get("recolour")) if t in tags]
@@ -232,21 +220,19 @@ def hidden_after(sh, tag):
 
 
 def cut_needed(sh, tag):
-    """Does editing tag need the runner (sh["_upto"])? Yes on a shape made its own way, or when a step that isn't a
-    colour effect comes after it (a page, Sustain...); the colour effects alone after it: the Recolour's own cut (rc
-    "_upto", as before)."""
+    """Does editing tag need the runner (_upto)? Yes for a shape made its own way, or when a non-colour step comes after
+    tag; colour steps alone use the Recolour's own cut."""
     return runs_own_way(sh) or tag[0] not in COLOURS or any(t[0] not in COLOURS for t in hidden_after(sh, tag))
 
 
 def upto_view(sh, tag):
-    """sh made only up to step tag (the ones after it skipped): a shape the runner makes."""
+    """sh made only up to step tag (later ones skipped)."""
     return dict(sh, _upto=[tag[0], tag[1]])
 
 
 def colour_input(sh, tag):
-    """The shape whose notes colour step tag of sh works on, with only the colour effects of its group up to tag as
-    its Recolour (E["recolour"]), or None: sh isn't made its own way (its Recolour's notes are the ones without it,
-    as before) or tag doesn't run. For the overlays and Live brushing (roll_centre.stir_made, roll_liquify)."""
+    """The shape that colour step tag works on (its Recolour cut to tag's group), or None when sh isn't made its own way
+    or tag doesn't run."""
     if not runs_own_way(sh) or tuple(tag) not in order_of(sh):
         return None
     E = expanded(upto_view(sh, tag))
@@ -254,13 +240,8 @@ def colour_input(sh, tag):
 
 
 def expanded(sh):
-    """sh as the runner makes it, or None (the old way: runs_own_way says no, or nothing to run). Its steps in
-    order_of's order, the ones switched off left out, the ones after a colour step being edited (rc "_upto") too;
-    each OWN step = a runner entry of sh["fx"] (glue before the pages stays at the bottom while it runs first);
-    colour steps next to each other = one "colours" entry (recolour.part_of; "full": no page after it, so it colours
-    as the Recolour at the end does), the ones at the very end = the shape's Recolour as always. A flip / turn right
-    after colour steps runs before them (the colours follow a flip by their frame, recolour.carried: the same look).
-    A picture: no glue / pages (as always), only Sustain, Gate extend / subtract and the colours."""
+    """sh as expanded runs it: its steps in order_of's order, off ones left out, a flip / turn right after colour steps
+    moved ahead of them, colour steps in a row as one entry; None for the old way."""
     if not runs_own_way(sh):
         return None
     from notes.recolour import PAGE, clean_recolour, full_order, part_of, with_order as rc_order
@@ -273,22 +254,21 @@ def expanded(sh):
     fx = sh.get("fx") or []
     colours_all = [t for t in tags if t[0] in COLOURS]
     u = raw.get("_upto") if raw else None
-    if rc and isinstance(u, int) and not isinstance(u, bool):  # (a colour step being edited: the later ones skipped)
+    if rc and isinstance(u, int) and not isinstance(u, bool):  # colour step being edited: later ones skipped
         o, places = full_order(rc, sum(1 for st in fx if is_page(st)))
         if u in places and o[places.index(u)] != PAGE:
             p = places.index(u)
             t = (o[p], o[:p].count(o[p]))
             if t in tags:
                 tags = tags[:tags.index(t) + 1]
-    upto = sh.get("_upto")  # (any step being edited: the later ones skipped, stage C)
+    upto = sh.get("_upto")  # any step being edited: later ones skipped
     if isinstance(upto, (list, tuple)) and len(upto) == 2 and tuple(upto) in tags:
         tags = tags[:tags.index(tuple(upto)) + 1]
-    before = sh.get("_before")  # (the notes a step gets: it and the later ones skipped, before_view)
+    before = sh.get("_before")  # notes a step gets: it and later ones skipped (before_view)
     if isinstance(before, (list, tuple)) and len(before) == 2 and tuple(before) in tags:
         tags = tags[:tags.index(tuple(before))]
-    inside = in_whole(sh)  # (a sliced piece: run inside its whole's steps)
-    # (glue ordered after one of those: it glues the piece's notes as they come out of the whole, so it can't go to
-    # the bottom; there it glued before the Sustain and held notes outside the box changed, sweep 292805004)
+    inside = in_whole(sh)  # a sliced piece: run inside its whole's steps
+    # glue ordered after one of those glues the piece's notes as the whole left them, so it can't go to the bottom.
     glue_late = bool(inside) and (GLUE, 0) in tags and any(
         t[0] in inside for t in tags[:tags.index((GLUE, 0))])
     tags = [t for t in tags if t[0] not in inside]
@@ -315,40 +295,36 @@ def expanded(sh):
     last_page = max((p for p, t in enumerate(seq) if t[0] == FX and is_page(fx[t[1]])), default=-1)
     have = own_steps(sh)
     E = {k: v for k, v in sh.items() if k not in ("order", "off", "recolour", "_upto", "_before") + LENGTHS}
-    E["_run"] = True  # (made so: never expanded again)
+    E["_run"] = True  # made so: never expanded again
     if raw and sh.get("cut") and sh.get("order") is not None and (FX in sh["order"] or GLUE in sh["order"]) \
             and not fx:
-        # (a Stir piece naming its whole's pages: the order it was cut with, for engine.stirred_piece to make the
-        # whole as it was, else its colour steps ran after the pages and the piece took other colours than the whole)
+        # a Stir piece naming its whole's pages keeps the order it was cut with, so the whole is made as it was.
         E["_order_was"] = [list(sh["order"]), copy.deepcopy(raw.get("order"))]
-    if inside:  # (its whole made with them, in this order: sliced.source)
+    if inside:  # its whole made with them, in this order (sliced.source)
         E["_whole"] = dict({k: copy.deepcopy(sh[k]) for k in inside}, order=list(sh["order"]),
                            **({"off": copy.deepcopy(sh["off"])} if sh.get("off") else {}))
-        if "sustain" in inside:  # (held inside the whole: its colours keep the held overlaps, case 492791693)
+        if "sustain" in inside:  # held inside the whole: its colours keep the held overlaps
             E["_sus"] = True
     elif names_whole_pages(sh, sh.get("order")):
-        # (a piece whose order names its WHOLE's pages (Gate aware flip before the Chop page) and that now runs its
-        # own way (a glue of its own): the whole is still made in that order, without the piece's own glue entry;
-        # else the whole ran its default order and velocities outside the glue box changed, case 211187012)
+        # a piece whose order names its whole's pages: the whole is still made in that order, without the piece's own
+        # glue entry.
         o = list(sh["order"])
         if sh.get("glue") and GLUE in o:
             del o[len(o) - 1 - o[::-1].index(GLUE)]
         E["_whole"] = {"order": o}
     if sh.get("cut") and (GLUE, 0) in off:
-        # (a sliced piece whose Glue was switched off in Properties: the glue in its whole stays off too, sliced.source
-        # leaves it out. Else the whole's notes came glued: long notes cut at the knife, shortened by the later steps,
-        # a note shown whole before the cut grew to the knife; sweep 419149651)
+        # a sliced piece with its Glue off: the whole's glue stays off too (sliced.source leaves it out).
         E["_glue_off"] = True
     if GATE_FLIP in have:
         E.pop("gate_flip", None)
     if GLUE in have:
-        E["_noglue0"] = True  # (no glue at the bottom unless it runs first: below)
+        E["_noglue0"] = True  # no glue at the bottom unless it runs first
     base = dict(rc, most=raw["most"]) if rc and raw.get("most") == 16 else rc
     out, gate = [], False
     for idx, (what, t) in enumerate(items):
         if what == "c":
-            if len(groups) == 1 and t == colours_all and idx == len(items) - 1:  # (every colour step together at the
-                # end: the Recolour as it is)
+            if len(groups) == 1 and t == colours_all and idx == len(items) - 1:  # every colour step together at the
+                # end: the Recolour as it is
                 sub = rc_order({k: v for k, v in raw.items() if k != "_upto"}, [k for k in full_order(rc, 0)[0]
                                                                               if k != PAGE])
             else:
@@ -385,8 +361,8 @@ def expanded(sh):
 
 
 def _lengths_inside(sh):
-    """sh's Sustain / Gate extend / subtract ordered before one of its running note tool pages (switched-off ones
-    left out): [(kind, place among sh's fx entries)], in their order."""
+    """sh's Sustain / extend / subtract steps ordered before a running note tool page: [(kind, place among fx entries)],
+    in order."""
     from notes.fx import is_page
     fx = sh.get("fx") or []
     if sh.get("order") is None or not (fx or sh.get("glue")):
@@ -394,13 +370,10 @@ def _lengths_inside(sh):
     off = off_tags(sh)
     tags = [t for t in order_of(sh) if t[0] == FX or (t[0] in LENGTHS and t not in off and t[0] in sh)
             or (t == (GLUE, 0) and sh.get("glue") and t not in off)]
-    # (any of the whole's entries after it, a velocity line / glue place too: case 492791693, Glue after Sustain on
-    # the whole merged stacked held notes; the piece held its notes only after the whole's Glue and they came back)
+    # any of the whole's entries after it counts, velocity lines and glue places too.
     last = max((p for p, t in enumerate(tags) if t[0] == FX and (is_page(fx[t[1]]) or p > 0 and any(
         q[0] == FX and is_page(fx[q[1]]) for q in tags[:p])) and not fx[t[1]].get("off")), default=-1)
-    # (the whole's own Glue boxes ordered after a Sustain / Gate extend / subtract count the same: they glue the notes
-    # as the hold left them; the piece held only after the Glue, so notes the Glue had merged came back, sweep cases
-    # 319179595 / 419192726 / 419174800)
+    # the whole's Glue boxes after one of these count the same: they glue the notes as the hold left them.
     last = max([last] + [p for p, t in enumerate(tags) if t[0] == GLUE and any(q[0] in LENGTHS for q in tags[:p])])
     out, n = [], 0
     for p, t in enumerate(tags):
@@ -412,28 +385,23 @@ def _lengths_inside(sh):
 
 
 def in_whole(sh):
-    """The Sustain / Gate extend / subtract a sliced piece sh runs INSIDE its whole's steps (ordered before one of
-    the whole's pages: made with the whole, on all its notes, before the piece is cut out: sliced.source hands them
-    over as sh["_whole"], engine.whole_tools / the whole's own runner put them in), so the piece's own runner leaves
-    them out. An empty set for every other shape."""
+    """Sustain / extend / subtract that sliced piece sh runs inside its whole; empty for other shapes."""
     if not sh.get("cut") or sh.get("order") is None or not any(k in sh for k in LENGTHS):
         return set()
     if (GATE_FLIP in sh["order"] and sh.get("gate_flip") is True and sh["kind"] == "custom"
-            and not sh.get("fx")):  # (a drawn piece's Gate aware flip is done inside its whole (gateflip.LEFT_OUT), so
-        # a Sustain / extend / subtract ordered BEFORE it must run there too, else the flip came first and the
-        # piece's notes were another set than the whole's, cut: sweep 219191833)
+            and not sh.get("fx")):  # a drawn piece's Gate aware flip is done in its whole (gateflip.LEFT_OUT), so steps
+        # ordered before it run there too.
         before = sh["order"][:sh["order"].index(GATE_FLIP)]
         off = off_tags(sh)
         return {k for k in LENGTHS if k in before and k in sh and (k, 0) not in off}
     if FX not in sh["order"] and not (GLUE in sh["order"] and not sh.get("glue") and sh["cut"].get("whole", {}).get(
-            "glue")):  # (an order saying nothing about the whole's pages (made on the piece: glue added after its
-        return set()   # Sustain): they keep their default place, first; sweep 292805004. The WHOLE's glue boxes
-        # ordered after the Sustain are the other way: the Sustain goes inside the whole)
+            "glue")):  # no whole pages in the order: the steps keep their default place, first
+        return set()
+        # a whole's glue after the Sustain (the piece has no glue of its own): the Sustain goes inside the whole.
     from notes.fx import is_page
     own_fx = sh.get("fx") or []
     if own_fx and not any(is_page(st) for st in own_fx) and sh["order"].count(FX) <= len(own_fx):
-        return set()  # (the "fx" in the order is only the piece's own velocity line / flip, drawn after its Sustain:
-        # not the whole's pages; else the Sustain was made inside the whole and stacked notes came back, sweep 492804781)
+        return set()  # the "fx" in the order is only the piece's own velocity line or flip, not the whole's pages.
     from notes.sliced import source, whole_made
     if not whole_made(sh["cut"]):
         return set()
@@ -442,12 +410,8 @@ def in_whole(sh):
 
 
 def moved(sh, a, b):
-    """A copy of shape sh with the step at place a of order_of(sh) moved to place b (the Properties window's drag,
-    stage D), or None when that order can't be kept (a flip / turn / velocity line / glue place put before every
-    note tool page: there it would be the drawing itself, not a step). The three places the order lives in are
-    rewritten: sh["fx"] (pages and the entries between them in their new order: the page tabs follow), the
-    Recolour's order (its "page" entries; a Stir passing a Stir = the tabs swap, like the Effect order window did)
-    and sh["order"] (the other steps)."""
+    """sh copied with the step at place a of order_of(sh) moved to place b, or None if that order can't be kept (a flip,
+    turn, velocity or glue before every note tool page)."""
     from notes.fx import is_page
     from notes.recolour import PAGE, _restacked, clean_recolour
     from notes.sliced import steps_kept
@@ -485,7 +449,7 @@ def moved(sh, a, b):
         else:
             want.append((k, n))
     off = [[k, n] for k, n in (out.get("off") or ())]
-    if off and any(k in COLOURS for k, _ in off):  # (an off colour step keeps being the one switched off)
+    if off and any(k in COLOURS for k, _ in off):  # an off colour step stays the one switched off
         place = {}
         for k, n in new:
             if k in COLOURS:
@@ -497,7 +461,7 @@ def moved(sh, a, b):
 
 
 def with_order(sh, tags):
-    """sh (changed) keeping order tags (order_of's form): saved only when it differs from the default."""
+    """sh with its order set to tags; saved only when it differs from the default."""
     if tags == default_order(sh):
         sh.pop("order", None)
     else:
@@ -506,7 +470,7 @@ def with_order(sh, tags):
 
 
 def clean_order(o):
-    """A saved sh["order"] -> a list of kinds, or None."""
+    """A saved sh["order"] -> list of kinds, or None."""
     if not isinstance(o, list):
         return None
     out = [k for k in o[:MOST] if isinstance(k, str) and k in KINDS]
@@ -526,15 +490,12 @@ def clean_off(o):
 
 
 def names_whole_pages(sh, kinds):
-    """Is kinds (a saved order, as kinds) a sliced piece sh's order naming its WHOLE's pages? Such an order is kept as
-    it is (in_whole / expanded read it): sh's own order_of knows no pages, so it came out as the default and was
-    dropped (2026-11-26: channels changed after Save + open, Glue in a box changed notes outside it)."""
+    """Does kinds name a sliced piece's WHOLE's pages? Such an order is kept as it is, not dropped as default."""
     return bool(kinds) and FX in kinds and not sh.get("fx") and isinstance(sh.get("cut"), dict)
 
 
 def kept_in(out, sh):
-    """clean_shape's part: sh's order and off list put into out (the shape being cleaned; its steps already in),
-    the order only when it still differs from the default there."""
+    """Puts sh's order and off list into out (order only when it differs from the default)."""
     o = clean_order(sh.get("order"))
     if names_whole_pages(out, o):
         out["order"] = o
@@ -547,7 +508,7 @@ def kept_in(out, sh):
 
 
 def is_off(sh, tag):
-    """Is step tag (kind, n) of sh switched off? (A page: its own "off" in sh["fx"].)"""
+    """Is step tag switched off? (A page: its own "off" flag in sh["fx"].)"""
     if tag[0] == FX:
         fx = sh.get("fx") or []
         return 0 <= tag[1] < len(fx) and fx[tag[1]].get("off") is True
@@ -555,7 +516,7 @@ def is_off(sh, tag):
 
 
 def with_off(sh, tag, off):
-    """sh (changed) with step tag switched off (off True) or on. A page: its own "off"; other fx entries can't be."""
+    """sh with step tag switched off or on; a page keeps its own "off" flag."""
     if tag[0] == FX:
         from notes.fx import is_page
         fx = sh.get("fx") or []
@@ -575,12 +536,10 @@ def with_off(sh, tag, off):
     return sh
 
 
-# ORDER ADDED (App.shapes_changed, after every change): a step that wasn't there before goes at the end; one taken
-# away leaves the order (so put back later, it goes at the end again).
+# A step new to the shape goes at the end of the order; a removed one leaves it.
 
 def signature(sh):
-    """What after_change compares: sh's fx entries (the very dicts), its OWN steps, its colour steps (the Stir tabs
-    and Reverse swaps, how many of each kind)."""
+    """sh -> (fx entries as the same dicts, own steps, colour steps) to compare after an edit."""
     return list(sh.get("fx") or ()), frozenset(own_steps(sh)), _colour_sig(sh)
 
 
@@ -594,8 +553,7 @@ def _colour_sig(sh):
 
 
 def _colours_gone(old, new):
-    """The colour steps (tags, numbered as in old) taken away from signature part old to new: a Stir tab / Reverse
-    by which one went (the last ones when it can't tell), the others by kind."""
+    """Colour step tags (kind, number) gone from old to new; the last ones when unsure."""
     if not old:
         return []
     new = new or ([], [], {})
@@ -614,7 +572,7 @@ def _colours_gone(old, new):
 
 
 def _gone_at(old, new):
-    """Where entries of the fx list old were taken out to give new (indices in old), or None: can't tell."""
+    """Indices in old of the entries removed to give new, or None when unsure."""
     out, j = [], 0
     for i, st in enumerate(old):
         if j < len(new) and new[j] is st:
@@ -623,7 +581,7 @@ def _gone_at(old, new):
             out.append(i)
     if j == len(new) and len(old) - len(out) == len(new):
         return out
-    out, j = [], 0  # (copies of the dicts: matched by their tool, then by what they hold)
+    out, j = [], 0  # dict copies: match by value
     for i, st in enumerate(old):
         if j < len(new) and new[j] == st:
             j += 1
@@ -633,8 +591,8 @@ def _gone_at(old, new):
 
 
 def after_change(sh, before):
-    """sh (changed) after an edit: before = signature(sh as it was). New OWN steps and fx entries go at the end of
-    its order; taken away ones leave it. Nothing to do: sh as it is."""
+    """sh after an edit; before = its signature from before. New steps go at the end of the order, removed ones leave
+    it."""
     fx_old, own_old = before[:2]
     col_old = before[2] if len(before) > 2 else None
     fx_new = list(sh.get("fx") or ())
@@ -648,11 +606,9 @@ def after_change(sh, before):
     if (s is not None and not (added or gone or grew or shrank or lost) and fx_new and len(fx_new) == len(fx_old)
             and fx_new[-1] is not fx_old[-1] and fx_new[-1].get("tool") == fx_old[-1].get("tool") == "vel"
             and all(a is b for a, b in zip(fx_old[:-1], fx_new[:-1]))):
-        # (a velocity line drawn over the last one replaced it (fx.with_velocity): drawn on the notes as shown, so it
-        # goes at the END like a new one; left in the old one's place before a Gate aware flip it set the mirrored
-        # notes, sweep 177544490)
-        # (only past a Gate aware flip / Sustain / Gate extend / subtract after it: moved past colour steps, it changed
-        # how a Warp coloured the notes, sweep 192797645)
+        # a velocity line replacing the last one goes at the end: it is drawn on top
+        # moved only when a Gate flip or length step follows, or mirrored notes break; moving past colour steps changes
+        # Warp colours.
         last = (FX, len(fx_new) - 1)
         s = order_of(sh, s)
         later = s[s.index(last) + 1:] if last in s else []
@@ -662,27 +618,27 @@ def after_change(sh, before):
     if not (added or gone or grew or shrank or lost):
         return sh
     if s is not None and not fx_new and names_whole_pages(sh, [k for k, _ in s]):
-        # (its whole's pages named: OWN steps taken away leave, new ones go at the end, the rest as it is)
+        # named pages: order = kinds kept, then new ones at the end
         kinds = [k for k, _ in s if k not in gone]
         sh["order"] = kinds + [k for k in added if k not in kinds]
         return sh
-    if lost:  # (a Stir tab / Reverse taken out: its own entry leaves, so the later ones keep their places)
+    if lost:  # a Stir tab / Reverse removed: its entry leaves; later ones keep their places.
         s = tags_of([k for k, n in s if (k, n) not in lost])
     if s is None:
         if not added and not grew:
-            return sh  # (the default is still right)
-        was = dict(sh)  # (the order as it was: without the new steps)
+            return sh  # default order still fits
+        was = dict(sh)  # order before the change: without the new steps
         if grew:
             was["fx"] = fx_new[:len(fx_old)] or None
         for k in added:
             was = _without(was, k)
         s = default_order(was)
     elif not shrank or sum(1 for t in s if t[0] == FX) != len(fx_old):
-        s = order_of(sh, s)  # (a saved list not matching the old fx entries one by one: as it reads now)
+        s = order_of(sh, s)  # saved list does not match the old fx entries: read it as it is now
         shrank = False
     if shrank:
         at = _gone_at(fx_old, fx_new)
-        if at is None:  # (can't tell which: the last ones)
+        if at is None:  # unsure which: take the last ones
             at = list(range(len(fx_new), len(fx_old)))
         drop = set(at)
         kinds, n = [], 0
@@ -700,14 +656,14 @@ def after_change(sh, before):
         n = sum(1 for t in s if t[0] == FX)
         new = [(FX, i) for i in range(n, len(fx_new))]
     new += [(k, 0) for k in added if (k, 0) not in s]
-    if len(new) > 1:  # (several new in one change (glue + a page...): among themselves as the default has them)
+    if len(new) > 1:  # several new ones: in default order among themselves
         d = {t: p for p, t in enumerate(default_order(sh))}
         new.sort(key=lambda t: d.get(t, len(d)))
     return with_order(sh, order_of(sh, s + new))
 
 
 def _without(sh, kind):
-    """sh without its OWN step kind (a copy where needed)."""
+    """sh without one own step kind (a copy)"""
     out = dict(sh)
     if kind == GLUE:
         out.pop("glue", None)
@@ -722,7 +678,7 @@ def _without(sh, kind):
 
 
 def carried(sh, src):
-    """sh (changed) taking src's saved order and off list (an Add between step from its nearer end, a copy)."""
+    """sh with src's saved order and off list (copied)"""
     for key in ("order", "off"):
         if src.get(key):
             sh[key] = copy.deepcopy(src[key])
@@ -733,7 +689,7 @@ def carried(sh, src):
         sh["order"] = o
     elif o:
         with_order(sh, order_of(sh, tags_of(o)))
-    if sh.get("off"):  # (only the steps sh has: an Add between step without a step only one end had)
+    if sh.get("off"):  # only the steps sh still has
         have = set(order_of(sh))
         off = [t for t in sh["off"] if (t[0], t[1]) in have]
         if off:

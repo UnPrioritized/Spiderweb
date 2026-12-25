@@ -12,13 +12,12 @@ from notes.sliced import on_side, piece_knives
 from roll.roll_shared import ALT, CTRL, PICK
 
 
-# a wall less than ~12 degrees from a line (on screen) isn't placed, and its ends / the lines' ends can't be dragged
-# that flat afterwards either (hunt 2026-11-14: the curves then swung thousands of beats away)
+# flatter than ~12 degrees on screen: refused, and not dragged there either (curves swung thousands of beats away)
 FLAT = 0.2
 
 
 def seg_dist(x, y, a, b):
-    """Distance from (x, y) to the segment a-b (screen pixels)."""
+    """Screen-pixel distance from (x, y) to segment a-b."""
     return basics.seg_dist(x, y, a[0], a[1], b[0], b[1])
 
 
@@ -26,7 +25,7 @@ class FunnelEditing:
     """Mixed into PianoRoll."""
 
     def on_funnel_line(self, sh, e, near=PICK):
-        """(line number, where along it 0..1) of the funnel line the mouse is on, or None."""
+        """Funnel line under the mouse: (line number, 0..1 along it), or None."""
         for line in range(len(funnel_lines(sh))):
             at = self.line_at(sh, e, line, near)
             if at is not None:
@@ -34,7 +33,7 @@ class FunnelEditing:
         return None
 
     def near_wall(self, sh, pt, near=8):
-        """Is the point (beat, pitch) on the funnel's wall (on screen)?"""
+        """True if (beat, pitch) is near the wall on screen."""
         (xa, ya), (xb, yb) = [(self.t2x(b), self.p2y(p)) for b, p in sh["pts"][2:4]]
         return basics.seg_dist(self.t2x(pt[0]), self.p2y(pt[1]), xa, ya, xb, yb) <= near
 
@@ -42,9 +41,7 @@ class FunnelEditing:
         return (b[0] - a[0]) * self.sx, (a[1] - b[1]) * self.sy
 
     def arrange_funnel(self, pts):
-        """[line start, line end, wall 1, wall 2] as drawn -> in order, or None if they run side by side.
-        Whichever was drawn first, the more upright one is the wall, and the line starts at its end away from
-        the wall."""
+        """Drawn points -> [line start, line end, wall 1, wall 2] in order, or None if side by side."""
         if self.apart(pts[:2], pts[2:4]) < FLAT:
             return None
         (ax, ay), (bx, by) = self.screen_dir(pts[0], pts[1]), self.screen_dir(pts[2], pts[3])
@@ -57,28 +54,26 @@ class FunnelEditing:
         return line + wall
 
     def apart(self, line, wall):
-        """How far apart a line and the wall point on screen: the sine of the angle between them (0 = along each
-        other, or one has no length)."""
+        """Sine of the screen angle between a line and a wall; 0 if parallel or zero-length."""
         (ax, ay), (bx, by) = self.screen_dir(*line), self.screen_dir(*wall)
         la, lb = math.hypot(ax, ay), math.hypot(bx, by)
         return abs(ax * by - ay * bx) / (la * lb) if la and lb else 0.0
 
     def flattest(self, sh):
-        """The funnel line lying closest along the wall: apart() of the worst one (1.0 without a wall)."""
+        """Smallest apart() of the funnel lines; 1.0 without a wall."""
         pts = sh["pts"]
         if len(pts) < 4:
             return 1.0
         return min((self.apart(line, pts[2:4]) for line in funnel_lines(sh)), default=1.0)
 
     def wall_dist(self, wall, pt):
-        """How far pt is from the (endless) wall line, on screen."""
+        """Screen distance from pt to the endless wall line."""
         dx, dy = self.screen_dir(wall[0], wall[1])
         px, py = self.screen_dir(wall[0], pt)
         return abs(dx * py - dy * px) / (math.hypot(dx, dy) or 1)
 
     def line_at(self, sh, e, line=0, near=None):
-        """Where (0..1) along a funnel's line the mouse is (snapped to the grid unless Shift), or None if it's
-        further than `near` pixels from the line."""
+        """0..1 along the line under the mouse (grid-snapped unless Shift), or None if more than `near` px away."""
         i = line_index(line)
         (xa, ya), (xb, yb) = [(self.t2x(b), self.p2y(p)) for b, p in sh["pts"][i:i + 2]]
         dx, dy = xb - xa, yb - ya
@@ -96,7 +91,7 @@ class FunnelEditing:
 
     @staticmethod
     def crossing(line, wall):
-        """Where the (endless) wall line crosses the (endless) line, or None if they don't."""
+        """Crossing point of the endless wall and line, or None if parallel."""
         (ax, ay), (bx, by) = line
         (cx, cy), (dx, dy) = wall
         d1, d2 = (bx - ax, by - ay), (dx - cx, dy - cy)
@@ -107,7 +102,7 @@ class FunnelEditing:
         return ax + t * d1[0], ay + t * d1[1]
 
     def curve_at(self, sh, k, end):
-        """(curve, its box) of start k's curve to wall end `end`."""
+        """(curve, its box) for start k and wall end `end`."""
         st = sh["starts"][k]
         c = st["ends"][end]
         return c, (curve_box(sh, st["at"], end, st.get("line", 0)) if c else None)
@@ -120,12 +115,8 @@ class FunnelEditing:
         return list(box_uf(box, self.x2t(x), self.y2p(y)))
 
     def drag_funnel(self, sh, hid, e):
-        """Dragging a funnel handle (not snapped):
-        a curve start slides along its line;
-        an anchor moves with its handles (Alt: pulls new handles out of it, both sides alike);
-        a handle point moves, and on a smooth anchor the other handle turns with it to keep the curve smooth
-        (Alt: just this one, the anchor becomes a sharp corner).
-        Linked curves follow along unless Ctrl is held."""
+        """Drag a funnel handle (unsnapped). Alt: an anchor gets new handles and turns smooth; a handle makes its anchor
+        sharp. Ctrl: linked curves stay put."""
         st = sh["starts"][hid[1]]
         if hid[0] == "start":
             at = self.line_at(sh, e, st.get("line", 0))
@@ -156,7 +147,7 @@ class FunnelEditing:
                 if 0 < a < len(pts) - 1 and a // 3 not in c["sharp"]:
                     c["sharp"] = sorted(c["sharp"] + [a // 3])
             elif 0 < a < len(pts) - 1 and a // 3 not in c["sharp"]:
-                # a smooth anchor: its other handle points the opposite way, keeping its length on screen
+                # keeps the other handle's screen length, pointed the opposite way.
                 other = 2 * a - i
                 ax, ay = self.uf_screen(box, pts[a])
                 hx, hy = self.uf_screen(box, pts[i])
@@ -167,7 +158,7 @@ class FunnelEditing:
         self.sync_linked(sh, k, end, before, sharp_before, e)
 
     def sync_linked(self, sh, k, end, before, sharp_before, e):
-        """The curves linked to this one take over the points that just changed (unless Ctrl is held)."""
+        """Linked curves take over the changed points (not with Ctrl)."""
         if e is not None and e.state & CTRL:
             return
         c = sh["starts"][k]["ends"][end]
@@ -176,7 +167,7 @@ class FunnelEditing:
         for k2, e2, flip in partners(sh, k, end):
             c2 = sh["starts"][k2]["ends"][e2]
             if len(c2["pts"]) != n:
-                continue  # made different with Ctrl: leave it be
+                continue  # made different with Ctrl: skip
             mine = turned_curve(c, flip)
             for j in changed:
                 jj = n - 1 - j if flip else j
@@ -185,15 +176,13 @@ class FunnelEditing:
                 c2["sharp"] = mine["sharp"]
 
     def funnel_click(self, sh, e):
-        """A click on the selected funnel: on one of its lines = a new curve start there, elsewhere near the
-        funnel = a new anchor on the nearest curve, moved to where you clicked (so the curve goes through there).
-        Linked curves get the anchor too, unless Ctrl is held. True if something was added. Nothing on a curve
-        start / anchor / handle point already there (a second one on top of it, user)."""
+        """Click on a funnel: on a line = new curve start; near a curve = new anchor there (linked curves too unless
+        Ctrl). True if added; never on an existing start / anchor / handle (user)."""
         if sh["kind"] != "funnel" or len(sh["pts"]) < 4:
             return False
         if not on_side(piece_knives(sh) or [], self.x2t(e.x), self.y2p(e.y)):
-            return False  # (a sliced piece: nothing on the other piece's side)
-        near = max(9, 10 * self.scale)  # (as hit_handle)
+            return False  # a sliced piece: only its own side
+        near = max(9, 10 * self.scale)  # same reach as hit_handle
         if any(abs(self.t2x(b) - e.x) <= near and abs(self.p2y(p) - e.y) <= near for b, p, _ in funnel_handles(sh)):
             return False
         hit = self.on_funnel_line(sh, e)
@@ -206,7 +195,7 @@ class FunnelEditing:
             sh["starts"].append(st)
             self.app.shape_edited()
             self.app.sync_funnel()
-            self.app.tips.show("funnel_links")  # the first curves: how linking works
+            self.app.tips.show("funnel_links")  # first curves: explains linking
             return True
         curves = funnel_curves(sh)
         pts = [(self.t2x(b), self.p2y(p)) for c in [sh["pts"]] + [c for _, _, c, _ in curves] for b, p in c]
@@ -246,7 +235,7 @@ class FunnelEditing:
 
     @staticmethod
     def add_anchor(c, seg, t):
-        """An anchor at t on segment seg of curve c (its shape stays the same)."""
+        """Anchor at t on segment seg; shape unchanged."""
         c["pts"] = split(c["pts"], seg, t)
         c["sharp"] = [a + 1 if a > seg else a for a in c["sharp"]]
 
@@ -256,8 +245,7 @@ class FunnelEditing:
         c["sharp"] = [b - 1 if b > a else b for b in c["sharp"] if b != a]
 
     def add_funnel_line(self):
-        """The line just drawn starts or ends on the selected funnel's wall: it becomes another line of that
-        funnel (ending on the wall). True if it did."""
+        """A drawn line touching the selected funnel's wall becomes one of its lines. True if done."""
         sh = self.point_shape()
         a, b = self.draft["pts"]
         if not sh or sh["kind"] != "funnel" or len(sh["pts"]) < 4:
@@ -276,19 +264,19 @@ class FunnelEditing:
         return True
 
     def delete_funnel_handle(self, sh, hid, e):
-        """Right-click on a curve start (removes its curves), an anchor (removes it) or a handle point (pulls it
-        back into its anchor: a sharp corner there). Linked curves do the same unless Ctrl is held."""
+        """Right-click: remove a start (with its curves) or an anchor, or pull a handle into a sharp corner. Ctrl:
+        linked curves stay."""
         k = hid[1]
         if hid[0] == "start":
             self.app.push_undo(name=tr("roll_funnel.remove_a_funnel_point"))
             del sh["starts"][k]
-            self.app.parts = set()  # the curves after it moved up a number
+            self.app.parts = set()  # later curves renumber
         else:
             _, _, end, i = hid
             c = sh["starts"][k]["ends"][end]
             a = handle_anchor(i) if hid[0] == "ctrl" else i
             if a in (0, len(c["pts"]) - 1):
-                return  # the handles at the start and the wall end stay (you couldn't grab them again)
+                return  # end handles stay: they couldn't be grabbed again
             self.app.push_undo(name=tr("roll_funnel.remove_a_funnel_point"))
             if hid[0] == "anchor":
                 n = anchor_count(c["pts"])
@@ -308,12 +296,12 @@ class FunnelEditing:
         self.app.sync_funnel()
 
     # ------------------------------------------------------------ highlighted lines and curves
-    # With one funnel selected, clicking it again (Select tool) highlights the line or curve under the mouse
-    # (a curve together with its twin on the other side; Ctrl+click adds / removes just one). app.parts holds
-    # ("line", n) and ("curve", start, wall end); Del, Ctrl+C/V/H/J and the right-click menu then work on them.
+    # Select tool, one funnel selected: click again to highlight the line or curve under the mouse.
+    # A curve is highlighted with its twin; Ctrl+click adds or removes just one.
+    # app.parts keeps ("line", n) / ("curve", start, wall end); Del, Ctrl+C/V/H/J and the right-click menu act on them.
 
     def part_at(self, sh, x, y, near=PICK):
-        """The funnel line or curve at (x, y) on screen, or None."""
+        """Highlightable line or curve at screen (x, y), or None."""
         if len(sh["pts"]) < 4:
             return None
         best, best_d = None, near
@@ -331,14 +319,14 @@ class FunnelEditing:
 
     @staticmethod
     def part_group(sh, part):
-        """A clicked part: a curve comes with the curves linked to it."""
+        """A curve comes with its linked curves."""
         if part[0] == "curve":
             return {part} | {("curve", k2, e2) for k2, e2, _ in partners(sh, part[1], part[2])}
         return {part}
 
     def funnel_parts(self):
-        """(the funnel, {line numbers}, {(start, wall end)}) highlighted, or None. Curves with no room (their start
-        where the line meets the wall) are left out while they can't be seen."""
+        """(funnel, line numbers, curves) highlighted, or None. Curves with no room to see (start on the wall) are left
+        out."""
         app = self.app
         sh = app.selected()
         if not app.parts or not sh or sh["kind"] != "funnel" or len(app.sels) != 1:
@@ -353,7 +341,7 @@ class FunnelEditing:
         return got[2] if got else set()
 
     def parts_text(self):
-        """'2 curves and 1 line' (what's highlighted), or ''."""
+        """Text like '2 curves and 1 line' for the highlight, or ''."""
         got = self.funnel_parts()
         if not got:
             return ""
@@ -369,7 +357,7 @@ class FunnelEditing:
             return
         sh, lines, curves = got
         app = self.app
-        if len(lines) >= len(funnel_lines(sh)):  # every line: the whole funnel goes
+        if len(lines) >= len(funnel_lines(sh)):  # all lines selected: the whole funnel goes
             return app.delete_selected()
         app.push_undo(name=tr("roll_funnel.delete_highlighted"))
         remove_funnel_parts(sh, lines, curves)
@@ -379,9 +367,8 @@ class FunnelEditing:
         app.sync_funnel()
 
     def set_curves(self, shape_of, undo=True):
-        """Give every highlighted curve a new shape: shape_of(curve) -> a curve (pts + sharp). The curves linked to
-        it get it the way their link says (the same, or turned end to end), highlighted or not (user: Unlink is
-        there for a curve of its own)."""
+        """Give highlighted curves shape_of(curve)'s shape; linked curves follow their link, highlighted or not (user:
+        Unlink is for a curve of its own)."""
         got = self.funnel_parts()
         if not got or not got[2]:
             return
@@ -404,7 +391,7 @@ class FunnelEditing:
         self.app.sync_funnel()
 
     def default_curves(self):
-        """The highlighted curves back to the default curve (no formulas)."""
+        """Reset highlighted curves to the default curve."""
         self.set_curves(lambda _: new_curve())
 
     def copy_curve(self):
@@ -423,21 +410,18 @@ class FunnelEditing:
     # ------------------------------------------------------------ links between curves
 
     def link_relation(self, sh, a, b):
-        """How curve b looks next to curve a when linked with the same [u, f]: "Mirrored" (their boxes open to
-        different sides, like a start's two curves) or "Same shape"."""
+        """"Mirrored" (boxes open to opposite sides) or "Same shape" for curve b against a."""
         (_, ua, va), (_, ub, vb) = self.curve_at(sh, *a)[1], self.curve_at(sh, *b)[1]
         same_side = (ua[0] * va[1] - ua[1] * va[0] > 0) == (ub[0] * vb[1] - ub[1] * vb[0] > 0)
         return tr("roll_funnel.same_shape") if same_side else tr("roll_funnel.mirrored")
 
     def closest_link(self, sh, a, b):
-        """Is curve b closer to curve a turned end to end (True) than to a as it is (False)?"""
+        """True if b is closer to a turned end to end than as it is."""
         pa, pb = sh["starts"][a[0]]["ends"][a[1]]["pts"], sh["starts"][b[0]]["ends"][b[1]]["pts"]
         return difference(pb, turned(pa)) < difference(pb, pa)
 
     def link_curves(self, mode, source):
-        """Link the highlighted curves: mode "auto" (each takes whichever is closer to how it looks now), "same"
-        (same [u, f]) or "flip" (turned end to end); None = unlink them. source keeps its shape, the others
-        follow it."""
+        """Link highlighted curves: "auto", "same" or "flip"; None unlinks. source keeps its shape; the rest follow."""
         got = self.funnel_parts()
         if not got or not got[2]:
             return

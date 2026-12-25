@@ -20,21 +20,20 @@ import numpy as np
 from files.speed import loops
 from files.unzip import unzip
 
-HEAD = struct.Struct("<qIHI")  # tick, track, Domino's event tag, body length
-CONTROL, PROGRAM = 2003, 2002  # (Domino's event tags: a control event (CCM) and a program change)
-PITCH_BEND, PRESSURE = 130, 132  # (CCM numbers; 0..127 = that CC)
-MOST_KEPT = 4_000_000  # (events of all the unpacked texts remembered together: ~1 GB at most)
-EVENTS_AT_ONCE = 1 << 16  # (rides_of: events made from rides_walk's rows this many at a time)
+HEAD = struct.Struct("<qIHI")  # tick, track, tag, body length
+CONTROL, PROGRAM = 2003, 2002  # Domino's event tags
+PITCH_BEND, PRESSURE = 130, 132  # CCM numbers; 0-127 are plain CCs
+MOST_KEPT = 4_000_000  # events kept across all unpacked texts (~1 GB at most)
+EVENTS_AT_ONCE = 1 << 16  # events made per piece in rides_of
 _unpacked = OrderedDict()
 
 
 class Rides:
-    """One shape's passengers unpacked: events ((tick, track, tag, body), ...) + ticks / tracks / tags / ccm
-    (control events' CCM number, -1 for the rest) as arrays."""
+    """One shape's unpacked passengers: events, plus ticks / tracks / tags / ccm arrays."""
 
     def __init__(self, events, arrays=None):
         self.events = events
-        if arrays is not None:  # (ticks, tracks, tags, ccm already made: _walked_arrays)
+        if arrays is not None:  # arrays already made by _walked_arrays
             self.ticks, self.tracks, self.tags, self.ccm = arrays
             return
         self.ticks = np.fromiter((e[0] for e in events), np.int64, len(events))
@@ -44,16 +43,15 @@ class Rides:
 
 
 def _walked_arrays(rows, raw):
-    """Rides' ticks / tracks / tags / ccm from rides_walk's rows over the packed bytes raw: a control's CCM read
-    straight off when its first item is it, else _ccm as Rides does. Made BEFORE the events, rows then let go
-    (hunt 2026-12-18: all together peaked ~50 % over the old walk)."""
+    """rides_walk's rows -> ticks, tracks, tags, ccm arrays; built before the events so the rows can go (less
+    memory)."""
     ticks, tracks, tags = rows[:, 0].copy(), rows[:, 1].copy(), rows[:, 2].copy()
     ccm = np.full(len(rows), -1, np.int64)
     b = np.frombuffer(raw, np.uint8)
     ctl = np.flatnonzero(tags == CONTROL)
     s = rows[ctl, 3]
     quick = rows[ctl, 4] >= 8
-    for j in range(6):  # (byte by byte: a 6-wide look-up made two tables of 6 numbers an event)
+    for j in range(6):  # byte by byte (a 6-wide look-up cost more per event)
         quick &= b[np.minimum(s + j, len(b) - 1)] == _CCM_HEAD[j]
     q = s[quick]
     ccm[ctl[quick]] = b[q + 6].astype(np.int64) | b[q + 7].astype(np.int64) << 8
@@ -64,13 +62,13 @@ def _walked_arrays(rows, raw):
 
 
 def pack_cc(events):
-    """[(tick, track, tag, body)] -> the text kept on the shape (zlib, base64)."""
+    """[(tick, track, tag, body)] -> packed text for the shape (zlib, base64)"""
     raw = b"".join(HEAD.pack(int(t), int(k), int(tag), len(b)) + bytes(b) for t, k, tag, b in events)
     return base64.b64encode(zlib.compress(raw, 1)).decode("ascii")
 
 
 def rides_of(text):
-    """pack_cc's text -> its Rides (remembered). ValueError / zlib.error if damaged."""
+    """pack_cc's text -> its Rides (cached); ValueError / zlib.error if damaged"""
     got = _unpacked.get(text)
     if got is not None:
         _unpacked.move_to_end(text)
@@ -78,12 +76,12 @@ def rides_of(text):
     raw = unzip(base64.b64decode(text, validate=True), key=text)
     walk = getattr(loops(), "rides_walk", None)
     rows = walk(raw) if walk is not None else None
-    if rows is not None:  # (walked compiled; cut off = None: the walk below says so)
+    if rows is not None:  # compiled walk: None when cut off; the Python walk below reports it
         arrays = _walked_arrays(rows, raw)
         starts, sizes = rows[:, 3].copy(), rows[:, 4].copy()
         del rows
         ticks, tracks, tags = arrays[:3]
-        events = []  # (in pieces: whole lists at once held four more lists of every event)
+        events = []  # in pieces: whole lists at once held four more copies
         for a in range(0, len(starts), EVENTS_AT_ONCE):
             b = slice(a, a + EVENTS_AT_ONCE)
             events.extend(zip(ticks[b].tolist(), tracks[b].tolist(), tags[b].tolist(),
@@ -103,23 +101,23 @@ def rides_of(text):
 
 
 def _kept(text, got):
-    """got remembered as text's Rides (MOST_KEPT events in all: the least used go first) -> got."""
+    """Remember got as text's Rides (least used go first past MOST_KEPT); returns got."""
     _unpacked[text] = got
     while len(_unpacked) > 1 and sum(len(r.events) for r in _unpacked.values()) > MOST_KEPT:
         _unpacked.popitem(last=False)
     return got
 
 
-_CCM_HEAD = np.frombuffer(struct.pack("<HI", 2001, 2), np.uint8)  # (a control's first item: its CCM number, u16)
+_CCM_HEAD = np.frombuffer(struct.pack("<HI", 2001, 2), np.uint8)  # first item of a control: CCM number, u16
 
 
 def unpack_cc(text):
-    """pack_cc's text -> ((tick, track, tag, body), ...)."""
+    """pack_cc's text -> its events as (tick, track, tag, body) tuples"""
     return rides_of(text).events
 
 
 def check_cc(text):
-    """True if text is packed passengers Spiderweb can use."""
+    """True if text unpacks to usable passengers"""
     try:
         return len(unpack_cc(text)) > 0
     except (TypeError, ValueError, binascii.Error, zlib.error):
@@ -131,7 +129,7 @@ def has_cc(sh):
 
 
 def _fields(body):
-    """{tag: bytes} of an event's items."""
+    """an event's items as {tag: bytes}"""
     out, i = {}, 0
     while i + 6 <= len(body):
         tag, n = struct.unpack_from("<HI", body, i)
@@ -141,16 +139,15 @@ def _fields(body):
 
 
 def _value(raw):
-    """A value list's first f32 (Domino's numbers in control events), or None."""
+    """a value list's first f32, or None"""
     f = _fields(raw).get(0, b"")
     return struct.unpack("<f", f)[0] if len(f) == 4 else None
 
 
-@functools.lru_cache(maxsize=1 << 16)  # (the same CC + value comes again and again)
+@functools.lru_cache(maxsize=1 << 16)  # the same CC and value repeat a lot
 def midi_messages(tag, body):
-    """A passenger as MIDI messages ((status without the channel, data 1, data 2), ...): () when a MIDI file has no
-    such message (Domino's own events, its macros). CC values as stored (measured: Domino keeps them 0-127 as is),
-    pitch bend from its middle; a program change's bank (when Domino set one) as CC 0 / 32 first."""
+    """A passenger as MIDI messages ((status without channel, data 1, data 2), ...); () for Domino-only events. Pitch
+    bend counts from the middle; a bank goes out first as CC 0 / 32."""
     f = _fields(body)
     if tag == CONTROL and len(f.get(2001, b"")) == 2:
         ccm, v = struct.unpack("<H", f[2001])[0], _value(f.get(2003, b""))
@@ -167,7 +164,7 @@ def midi_messages(tag, body):
         return ()
     if tag == PROGRAM and len(f.get(2003, b"")) == 1:
         out = []
-        for k, cc in ((2001, 0), (2002, 32)):  # (bank MSB / LSB: -1 = none)
+        for k, cc in ((2001, 0), (2002, 32)):  # bank MSB / LSB; -1 = none
             b = f.get(k, b"")
             if len(b) == 1 and struct.unpack("<b", b)[0] >= 0:
                 out.append((0xB0, cc, b[0]))
@@ -176,8 +173,7 @@ def midi_messages(tag, body):
 
 
 def event_kind(tag, body):
-    """What a passenger sets, so a later one of the same kind replaces it: ("cc", number), "program", "bend",
-    "pressure", or None (no MIDI message: Domino's own events)."""
+    """What a passenger sets: ("cc", number), "program", "bend", "pressure", or None"""
     msgs = midi_messages(tag, body)
     if not msgs:
         return None
@@ -186,10 +182,8 @@ def event_kind(tag, body):
 
 
 def strip_parts(mine, strips):
-    """Channel per strip: for each later strip (s, s0, s1) of a track whose passengers are mine (placed's
-    (tick, track, tag, body), in time order) -> (s, s0, s1, the latest of each kind before s0 (in the order they last
-    came), the ones from s0 to s1). In time order: one sweep + binary searches (a pass over every event per strip:
-    1 M events took seconds); not (never seen): the plain way, the same answers."""
+    """Per strip (s, s0, s1): the last event of each kind before s0, and the events from s0 to s1. One sweep + binary
+    searches (a pass per strip took seconds at 1 M events); unsorted input: plain way."""
     import bisect
     times = [e[0] for e in mine]
     if any(b < a for a, b in zip(times, times[1:])):
@@ -208,7 +202,7 @@ def strip_parts(mine, strips):
     snaps, before, at = {}, {}, 0
     for j in sorted(range(len(strips)), key=lambda j: strips[j][1]):
         stop = bisect.bisect_left(times, strips[j][1])
-        while at < stop:  # (the events before this strip's start, each looked at once)
+        while at < stop:  # events before each strip's start, each seen once
             e = mine[at]
             k = event_kind(e[2], e[3])
             if k is not None:
@@ -221,7 +215,7 @@ def strip_parts(mine, strips):
 
 
 def with_value(body, v):
-    """A control event's body with its value (the first f32 of its value list) set to v."""
+    """A control event's body with its first f32 value set to v."""
     out, i = bytearray(body), 0
     while i + 6 <= len(out):
         tag, n = struct.unpack_from("<HI", out, i)
@@ -233,30 +227,28 @@ def with_value(body, v):
 
 
 def _ccm(tag, body):
-    """A control event's CCM number (0-127 = that CC), else -1."""
+    """CCM number of a control (0-127 = that CC), else -1"""
     f = _fields(body).get(2001, b"") if tag == CONTROL else b""
     return struct.unpack("<H", f)[0] if len(f) == 2 else -1
 
 
-# what a MIDI player starts a channel at (GM; Domino keeps CCs as is, pitch bend from its middle)
-# (only these: a control with no known start value is never given one; Domino's macros neither, hunt 2026-10-22:
-# 0 for brightness muffled the sound)
+# start values a MIDI player uses (GM); pitch bend starts at its middle
+# only these get a start value; a 0 for brightness muffled the sound
 USUAL = {**dict.fromkeys((1, 2, 4, 5, 64, 65, 66, 67, 68, 69, 84, 92, 93, 94, 95), 0),
          **dict.fromkeys((8, 10, 71, 72, 73, 74, 75, 76, 77, 78, 79), 64), 7: 100, 11: 127, 91: 40, PITCH_BEND: 0,
          PRESSURE: 0}
-STAY = (0, 32)  # (bank select: stays at the start with the program change on a flip)
+STAY = (0, 32)  # bank select stays at the start on a flip
 
 
 def _frame(sh, rows):
-    """(rides, u (each event's place along the box: 0 = first note, 1 = last end), b0, ub (beats where u = 0, beats
-    per u: < 0 = flipped sideways)) or None."""
+    """(rides, u per event 0-1, b0 = beat at u 0, ub = beats per u, < 0 when flipped) or None"""
     r = rides_of(sh["cc"])
     if not r.events or not len(rows):
         return None
     (b0, p0), (b1, p1), (b2, p2) = sh["pts"]
     u = r.ticks / float(rows[:, 1].max())
     ub = b1 - b0
-    if abs(b2 - b0) > 1e-9 or abs(p1 - p0) > 1e-9:  # (turned / slanted: over the box's whole time, its way)
+    if abs(b2 - b0) > 1e-9 or abs(p1 - p0) > 1e-9:  # turned / slanted: spread over the box's whole time
         corners = [b0, b1, b2, b1 + b2 - b0]
         lo, hi = min(corners), max(corners)
         b0, ub = (lo, hi - lo) if ub >= 0 else (hi, lo - hi)
@@ -268,10 +260,8 @@ def _ticks(u, b0, ub, ppq):
 
 
 def placed(sh, rows, ppq):
-    """The shape's passengers where its box is now: [(tick, track, tag, body)] in time order. rows = its unpacked
-    notes (their last end = the box's length, as custom.block_notes). The box's time side carries them: moved /
-    stretched along it; flipped sideways (that side runs back) = mirrored by the user's rule (mirrored); a turned
-    or slanted box spreads them over the time it covers, the way its time side runs (user: turns leave them)."""
+    """Passengers where the box is now, [(tick, track, tag, body)] in time order; flipped = mirrored (user's rule);
+    turned or slanted = spread over its time (user: turns leave them)."""
     got = _frame(sh, rows)
     if got is None:
         return []
@@ -279,21 +269,20 @@ def placed(sh, rows, ppq):
     if ub < 0:
         return mirrored(r, u, b0, ub, ppq)
     ticks = _ticks(u, b0, ub, ppq)
-    order = np.argsort(ticks, kind="stable")  # (a tick's events keep their order)
+    order = np.argsort(ticks, kind="stable")  # same-tick events keep their order
     ev = r.events
     return [(t, ev[i][1], ev[i][2], ev[i][3]) for t, i in zip(ticks[order].tolist(), order.tolist())]
 
 
 def spans(sh, ppq, rows=None):
-    """{track: (first, last tick)} of the shape's passengers where it is now (render's busy, App cc_busy: each
-    track's channel held while they're sent, hunt 2026-10-22)."""
+    """{track: (first tick, last tick)} of the passengers where the box is now, for the busy check"""
     from notes.custom import unpack_notes
     got = _frame(sh, unpack_notes(sh["notes"]) if rows is None else rows)
     if got is None:
         return {}
     r, u, b0, ub = got
     ticks = _ticks(u, b0, ub, ppq)
-    if ub < 0:  # (mirrored: the program change / last values go to its start too)
+    if ub < 0:  # mirrored: program changes and last values go to the start too
         ticks = np.append(ticks, _ticks(np.array([max(1.0, float(u.max()))]), b0, ub, ppq))
         tracks = np.append(r.tracks, -1)
     else:
@@ -306,10 +295,8 @@ def spans(sh, ppq, rows=None):
 
 
 def shared_out(sh, parts, ppq):
-    """A pasted shape cut into parts ((start, length, key, velocity, track) tick rows as they sound now, slice.py):
-    each part's passengers packed (or None), ticks from its first note. By time per track (user 2026-10-22): an
-    event goes to the part playing that track there (its latest note start at or before it), else the part where
-    the track starts first; a track no part has: the first part."""
+    """Each part's packed passengers (or None), by time per track (user 2026-10-22): an event goes to the part playing
+    its track then, else where its track starts first; no part has it: the first part."""
     from notes.custom import unpack_notes
     events = placed(sh, unpack_notes(sh["notes"]), ppq)
     if not events:
@@ -319,7 +306,7 @@ def shared_out(sh, parts, ppq):
     to = np.zeros(len(events), np.int64)
     for k in np.unique(tracks).tolist():
         at = np.flatnonzero(tracks == k)
-        best = np.full(len(at), -2 ** 62)  # (playing there: the latest start; else minus the first start)
+        best = np.full(len(at), -2 ** 62)  # playing there: latest start; else minus the first start
         for p, n in enumerate(parts):
             s = np.sort(n[n[:, 4] == k, 0])
             if not len(s):
@@ -336,9 +323,8 @@ def shared_out(sh, parts, ppq):
 
 
 def track_map(notes, tracks, rows):
-    """{track: slot}: which slot each track's notes have in rows ((start, end, pitch, velocity, slot, ...) rows of
-    the same shape's notes, laid out however the copy was: Multi channel, as if alone, ...), found by start + key
-    (hunt 2026-10-22: the main layout swapped two tracks' CCs on a merge copy); the slot most of them have."""
+    """{track: slot} by matching start + pitch in rows, not position (a copy's rows can be laid out in another order);
+    the slot most of them have."""
     notes, rows = np.asarray(notes, np.int64), np.asarray(rows, np.int64)
     tracks = np.asarray(tracks, np.int64)
     if not len(notes) or not len(rows):
@@ -354,16 +340,13 @@ def track_map(notes, tracks, rows):
     if len(pairs):
         u, n = np.unique(pairs, axis=0, return_counts=True)
         for (k, s), c in sorted(zip(map(tuple, u.tolist()), n.tolist()), key=lambda e: e[1]):
-            out[k] = s  # (the most often last)
+            out[k] = s  # the most often wins
     return out
 
 
 def carried(shapes, slots_of, got, ppq):
-    """Rendered rows (start, end, pitch, velocity, slot, owner) copied into a new notes shape whose tracks are their
-    slots (Multi channel: Apply mask, Gate sensitive merge, Turn into plain notes): the passengers of the pasted
-    shapes they came from (user: kept with their notes), each on the slot its track has in the copy (slots_of(o)
-    -> {track: slot}, track_map), those inside the time the copy holds notes of that slot, at their own ticks.
-    Packed, ticks from the copy's first note; None if none."""
+    """Passengers of the pasted shapes rendered rows came from, moved to their slots in the copy (user: kept with their
+    notes); packed, or None."""
     from notes.custom import unpack_notes
     got = np.asarray(got, np.int64)
     if not len(got):
@@ -386,18 +369,15 @@ def carried(shapes, slots_of, got, ppq):
 
 
 def split_cc(sh, slots, rows, line, ppq):
-    """Split into pieces (user 2026-10-30): the pasted shape's passengers onto its pieces. rows = its notes as laid
-    ((start, end, key, velocity, slot, ...): slot = its colour before), line = each note's piece; slots = {track:
-    slot} (track_map). An event goes to the piece of its track's colour playing there (its latest first start at or
-    before it), else that colour's first piece; a piece after the first starts with the values in effect there
-    (another port = its own channel settings, as Channel per strip's cc_messages). Packed, ticks from the first
-    note, track = piece; None if none."""
+    """Passengers onto split pieces (user 2026-10-30): an event goes to the piece of its track's colour playing there
+    (latest first start at or before it), else that colour's first piece. rows = notes (slot in column 4), line = each
+    note's piece; packed, or None."""
     from notes.custom import unpack_notes
     rows, line = np.asarray(rows, np.int64), np.asarray(line, np.int64)
     if not len(rows) or "cc" not in sh:
         return None
     t0 = int(rows[:, 0].min())
-    firsts = {}  # (colour -> [(first start, piece)] in time order)
+    firsts = {}  # colour -> [(first start, piece)] in time order
     for p in np.unique(line).tolist():
         mine = rows[line == p]
         firsts.setdefault(int(mine[0, 4]), []).append((int(mine[:, 0].min()), p))
@@ -414,7 +394,7 @@ def split_cc(sh, slots, rows, line, ppq):
         by_track.setdefault(k, []).append((t, n, tag, body))
         out.append((max(t, t0) - t0, n, starts[i][1], tag, body))
         n += 1
-    for k, events in by_track.items():  # (each later piece: the values in effect at its start, before its own)
+    for k, events in by_track.items():  # later pieces start with the values in effect there
         for a, p in firsts[slots[k]][1:]:
             last = {}
             for t, _, tag, body in events:
@@ -429,14 +409,11 @@ def split_cc(sh, slots, rows, line, ppq):
 
 
 def mirrored(r, u, b0, ub, ppq):
-    """placed for a box flipped sideways (user 2026-10-22): each control's values mirrored as STRETCHES (a value
-    held from its event to the next one runs the other way, so it now starts where that stretch ends; the value
-    held to the shape's end starts at its start; the value before the first event, the usual one, comes after
-    where the first one was: only for controls with a known usual value); program changes and bank select stay at
-    the start, in their order; anything else simply mirrored."""
+    """Placed for a flipped box (user 2026-10-22): control values move with their stretches; program changes and bank
+    stay at the start."""
     ev = r.events
     ticks = _ticks(u, b0, ub, ppq)
-    start = int(_ticks(np.array([max(1.0, float(u.max()))]), b0, ub, ppq)[0])  # (the far end before the flip)
+    start = int(_ticks(np.array([max(1.0, float(u.max()))]), b0, ub, ppq)[0])  # the far end, before the flip
     stay = (r.tags == PROGRAM) | np.isin(r.ccm, STAY)
     ctrl = (r.ccm >= 0) & ~stay
     first = [(start, ev[i][1], ev[i][2], ev[i][3]) for i in np.flatnonzero(stay).tolist()]
@@ -444,10 +421,10 @@ def mirrored(r, u, b0, ub, ppq):
     k = np.flatnonzero(ctrl)
     if len(k):
         group = r.tracks[k] * 1024 + r.ccm[k]
-        o = k[np.lexsort((u[k], group))]  # (each track's control in time order)
+        o = k[np.lexsort((u[k], group))]
         g = r.tracks[o] * 1024 + r.ccm[o]
         last = np.append(g[1:] != g[:-1], True)
-        new[o] = np.where(last, start, np.append(ticks[o][1:], 0))  # (its value from where its stretch ended)
+        new[o] = np.where(last, start, np.append(ticks[o][1:], 0))  # a value starts where its stretch ends
         heads = o[np.append(True, g[1:] != g[:-1])]
     else:
         heads = []
@@ -455,7 +432,7 @@ def mirrored(r, u, b0, ub, ppq):
     out = [(t, ev[i][1], ev[i][2], ev[i][3]) for t, i in zip(new[rest].tolist(), rest.tolist())]
     for i in list(heads):
         c = int(r.ccm[i])
-        if c in USUAL:  # (before it: the usual value, from where the first one was)
+        if c in USUAL:  # the usual value goes before the first event, where it was
             out.append((int(ticks[i]), ev[i][1], ev[i][2], with_value(ev[i][3], USUAL[c])))
     out.sort(key=lambda e: e[0])
     return first + out

@@ -14,12 +14,12 @@ import time
 
 from files import clipboard, domino_clip as dc, domino_view as dv, system
 
-# Domino 1.43's menu commands (read from its menus)
+# Domino 1.43 menu command ids
 PASTE, COPY, DELETE, UNDO, REDO, PREV_UNIT, DESELECT = 57637, 57634, 32795, 57643, 57644, 33326, 32797
-SELECT_ALL = 57642     # (the current track's events)
-SWAP_PASTE = 33318     # "Substitute Paste": the current track's events in the pasted stretch are replaced, CC too
-ADD_TRACK, REMOVE_TRACK = 32902, 32903  # (a new track goes right after the current one, on the lowest free channel)
-PREV_TRACK, NEXT_TRACK, TRACK_0 = 32905, 32906, 32907  # (TRACK_0 + n = track n, n up to MENU_TRACKS)
+SELECT_ALL = 57642  # the current track's events only
+SWAP_PASTE = 33318  # Substitute Paste: replaces the current track's events in the pasted stretch, CC too
+ADD_TRACK, REMOVE_TRACK = 32902, 32903  # a new track goes after the current one, on the lowest free channel
+PREV_TRACK, NEXT_TRACK, TRACK_0 = 32905, 32906, 32907  # TRACK_0 + n = track n, up to MENU_TRACKS
 MENU_TRACKS = 33
 WM_COMMAND = 0x0111
 BOX_CLASS = "#32770"
@@ -40,7 +40,8 @@ def _u():
 
 
 def command(d, cmd, wait=True):
-    """Domino's menu command cmd. wait: done when this returns (never for one that may show a message box)."""
+    """Send Domino menu command cmd; returns True when sent. wait: block until done (not for commands that open a
+    box)."""
     if not system.WINDOWS:
         return False
     u = _u()
@@ -60,14 +61,12 @@ def _mouse(hwnd, msg, x, y, keys):
 
 
 def alive(d):
-    """Domino's window is still there (closed / crashed: False)."""
+    """True while Domino's window exists."""
     return bool(system.WINDOWS and d is not None and _u().IsWindow(d.top))
 
 
 def busy(d):
-    """Domino can't be sent anything safely right now (hunt 2026-11-06: a send landing mid-action could select notes
-    before the ruler click = Domino closes): a mouse button held (the user drags / clicks), a window of Domino's
-    open over it (its main window disabled: a dialog / message box), one of its menus open, or it doesn't answer."""
+    """True when Domino can't take input now: a mouse button held, a dialog over it, a menu open, or no answer."""
     if not system.WINDOWS:
         return False
     u = _u()
@@ -76,13 +75,11 @@ def busy(d):
     if menu_open(d):
         return True
     res = ctypes.c_size_t()
-    return not u.SendMessageTimeoutW(d.top, 0, 0, 0, 0x2, 300, ctypes.byref(res))  # WM_NULL: answers?
+    return not u.SendMessageTimeoutW(d.top, 0, 0, 0, 0x2, 300, ctypes.byref(res))  # WM_NULL ping
 
 
 def roll_shown(d):
-    """Domino shows its piano roll (not its track list or another view: Tab / View → Track List). Sends wait and
-    Take is refused otherwise: the cursor is put with a click on the piano roll's ruler, and the overlay has
-    nowhere to go."""
+    """True when Domino shows its piano roll (not its track list): the ruler click needs it."""
     if not system.WINDOWS:
         return True
     u = _u()
@@ -94,7 +91,7 @@ def roll_shown(d):
 
 
 def menu_open(d):
-    """One of Domino's menus (menu bar / right-click) is open."""
+    """True when one of Domino's menus is open."""
     from files.system import wintypes as W
     u = _u()
     found = []
@@ -106,8 +103,8 @@ def menu_open(d):
 
 
 def when_free(widget, d, run, gone, give_up_s=20.0):
-    """run() once Domino can be sent things (busy() False); gone(why) when it closed ("domino") or stayed busy past
-    give_up_s ("busy"). Waits on widget's Tk loop."""
+    """run() once Domino can take input; gone("domino") when it closed, gone("busy") when still busy after give_up_s.
+    Polls on widget's Tk loop."""
     end = time.monotonic() + give_up_s
 
     def check():
@@ -122,17 +119,14 @@ def when_free(widget, d, run, gone, give_up_s=20.0):
 
 
 def ruler_click(d, v, beat):
-    """A click on Domino's ruler above beat (ViewState v): Domino's cursor goes there (to its own grid). False =
-    not clicked (Domino busy / the user pressed a button meanwhile: tried again later).
-    DESELECTS FIRST: a click sent while anything is selected CLOSES DOMINO (measured 2026-11-05 on 1.43, at any
-    spot, Select / pen tool; a real click doesn't; after Deselect 36 of 36 clicks were fine: dev/scratch/
-    de_crash.py, de_safe.py)."""
+    """Click Domino's ruler above beat (view v). False when not clicked. Deselects first: a click while anything is
+    selected closes Domino (measured on 1.43)."""
     g = d.grid
     if not g or busy(d):
         return False
     if not command(d, DESELECT):
         return False
-    if mouse_down():  # (pressed between the two: a select box may be on its way, hunt 2026-11-06)
+    if mouse_down():  # a press between the two steps: a select box may be starting
         return False
     x, y = v.x_of(beat), v.grid[1] - d.build.ruler_h * v.scale / 2
     for msg, keys in ((0x0200, 0), (0x0201, 1), (0x0202, 0)):  # move, left down, left up
@@ -141,8 +135,7 @@ def ruler_click(d, v, beat):
 
 
 def in_place(d, track, tick):
-    """Domino's current track and cursor are still track / tick (a paste lands there). Unreadable = True (as
-    before: nothing to check with)."""
+    """True when Domino's track and cursor are still track / tick; True when unreadable."""
     got, place = dv.song_tracks(d), dv.song_place(d)
     if got is None or place is None:
         return True
@@ -150,9 +143,7 @@ def in_place(d, track, tick):
 
 
 def put_cursor(d, tick):
-    """Domino's cursor to tick or the nearest place before it Domino's grid allows -> where it is (ticks), or
-    None. Only a click on the ruler when tick is in view (the view stays); stepped back by Domino's own grid unit
-    when it landed after."""
+    """Move Domino's cursor to tick, or the nearest grid place before it. Returns the tick reached, or None."""
     v, _ = dv.view(d)
     got = dv.song_place(d)
     if v is None or got is None:
@@ -162,7 +153,7 @@ def put_cursor(d, tick):
     left, right = v.left_beat, v.beat_of(v.grid[2])
     if left <= beat < right:
         clicked = ruler_click(d, v, beat)
-    elif beat >= left:  # (past the right edge: the last place in view, before tick)
+    elif beat >= left:  # past the right edge: the last place in view, before tick
         clicked = ruler_click(d, v, max(left, right - 0.001))
     else:
         clicked = ruler_click(d, v, left)
@@ -177,12 +168,12 @@ def put_cursor(d, tick):
         before = got[0]
         command(d, PREV_UNIT)
         if (dv.song_place(d) or (before,))[0] >= before:
-            return None  # (didn't move: nothing more to step back)
+            return None
     return None
 
 
 def switch_track(d, n):
-    """Domino's current track -> track n (its own track commands). True when it is there."""
+    """Move Domino's current track to track n. True when it is there."""
     got = dv.song_tracks(d)
     if got is None or not 0 <= n < len(got[1]):
         return False
@@ -202,9 +193,8 @@ def switch_track(d, n):
 
 
 def add_tracks(d, count, use10):
-    """count new tracks at the bottom of Domino's track list, made by Domino's own Add Track (the lowest channel no
-    track uses; channel 10 skipped when use10 is off: one more is added and that one removed again, still empty).
-    The current track stays. -> how many Domino steps (undo steps) that took, or None when it couldn't."""
+    """Add count tracks at the bottom with Domino's own Add Track; returns its steps (undo steps), or None if it failed.
+    Channel 10 is skipped unless use10."""
     got = dv.song_tracks(d)
     if got is None:
         return None
@@ -221,29 +211,27 @@ def add_tracks(d, count, use10):
             break
         steps += 1
         chans = got[1]
-        new = len(chans) - 1  # (made right after the current one = the last: the next one goes after it, in order)
+        new = len(chans) - 1  # each new track lands last, so the next one goes after it
         if not switch_track(d, new):
             break
         if chans[new] == 9 and not use10 and drums < 8:
-            drums += 1  # (removed after the others: while it's there, Domino gives the next one another channel;
-            # one a port: past port A's 16 channels Domino goes on to port B, its channel 10 too)
+            drums += 1  # channel 10 tracks are removed again at the end; meanwhile Domino gives the next one another
+            # channel
         else:
             made += 1
     for at in [i for i in range(len(chans) - 1, last, -1) if chans[i] == 9][:drums] if drums else ():
-        if switch_track(d, at):  # (from the bottom up: the ones above keep their place)
-            command(d, REMOVE_TRACK)  # (an empty track: Domino asks nothing)
+        if switch_track(d, at):  # bottom up, so the indexes above stay right
+            command(d, REMOVE_TRACK)  # empty track: Domino asks nothing
             steps += 1
     switch_track(d, back)
     return steps if made == count else None
 
 
 def merge_single(there, new, way="stretch"):
-    """Single channel against the notes already in the Domino track (user 2026-11-06): there = its notes (tick, gate,
-    key, velocity, ...), new = the notes going in (tick, end, key, velocity, ...) -> (rows, changed, added), all
-    (tick, end, key, velocity): rows = every note after Spiderweb's Single channel rule (resolve_overlaps over both;
-    way "split": split around, the "Split around instead of stretching" tick, hunt 2026-11-06), changed = notes of
-    there no longer as they were (cut, or merged into a note on the same tick), added = rows not in Domino as they
-    are (what goes in when nothing there changed). Rows sorted by tick, then key."""
+    """Single channel rule against Domino's notes: (there, new, way) -> (rows, changed, added), sorted by tick, then
+    key. way: "split" (the Split around instead of stretching tick) or "stretch". User 2026-11-06 wanted the single rule
+    here. rows: all notes after the rule; changed: Domino's notes cut or merged; added: rows not in Domino as they
+    are."""
     from notes.engine import resolve_overlaps, split_overlaps
     import numpy as np
     there = np.asarray(there, np.int64)
@@ -256,19 +244,19 @@ def merge_single(there, new, way="stretch"):
     mine = np.zeros((len(new), 6), np.int64)
     mine[:, :4] = new[:, :4]
     old[:, 5], mine[:, 5] = 0, 1
-    # only Domino's notes that can be touched go through the rule (a dense track: seconds otherwise): those in a run
-    # of touching notes on one key (new ones counted) that holds a new note
+    # only Domino's notes in a run of touching notes on one key that holds a new note go through the rule (speed on
+    # dense tracks)
     near = np.zeros(len(old), bool)
     if len(old) and len(mine):
         on = np.flatnonzero(np.isin(old[:, 2], np.unique(mine[:, 2])))
         both = np.concatenate([old[on], mine])
         src = np.concatenate([on, np.full(len(mine), -1)])
-        shift = both[:, 2] << 34  # (keys apart: ticks stay under 2^33)
+        shift = both[:, 2] << 34  # keys apart: ticks stay under 2^33
         s, e = both[:, 0] + shift, both[:, 1] + shift
         order = np.lexsort((s,))
         s, e, src = s[order], e[order], src[order]
         reach = np.maximum.accumulate(e)
-        run = np.cumsum(np.concatenate([[1], s[1:] > reach[:-1]]))  # (a new run where a note starts after all before)
+        run = np.cumsum(np.concatenate([[1], s[1:] > reach[:-1]]))  # a new run when a note starts after all before it
         hit = np.isin(run, run[src < 0])
         near[src[hit & (src >= 0)]] = True
     part = old[near]
@@ -285,13 +273,9 @@ def merge_single(there, new, way="stretch"):
 
 
 def merge_across(there, new, overlaps):
-    """Multi channel's Remove overlaps against the notes already in Domino's tracks (user 2026-11-06, "for
-    consistency": like merge_single, a track at a time). there = {k: the k-th target track's notes (tick, gate, key,
-    velocity, ...)}, new = the notes going in (tick, end, key, velocity, k), overlaps = App.overlap_rule's. Track k
-    = the k-th from the current one down: the earlier one in Domino's list = lower k. -> ({k: (rows, changed,
-    added)} as merge_single's, the new notes as they go in (tick, end, key, velocity, k)). Only Domino's notes in a
-    run of touching notes on one key (every track counted) that holds a new note go through the rule: Domino's own
-    overlaps elsewhere stay."""
+    """Single channel rule over several tracks (user 2026-11-06, for consistency): (there, new, overlaps) -> ({k: (rows,
+    changed, added)}, went). k = track counted from the current one down; went = the new notes as they go in. Only notes
+    near a new note go through the rule: Domino's own overlaps elsewhere stay."""
     from notes.engine import remove_across
     import numpy as np
     new = np.asarray(new, np.int64).reshape(-1, 5)
@@ -311,7 +295,7 @@ def merge_across(there, new, overlaps):
         on = np.flatnonzero(np.isin(old[:, 2], np.unique(mine[:, 2])))
         both = np.concatenate([old[on], mine])
         src = np.concatenate([on, np.full(len(mine), -1)])
-        shift = both[:, 2] << 34  # (keys apart: ticks stay under 2^33)
+        shift = both[:, 2] << 34  # keys apart: ticks stay under 2^33
         s, e = both[:, 0] + shift, both[:, 1] + shift
         order = np.lexsort((s,))
         s, e, src = s[order], e[order], src[order]
@@ -338,7 +322,7 @@ def merge_across(there, new, overlaps):
 
 
 def boxes(d):
-    """Domino's message boxes open now (window handles)."""
+    """Domino's open message boxes (window handles)."""
     if not system.WINDOWS:
         return set()
     from files.system import wintypes as W
@@ -352,7 +336,7 @@ def boxes(d):
 
 
 def answer(box):
-    """Press a Domino message box's first button (its OK)."""
+    """Press a Domino message box's OK (its first button)."""
     u = _u()
     for c in dv._children(box):
         if dv._class(c) == "Button":
@@ -372,7 +356,7 @@ def clipboard_free():
 
 
 def in_front(d):
-    """True when Domino (or one of its windows) has the keyboard: the user works in Domino."""
+    """True when Domino or one of its windows has the keyboard."""
     return system.WINDOWS and dv._pid(_u().GetForegroundWindow()) == d.pid
 
 
@@ -381,16 +365,14 @@ def front_window():
 
 
 def busy_now(d):
-    """True when Domino doesn't answer within 100 ms (a slow paste / undo still running): moving the keyboard
-    from its input queue would wait on it then, so the hand-back functions leave it for the next time."""
+    """True when Domino doesn't answer within 100 ms (busy). Moving the keyboard then would wait on its input queue, so
+    the hand-back functions leave it for later."""
     res = ctypes.c_size_t()
-    return not _u().SendMessageTimeoutW(d.top, 0, 0, 0, 0x2, 100, ctypes.byref(res))  # WM_NULL: answers?
+    return not _u().SendMessageTimeoutW(d.top, 0, 0, 0, 0x2, 100, ctypes.byref(res))  # WM_NULL ping
 
 
 def give_back(d, was):
-    """was (front_window() before something was sent to Domino) was ours and Domino took the keyboard since: back
-    to was (Ctrl+Z / Esc keep going to Spiderweb). Windows lets a program in front hand it on: done from Domino's
-    input queue (AttachThreadInput), no key pressed."""
+    """Give the keyboard back to our window was when Domino took it; no key pressed."""
     if not system.WINDOWS or not was or dv._pid(was) != os.getpid() or not in_front(d) or busy_now(d):
         return
     u, k = _u(), ctypes.windll.kernel32
@@ -405,8 +387,7 @@ def give_back(d, was):
 
 
 def take_keyboard(d, hwnd):
-    """The keyboard from Domino to hwnd (Spiderweb's window over it) when Domino has it now (never from another
-    program): from Domino's input queue (AttachThreadInput), no key pressed. True when moved."""
+    """Move the keyboard from Domino to hwnd when Domino has it, never from another program. True when moved."""
     if not system.WINDOWS or not hwnd or not in_front(d) or busy_now(d):
         return False
     u, k = _u(), ctypes.windll.kernel32
@@ -422,8 +403,8 @@ def take_keyboard(d, hwnd):
 
 
 def to_domino(d):
-    """The keyboard to Domino when Spiderweb has it (never taken from another program): Domino's own keys (Space,
-    Ctrl+Z ...) work again, user 2026-11-06. True when Domino has it now."""
+    """Give the keyboard to Domino when we have it (user 2026-11-06: Domino's own keys work again). True when Domino has
+    it now."""
     if not system.WINDOWS:
         return False
     if in_front(d):
@@ -443,14 +424,13 @@ def to_domino(d):
     return in_front(d)
 
 
-EXTENDED = set(range(0x21, 0x29)) | {0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x6F, 0x90}  # (arrows, Home, Insert, Delete...)
+EXTENDED = set(range(0x21, 0x29)) | {0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x6F, 0x90}  # extended keys: arrows, Home, Insert,
+# Delete...
 
 
 def pass_key(d, vk, state):
-    """A key pressed in Spiderweb that's Domino's (vk = Windows key code, state = Tk's modifier bits): the keyboard
-    to Domino, then that key pressed again there, with the Shift / Ctrl / Alt it was pressed with. A modifier still
-    held for real is left alone; one let go already is pressed for the key and let go again after it (hunt
-    2026-11-06: a key passed on late left Ctrl held down in Windows)."""
+    """Press a Domino key (vk, Tk state) and give it the keyboard; True when passed. Modifiers held for real stay;
+    released ones are pressed around the key."""
     if not system.WINDOWS or not vk or not to_domino(d):
         return False
     u = _u()
@@ -467,7 +447,7 @@ def pass_key(d, vk, state):
 
 
 def mouse_down():
-    """A mouse button is down right now (anywhere on the screen)."""
+    """True while a mouse button is down anywhere on screen."""
     if not system.WINDOWS:
         return False
     u = _u()
@@ -475,18 +455,17 @@ def mouse_down():
 
 
 class Paste:
-    """Put raw (Domino clipboard bytes) on the clipboard and paste it in Domino at its cursor; done(ok, why) when
-    over (why: "" / "clipboard" (ours couldn't be used) / "domino" (Domino couldn't open it, twice)). Runs on the
-    Tk loop of widget (no waiting in the window)."""
+    """Paste raw Domino clipboard bytes at Domino's cursor; done(ok, why) when over. why: "" done; "clipboard" unusable;
+    "domino" closed or clipboard failed twice; "moved" track/cursor changed; "busy" held long; "landed" song
+    unchanged."""
 
-    SETTLE_MS = 120  # (clipboard watchers look at a new copy right away)
-    CHECK_MS = 350   # (a "Failed to open clipboard" box shows within this)
-    SETTLED_MS = 1500  # (Domino answering, its song unchanged this long after the paste = nothing landed)
+    SETTLE_MS = 120  # clipboard watchers look at a new copy first
+    CHECK_MS = 350  # "Failed to open clipboard" box shows within this
+    SETTLED_MS = 1500  # song unchanged this long after the paste = nothing landed
 
     def __init__(self, widget, d, raw, done, cmd=PASTE, where=None):
-        """where = (Domino track, cursor tick) Spiderweb set up for this paste: checked right before it goes (the
-        user may click another track / the ruler in Domino meanwhile, hunt 2026-11-12); moved = put back (once
-        more), else done(False, "moved") and nothing pasted. Unreadable = pasted as before."""
+        """where = (track, tick) set for this paste: checked right before it goes; moved = put back once, else nothing
+        is pasted."""
         self.w, self.d, self.done, self.tries, self.cmd, self.raw = widget, d, done, 0, cmd, raw
         self.started, self.puts, self.where, self.refixed = time.monotonic(), 1, where, 0
         if not dc.put_on_clipboard(raw):
@@ -499,17 +478,17 @@ class Paste:
             return self.done(False, "domino")
         if not clipboard_free() and time.monotonic() - self.started < 1.5:
             return self.w.after(30, self.free)
-        if busy(self.d):  # (the user holds the mouse / a menu or window of Domino's is open: wait, hunt 11-06)
+        if busy(self.d):  # wait: mouse held, or a menu / window of Domino's open
             if time.monotonic() - self.started > 20:
                 return self.done(False, "busy")
             return self.w.after(40, self.free)
-        if dc.get_from_clipboard() != self.raw:  # (another program copied meanwhile: ours put back, 2026-11-07)
+        if dc.get_from_clipboard() != self.raw:  # another program copied meanwhile: put ours back
             if self.puts >= 3 or not dc.put_on_clipboard(self.raw):
                 return self.done(False, "clipboard")
             self.puts += 1
             return self.w.after(self.SETTLE_MS, self.free)
         if self.where is not None and not in_place(self.d, *self.where):
-            # (Domino's track or cursor changed since it was set: put back once, then checked again)
+            # track or cursor moved: put them back once, then check again
             if self.refixed >= 2 or not (switch_track(self.d, self.where[0])
                                          and put_cursor(self.d, self.where[1]) == self.where[1]):
                 return self.done(False, "moved")
@@ -522,7 +501,7 @@ class Paste:
         self.w.after(self.CHECK_MS, self.check)
 
     def check(self):
-        if not alive(self.d):  # (closed / crashed meanwhile: nothing landed, the shapes stay, hunt 2026-11-06)
+        if not alive(self.d):  # closed meanwhile: nothing landed
             return self.done(False, "domino")
         new = boxes(self.d) - self.before
         if not new:
@@ -536,53 +515,49 @@ class Paste:
         self.w.after(250, self.free)
 
     def landed(self):
-        """Done once Domino's song changed (2026-11-07: "done" was said when no error box opened, so a shape could
-        leave the overlay with nothing in Domino: the clipboard taken by another program in between). Unreadable
-        song (unknown build) = done as before. A big paste: Domino doesn't answer until it's over (waited)."""
+        """Done only once Domino's song changed: no error box doesn't mean it landed (another program can take the
+        clipboard). Unreadable song = done as before. During a big paste Domino doesn't answer until it's over."""
         if self.mark is None:
             return self.done(True, "")
         if not alive(self.d):
             return self.done(False, "domino")
         res = ctypes.c_size_t()
-        answers = _u().SendMessageTimeoutW(self.d.top, 0, 0, 0, 0x2, 100, ctypes.byref(res))  # WM_NULL
+        answers = _u().SendMessageTimeoutW(self.d.top, 0, 0, 0, 0x2, 100, ctypes.byref(res))  # WM_NULL ping
         now = dv.song_mark(self.d) if answers else self.mark
         if now is None or now != self.mark:
             return self.done(True, "")
-        if not answers and time.monotonic() - self.pasted < 120:  # (still pasting)
+        if not answers and time.monotonic() - self.pasted < 120:  # no answer = still pasting, up to 120 s
             self.waited = None
             return self.w.after(100, self.landed)
         if self.waited is None:
             self.waited = time.monotonic()
         if time.monotonic() - self.waited < self.SETTLED_MS / 1000:
             return self.w.after(100, self.landed)
-        if boxes(self.d) - self.before:  # (a late error box: the usual retry)
+        if boxes(self.d) - self.before:  # a late error box: retry as usual
             return self.check()
         self.done(False, "landed")
 
 
 class Copy:
-    """Domino's Copy of its selection -> done(rows, ppq, start) (read_notes rows, ticks from the copied stretch's
-    start; start = that stretch's tick in the song) or done(None, why, None): "nothing" (nothing selected / copied),
-    "domino" (Domino couldn't use the clipboard), "read" (not readable)."""
+    """Domino's selection copied -> done(rows, ppq, start), or done(None, why, None): why = nothing / domino / read."""
 
     def __init__(self, widget, d, done, wait_s=1.5, whole=False, passengers=None):
-        """whole: the current track's every event (Select All first, Deselect after); passengers = a list: the
-        notes' other events added (read_notes)."""
+        """whole: copy the whole track (Select All, then Deselect); passengers: list that gets the notes' other
+        events."""
         self.w, self.d, self.done, self.whole, self.passengers = widget, d, done, whole, passengers
         self.wait_s = wait_s
-        when_free(widget, d, self.start, lambda why: done(None, why, None))  # (hunt 2026-11-06: never mid-action)
+        when_free(widget, d, self.start, lambda why: done(None, why, None))
 
     def start(self):
         d = self.d
         self.count = clipboard.copy_count()
         self.before = boxes(d)
         self.late = False
-        if self.whole:  # (sent, not posted: back when Domino is done copying, so an empty track needs no long wait)
+        if self.whole:  # sent, not posted: returns when Domino has copied, so an empty track needs no long wait
             command(d, SELECT_ALL)
             done = command(d, COPY)
-            command(d, DESELECT)  # (at once: Select All held while Domino has the keyboard = a key acts on it all)
-            # still copying past the 2 s wait (a dense track): its copy may land late, ON TOP OF what's put on the
-            # clipboard next: waited for (long), never taken as "nothing" (hunt 2026-11-06)
+            command(d, DESELECT)  # at once: while Select All is held, any key acts on the whole track
+            # a dense track's late copy would land over the next clipboard use: wait for it, never read as "nothing"
             self.late = not done
             self.wait_s = 30.0 if self.late else 0.25
         else:
@@ -595,7 +570,7 @@ class Copy:
             return self.done(None, "domino", None)
         new = boxes(self.d) - self.before
         if self.late and not new and clipboard.copy_count() == self.count and time.monotonic() < self.until:
-            res = ctypes.c_size_t()  # (Domino answering again with nothing on the clipboard: the copy is over)
+            res = ctypes.c_size_t()  # Domino answering again = the copy is over
             if _u().SendMessageTimeoutW(self.d.top, 0, 0, 0, 0x2, 100, ctypes.byref(res)):
                 self.late, self.until = False, time.monotonic() + 0.25
             return self.w.after(40, self.check)
@@ -610,12 +585,11 @@ class Copy:
         raw = dc.get_from_clipboard()
         place = dv.song_place(self.d)
         try:
-            rows, ppq = dc.read_notes(raw, top=255, passengers=self.passengers) if raw else (None, None)  # (the
-            # 256 keys mod's keys too; any other Domino has none above 127)
+            rows, ppq = dc.read_notes(raw, top=255, passengers=self.passengers) if raw else (None, None)  # keys up to
+            # 255: a Domino mod's extra keys; plain Domino has none above 127
         except ValueError:
             return self.done(None, "read", None)
         if rows is None or not len(rows) or place is None:
             return self.done(None, "nothing" if place is not None else "read", None)
-        # (a whole track's copy runs from the song's start, wherever the cursor is: measured 2026-11-06,
-        # dev/scratch/di_real.py)
+        # a whole track's copy starts at the song's start, wherever the cursor is
         self.done(rows, ppq or place[1], 0 if self.whole else place[0])

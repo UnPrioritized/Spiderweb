@@ -18,17 +18,16 @@ import math
 
 import numpy as np
 
-POINTS = 200  # points spread round / along every pair (at least; nested.MORPH_POINTS)
-MOST = 2000  # (at most: more corners than that are spread evenly)
+POINTS = 200  # at least; as nested.MORPH_POINTS
+MOST = 2000  # more corners than this are spread evenly
 SAME = 1e-9
 
-# a custom shape's keys that are its drawing / made from it, not settings to blend
-# (also every setting that REMAKES the drawing when read: a Polygon-tool end made the first half of the steps that
-# polygon, hunt 2026-11-25; and the track places line steps never take either: "into"...)
+# drawing keys, not settings to blend
+# also keys that remake the drawing when read (a Polygon end did), and the track places line steps never take (into...)
 DRAWING_KEYS = ("kind", "pts", "strokes", "areas", "round", "fit", "name", "between", "even_free", "from", "notes",
                 "text", "patterns_kept", "range_kept", "team", "polygon", "merge", "hz", "picture", "into",
                 "into_new", "into_rest_ch", "into_rest_home", "slots10", "from_paste")
-# the keys Pair.at sets on any step (velocity, pages, colours...): left to it
+# set by Pair.at on any step: left to it
 SHARED_KEYS = ("vel0", "vel1", "vel_env", "end_dot", "glue", "fx", "cycle", "sustain", "subtract", "extend",
                "recolour", "order", "off")
 STROKE_SHAPE_KEYS = ("kind", "pts", "box", "k", "pk", "thick", "pen", "ink", "free", "smooth", "sides", "corners",
@@ -40,13 +39,12 @@ def drawn(sh):
 
 
 def morphable(sh):
-    """A custom shape Add between can use: a drawing (not text, pasted notes, a picture or a Hz bass)."""
+    """Whether Add between can use the shape: a drawing, not text, pasted notes, a picture or a Hz bass."""
     return drawn(sh) and bool(sh.get("strokes")) and not unmorphable(sh)
 
 
 def unmorphable(sh):
-    """A shape Add between leaves out (user 2026-11-25; the menu item greyed with why): text, pasted notes, a
-    picture, a Hz bass."""
+    """Whether Add between leaves the shape out: text, pasted notes, a picture, a Hz bass (user 2026-11-25)."""
     return bool(sh.get("text") or "notes" in sh or "picture" in sh or sh.get("hz"))
 
 
@@ -63,7 +61,7 @@ def _view(sh):
 
 
 def _frame(sh):
-    """The shape's box (three frame points, beats / pitch): a custom shape's own; a line's = the box round it."""
+    """Box as three frame points (beats / pitch): own for a drawing, else the box round a line."""
     if drawn(sh):
         return np.asarray(sh["pts"], float)
     from notes.engine import cached_path
@@ -74,21 +72,19 @@ def _frame(sh):
 
 
 def _pieces(sh):
-    """[(points in beats / pitch (N x 2, no repeated last point when closed), closed, the stroke's look)]: a custom
-    shape's strokes as they look (formulas in), a line shape = one open piece."""
+    """Pieces as (points in beats / pitch, Nx2; closed; look). A line is one open piece."""
     from notes.custom import custom_strokes, path_closed
     from notes.engine import cached_path
     from notes.pen import THICK_MIN, pen_k
     out = []
     if drawn(sh):
         from notes.custom import bp_k, join_paths
-        groups = {}  # (strokes that look alike, in drawing order: strokes meeting end to end = one piece, like
-        # Fill sees them; user 2026-11-25: an area drawn as two curves came out as two pieces, one growing from a dot)
+        groups = {}  # strokes that look alike, joined end to end into one piece (user 2026-11-25)
         for st, path in zip(sh["strokes"], custom_strokes(sh)):
             if not len(path):
                 continue
             look = {k: v for k, v in st.items() if k not in STROKE_SHAPE_KEYS}
-            if (st.get("thick") or 0) > THICK_MIN:  # (the pen's zoom as beats per key: the boxes differ)
+            if (st.get("thick") or 0) > THICK_MIN:  # pen zoom as beats per key
                 look.update(thick=st["thick"], pk=bp_k(sh["pts"], pen_k(st)))
                 if st.get("pen"):
                     look["pen"] = st["pen"]
@@ -129,8 +125,7 @@ def _length(p, closed):
 
 
 def _along(p, n, closed):
-    """n points along p, its own points kept (corners stay sharp), the rest shared out by length; evenly spread
-    when it has more than n. Closed: round the loop (no repeated end); open: from its start to its end."""
+    """n points along p, keeping its corners; more than n: spread evenly. Closed loops round, open ones start to end."""
     if len(p) == 1:
         return np.repeat(p, n, axis=0)
     if closed:
@@ -145,7 +140,7 @@ def _along(p, n, closed):
         along = np.concatenate([[0.0], np.cumsum(side)])
         d = np.linspace(0.0, total, n)
         return np.column_stack([np.interp(d, along, p[:, 0]), np.interp(d, along, p[:, 1])])
-    extra = n - m  # (points to add between its own)
+    extra = n - m
     share = side / total * extra
     k = np.floor(share).astype(np.int64)
     k[np.argsort(k - share)[:extra - int(k.sum())]] += 1
@@ -156,7 +151,7 @@ def _along(p, n, closed):
 
 
 def _loop_of(p):
-    """An open piece as a flat loop: along it and back (so it can turn into a closed area)."""
+    """Open piece as a loop, there and back, so it can match a closed area."""
     return np.vstack([p, p[-2:0:-1]]) if len(p) > 2 else p
 
 
@@ -174,19 +169,18 @@ class _Piece:
         a, c = view
         p = _dedupe(p, closed)
         self.closed, self.look = closed and len(p) >= 3, look
-        self.v = np.column_stack([p[:, 0] + a * p[:, 1], c * p[:, 1]])  # (in the view)
-        self.size = _length(self.v, self.closed) / 4  # (a square's side with that outline: open and closed alike)
+        self.v = np.column_stack([p[:, 0] + a * p[:, 1], c * p[:, 1]])
+        self.size = _length(self.v, self.closed) / 4  # side of a square with that outline (open and closed alike)
         n = max(16, min(256, len(self.v)))
         self.mid = _along(self.v, n, self.closed).mean(axis=0) if len(self.v) > 1 else self.v[0]
 
 
 class DrawPair:
-    """Two shapes (one or both drawn) matched once; geometry(f) makes the step f of the way."""
+    """Two shapes matched once; geometry(f) gives the step f of the way."""
 
     def __init__(self, a, b, turn=None):
-        """turn: degrees the steps turn the shape by on the way (+ = clockwise, like Turn by…; WAY C, user
-        2026-11-24: the first shape turned by it is matched with the last, the steps turn while the rest blends);
-        None = the angle found by itself (found: an exact copy moved / resized / turned, else 0)."""
+        """turn: degrees the steps turn by (+ clockwise). The first shape is turned first, so its pieces match the
+        last's; None = found from an exact copy, else 0 (WAY C, user 2026-11-24)."""
         self.a, self.b = a, b
         views = [v for v in (_view(a), _view(b)) if v]
         self.view = tuple(np.mean(views, axis=0)) if views else (0.0, 1.0)
@@ -196,21 +190,21 @@ class DrawPair:
         B = [_Piece(*x, self.view) for x in _pieces(b)]
         self.found = self._found_turn()
         self.turn = self.found if turn is None else float(turn)
-        self.theta = -math.radians(self.turn)  # (in the view, counter-clockwise)
+        self.theta = -math.radians(self.turn)  # radians, counter-clockwise (in the view)
         ma = np.array([x.mid for x in A]).reshape(-1, 2)
         self.ca = ma.mean(axis=0) if len(ma) else self._view_pts(self.fa).mean(axis=0)
-        if self.theta:  # (the first shape turned the whole way first: the pieces matched as they'll end up)
+        if self.theta:  # first shape turned the whole way first, so pieces match where they end up
             for x in A:
                 x.v, x.mid = _turned(x.v, self.theta, self.ca), _turned(x.mid[None], self.theta, self.ca)[0]
         self.fa_turned = self._bp_pts(_turned(self._view_pts(self.fa), self.theta, self.ca))
-        self.pairs = []  # (from points, to points (view), closed, look a, look b, which end it belongs to)
+        self.pairs = []  # from, to (view points), closed, look a, look b, owning end
         ma = np.array([x.mid for x in A]).reshape(-1, 2)
         mb = np.array([x.mid for x in B]).reshape(-1, 2)
         sa, sb = np.array([x.size for x in A]), np.array([x.size for x in B])
         used_a, used_b = set(), set()
         if A and B:
             cost = np.hypot(*(ma[:, None] - mb[None]).transpose(2, 0, 1)) + np.abs(sa[:, None] - sb[None])
-            for at in np.argsort(cost, axis=None, kind="stable"):  # (the nearest pairs first)
+            for at in np.argsort(cost, axis=None, kind="stable"):
                 i, j = divmod(int(at), len(B))
                 if i in used_a or j in used_b:
                     continue
@@ -223,15 +217,13 @@ class DrawPair:
             for i, x in enumerate(X):
                 if i in used:
                     continue
-                p = x.v  # (only shrinking / growing: its own points are enough; 200 each made 16 lines' fill ~6x
-                # slower, user 2026-11-25 "quite laggy")
-                # (the dot = its middle's place in the OTHER shape's box, so it travels with the steps; at its own
-                # spot, the end shape's extra lines grew in a pile where the last shape is: user 2026-11-25)
+                p = x.v  # own points only: 200 each made fill ~6x slower (user 2026-11-25)
+                # dot = its middle in the other shape's box, so it travels with the steps (user 2026-11-25)
                 own, other = (self.fa_turned, self.fb) if first else (self.fb, self.fa_turned)
                 dot = np.repeat(self._moved(x.mid, own, other)[None], len(p), axis=0)
                 self.pairs.append((p, dot, x.closed, x.look, x.look) if first else (dot, p, x.closed, x.look, x.look))
         self.cb = mb.mean(axis=0) if len(mb) else self.ca
-        # (the move of the whole shape, beats / pitch: Steps' pushes; shaped like Pair.d)
+        # move of the whole shape, beats / pitch (Steps' pushes; shape as Pair.d)
         a_, c_ = self.view
         d = self.cb - self.ca
         self.d = np.array([[d[0] - a_ * d[1] / c_, d[1] / c_]])
@@ -247,8 +239,8 @@ class DrawPair:
         return np.column_stack([v[:, 0] - a * pitch, pitch])
 
     def _found_turn(self):
-        """The angle (degrees, + = clockwise) the last shape is turned by when it's an exact copy of the first (the
-        same drawing, moved / resized / turned, not mirrored), else 0 (WAY C: found by itself, user 2026-11-24)."""
+        """Degrees (+ clockwise) the last shape turns by if it is an exact copy of the first, else 0 (user
+        2026-11-24)."""
         a, b = self.a, self.b
         if not (drawn(a) and drawn(b)) or json.dumps(a["strokes"]) != json.dumps(b["strokes"]):
             return 0.0
@@ -259,7 +251,7 @@ class DrawPair:
         return round(-ang, 6) + 0.0
 
     def _moved(self, v, own, other):
-        """A point in the view at the same place in box `other` as it is in box `own` (itself if a box is flat)."""
+        """Point moved from box own to box other at the same place (itself if a box is flat)."""
         from notes.custom import frame_to_bp, frame_to_uv
         a, c = self.view
         pitch = v[1] / c
@@ -271,9 +263,9 @@ class DrawPair:
 
     @staticmethod
     def _matched(x, y):
-        """(x's points, y's points lined up with them, closed, x's look, y's look)."""
+        """(x points, y points lined up, closed, x look, y look)"""
         n = max(POINTS, min(MOST, max(len(x.v), len(y.v))))
-        if not x.closed and not y.closed:  # (two open pieces: end to end, the way round that travels less)
+        if not x.closed and not y.closed:  # two open pieces: the way round that travels less
             p, q = _along(x.v, n, False), _along(y.v, n, False)
             if _travel(p, q[::-1]) < _travel(p, q):
                 q = q[::-1]
@@ -283,11 +275,11 @@ class DrawPair:
         vy = y.v if y.closed else _loop_of(y.v)
         p = _along(vx, n, True)
         q = _along(vy, n, True)
-        if x.closed and y.closed:  # (both the same way round: no turning inside out)
+        if x.closed and y.closed:  # same winding, so no turning inside out
             if (_area(p) < 0) != (_area(q) < 0):
                 q = q[::-1]
             q = lined_up(p, q)
-        else:  # (a line opening into a loop: whichever way round travels less)
+        else:  # line into loop: the way round that travels less
             q1, q2 = lined_up(p, q), lined_up(p, q[::-1].copy())
             q = q1 if _travel(p, q1) <= _travel(p, q2) else q2
         return p, q, True, x.look, y.look
@@ -295,10 +287,9 @@ class DrawPair:
     # ---- a step
 
     def frame(self, f):
-        """The step's box: the first shape's going to the last's; a flat one (a flip on the way) = the box round
-        the step's drawing (None)."""
+        """The step's box (None if flat: a flip on the way)."""
         fr = self.fa_turned + (self.fb - self.fa_turned) * f
-        if self.theta:  # (turned back the part of the way still to go, round the step's middle)
+        if self.theta:  # turn back the rest of the way, round the step's middle
             fr = self._bp_pts(_turned(self._view_pts(fr), -self.theta * (1 - f), self.ca + (self.cb - self.ca) * f))
         (b0, p0), (b1, p1), (b2, p2) = fr
         det = (b1 - b0) * (p2 - p0) - (p1 - p0) * (b2 - b0)
@@ -306,7 +297,7 @@ class DrawPair:
         return fr if abs(det) > 1e-3 * ends else None
 
     def strokes_bp(self, f):
-        """[(points beats / pitch, closed, look)] of the step f of the way (pieces shrunk to a dot left out)."""
+        """[(points beats / pitch, closed, look)] at step f; pieces shrunk to a dot are left out."""
         a, c = self.view
         out = []
         for p, q, closed, la, lb in self.pairs:
@@ -326,7 +317,7 @@ class DrawPair:
         return out
 
     def geometry(self, f):
-        """The step's kind, box, strokes and its custom shape settings (the nearer end's, blended where alike)."""
+        """The step as a custom shape: box, strokes, settings (nearer end's, blended where alike)."""
         from notes.custom import box_frame, frame_to_bp, frame_to_uv, moved_at, uv_k, CENTRE_KEYS
         got = self.strokes_bp(f)
         fr = self.frame(f)
@@ -334,10 +325,10 @@ class DrawPair:
             allp = np.concatenate([g[0] for g in got]) if got else self.fa
             lo, hi = allp.min(axis=0), allp.max(axis=0)
             fr = np.asarray(box_frame(lo[0], lo[1], max(hi[0], lo[0] + 1e-6), max(hi[1], lo[1] + 1e-6)), float)
-        travelling = fr  # (the step's box as it travels, before fitting: areas ride along in it)
-        if got:  # (the box fitted round the drawing at once, its turn / slant kept: custom.refit's work, in NumPy)
+        travelling = fr  # box as it travels, before fitting; areas ride in it
+        if got:  # box fitted round the drawing, turn and slant kept (NumPy version of custom.refit)
             to_uv = frame_to_uv(fr.tolist())
-            assert to_uv is not None  # (frame() never gives a flat box, the fallback box isn't flat)
+            assert to_uv is not None  # frame() gives no flat box
             allp = np.concatenate([g[0] for g in got])
             u, v = to_uv(allp[:, 0], allp[:, 1])
             ul, vl = float(u.min()), float(v.min())
@@ -362,11 +353,11 @@ class DrawPair:
                 st["pk"] = uv_k(fr.tolist(), look["pk"])
             strokes.append(st)
         near, far = (self.a, self.b) if f < 0.5 else (self.b, self.a)
-        nd = near if drawn(near) else far  # (a line end has no fill settings: the drawn one's)
+        nd = near if drawn(near) else far  # a line end has no fill settings
         out = {"kind": "custom", "pts": fr.tolist(), "strokes": strokes}
         out.update(_settings(self.a, self.b, f, nd))
-        if drawn(nd):  # (areas + centre points: at the same spot in the step's travelling box as in the end's box;
-            # where they were on the roll left them outside steps far from the end, hunt 2026-11-25)
+        if drawn(nd):  # areas and centre points keep their place in the travelling box (roll places left far steps
+            # outside)
             to_bp = frame_to_bp(travelling.tolist())
 
             def fn(u, v):
@@ -383,7 +374,7 @@ class DrawPair:
 
 
 def _turned(v, ang, centre):
-    """Points (N x 2, the view) turned ang radians counter-clockwise round centre."""
+    """Turn points (N x 2, view) by ang radians, counter-clockwise, round centre."""
     if not ang:
         return v
     co, si = math.cos(ang), math.sin(ang)
@@ -402,10 +393,10 @@ def _mixed_view(views, f):
 
 
 def _round_for(fr, view):
-    """sh["round"] for a box fr so the shape is measured in `view` (custom.drawn_view the other way round)."""
+    """sh["round"] for box fr, measured in view (inverse of custom.drawn_view)"""
     a, c = view
     (b0, p0), (b1, p1), (b2, p2) = fr
-    eu = np.array([(b1 - b0) + a * (p1 - p0), c * (p1 - p0)])  # (one u and one v in the view)
+    eu = np.array([(b1 - b0) + a * (p1 - p0), c * (p1 - p0)])
     ev = np.array([(b2 - b0) + a * (p2 - p0), c * (p2 - p0)])
     s2 = float(eu @ eu)
     if s2 <= 1e-18 or c <= 0:
@@ -417,8 +408,7 @@ def _round_for(fr, view):
 
 
 def _settings(a, b, f, near):
-    """The custom shape settings of a step: a setting both drawn ends have in the same form blends number by
-    number, anything else is the nearer drawn end's (Add between's rules, user 2026-11-25)."""
+    """Settings of a step: same-form numbers blend, anything else is the nearer drawn end's (user 2026-11-25)."""
     from notes.between import alike, mix
     far = b if near is a else a
     out = {}
@@ -431,7 +421,7 @@ def _settings(a, b, f, near):
         if y is not None and alike(x, y) and not isinstance(x, (str, bool)):
             xa, yb = (x, y) if near is a else (y, x)
             out[key] = mix(xa, yb, f)
-            if isinstance(x, dict) and "at" in x:  # (a centre point: the nearer end's, moved onto the step later)
+            if isinstance(x, dict) and "at" in x:  # centre point: the nearer end's, its "at" copied
                 out[key]["at"] = json.loads(json.dumps(x["at"]))
         else:
             out[key] = json.loads(json.dumps(x))

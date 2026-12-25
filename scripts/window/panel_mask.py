@@ -26,11 +26,10 @@ class MaskPanel:
     """Mixed into App."""
 
     def _build_mask(self):
-        """[x] Mask; for masks under it: [x] Own notes sound, Shows [Inside / Along the line] (closed shapes),
-        Thickness [n] keys, [x] Invert. Shown only with shapes selected (new shapes: the toolbar's Mask tick)."""
+        """Builds the Mask rows under the side panel's shapes."""
         box = self.mask_box = ttk.Frame(self.settings)
         self.mask_on = tk.BooleanVar(self, value=False)
-        self.mask_mixed = {}  # tick -> some of the picked masks have it, some not (half ticked)
+        self.mask_mixed = {}  # keys with mixed values among the picks (half ticked)
         b = self.mask_tick = ttk.Checkbutton(box, text=tr("mask.panel_tick"), variable=self.mask_on,
                                              command=lambda: self.on_mask("on"))
         b.pack(anchor="w")
@@ -66,7 +65,7 @@ class MaskPanel:
                                                     command=lambda: self.on_mask("invert"))
         b.pack(anchor="w", pady=(1, 0))
         Tooltip(b, tr("mask.invert_tip"))
-        c = self.mask_mode_row = ttk.Frame(rows)  # (masks in a group only: right-click Combine masks)
+        c = self.mask_mode_row = ttk.Frame(rows)  # only for masks in a group; made by right-click Combine masks
         ttk.Label(c, text=tr("mask.mode")).pack(side="left")
         self.mask_mode_box = ttk.Combobox(c, values=[t for _, t in MODE_CHOICES], state="readonly",
                                           width=max(len(t) for _, t in MODE_CHOICES))
@@ -81,20 +80,20 @@ class MaskPanel:
         return [self.shapes[i] for i in sorted(self.sels) if i < len(self.shapes) and can_mask(self.shapes[i])]
 
     def screen_k(self):
-        """Beats per key as the piano roll shows them now (a new mask's proportions, mask.py)."""
+        """Beats per key, as the piano roll shows them now."""
         roll = self.roll
         return roll.sy / roll.sx if roll.sx and roll.sy else MASK_DEFAULTS["k"]
 
     def new_mask(self):
-        """A new mask's settings: the last thickness set, the piano roll's proportions now."""
+        """Last thickness set; piano roll's proportions now."""
         return dict(self.mask_defaults, k=self.screen_k())
 
     def sync_mask(self):
-        """Mask tick half ticked when some picked shapes are masks and some not; the rows under it only while every
-        picked shape is a mask (my pick, like Colours' rows)."""
+        """Half ticked when the picks are mixed; the rows under it only while every pick is a mask (MY PICK, like
+        Colours' rows)."""
         tgts = self.mask_targets()
         shown = bool(tgts)
-        pack_shown(self.mask_box, shown, fill="x", pady=(4, 0), after=self.deform_box)  # (under Recolour + Deform)
+        pack_shown(self.mask_box, shown, fill="x", pady=(4, 0), after=self.deform_box)
         if not shown:
             return
         masks = [t["mask"] for t in tgts if t.get("mask")]
@@ -110,7 +109,7 @@ class MaskPanel:
             var.set(values == {True})
             tick.state(["alternate"] if len(values) > 1 else ["!alternate"])
         same_or_blank(self.mask_size_entry, self.mask_size_var, [fmt(m["size"]) for m in masks])
-        # Shows: closed shapes that aren't Fill / Spam only (open lines are always a band, Fill / Spam their inside)
+        # Shows only for closed shapes that are not Fill / Spam (open lines are always a band).
         closed = [t for t in tgts if t.get("mask") and not is_solid(t) and loops_of(t)]
         shows = {t["mask"].get("show", "inside") for t in closed}
         if len(shows) == 1:
@@ -118,12 +117,12 @@ class MaskPanel:
         show_mixed(self.mask_show_box, len(shows) > 1, self.mask_show_tip, tr("mask.show_tip"))
         self._loading = False
         pack_shown(self.mask_show_row, closed, anchor="w", pady=(1, 0), after=self.mask_own_tick)
-        # (Fill / Spam masks show their whole inside: no thickness, user)
+        # Fill / Spam masks show their whole inside: no thickness (user).
         band = [t for t in tgts if t.get("mask") and not is_solid(t)]
         self.mask_size_entry.config(state="normal" if band else "disabled")
         self.mask_thick_tip.text = tr("mask.thickness_tip") + ("" if band else "\n\n" + tr("mask.thickness_solid"))
         pack_shown(self.mask_rows, every, anchor="w", padx=(20, 0), pady=(1, 0))
-        # Mode: only while every picked mask is in a group; the first in its group always adds (greyed when only firsts)
+        # Mode only while every pick is in a group; the first always adds (greyed when only firsts).
         units = mask_units(self.shapes)
         picked = [unit_of(units, i) for i in self.mask_indices()]
         grouped = every and all(u and len(u) > 1 for u in picked)
@@ -140,8 +139,8 @@ class MaskPanel:
         pack_shown(self.mask_mode_row, grouped, anchor="w", pady=(1, 0), before=self.mask_apply_button)
 
     def build_mask_fade(self, bar):
-        """The toolbar's [n] % box right of Mask preview: how much of the hidden parts shows (0 = none, 100 = as
-        solid as the notes). An app setting (autosaved, no undo step), greyed while Mask preview is off."""
+        """Toolbar % box: how much of the hidden parts shows (0 none, 100 as solid as the notes). Autosaved, no undo
+        step."""
         box = ttk.Frame(bar)
         e = self.mask_fade_entry = ttk.Entry(box, textvariable=self.mask_fade_var, width=4, justify="center")
         e.pack(side="left")
@@ -163,7 +162,7 @@ class MaskPanel:
             e.state(["!disabled"] if self.mask_preview.get() else ["disabled"])
 
     def on_mask_fade(self):
-        """The % box typed / stepped: the hidden parts drawn again that faint (0 = not drawn: the notes made again)."""
+        """Redraws the hidden parts at the typed fade; 0 = not drawn."""
         from roll import roll_draw
         e = self.mask_fade_entry
         v = read_number(self.mask_fade_var.get(), 0, 100, whole=True)
@@ -178,24 +177,23 @@ class MaskPanel:
         roll_draw.GHOST_FADE[0] = v
         self.schedule_autosave()
         if (was == 0) != (v == 0) and any(map(is_mask, self.shapes)):
-            return self.shapes_changed()  # (0: the hidden parts left out of what's drawn, mask_view)
+            return self.shapes_changed()  # fade 0 leaves the hidden parts out of what's drawn
         roll = self.roll
-        roll._note_pic = roll._carry = roll._draft_base = None  # (pictures painted with the old colours)
+        roll._note_pic = roll._carry = roll._draft_base = None  # pictures painted with the old colours
         roll.request_redraw()
 
     def mask_indices(self):
         return [i for i in sorted(self.sels) if i < len(self.shapes) and is_mask(self.shapes[i])]
 
     def on_mask(self, what, left=None):
-        """The Mask tick (what = "on"), a tick under it, Shows or the Thickness box. Only what was changed goes to each
-        mask (the rest stays its own)."""
+        """what = which control changed; only that value goes to each mask."""
         if self._loading or left is not None and unchanged(left):
             return
         tgts = self.mask_targets()
         if not tgts:
             return
         if what == "on":
-            on = self.mask_on.get() or bool(self.mask_tick.instate(["alternate"]))  # (half ticked: a click = all on)
+            on = self.mask_on.get() or bool(self.mask_tick.instate(["alternate"]))  # half ticked: a click turns all on
             if all(bool(t.get("mask")) == on for t in tgts):
                 return self.sync_mask()
             self.push_undo(name=tr("mask.undo_on" if on else "mask.undo_off"))
@@ -210,10 +208,10 @@ class MaskPanel:
             return
         if what in ("own", "invert"):
             var = self.mask_own if what == "own" else self.mask_invert
-            value = True if self.mask_mixed.get(what) else var.get()  # (half ticked: a click = all on)
+            value = True if self.mask_mixed.get(what) else var.get()  # half ticked: a click turns all on
             new = [dict(m, **{what: value}) for m in masks]
         elif what == "show":
-            if self.mask_show_box.current() < 0:  # (still Mixed: nothing picked)
+            if self.mask_show_box.current() < 0:  # nothing picked while Mixed
                 return
             value = SHOWS[self.mask_show_box.current()]
             new = [dict(m, show=value) for m in masks]
@@ -222,11 +220,11 @@ class MaskPanel:
                 return
             value = MODES[self.mask_mode_box.current()]
             units = mask_units(self.shapes)
-            firsts = {id(self.shapes[u[0]]["mask"]) for u in units}  # (the first in a group always adds: left alone)
+            firsts = {id(self.shapes[u[0]]["mask"]) for u in units}  # firsts of a group always add: left alone
             new = [m if id(m) in firsts or "group" not in m else dict(m, mode=value) for m in masks]
         else:
             e, var = self.mask_size_entry, self.mask_size_var
-            if not var.get().strip() and getattr(e, "blank_from", None):  # (Mixed, still empty)
+            if not var.get().strip() and getattr(e, "blank_from", None):  # Mixed and still empty
                 return
             v = read_number(var.get(), 0, MOST_SIZE)
             if v is None:
@@ -238,26 +236,23 @@ class MaskPanel:
         self.push_undo(name=tr("mask.undo_" + (what if what in ("own", "invert", "show", "mode") else "size")))
         for t, m in zip([t for t in tgts if t.get("mask")], new):
             t["mask"] = m
-        # (the next mask drawn starts with this thickness; always sounding, not inverted: user)
+        # next new mask starts with this thickness; always sounding, not inverted (user)
         self.mask_defaults = dict(MASK_DEFAULTS, **{k: new[-1][k] for k in THICKNESS})
         self.mask_done()
 
     def apply_masks(self):
-        """Apply mask (panel button / right-click): each selected mask's shown notes -> a NEW shape of plain notes,
-        "Masked notes", just under the mask in the list (user: the shapes under it unchanged, the mask stays to be
-        moved and applied again; its own sounding notes copied too). The notes as the preview shows them, velocities and
-        channels as they sound (track = the channel each came out on). A mask in a group = the whole group, once,
-        before its first member (user); holes over one shape the same (mask.worked_units). The new shapes are selected; one undo step."""
+        """Each mask's shown notes -> new "Masked notes" shapes just under it, one undo step. A group applies once. The
+        shapes under it stay unchanged and the mask stays to be applied again (user)."""
         self.commit_typing()
-        self.colour_edit_leave()  # (a colour step being edited: whole first)
+        self.colour_edit_leave()
         masks = self.mask_indices()
         if not masks:
             return
-        if self.notes_late:  # (notes still catching up with a drag: made now)
+        if self.notes_late:  # notes still catching up with a drag: made now
             self.shapes_changed(now=True)
-        notes = unmasked(self.pattern, self.shapes)  # (as they sound without the masks' own notes)
+        notes = unmasked(self.pattern, self.shapes)  # as they sound without the masks' own notes
         units, shown = worked_now(self.shapes, notes, self.ppq, self.keys, self.notes_of)
-        # (+ the kept notes past the keys the masks show, as kept notes of the copy: hunt 2026-11-08, user)
+        # kept notes past the shown keys are copied too (user, 2026-11-08)
         kept = self.masked_kept_shown() if self.keeps_offrange() else {}
         made, count = {}, 0
         for unit in [u for u in units if set(u) & set(masks)]:
@@ -266,16 +261,16 @@ class MaskPanel:
             extra = kept.get(tuple(unit))
             if extra is not None and len(extra):
                 got = np.concatenate([got, extra]) if len(got) else extra
-            if not len(got):  # (nothing shows through: no copy of the border alone)
+            if not len(got):  # (nothing shows through: skip before the border is added, so no copy of the border alone)
                 continue
-            # its own sounding notes (the border, as its fill settings make them) come along: the copy = what you see
-            # (user, 2026-10-12, after trying; silent masks have none)
+            # its own sounding notes come along, so the copy sounds as shown
+            # silent masks have none (user, 2026-10-12)
             got = np.concatenate([got, self.rendered[np.isin(self.rendered[:, 5], unit)]]
                                  + ([self.off_all[np.isin(self.off_all[:, 5], unit)]] if self.keeps_offrange()
                                     else []))
             count += len(got)
             pics = np.array(["picture" in self.shapes[o] for o in got[:, 5].tolist()], bool)
-            hand = got[:, 4] >= OWN0  # (notes on a track added by hand: a copy in that track each)
+            hand = got[:, 4] >= OWN0  # notes on a hand-added track: one copy per track
             made[i] = [sh for sh in (self.copied(got[pics & ~hand], True), self.copied(got[~pics & ~hand], False))
                        if sh]
             for s in np.unique(got[hand, 4]).tolist():
@@ -284,7 +279,7 @@ class MaskPanel:
                     sh.pop(k, None)
                 sh["into"] = [own_id(s)]
                 made[i].append(sh)
-            for sh in made[i]:  # (Properties' "Made by": the mask it was applied with)
+            for sh in made[i]:  # Properties' "Made by" shows this mask
                 sh["made_by"] = ["mask", self.shape_label(self.shapes[i])]
         if not made:
             self.status.config(text=tr("mask.apply_nothing"))
@@ -293,7 +288,7 @@ class MaskPanel:
         self.push_undo(name=tr("mask.apply_undo"))
         out, picked = [], []
         for i, sh in enumerate(self.shapes):
-            if i in made:  # (before the mask: its dashed line and border notes stay on top)
+            if i in made:  # placed before the mask: its dashed line and border notes stay on top
                 picked += range(len(out), len(out) + len(made[i]))
                 out += made[i]
             out.append(sh)
@@ -304,7 +299,7 @@ class MaskPanel:
                                    notes=trn("n.notes", count, n=count)))
 
     def track_slots_in(self, got):
-        """For passengers.carried: shape o -> {its track: the slot its notes have in got}, by start + key."""
+        """Maps shape o -> {track: slot} in got, for passengers.carried."""
         def slots_of(o):
             mine = got[got[:, 5] == o]
             notes, tracks = self.notes_tracks(self.shapes[o])
@@ -312,12 +307,9 @@ class MaskPanel:
         return slots_of
 
     def copied(self, got, picture, multi=None, slots_of=None):
-        """Shown rows (rendered's columns) -> one "Masked notes" shape, or None. Each note keeps its colour: copied
-        from a picture = its channel slot for good, painted in the picture's colours; in Multi channel its slot while
-        it stays where it's made (on the shapes it came from, which would push it onto other channels), moved away =
-        channels like any shape; in Single channel the shape it came from (Multi channel later: one colour each).
-        Copied from a sustained shape: its overlaps kept (user: sounds as the preview). multi: as in Multi channel
-        (None = the project's mode)."""
+        """Shown rows -> one "Masked notes" shape or None. Multi channel keeps slots only while the copy stays put
+        (moved: channels like any shape; kept: would push notes onto other channels). multi=None = project mode.
+        Sustained overlaps kept (user)."""
         if not len(got):
             return None
         if multi is None:
@@ -326,9 +318,9 @@ class MaskPanel:
         track = got[:, 4] if picture or multi else np.unique(owners, return_inverse=True)[1].ravel()
         rows = np.column_stack([got[:, 0], got[:, 1] - got[:, 0], got[:, 2], got[:, 3], track])
         new = {**SHAPE_DEFAULTS, **self.defaults, **notes_shape(rows, self.ppq, tr("mask.applied")), "made": "mask"}
-        new.pop("cycle", None)  # (Colours for new shapes: not on it, the notes keep the colours they had)
+        new.pop("cycle", None)  # the notes keep their own colours
         new.pop("sustain", None)
-        if picture or multi:  # (its slots keep the channels they have now, whatever comes in later: hunt)
+        if picture or multi:  # slots keep their channels, whatever comes in later
             new["slots10"] = bool(self.picture_use10)
         if picture:
             new["own_slots"] = True
@@ -338,17 +330,17 @@ class MaskPanel:
         if any(sustain_on(self.shapes[o]) for o in np.unique(owners).tolist()):
             new["held"] = True
         if any(keeps_laps(self.shapes[o]) for o in np.unique(owners).tolist()):
-            new["paste_laps"] = True  # (a Domino paste's overlaps stay as in the preview, Multi too: overlap hunt 11-08)
+            new["paste_laps"] = True  # Domino paste overlaps stay as in the preview, Multi too.
         sh = clean_shape(new)
         if multi and not picture:
             sh["own_slots"] = [float(v) for v in sh["pts"][0]]
-            cc = carried(self.shapes, slots_of or self.track_slots_in(got), got, self.ppq)  # (pasted notes' CCs too)
+            cc = carried(self.shapes, slots_of or self.track_slots_in(got), got, self.ppq)
             if cc:
                 sh["cc"] = cc
         return sh
 
     def can_combine(self):
-        """Right-click Combine masks: 2 or more masks selected, not all already one group."""
+        """Right-click Combine masks: 2+ masks picked, not already one group."""
         masks = self.mask_indices()
         if len(masks) < 2:
             return False
@@ -360,9 +352,8 @@ class MaskPanel:
         return any(len(unit_of(units, i)) > 1 for i in self.mask_indices())
 
     def combine_masks(self):
-        """Combine masks (right-click): the selected masks become one group, worked out together in the list's order,
-        each by its Mode (user). Picked masks of one group already: the rest join it (its colour kept); else a new
-        group, its line colour the first one no group it overlaps uses (user)."""
+        """Picked masks become one group, in list order, each by its Mode (user). Joins the picks' group if they share
+        one (its colour kept); else a new group in the first colour no overlapping group uses (user)."""
         if not self.can_combine():
             return
         self.commit_typing()
@@ -385,7 +376,7 @@ class MaskPanel:
         self.status.config(text=tr("mask.combine_done", n=len(unit_of(mask_units(self.shapes), masks[0]))))
 
     def separate_masks(self):
-        """Separate masks (right-click): the selected masks leave their groups, each on its own again."""
+        """Right-click: picked masks leave their groups."""
         if not self.can_separate():
             return
         self.commit_typing()

@@ -17,14 +17,14 @@ import numpy as np
 
 from files.speed import compiled
 
-SAMPLES = 8  # lines across each key row: a row counts where the shrunk inside touches it anywhere (like the inside)
-GRID = 160  # the preview's grid: this many cells across the shape's longer side
-BLOCK = 24  # the grid is worked out in blocks this many points across
+SAMPLES = 8  # lines per key row; a row counts if the inside touches it anywhere
+GRID = 160  # cells across the longer side
+BLOCK = 24  # grid points per block side
 _fields = {}
 
 
 def segments(polys):
-    """The loops' edges as (ax, ay, bx, by) arrays (beats, keys)."""
+    """Loops -> edges (ax, ay, bx, by) in beats / keys."""
     parts = [np.asarray(p, float).reshape(-1, 2) for p in polys]
     parts = [p for p in parts if len(p) > 1]
     if not parts:
@@ -33,43 +33,42 @@ def segments(polys):
 
 
 def proportion(polys):
-    """Beats per key that make the shape as wide as it's tall (1 when it's flat)."""
+    """Beats per key that make the shape square (1 when flat)."""
     pts = np.concatenate([np.asarray(p, float).reshape(-1, 2) for p in polys if len(p)])
     w, h = np.ptp(pts[:, 0]), np.ptp(pts[:, 1])
     return w / h if w > 0 and h > 0 else 1.0
 
 
 def warp(seg, view):
-    """Edges (ax, ay, bx, by in beats / keys) as they are in the view (a, c)."""
+    """Edges -> their positions in view (a, c)."""
     a, c = view
     seg = np.asarray(seg, float).reshape(-1, 4)
     return np.column_stack([seg[:, 0] + a * seg[:, 1], seg[:, 1] * c, seg[:, 2] + a * seg[:, 3], seg[:, 3] * c])
 
 
 def near_lines(seg, ys, r, view):
-    """near_rows for the lines at these keys ys, edges seg and stretches in beats / keys."""
+    """Stretches in beats near the lines at keys ys."""
     a, c = view
     near = near_rows(warp(seg, view), [y * c for y in ys], r)
     return [[[lo - a * y, hi - a * y] for lo, hi in spans] for spans, y in zip(near, ys)]
 
 
 def crossings(seg, y):
-    """Where the edges cross the line at height y, in order."""
+    """Sorted x where the edges cross height y."""
     ay, by = seg[:, 1], seg[:, 3]
     s = seg[(ay <= y) != (by <= y)]
     return np.sort(s[:, 0] + (s[:, 2] - s[:, 0]) * (y - s[:, 1]) / (s[:, 3] - s[:, 1]))
 
 
 def crossings_all(seg, ys):
-    """crossings(seg, y) for each y in ys, all at once: the same numbers (each edge only meets the lines between
-    its ends: one line at a time looked at every edge, most of an Even band's time once its loops were compiled)."""
+    """crossings() for each y in ys at once; each edge only meets the lines between its ends (speed)."""
     ys = np.asarray(ys, float)
     out = [np.zeros(0) for _ in range(len(ys))]
     if not len(seg) or not len(ys):
         return out
     order = np.argsort(ys, kind="stable")
     sy = ys[order]
-    lo, hi = np.minimum(seg[:, 1], seg[:, 3]), np.maximum(seg[:, 1], seg[:, 3])  # (crossed: lo <= y < hi)
+    lo, hi = np.minimum(seg[:, 1], seg[:, 3]), np.maximum(seg[:, 1], seg[:, 3])  # crossed when lo <= y < hi
     first = np.searchsorted(sy, lo, "left")
     n = np.maximum(np.searchsorted(sy, hi, "left") - first, 0)
     if not n.sum():
@@ -87,8 +86,7 @@ def crossings_all(seg, ys):
 
 
 def walled_pieces(x, y, walled, view):
-    """Which pieces between the crossings x (on the line at height y, in the view) are filled (walled =
-    custom.fill_test, in beats / keys)."""
+    """Which pieces between crossings x at height y are filled (walled: custom.fill_test)."""
     if len(x) < 2:
         return np.zeros(0, bool)
     a, b = x[:-1], x[1:]
@@ -98,8 +96,7 @@ def walled_pieces(x, y, walled, view):
 
 
 def inside_at(seg, y, walled=None, view=(0.0, 1.0), x=None):
-    """Where the line at height y (seg and y in the view) is inside: even-odd, or with walled (custom.fill_test)
-    every piece it fills. [(a, b)] sorted, merged. x: its crossings when already known (crossings_all)."""
+    """Spans [(a, b)] inside at height y, sorted and merged; x: crossings if already known."""
     x = crossings(seg, y) if x is None else x
     if walled is None:
         return merge(list(zip(x[0::2].tolist(), x[1::2].tolist())))
@@ -118,33 +115,30 @@ def merge(spans):
 
 
 def near_rows(seg, ys, r):
-    """For each height y in ys (in order, all in the shape's proportions): the stretches of the line at y closer
-    than r to an edge, [(a, b)] merged; each edge's round-ended band crosses it in one stretch. Only the lines each
-    edge reaches are worked out (every edge with every line was most of an outline gate step's time; that plain way is kept in
-    dev/tests/many_notes.py to check against)."""
+    """Stretches [(a, b)] of each line y in ys closer than r to an edge, sorted and merged."""
     ys = np.asarray(ys, float)
     out = [[] for _ in range(len(ys))]
     if not len(seg) or not len(ys):
         return out
     s_lo, s_hi = np.minimum(seg[:, 1], seg[:, 3]) - r, np.maximum(seg[:, 1], seg[:, 3]) + r
-    first = np.searchsorted(ys, s_lo, "right")  # (lines strictly inside lo .. hi)
+    first = np.searchsorted(ys, s_lo, "right")  # lines strictly between lo and hi
     n = np.maximum(np.searchsorted(ys, s_hi, "left") - first, 0)
     fast = compiled("band_rows")
-    if fast is not None and n.sum():  # (the same, as a compiled loop: files/fastloops.py)
+    if fast is not None and n.sum():  # compiled loop, same result (files/fastloops.py)
         total = int(n.sum())
         ax, ay, bx, by = (np.ascontiguousarray(seg[:, i], float) for i in range(4))
         rows, los, his = np.empty(total, np.int64), np.empty(total), np.empty(total)
         m = fast.band_rows(ax, ay, bx, by, np.hypot(bx - ax, by - ay), np.ascontiguousarray(ys),
                            first.astype(np.int64), n.astype(np.int64), float(r), rows, los, his)
         return _by_line(out, rows[:m], los[:m], his[:m])
-    e = np.repeat(np.arange(len(seg)), n)  # (only here: the compiled loop above doesn't need it, 60 ms a big band)
+    e = np.repeat(np.arange(len(seg)), n)
     row = np.repeat(first, n) + np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n)
     if not len(e):
         return out
     y = ys[row]
     ax, ay, bx, by = (seg[e, i] for i in range(4))
     lo, hi = np.full(len(e), np.inf), np.full(len(e), -np.inf)
-    for px, py in ((ax, ay), (bx, by)):  # the round ends
+    for px, py in ((ax, ay), (bx, by)):  # round ends
         d = r * r - (y - py) ** 2
         w = np.sqrt(np.maximum(d, 0))
         lo = np.where(d > 0, np.minimum(lo, px - w), lo)
@@ -172,8 +166,7 @@ def near_rows(seg, ys, r):
     row, lo, hi = row[got], lo[got], hi[got]
     order = np.lexsort((hi, lo, row))
     row, lo, hi = row[order], lo[order], hi[order]
-    # merged like merge, line by line (touching ones join: a stretch starting at or before the furthest end so far
-    # goes on the one before; a Python loop over every stretch was most of a deep Nested Even band's time)
+    # touching stretches join, line by line (speed)
     cuts = np.r_[0, np.flatnonzero(row[1:] != row[:-1]) + 1, len(row)]
     for s, e in zip(cuts[:-1].tolist(), cuts[1:].tolist()):
         a, b = lo[s:e], hi[s:e]
@@ -184,7 +177,7 @@ def near_rows(seg, ys, r):
 
 
 def _by_line(out, row, lo, hi):
-    """Joined stretches in line order (row, lo, hi) put into out, a list per line."""
+    """Puts stretches (row, lo, hi), in row order, into out: a list per line."""
     if not len(row):
         return out
     cuts = np.r_[0, np.flatnonzero(row[1:] != row[:-1]) + 1, len(row)]
@@ -194,17 +187,16 @@ def _by_line(out, row, lo, hi):
 
 
 def minus(spans, cuts):
-    """spans with the cuts taken out. Both sorted + merged (inside_at, near_rows), so each span only looks at the
-    cuts from the first one still reaching it up to the first past its end (every span with every cut grew with
-    the square: a 400-letter text line with an outline gate took 1.2 s)."""
+    """spans minus cuts; both sorted and merged, each span checks only the cuts that reach it (all pairs: 1.2 s on a
+    400-letter text)"""
     out = []
     k, n = 0, len(cuts)
     for a, b in spans:
-        while k < n and cuts[k][1] <= a:  # (left of this span, so of every later one too)
+        while k < n and cuts[k][1] <= a:  # left of this span, and of every later one
             k += 1
         for j in range(k, n):
             c, d = cuts[j]
-            if c >= b:  # (and every later cut)
+            if c >= b:
                 break
             if d <= a:
                 continue
@@ -219,7 +211,7 @@ def minus(spans, cuts):
 
 
 def both(spans, keep):
-    """Where spans and keep (both sorted, not overlapping) overlap: [(a, b)], each end one of theirs."""
+    """Overlaps of spans and keep (both sorted, not overlapping): [(a, b)]."""
     out, k = [], 0
     for a, b in spans:
         while k < len(keep) and keep[k][1] <= a:
@@ -234,12 +226,9 @@ def both(spans, keep):
 
 
 def inner_rows(polys, walled, keys, r, ppq, view=None, memo=None):
-    """The shrunk inside on each of these key rows as (start, end, key) ticks; r in beats. walled: see inside_at.
-    view: the one the shape was drawn in (custom.drawn_view; None: as wide as it's tall, proportion).
-    memo: a dict shared by the steps of one shape shrunk deeper and deeper (Nested Even band): each line's inside
-    is worked out once, and a step at least as deep as the one before keeps only what that one kept, so lines it
-    left empty are skipped and edges that can't reach what it kept are left out (the same numbers: a band only
-    grows with r, also as rounded; 28 steps on a patterned polygon redid everything 28 times, heavy sweep 11-16)."""
+    """The shrunk inside on each key row as (start, end, key) ticks; r in beats. walled: see inside_at. view:
+    custom.drawn_view; None = square (proportion) memo: dict shared by the steps of one shape shrunk deeper; reuses what
+    the step before kept"""
     va, vc = view = view or (0.0, proportion(polys))
     memo = {} if memo is None else memo
     seg = memo.get("seg")
@@ -247,8 +236,8 @@ def inner_rows(polys, walled, keys, r, ppq, view=None, memo=None):
         seg = memo["seg"] = warp(segments(polys), view)
     keys = list(keys)
     ys = [(q - 0.5 + (j + 0.5) / SAMPLES) * vc for q in keys for j in range(SAMPLES)]
-    prev = memo.get("kept") if memo.get("r", np.inf) <= r else None  # (y -> what the step before kept there)
-    live = [y for y in ys if prev.get(y)] if prev is not None else ys  # (a line prev lacks was empty before it)
+    prev = memo.get("kept") if memo.get("r", np.inf) <= r else None  # y -> what the step before kept there
+    live = [y for y in ys if prev.get(y)] if prev is not None else ys  # lines the step before left empty are skipped
     inside = memo.setdefault("inside", {})
     new = [y for y in live if y not in inside]
     for y, x in zip(new, crossings_all(seg, new)):
@@ -257,7 +246,7 @@ def inner_rows(polys, walled, keys, r, ppq, view=None, memo=None):
     if prev is not None and live and len(seg):
         xa = min(prev[y][0][0] for y in live)
         xb = max(prev[y][-1][1] for y in live)
-        reach = r * (1 + 1e-9) + 1e-9  # (an edge's band reaches at most r past its ends, plus rounding)
+        reach = r * (1 + 1e-9) + 1e-9  # an edge's band reaches r past its ends (plus rounding)
         lo_x, hi_x = np.minimum(seg[:, 0], seg[:, 2]), np.maximum(seg[:, 0], seg[:, 2])
         lo_y, hi_y = np.minimum(seg[:, 1], seg[:, 3]), np.maximum(seg[:, 1], seg[:, 3])
         near_seg = seg[(lo_x - reach <= xb) & (hi_x + reach >= xa) & (lo_y - reach <= live[-1])
@@ -266,15 +255,15 @@ def inner_rows(polys, walled, keys, r, ppq, view=None, memo=None):
     kept = {}
     for k, y in enumerate(live):
         got = minus(inside[y], near[k])
-        kept[y] = got if prev is None else both(got, prev[y])  # (got lies inside prev[y] already: kept as is,
-        # only the stretches the left-out edges would have cut away outside it are dropped)
+        kept[y] = got if prev is None else both(got, prev[y])  # clipped to what the step before kept (the left-out
+        # edges could only cut outside it)
     memo["kept"], memo["r"] = kept, r
     out = []
     for n, q in enumerate(keys):
         got = []
         for j in range(SAMPLES):
             y = ys[n * SAMPLES + j]
-            shift = va * y / vc  # (the view's line back in beats)
+            shift = va * y / vc  # view line back in beats
             got += [(s - shift, e - shift) for s, e in kept.get(y, ())]
         for a, b in merge(got):
             s = math.floor(a * ppq + 0.5)
@@ -285,10 +274,9 @@ def inner_rows(polys, walled, keys, r, ppq, view=None, memo=None):
 
 
 def band_all_rows(polys, walled, keys, rs, ppq, view):
-    """inner_rows with one memo for each depth in rs (rising, > 0) on these keys, a deeper one only on the keys the
-    one before had notes on (Nested Even band's steps: nested.band_steps), all at once in a compiled loop
-    (fastloops.band_all; 480 steps on a tall patterned shape took 18 s): the very same rows, a list per depth.
-    None = no compiled loop (inner_rows step by step then)."""
+    """inner_rows for each depth in rs (rising, > 0), all at once in a compiled loop (files/fastloops.py), the same rows
+    as inner_rows; a list of rows per depth. Deeper steps only on keys the one before had notes on. None = no compiled
+    loop."""
     fast = compiled("band_all")
     if fast is None:
         return None
@@ -311,10 +299,7 @@ def band_all_rows(polys, walled, keys, rs, ppq, view):
 
 
 def _could_be_nearest(seg, x0, x1, y0, y1):
-    """The edges that can be the nearest one to some spot in the box x0..x1, y0..y1: an edge whose box is further
-    from the whole box than the nearest edge is from the box's middle plus half its diagonal can't be (so the
-    distances come out exactly the same, edges far away left out: a patterned polygon's thousands of little edges
-    made every block look at all of them, 1.6 s a change)."""
+    """Edges that can be nearest to some spot in the box x0..x1, y0..y1; the rest are left out (same distances)."""
     if len(seg) < 64:
         return seg
     ax, ay, bx, by = seg[:, 0], seg[:, 1], seg[:, 2], seg[:, 3]
@@ -328,10 +313,8 @@ def _could_be_nearest(seg, x0, x1, y0, y1):
 
 
 def field(polys, walled, reach, view=None):
-    """The distance to the outline on a grid over the shape (in the view, see inner_rows), minus outside: (x0, y0,
-    step, values[row, column], view). Only distances up to `reach` are exact (further ones count as 2 x reach), so
-    each block of the grid looks only at the edges near it. Remembered (the same for every outline gate tried up
-    to reach). walled: see inside_at."""
+    """Signed distances to the outline on a grid over the shape, minus outside: (x0, y0, step, values[row, column],
+    view). Exact up to reach; remembered per shape, walled mode and reach."""
     key = (repr(polys), getattr(walled, "mode", None), reach, view)
     got = _fields.get(key)
     if got is not None:
@@ -349,11 +332,10 @@ def field(polys, walled, reach, view=None):
 
 
 def distances(seg, xs, ys, reach):
-    """Each grid spot's distance to the nearest of the segments (rows = ys, columns = xs, both rising), exact up to
-    `reach` (further ones count as 2 x reach): each block of the grid looks only at the segments near it."""
+    """Distance from each grid spot to the nearest segment, exact up to reach (rows = ys, columns = xs)."""
     dist = np.full((len(ys), len(xs)), 2.0 * reach)
     fast = compiled("field_dist")
-    if fast is not None:  # (the same, as a compiled loop: files/fastloops.py)
+    if fast is not None:  # compiled loop, same result (files/fastloops.py)
         fast.field_dist(*(np.ascontiguousarray(seg[:, i], float) for i in range(4)), np.ascontiguousarray(xs, float),
                         np.ascontiguousarray(ys, float), float(reach), BLOCK, dist)
         return dist
@@ -379,36 +361,36 @@ def distances(seg, xs, ys, reach):
 
 
 def _field_end(key, seg, xs, ys, step, dist, walled, view):
-    """field's inside / outside signs on the distances, remembered under key."""
+    """Puts inside / outside signs on the distances; caches under key."""
     inside = np.zeros(dist.shape, bool)
-    for j, (y, xc) in enumerate(zip(ys, crossings_all(seg, ys))):  # a grid row at a time: the edges it crosses,
-        # then how many lie left of each spot
+    for j, (y, xc) in enumerate(zip(ys, crossings_all(seg, ys))):
+        # odd count to the left = inside
         if not len(xc):
             continue
         at = np.searchsorted(xc, xs)
         if walled is None:
             inside[j] = at % 2 == 1
-        else:  # (the piece each spot is in: walled in or not)
+        else:  # piece each spot is in: walled or not
             inside[j] = np.concatenate([[False], walled_pieces(xc, y, walled, view), [False]])[at]
     got = _fields[key] = (xs[0], ys[0], step, np.where(inside, dist, -dist), view)
     return got
 
 
 def inner_lines(polys, walled, r, view=None):
-    """The shrunk inside's outline for the preview: straight pieces (b0, k0, b1, k1, bi, ki) in beats / keys,
-    (bi, ki) a spot on its inner side."""
+    """Outline pieces (b0, k0, b1, k1, bi, ki) of the shrunk inside, in beats / keys; (bi, ki): a spot on its inner
+    side."""
     x0, y0, step, f, (va, vc) = field(polys, walled, 2.0 ** math.ceil(math.log2(max(r, 1e-6) * 1.25)), view)
     on = f >= r
     pieces = []
-    # where the level is crossed on each grid line, by the values on either side
+    # fraction along each grid edge where the level r is crossed
     with np.errstate(divide="ignore", invalid="ignore"):
         th = (r - f[:, :-1]) / (f[:, 1:] - f[:, :-1])
         tv = (r - f[:-1, :]) / (f[1:, :] - f[:-1, :])
-    hx = np.where(on[:, :-1] != on[:, 1:], th, np.nan)  # across: (row, column) -> fraction to the right
-    vy = np.where(on[:-1, :] != on[1:, :], tv, np.nan)  # up: (row, column) -> fraction up
+    hx = np.where(on[:, :-1] != on[:, 1:], th, np.nan)  # across: fraction to the right
+    vy = np.where(on[:-1, :] != on[1:, :], tv, np.nan)  # up: fraction up
     ny, nx = f.shape
     j, i = np.meshgrid(np.arange(ny - 1), np.arange(nx - 1), indexing="ij")
-    # each cell's crossings: bottom, right, top, left (x, y in grid steps)
+    # cell's crossings: bottom, right, top, left (grid steps)
     cand = np.stack([
         np.stack([i + hx[:-1, :], j + 0.0 * hx[:-1, :]], -1),
         np.stack([i + 1 + 0.0 * vy[:, 1:], j + vy[:, 1:]], -1),
@@ -416,7 +398,7 @@ def inner_lines(polys, walled, r, view=None):
         np.stack([i + 0.0 * vy[:, :-1], j + vy[:, :-1]], -1)], 2)
     ok = ~np.isnan(cand).any(-1)
     cand, ok = cand.reshape(-1, 4, 2), ok.reshape(-1, 4)
-    # the middle of each cell's corners that are inside the shrunk shape: which side of the piece is in
+    # middle of the inside corners: which side is inside
     corners = np.stack([on[:-1, :-1], on[:-1, 1:], on[1:, 1:], on[1:, :-1]], -1).reshape(-1, 4)
     cx = np.array([0, 1, 1, 0])[None, :]
     cy = np.array([0, 0, 1, 1])[None, :]
@@ -436,7 +418,7 @@ def inner_lines(polys, walled, r, view=None):
         return np.zeros((0, 6))
     s = np.concatenate(pieces)
     out = []
-    for i in (0, 2, 4):  # (back from the view: keys = y / c, beats = x - a keys)
+    for i in (0, 2, 4):  # view back to beats / keys
         p = (y0 + s[:, i + 1] * step) / vc
         out += [x0 + s[:, i] * step - va * p, p]
     return np.column_stack(out)

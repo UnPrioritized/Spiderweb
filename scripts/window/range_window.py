@@ -22,7 +22,7 @@ from notes.even_steps import range_restored, stores_snap
 from notes.funnel import funnel_gates, funnel_range
 from notes.gaterange import (DIRS, ENDS, STRAIGHT, clean_range, ends_of, exact_ok, few_steps, gate_steps, halved,
                              steps_to, with_ends, y_gate)
-from window.widgets import help_page  # (THE CONTROL SCHEME)
+from window.widgets import help_page
 from window import big_ask, look
 from window.default_pin import DefaultPin
 from window.panel_funnel import GATE_STEPS
@@ -37,18 +37,18 @@ def _power(k):
 PRESETS = [("range_window.straight", STRAIGHT), ("range_window.short_longer", _power(2)),
            ("range_window.long_longer", _power(0.5)), ("range_window.hill", [[0, 0], [0.5, 1], [1, 0]]),
            ("range_window.valley", [[0, 1], [0.5, 0], [1, 1]])]
-OFF_COLOR = look.CHART_OFF  # the graph while the Range is off
-BAR, BAR_HOT, NONE = look.RANGE_BAR, look.RANGE_BAR_HOT, look.RANGE_NONE  # notes per gate: bars, the one pointed at, gates with none
-BAR_PX = 3  # bars at least this wide: more gates than fit share a bar
+OFF_COLOR = look.CHART_OFF
+BAR, BAR_HOT, NONE = look.RANGE_BAR, look.RANGE_BAR_HOT, look.RANGE_NONE
+BAR_PX = 3  # bars min width (px); narrower gates share a bar
 
 
 class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
-    notes_pass = True  # (its clicks / drags don't wait for notes made in the background: notes_wait.pass_window)
-    KEY = "range"  # (its section in shape-defaults.ini; funnels: FunnelRangeGraph)
+    notes_pass = True  # clicks and drags don't wait for background notes (notes_wait)
+    KEY = "range"  # section name in shape-defaults.ini
     ATTR = "range_graph"
 
     # ---- the user's own default ("use as default" pin, window/default_pin.py): the Range a shape without one starts
-    # with (To in ticks as shown, across, ends, changes, rows, graph; From = the shape's own gate, never in it)
+    # saved: To in beats (shown as ticks), across, ends, changes, rows, graph; never From (the shape's own gate)
 
     @classmethod
     def clean_saved(cls, v):
@@ -73,8 +73,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         self.take_typing()
         return json.loads(json.dumps(self.memo[0])) if self.on_var.get() else None
 
-    # (no program_own: the program's own To is 4 times EACH shape's gate, a saved To is a fixed amount for every
-    # shape, so even an untouched save is a real default; hunt)
+    # a saved To is one fixed amount for all shapes, so even an untouched save is a real default
 
     @classmethod
     def describe_default(cls, v, ppq):
@@ -102,35 +101,33 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         self.resizable(False, False)
         s = self.s = app.scale
         self.w, self.h, self.cw = int(440 * s), int(220 * s), int(300 * s)
-        self.ml, self.mb = chart_edges(s, (trn("n.ticks", 99999, n=99999),), 56, 22)  # (wider fonts: room)
+        self.ml, self.mb = chart_edges(s, (trn("n.ticks", 99999, n=99999),), 56, 22)  # room for wider fonts
         self.mr, self.mt = int(12 * s), int(10 * s)
-        self.chart_left = chart_edges(s, ("99999999",), 40, 0)[0]  # (the chart's note counts)
+        self.chart_left = chart_edges(s, ("99999999",), 40, 0)[0]  # room for the chart's note counts
         self.tgts = tgts or app.custom_targets()
-        # funnels (or the settings for new ones): from the line start to the wall, so no Across / rows / Fit; they
-        # can follow the curve
+        # funnels, and the settings for new ones: no Across, rows or Fit; they can follow the curve
         self.funnel = self.tgts[0] is app.funnel_defaults or self.tgts[0].get("kind") == "funnel"
         self.before = json.dumps(app.shapes)
-        self.old = [json.loads(json.dumps(t)) for t in self.tgts]  # (whole: a sliced piece whose Range changes
-        # becomes a shape of its own, sliced.moved_by; Cancel gives it back as a piece)
-        # each shape's range, kept while it's switched off so switching on brings it back (sh["range_kept"] while
-        # it's off; new: 4 times the gate; a funnel's in steps, as its gate first changed)
+        self.old = [json.loads(json.dumps(t)) for t in self.tgts]  # saved for Cancel; a sliced piece whose Range
+        # changes becomes its own shape
+        # kept while off, so switching on brings it back; new: 4 times the gate; funnels: in steps
         clean = funnel_range if self.funnel else clean_range
-        mine = self.saved_default()  # (shapes without one start from the user's own default, the pin)
+        mine = self.saved_default()  # shapes without one start from the user's own default
         self.memo = [clean(json.loads(json.dumps(t.get("range") or t.get("range_kept") or mine or
                                                  {"to": t["gate"] * 4, "graph": STRAIGHT, "dir": "time",
                                                   "halves": self.funnel, "exact": not self.funnel})))
                      for t in self.tgts]
-        for i, t in enumerate(self.tgts[1:], 1):  # (shapes without a Range on take the one shown: the first's)
+        for i, t in enumerate(self.tgts[1:], 1):  # shapes without a Range take the first one's
             if not t.get("range"):
                 self.memo[i] = json.loads(json.dumps(self.memo[0]))
-        # Even steps on a shape (user 2026-11-17): every direction works; by keys its sides stay straight or
-        # bend with the gates (the "even" dropdown), "Each key row by itself" is off (each row whole cut squares)
+        # Even steps (user 2026-11-17): every direction works; by keys the sides stay straight or bend with the gates;
+        # each key row alone is off (rows stay whole, cut square)
         self.even = not self.funnel and any(even_on(t) for t in self.tgts)
         self.dirs = DIRS
         self.closed = False
         self.drag, self.hover, self.bar_hover, self.counts = None, None, None, None
-        self.held, self.drag_from = False, None  # (a drag's graph that would make too many notes: not used yet)
-        # notes already said yes to: what the shapes make now (asked again only past that and the usual limit)
+        self.held, self.drag_from = False, None  # a drag that would make too many notes: not used yet
+        # notes already said yes to; asked again only past that and the usual limit
         self.big_ok = sum(app.note_count(t) or 0 for t in self.tgts if self.placed(t))
         box = ttk.Frame(self, padding=8)
         box.pack(fill="both", expand=True)
@@ -147,12 +144,13 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
             var = self.gate_vars[key] = tk.StringVar()
             e = self.gate_boxes[key] = ttk.Entry(row, textvariable=var, width=7)
             e.pack(side="left", padx=4)
-            e.bind("<Return>", lambda ev, k=key: (self.on_gate(k), "break")[1])  # (not OK: the window stays)
+            e.bind("<Return>", lambda ev, k=key: (self.on_gate(k), "break")[1])  # Enter applies and the window stays
+            # open
             e.bind("<FocusOut>", lambda ev, k=key: self.on_gate(k))
             Scrub(app, [(e, var, lambda k=key: self.on_gate(k))], GATE_STEPS, 1, 10 ** 7, label=lb)
             for w in (lb, e):
                 Tooltip(w, tr(f"range_window.{key}_tip"))
-        # (between From's box and To: drags both, gap kept)
+        # drags both boxes, keeping the gap
         pair_grip(app, row, [(self.gate_boxes[k], self.gate_vars[k], lambda k=k: self.on_gate(k)) for k in ("from", "to")],
                   GATE_STEPS, 1, 10 ** 7).pack(side="left", after=self.gate_boxes["from"])
         unit_word(ttk.Label(row, foreground=look.HINT), self.gate_vars["to"], "unit.ticks", "unit.tick").pack(
@@ -165,9 +163,9 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         self.dir_box.pack(side="left", padx=4)
         self.dir_box.bind("<<ComboboxSelected>>", lambda e: self.change("dir", self.dirs[self.dir_box.current()]))
         Tooltip(self.dir_box, tr("range_window.dir_tip"))
-        if self.funnel:  # (always from the line start to the wall)
+        if self.funnel:  # funnels always run line start to wall, so the row is hidden
             row.pack_forget()
-        # Smooth / Steps (every shape), Evenly / With the curve (funnels only, greyed for others)
+        # Smooth / Steps: all shapes; Evenly / With the curve: funnels only (greyed otherwise)
         self.choice_vars, self.choice_btns = {}, {}
         for key, choices in (("halves", (("smooth", False), ("steps", True))),
                              ("follow", (("evenly", "time"), ("with_curve", "curve")))):
@@ -196,7 +194,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         self.ends_box.pack(side="left", padx=4)
         self.ends_box.bind("<<ComboboxSelected>>", lambda e: self.change_ends(ENDS[self.ends_box.current()]))
         Tooltip(self.ends_box, tr("range_window.ends_tip"))
-        even_row = ttk.Frame(box)  # (Even steps shapes, by keys: straight sides or bent with the gates)
+        even_row = ttk.Frame(box)  # Even steps, by keys: sides straight or bent with the gates
         ttk.Label(even_row, text=tr("range_window.even")).pack(side="left")
         self.even_box = ttk.Combobox(even_row, values=[tr("range_window.even_straight"), tr("range_window.even_bend")],
                                      state="readonly", width=24)
@@ -242,17 +240,18 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         cv.bind("<Motion>", self.on_hover)
         cv.bind("<Leave>", lambda e: self.on_hover(None))
         self.bind("<Escape>", lambda e: self.cancel())
-        help_page(self, self.app, "funnel" if self.KEY == "funnel_range" else "fill")  # (THE CONTROL SCHEME: F1 = this window's page)
+        help_page(self, self.app, "funnel" if self.KEY == "funnel_range" else "fill")  # F1 opens this window's help
+        # page
         self.bind("<Return>", lambda e: self.ok())
         self.protocol("WM_DELETE_WINDOW", self.cancel)
-        if not self.fits():  # (on at once, unless that's too many notes for the user)
+        if not self.fits():  # on at once, unless that's too many notes for the user
             self.on_var.set(False)
         self.store()
         self.hist = LocalUndo(self, self.state, self.put_state)
         self.update_idletasks()
         self.geometry(f"+{app.winfo_rootx() + 120}+{app.winfo_rooty() + 120}")
         remember_place(self, "range")
-        self.grab_set()  # (the shapes it works on stay picked while it's open)
+        self.grab_set()  # the shapes stay picked while it's open
         self.focus_set()
 
     # ---- the shapes
@@ -262,11 +261,11 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         return self.memo[0]["graph"]
 
     def placed(self, t):
-        """Not the settings for new shapes."""
+        """Whether t is a shape, not the new-shape or new-funnel settings."""
         return t is not self.app.custom_defaults and t is not self.app.funnel_defaults
 
     def gates(self):
-        """The first and second gate in ticks (the first target's)."""
+        """(From, To) in ticks, from the first shape."""
         return (max(1, math.floor(self.tgts[0]["gate"] * self.app.ppq + 0.5)),
                 max(1, math.floor(self.memo[0]["to"] * self.app.ppq + 0.5)))
 
@@ -282,23 +281,24 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         self.store()
 
     def store(self):
-        """Put the window's settings on the shapes and show them."""
+        """Write the settings to the shapes and redraw."""
         on = self.on_var.get()
         for t, m in zip(self.tgts, self.memo):
             before = dict(t)
             t.pop("range", None)
             t.pop("range_kept", None)
             t["range" if on else "range_kept"] = json.loads(json.dumps(m))
-            if self.even and self.placed(t) and even_on(t) and stores_snap(t):  # (Even steps: stored for
-                t["pts"], t["strokes"], free = range_restored(before, t, self.app.ppq)  # the new Range)
+            if self.even and self.placed(t) and even_on(t) and stores_snap(t):  # Even steps: their points are rebuilt
+            # for the new Range
+                t["pts"], t["strokes"], free = range_restored(before, t, self.app.ppq)
                 if free:
                     t["even_free"] = free
-        if not self.editing_default:  # (a stand-in shape: nothing in the main window changes)
+        if not self.editing_default:  # a stand-in (editing default): main window untouched
             self.app.shapes_changed()
-            self.app.sync_panel()  # (the panel's Range-on rows while the window is open, hunt 2026-11-17)
+            self.app.sync_panel()  # keeps the panel's Range-on rows in step
         self.count = sum(self.app.note_count(t) or 0 for t in self.tgts if self.placed(t))
 
-        def counted():  # (the chart from notes made in the background when not remembered: App.notes_soon)
+        def counted():  # the chart fills in when background notes are ready (App.notes_soon)
             if not self.winfo_exists():
                 return
             self.counts = self.spread()
@@ -309,7 +309,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         self.app.notes_soon(self.spread_shapes(), counted, "range")
 
     def spread_shapes(self):
-        """The shapes whose notes spread reads (notes_of)."""
+        """Shapes the spread counts; none while the Range is off."""
         if not self.on_var.get():
             return []
         out = []
@@ -325,7 +325,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
 
     @staticmethod
     def bare(t):
-        """t as spread counts it: without Strum / Claw / Trim pages (they move notes, not their gates)."""
+        """t without Strum / Claw / Trim pages (they move notes, not gates)"""
         bare = {k: v for k, v in t.items() if k != "fx"}
         fx = [st for st in t.get("fx") or () if st["tool"] not in ("strum", "claw", "trim")]
         if any(st["tool"] == "chop" for st in fx):
@@ -333,9 +333,8 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         return bare
 
     def spread(self):
-        """How many notes get each gate from From to To (the first shape's; others' gates outside left out), or None
-        while the Range is off. Counted without Strum / Claw pages (they move notes, not their gates)."""
-        self.odd = 0  # (Exact: notes stretched / trimmed where the gates couldn't add up, for the info line)
+        """Notes per gate from From to To, or None while off; other shapes' gates outside that are left out."""
+        self.odd = 0  # Exact: notes stretched / trimmed where the gates don't fit; counted for the info line
         if not self.on_var.get():
             return None
         a, b = self.gates()
@@ -344,8 +343,8 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         for t in self.tgts:
             if not self.placed(t) or not t.get("range"):
                 continue
-            if self.funnel:  # (a funnel's notes come with their gates: funnel.py)
-                if t["fill"] == "spam":  # (a sliced piece: its own notes' lengths, the ones cut at its cut shorter)
+            if self.funnel:  # funnel notes come with their gates
+                if t["fill"] == "spam":  # a sliced piece: its own notes' lengths (the cut ones are shorter)
                     gates = funnel_gates(t, self.app.ppq) if not t.get("cut") else np.diff(
                         self.app.notes_of(t)[:, :2], axis=1).ravel()
                     j = (gates - a) * (1 if b >= a else -1)
@@ -358,7 +357,8 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
             if not len(notes):
                 continue
             r = t["range"]
-            if r.get("exact") and "fx" not in bare and exact_ok(r, a, b):  # (a Chop page cuts them shorter)
+            if r.get("exact") and "fx" not in bare and exact_ok(r, a, b):  # not with a Chop page, which cuts them
+            # shorter
                 real = notes[:, 1] - notes[:, 0]
                 self.odd += int(((real < min(a, b)) | (real > max(a, b))).sum())
             j = (range_gates(bare, notes, self.app.ppq) - a) * (1 if b >= a else -1)
@@ -366,8 +366,8 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         return out
 
     def fits(self, trial=None, ask=True):
-        """The picked shapes (trial: these instead, as they'd be) make few enough notes, or the user says go on
-        (the same question as a typed gate; asked again only for more notes than they already said yes to)."""
+        """True if the shapes (or the trial) make few enough notes, or the user says go on; asked again only past the
+        last okay."""
         if trial is None:
             on = self.on_var.get()
             trial = [dict({k: v for k, v in t.items() if k != "range"}, **({"range": m} if on else {}))
@@ -381,13 +381,13 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         return False
 
     def change(self, key, value=None, mark=True):
-        """key (to / dir / graph) set on every shape's range (None: only on / off changed). Too many notes: asked
-        first (while a point is dragged: when it's let go, the graph alone moves till then)."""
+        """Set key (to / dir / graph) on every shape's Range (None: only on / off). Too many notes: asked first; during
+        a drag only the graph moves."""
         old = json.loads(json.dumps(self.memo))
         if key:
             for m in self.memo:
                 m[key] = json.loads(json.dumps(value))
-                if key == "follow" and value != "curve":  # (saved only when it follows the curve)
+                if key == "follow" and value != "curve":  # saved only when it follows the curve
                     del m[key]
         if self.drag is not None and not self.fits(ask=False):
             self.held = True
@@ -404,7 +404,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
             self.hist.mark()
 
     def change_ends(self, ends):
-        """Ends picked: Leave as is / Stretch to the edges (sh["range"]["fit"]) / Exact (sh["range"]["exact"])."""
+        """Ends: leave, stretch (saved as "fit") or exact (saved as "exact")."""
         old = json.loads(json.dumps(self.memo))
         self.memo = [with_ends(m, ends) for m in self.memo]
         if not self.fits():
@@ -420,15 +420,15 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         on = self.on_var.get()
         a, b = self.gates()
         for key, beats in (("from", self.tgts[0]["gate"]), ("to", self.memo[0]["to"])):
-            self.gate_vars[key].set(fmt(gate_ticks(beats, self.app.ppq)))  # (whole ticks, as the notes use)
+            self.gate_vars[key].set(fmt(gate_ticks(beats, self.app.ppq)))  # whole ticks, as the notes use
             self.gate_boxes[key].config(style="TEntry", state="normal" if on else "disabled")
         self.dir_box.current(self.dirs.index(self.memo[0]["dir"]) if self.memo[0]["dir"] in self.dirs else 0)
         self.dir_box.config(state="readonly" if on else "disabled")
-        time = on and self.memo[0]["dir"] == "time"  # (each key row by itself: left to right only)
+        time = on and self.memo[0]["dir"] == "time"  # each key row alone: time direction only
         self.rows_var.set(self.memo[0]["rows"])
         self.even_box.current(1 if self.memo[0].get("even_bend") else 0)
-        self.even_box.config(state="readonly" if on else "disabled")  # (time too: user 2026-11-17, the curve)
-        time = time and not self.even  # (Even steps: every row whole cut squares, never its own graph)
+        self.even_box.config(state="readonly" if on else "disabled")  # Even box also in time (user 2026-11-17)
+        time = time and not self.even  # Even steps: no row graphs (rows stay whole, cut square)
         self.rows_check.config(state="normal" if time else "disabled")
         self.join_var.set(self.memo[0]["join"])
         self.join_check.config(state="normal" if time and self.memo[0]["rows"] else "disabled")
@@ -442,7 +442,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
                 btn.config(state="normal" if ok else "disabled")
         for btn in self.preset_btns:
             btn.config(state="normal" if on else "disabled")
-        # (QoL H: greyed controls say why)
+        # greyed controls say why
         off = tr("range_window.why_off")
         for w in (*self.gate_boxes.values(), self.dir_box, self.even_box, self.ends_box, *self.preset_btns,
                   *self.choice_btns["halves"]):
@@ -456,13 +456,13 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         self.info.config(text=tr("range_window.info", a=a, b=b) +
                          (trn("range_window.notes", self.count, n=self.count) if self.count else "") +
                          (tr("range_window.no_step") if on and self.memo[0].get("halves") and a != b
-                          and not steps_to(a, b) else "") +  # (Steps: no halving / doubling fits)
+                          and not steps_to(a, b) else "") +  # Steps: no halving / doubling fits
                          (tr("range_window.no_exact") if on and not self.funnel and ends == "exact"
                           and not exact_ok(self.memo[0], a, b) else "") +
                          (trn("range_window.odd", self.odd, n=self.odd) if on and getattr(self, "odd", 0) else ""))
 
     def on_gate(self, key):
-        """From (the spam gate itself) or To typed / stepped."""
+        """From (spam gate) or To, when typed or stepped."""
         if self.closed or str(self.gate_boxes[key].cget("state")) == "disabled":
             return
         now = self.tgts[0]["gate"] if key == "from" else self.memo[0]["to"]
@@ -470,11 +470,11 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
             ticks = calc(self.gate_vars[key].get())
             if not 0.5 <= ticks <= 10 ** 7:
                 raise ValueError
-        except (ValueError, ZeroDivisionError):  # (not a number, or out of range: the box goes back, user)
+        except (ValueError, ZeroDivisionError):  # not a number or out of range: the box goes back, user
             return self.gate_vars[key].set(fmt(gate_ticks(now, self.app.ppq)))
-        ticks = math.floor(ticks + 0.5)  # (whole ticks, user)
+        ticks = math.floor(ticks + 0.5)  # whole ticks (user)
         self.gate_vars[key].set(fmt(ticks))
-        if ticks == gate_ticks(now, self.app.ppq):  # (the same whole ticks: kept as it is, in beats)
+        if ticks == gate_ticks(now, self.app.ppq):  # same whole ticks: nothing changes
             return
         beats = ticks / self.app.ppq
         placed = [(t, m) for t, m in zip(self.tgts, self.memo) if self.placed(t)]
@@ -494,7 +494,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
             self.hist.mark("to")
 
     def take_typing(self):
-        for key in self.gate_boxes:  # (a number typed without Enter counts too)
+        for key in self.gate_boxes:  # typed numbers count without Enter
             self.on_gate(key)
 
     def ok(self):
@@ -506,7 +506,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
 
     def cancel(self):
         self.closed = True
-        self.app.stop_soon("range")  # (trial notes for settings now dropped; OK keeps its job: they're the shapes')
+        self.app.stop_soon("range")  # drops the trial notes; OK keeps them (they're the shapes')
         for t, old in zip(self.tgts, self.old):
             t.clear()
             t.update(old)
@@ -535,7 +535,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         for j in range(1, 4):
             cv.create_line(self.u2x(j / 4), top, self.u2x(j / 4), bot, fill=look.CHART_GRID)
         halves = self.memo[0].get("halves")
-        for k in range(5):  # gate labels at 0, 25 ... 100 % of the way
+        for k in range(5):  # gate labels at 0, 25 ... 100 %
             y = k / 4
             g = y_gate(a, b, y, halves)
             cv.create_line(x0, self.y2c(y), x1, self.y2c(y), fill=look.CHART_GRID)
@@ -551,7 +551,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
                        font=look.font(7))
         cv.create_text(x1, bot + 4 * s, text=tr(f"range_window.{ends[1]}"), anchor="ne", fill=look.LABEL,
                        font=look.font(7))
-        # the whole-tick gates the notes get (pale steps)
+        # pale steps = the whole-tick gates the notes get
         span = (b - a) or 1
         if on and few_steps(self.pts, a, b, halves):
             line = []
@@ -576,7 +576,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
                            anchor="ne", fill=look.VALUE, font=look.font(8))
 
     def chart_bins(self):
-        """(gates per bar, notes in each bar, plot left, plot width)."""
+        """Returns gates per bar, notes per bar, plot left, plot width."""
         s = self.s
         left, width = self.chart_left, self.cw - self.chart_left - int(8 * s)
         per = max(1, math.ceil(len(self.counts) * BAR_PX * s / width))
@@ -584,15 +584,14 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         return per, bins, left, width
 
     def can_get(self, per):
-        """For each bar: does it hold a gate notes can get? (Steps: only the halvings; the rest left blank, not
-        red.)"""
+        """Per bar: can a note get any gate there? Steps: only halvings count; the rest left blank, not red."""
         a, b = self.gates()
         gates = a + (1 if b >= a else -1) * np.arange(len(self.counts))
         ok = np.ones(len(gates), bool) if not self.memo[0].get("halves") else halved(gates, a, b) == gates
         return np.add.reduceat(ok, np.arange(0, len(ok), per)) > 0
 
     def draw_chart(self):
-        """Notes per gate: a bar for each gate from From (left) to To (right); red marks for gates no note gets."""
+        """Notes per gate as bars; red marks gates no note gets."""
         ch, s = self.chart, self.s
         ch.delete("all")
         top, bot = int(22 * s), self.h - self.mb
@@ -622,7 +621,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
                 ch.create_rectangle(x0, bot - max(2, round(3 * s)), x0 + bw - gap, bot, width=0,
                                     fill=BAR_HOT if hot else NONE)
         ch.create_line(left, bot, left + width, bot, fill=look.CHART_FRAME)
-        marks = min(len(bins), 5)  # gate numbers under a few bars, both ends included
+        marks = min(len(bins), 5)
         for k in range(marks):
             i = round(k * (len(bins) - 1) / max(1, marks - 1))
             anchor = "nw" if k == 0 and marks > 1 else "ne" if k == marks - 1 and marks > 1 else "n"
@@ -648,10 +647,10 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
     # ---- mouse
 
     def press(self, e):
-        if not self.on_var.get() or menu_click(e):  # (the click that closed the right-click menu: nothing)
+        if not self.on_var.get() or menu_click(e):  # a click that closes a right-click menu does nothing
             return
         i = self.point_at(e.x, e.y)
-        self.drag_from = json.loads(json.dumps(self.memo))  # (put back if the notes it makes are too many)
+        self.drag_from = json.loads(json.dumps(self.memo))  # snapshot: release() puts it back if the notes don't fit
         if i is None:
             u, y = self.snapped(e)
             if u <= 1e-9 or u >= 1 - 1e-9:
@@ -671,7 +670,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         u, y = self.snapped(e)
         pts = [list(p) for p in self.pts]
         if i in (0, len(pts) - 1):
-            u = pts[i][0]  # (the ends stay at the shape's edges)
+            u = pts[i][0]  # ends stay at the edges
         else:
             u = min(max(u, pts[i - 1][0]), pts[i + 1][0])
         if [u, y] != pts[i]:
@@ -682,7 +681,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         if self.drag is None:
             return
         self.drag = None
-        if self.held:  # (the graph moved further than the notes: asked now)
+        if self.held:  # held = the graph moved more than the notes: asked on release
             if not self.fits():
                 self.memo = self.drag_from
             self.held = False
@@ -694,8 +693,8 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
         return self.on_var.get()
 
     def delete_point(self, i):
-        """Right-click menu > Delete point (the ends stay: THE CONTROL SCHEME)."""
-        if not self.on_var.get() or not 0 < i < len(self.pts) - 1 or self.drag is not None:  # (not mid-drag)
+        """Right-click > Delete point; the ends stay."""
+        if not self.on_var.get() or not 0 < i < len(self.pts) - 1 or self.drag is not None:
             return
         pts = [list(p) for p in self.pts]
         del pts[i]
@@ -710,7 +709,7 @@ class RangeGraph(DefaultPin, PointGraph, tk.Toplevel):
 
 
 class FunnelRangeGraph(RangeGraph):
-    """The same window on funnels: their own default (from the line start to the wall: no keys / rows / ends)."""
+    """Range window for funnels; default: from the line start to the wall (no keys, rows, ends)."""
     KEY = "funnel_range"
     ATTR = "funnel_range_graph"
 
@@ -728,9 +727,8 @@ class FunnelRangeGraph(RangeGraph):
 
 
 def range_editor(cls):
-    """The Range window changing the user's DEFAULT only (Settings → User set defaults; like
-    default_pin.default_editor): a stand-in shape, no note counts, From (the shape's own gate) and the on / off tick
-    greyed; OK saves, Cancel changes nothing."""
+    """Range window editing the default only (Settings > User set defaults): stand-in shape, no note counts, From and
+    on/off greyed; OK saves, Cancel changes nothing."""
     class Editor(cls):
         ATTR = cls.ATTR + "_defaults"
         editing_default = True
@@ -745,10 +743,10 @@ def range_editor(cls):
             self.title(tr("defaults.edit_title", name=cls.default_title()))
 
         def placed(self, t):
-            return False  # (no notes counted or asked about)
+            return False  # no notes counted or asked about
 
         def pin_row(self, row):
-            """(no pin here: OK is what saves)"""
+            """No pin here: OK saves."""
 
         def show_boxes(self):
             super().show_boxes()
@@ -771,15 +769,15 @@ def range_editor(cls):
 
 
 def open_range_graph(app):
-    app.settle_windows()  # (a claw / sustain... being tried = its own step before this window's)
-    tgts = app.skip_hz(app.custom_targets())  # (a Hz bass picked too: left out, after a warning)
+    app.settle_windows()  # finish any open tries first
+    tgts = app.skip_hz(app.custom_targets())  # Hz bass targets are left out, with a warning.
     if tgts:
         RangeGraph(app, tgts)
 
 
 def open_funnel_range(app):
-    """The same window for the selected funnels (or the settings for new ones)."""
+    """Range window for the selected funnels, or for new ones' settings."""
     app.settle_windows()
-    tgts = app.skip_hz(app.funnel_targets())  # (a Hz bass funnel picked too: left out, after a warning)
+    tgts = app.skip_hz(app.funnel_targets())  # Hz bass funnels are left out, with a warning.
     if tgts and not app.funnel_draft():
         FunnelRangeGraph(app, tgts)

@@ -25,8 +25,8 @@ from notes.strips import has_strips
 from notes.subtract import subtracts
 from notes.extend import is_extended
 from notes.sustain import is_sustained
-from window.widgets import help_page  # (THE CONTROL SCHEME)
-from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
+from window.widgets import help_page
+from window.widgets import bind_double
 from window import look
 from window.default_pin import DefaultPin
 from window.shape_names import own_name, with_own_name
@@ -44,13 +44,14 @@ def _s_curve(k):
 PRESETS = [("between.even", between.STRAIGHT), ("between.near_first", _power(2)),
            ("between.near_last", _power(0.5)), ("between.near_ends", _s_curve(0.5)),
            ("between.near_middle", _s_curve(2))]
-PREVIEW_POINTS = 100000  # the preview's steps drawn with at most about this many points in all
-PAD_STICK = 8  # the push pad's middle pulls the stick in within this many px (Shift = not)
-MINE_KEYS = ("steps", "graph", "colours", "smooth")  # (a "use as default"'s: never Reverse (set by the ends) or pushes)
+PREVIEW_POINTS = 100000  # about this many points in the preview, all steps together
+PAD_STICK = 8  # px: the push pad's middle pulls the stick in; Shift turns it off
+MINE_KEYS = ("steps", "graph", "colours", "smooth")  # keys a saved default keeps (not Reverse, set by the ends, or
+# pushes)
 
 
 def clean_mine(v):
-    """A saved Add between default (None: nothing usable)."""
+    """Saved default in; cleaned settings out, or None if unusable."""
     if not isinstance(v, dict):
         return None
     s = between.clean_settings(v)
@@ -58,11 +59,11 @@ def clean_mine(v):
 
 
 class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
-    KEY = "between"  # (its section in shape-defaults.ini)
+    KEY = "between"  # section name in shape-defaults.ini
     ATTR = "between_window"
 
     # ---- the user's own default ("use as default" pin, window/default_pin.py): Steps, the graph, Smooth, the
-    # colours' turns; a new group (Add between…) starts from it
+    # colours' turns; a new group starts from it
 
     @classmethod
     def clean_saved(cls, v):
@@ -99,10 +100,8 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         return ", ".join(words)
 
     def __init__(self, app, gid, before, name, opened_on=None, sel_before=None):
-        """gid: the group (made already); before: the shapes as JSON before the window (Cancel puts them back, OK
-        makes one undo step from them, called name); opened_on: the shape it was opened from (the pad starts on it
-        when it's the first / last shape or a key); sel_before: app.sel_state() from before the group was selected
-        (Cancel and the OK step's undo put it back)."""
+        """gid: the group; before: shapes as JSON (Cancel restores them); name: the undo step's name; opened_on: the
+        shape it opened from; sel_before: selection before the group."""
         super().__init__(app)
         self.app, self.gid, self.before, self.name = app, gid, before, name
         setattr(getattr(app, "_app", app), self.ATTR, self)
@@ -111,7 +110,8 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.resizable(False, False)
         s = self.s = app.scale
         self.w, self.h, self.ph = int(380 * s), int(140 * s), int(200 * s)
-        self.ml, self.mb = chart_edges(s, (tr("between.first"), tr("between.last")), 40, 22)  # (wider fonts)
+        self.ml, self.mb = chart_edges(s, (tr("between.first"), tr("between.last")), 40, 22)  # room for the labels in
+        # wider fonts
         self.mr, self.mt = int(12 * s), int(10 * s)
         self.sel_was = sel_before or app.sel_state()
         self.sel_before = (set(self.sel_was[0]), self.sel_was[1])
@@ -119,25 +119,26 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.kept_turns = self.set["colours"] or most_colours(app.all16())
         self.closed = False
         self.drag, self.hover = None, None
-        self.pv_drag, self.pv_view, self.pv_hover = None, None, None  # (a point of the first / last shape held)
-        self.colours_touched = False  # (the Multi channel note only shows once the colours are changed: user)
+        self.pv_drag, self.pv_view, self.pv_hover = None, None, None  # held point (end, number, old points, x, y);
+        # view: see fit_view
+        self.colours_touched = False  # Multi channel note shows once colours change (user's choice)
         box = ttk.Frame(self, padding=8)
         box.pack(fill="both", expand=True)
-        # (two rows of two: the preview + the push pad, the graph + the settings; titles over both boxes, user)
+        # two rows of two: preview + push pad, graph + settings; titles over both (user's choice)
         top = ttk.Frame(box)
         top.pack(anchor="w")
         ttk.Label(top, text=tr("between.preview_title"), foreground=look.LABEL).grid(row=0, column=0, sticky="w")
         pv = self.pv = tk.Canvas(top, width=self.w, height=self.ph, bg=look.CHART_BG, highlightthickness=1,
                                  highlightbackground=look.CHART_BORDER)
         pv.grid(row=1, column=0, sticky="nw", pady=(2, 0))
-        self.push_on, self.pad_drag = 0, None  # (which anchor the pad pushes: its number from the first shape)
-        self.pad_was = None  # (the window's undo place before a pad press: a double-click's first click undone)
+        self.push_on, self.pad_drag = 0, None  # anchor the pad pushes, numbered from the first shape
+        self.pad_was = None  # undo place before a pad press, so a double-click's first click can be undone
         marks = [sh for _, sh in between.anchors(app.shapes, gid)]
         self.push_on = next((j for j, sh in enumerate(marks) if sh is opened_on), 0)
         self.build_pad(top)
-        drawn = any(sh["kind"] == "custom" for sh in self.ends())  # (no points to drag: draw_preview)
+        drawn = any(sh["kind"] == "custom" for sh in self.ends())  # drawn shape: no points to drag
         hint = tr(("between.preview_hint_drawn" if drawn else "between.preview_hint")
-                  + ("_dark" if look.DARK else ""))  # (dark: the last is white)
+                  + ("_dark" if look.DARK else ""))  # dark: the last one is white
         ttk.Label(top, text=hint, foreground=look.HINT, font=look.font(8), justify="left",
                   wraplength=self.w).grid(row=2, column=0, sticky="nw", pady=(2, 6))
         pv.bind("<ButtonPress-1>", self.pv_press)
@@ -166,7 +167,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             Tooltip(w, tr("between.steps_tip"))
         self.info = ttk.Label(side, text="", foreground=look.HINT)
         self.info.pack(anchor="w", pady=(2, 0))
-        row = ttk.Frame(side)  # (Turn by: drawn shapes, WAY C, user 2026-11-25: under Steps)
+        row = ttk.Frame(side)  # Turn by: for drawn shapes, under Steps (user 2026-11-25)
         row.pack(anchor="w", pady=(6, 0))
         lb = self.turn_label = ttk.Label(row, text=tr("between.turn_by"))
         lb.pack(side="left")
@@ -179,7 +180,8 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         Scrub(app, [(e, self.turn_var, self.on_turn)], (1, 15, 0.1), -between.MOST_TURN, between.MOST_TURN, label=lb)
         for w in (lb, e):
             Tooltip(w, tr("between.turn_tip"))
-            w.bind("<ButtonRelease-2>", lambda ev: self.turn_found())  # (THE CONTROL SCHEME: middle = default)
+            w.bind("<ButtonRelease-2>", lambda ev: self.turn_found())  # control scheme (user 2026-11-23): middle-click
+            # = default
         self.rev_var = tk.BooleanVar()
         rev = self.rev_tick = ttk.Checkbutton(side, text=tr("between.reverse"), variable=self.rev_var,
                               command=lambda: self.change("rev", self.rev_var.get()))
@@ -228,7 +230,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         cv.bind("<Motion>", self.on_hover)
         cv.bind("<Leave>", lambda e: self.on_hover(None))
         self.bind("<Escape>", lambda e: self.cancel())
-        help_page(self, self.app, "between")  # (THE CONTROL SCHEME: F1 = this window's page)
+        help_page(self, self.app, "between")  # F1 = this window's page (control scheme)
         self.bind("<Return>", lambda e: self.ok())
         self.protocol("WM_DELETE_WINDOW", self.cancel)
         self.show()
@@ -236,7 +238,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.update_idletasks()
         self.geometry(f"+{app.winfo_rootx() + 120}+{app.winfo_rooty() + 120}")
         remember_place(self, "add_between")
-        self.grab_set()  # (the group stays as it is while it's open)
+        self.grab_set()  # modal: the group stays as it is while open
         self.focus_set()
 
     # ---- the group
@@ -247,7 +249,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         return got[0], got[-1]
 
     def anchors(self):
-        """The group's first shape, keys (by place) and last shape: the shapes that can push."""
+        """The shapes the pad can push: first shape, keys, last shape."""
         return [sh for _, sh in between.anchors(self.app.shapes, self.gid)]
 
     def state(self):
@@ -279,7 +281,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             self.hist.mark()
 
     def apply(self):
-        """The window's settings on the group: its steps made again, the whole group selected."""
+        """Remake the group from the window's settings, then select all of it."""
         app = self.app
         app.roll.cancel_draft()
         if between.first_of(app.shapes, self.gid) is None:  # (gone: nothing to do)
@@ -296,8 +298,8 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.steps_box.config(style="TEntry")
         self.info.config(text=tr("between.in_all", n=len(between.members(self.app.shapes, self.gid))))
         self.rev_var.set(self.set["rev"])
-        drawn = any(sh["kind"] == "custom" for sh in self.ends())  # (a drawn shape's pieces find their own way
-        self.rev_tick.config(state="disabled" if drawn else "normal")  # round: Reverse does nothing, my pick)
+        drawn = any(sh["kind"] == "custom" for sh in self.ends())  # drawn shape's pieces find their own way round
+        self.rev_tick.config(state="disabled" if drawn else "normal")  # Reverse greyed for drawn shapes (my pick)
         on = self.set["colours"] > 0
         self.col_var.set(on)
         if on:
@@ -323,7 +325,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             n = calc(self.steps_var.get())
             if not 1 <= n <= between.MOST_STEPS:
                 raise ValueError
-        except (ValueError, ZeroDivisionError):  # (not a number, or out of range: the box goes back, user)
+        except (ValueError, ZeroDivisionError):  # not a number or out of range: box goes back (user's choice)
             return self.steps_var.set(str(self.set["steps"]))
         n = math.floor(n + 0.5)
         if n != self.set["steps"]:
@@ -339,11 +341,11 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             return True
 
     def show_turn(self):
-        """Turn by: the typed angle, or the one found by itself; greyed when neither end is drawn or there are keys."""
+        """Turn by box: typed or found angle; greyed when neither end is drawn or there are keys."""
         found, can = between.found_turn(self.app.shapes, self.gid)
         turn = self.set.get("turn")
         shown = turn if turn is not None and can else found
-        self.turn_shown = "" if shown is None else f"{shown:g}"  # (on_turn: this text untouched = nothing typed)
+        self.turn_shown = "" if shown is None else f"{shown:g}"  # on_turn: box text left as shown = nothing typed
         self.turn_var.set(self.turn_shown)
         self.turn_box.config(state="normal" if can else "disabled")
         self.turn_label.config(foreground="" if can else look.HINT)
@@ -351,13 +353,13 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
     def on_turn(self):
         if self.closed or str(self.turn_box.cget("state")) == "disabled":
             return
-        if self.turn_var.get().strip() == getattr(self, "turn_shown", None):  # (the box as the window wrote it:
-            return  # OK / leaving it froze a found 33.690068 as a typed 33.6901, hunt 2026-11-25)
+        if self.turn_var.get().strip() == getattr(self, "turn_shown", None):  # box still as the window wrote it
+            return  # OK / leaving it must not freeze the found angle as typed (33.690068 became 33.6901)
         try:
             n = float(calc(self.turn_var.get()))
             if not -between.MOST_TURN <= n <= between.MOST_TURN:
                 raise ValueError
-        except (ValueError, ZeroDivisionError, TypeError):  # (not a number: the box goes back, user)
+        except (ValueError, ZeroDivisionError, TypeError):  # not a number: box goes back (user's choice)
             return self.show_turn()
         found, _ = between.found_turn(self.app.shapes, self.gid)
         now = self.set.get("turn")
@@ -368,7 +370,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             return True
 
     def turn_found(self):
-        """Middle-click on Turn by: back to the angle found by itself."""
+        """Middle-click: back to the found angle."""
         if str(self.turn_box.cget("state")) != "disabled" and self.set.get("turn") is not None:
             self.set.pop("turn", None)
             self.apply()
@@ -400,7 +402,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
     def ok(self):
         if self.closed:
             return
-        self.on_steps()  # (a number typed without Enter counts too)
+        self.on_steps()  # typed numbers count without Enter
         self.on_turns()
         self.on_turn()
         self.closed = True
@@ -422,21 +424,21 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.close()
 
     def close(self):
-        if self.app.scrubbing:  # (closed while the pad / a point was held: its notes may be late)
+        if self.app.scrubbing:  # closed while held: notes may be late
             self.app.scrubbing = False
             self.app.catch_up_notes()
-        for cv in (self.pv, self.pad, self.canvas):  # (mouse events still waiting must not run: after Cancel the
-            for seq in cv.bind():                    # group is gone and they crashed looking for it)
+        for cv in (self.pv, self.pad, self.canvas):  # queued mouse events must not run after Cancel: the group is gone
+            for seq in cv.bind():  # else they crash looking for it
                 cv.unbind(seq)
-        self.update()  # (after a long wait Windows shows a "not responding" copy of the window: destroyed before
-        self.grab_release()  # that's gone, Tk crashed)
+        self.update()  # after a long wait Windows shows a "not responding" copy of the window;
+        self.grab_release()  # destroying it before that copy is gone crashes Tk
         setattr(getattr(self.app, "_app", self.app), self.ATTR, None)
         self.destroy()
 
     # ---- the preview: the whole group, the first and last shapes' points can be dragged (user)
 
     def fit_view(self):
-        """(beat at the left, beats per px, top key, keys per px) showing every shape of the group."""
+        """View (x at left, x per px, top y, y per px) that fits the whole group."""
         paths = [cached_path(self.app.shapes[i]) for i in between.ordered(self.app.shapes, self.gid)]
         a = np.concatenate([np.asarray(p, float).reshape(-1, 2) for p in paths] +
                            [np.asarray(sh["pts"], float) for sh in self.ends()])
@@ -452,11 +454,11 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         return (b - b0) / bw, (top - p) / kh
 
     def px_line(self, sh, most=None):
-        """A shape's line as preview coordinates (most: at most this many of its points, spread along it)."""
+        """A shape's line in preview px; most = max points, spread along it."""
         return self._px(cached_path(sh), most)
 
     def px_lines(self, sh, most=None):
-        """Each stroke of a shape as preview coordinates (a drawn shape: one per stroke; most is shared out)."""
+        """Each stroke of a shape in preview px; most is shared between strokes."""
         if sh["kind"] != "custom":
             return [self.px_line(sh, most)]
         strokes = cached_strokes(sh)
@@ -475,13 +477,14 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         cv.delete("all")
         if between.first_of(self.app.shapes, self.gid) is None:
             return
-        if self.pv_drag is None:  # (still while a point is dragged)
+        if self.pv_drag is None:  # keep the view still while a point is dragged
             self.pv_view = self.fit_view()
         order = between.ordered(self.app.shapes, self.gid)
-        most = max(16, min(400, PREVIEW_POINTS // max(1, len(order))))  # (500 long curves were 9 M points)
+        most = max(16, min(400, PREVIEW_POINTS // max(1, len(order))))  # caps the total: many long curves would mean
+        # millions of points
         marks = self.anchors()
         self.push_on = min(self.push_on, len(marks) - 1)
-        for xy in self.px_lines(marks[self.push_on]):  # (the shape the pad pushes: a wide pale band under it)
+        for xy in self.px_lines(marks[self.push_on]):  # the pushed shape gets a wide pale band under it
             if len(xy) >= 4:
                 cv.create_line(*xy, fill=look.PUSH_PICKED, width=max(3, round(9 * s)), capstyle="round")
         for i in order[1:-1]:
@@ -496,8 +499,8 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             for xy in self.px_lines(sh):
                 if len(xy) >= 4:
                     cv.create_line(*xy, fill=colour, width=lw)
-            if sh["kind"] == "custom":  # (a drawn shape: no points to drag here (its box's corners would only
-                # stretch it); its name over its top left, my pick)
+            if sh["kind"] == "custom":  # drawn shape: no points to drag (box corners would only stretch it); name at
+                # top left (my pick)
                 a = np.asarray(cached_path(sh), float).reshape(-1, 2)
                 x, y = self.to_px(a[:, 0].min(), a[:, 1].max())
                 cv.create_text(x, y - 4 * s, text=tr("between." + name), anchor="sw", fill=colour, font=look.font(7))
@@ -517,12 +520,12 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             cv.create_text(x, y - 8 * s, text=tr("between." + name), anchor="s", fill=colour, font=look.font(7))
 
     def pv_point(self, x, y):
-        """(first / last, point number) of the point under the mouse, or None."""
+        """(first / last, point no.) under the mouse, or None."""
         if self.pv_view is None:
             return None
         best = None
         for sh, name in zip(self.ends(), ("first", "last")):
-            if sh["kind"] == "custom":  # (no points shown to drag: draw_preview)
+            if sh["kind"] == "custom":  # drawn shape: no points to drag
                 continue
             for j, (b, p) in enumerate(sh["pts"]):
                 px, py = self.to_px(b, p)
@@ -544,7 +547,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             a, b = self.ends()
             sh = a if hit[0] == "first" else b
             self.pv_drag = (hit[0], hit[1], json.loads(json.dumps(sh["pts"])), e.x, e.y)
-            self.app.scrubbing = True  # (slow notes wait for the mouse to rest / let go: App.shapes_changed)
+            self.app.scrubbing = True  # slow notes wait for the mouse to rest or let go (App.shapes_changed)
             self.pick_push(0 if hit[0] == "first" else len(self.anchors()) - 1)
             return
         near = self.pv_line(e.x, e.y)
@@ -552,11 +555,12 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             self.pick_push(near)
 
     def pv_line(self, x, y):
-        """The number of the first shape / key / last shape whose line is under the mouse (the nearest), or None."""
+        """Anchor number (first, keys, last) whose line is under the mouse (nearest), or None."""
         best = None
         for j, sh in enumerate(self.anchors()):
-            for xy in self.px_lines(sh):  # (each stroke on its own: the gaps between a drawn shape's strokes
-                a = np.asarray(xy, float).reshape(-1, 2)  # aren't its line, hunt 2026-11-25)
+            for xy in self.px_lines(sh):  # strokes checked one at a time: the gaps between a drawn shape's strokes are
+            # not its line.
+                a = np.asarray(xy, float).reshape(-1, 2)
                 if len(a) < 2:
                     continue
                 p, q = a[:-1], a[1:]
@@ -581,17 +585,17 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         _, bw, _, kh = self.pv_view
         db, dp = (e.x - x0) * bw, (y0 - e.y) * kh
         b, p = was[j][0] + db, was[j][1] + dp
-        if not e.state & 0x1:  # (snapped like on the piano roll: the grid, whole keys; Shift = free)
+        if not e.state & 0x1:  # snaps to the grid and whole keys like the piano roll; Shift = free
             sb = self.app.snap_beats()
             b = round(b / sb) * sb if sb else b
             p = round(p)
-        b = max(0.0, b)  # (beat 0 and the lowest / highest key stop it, like the piano roll: unless it's past already)
+        b = max(0.0, b)  # beat 0 and the key range stop it, like the piano roll (unless already past)
         p = min(max(p, min(0.0, was[j][1])), max(self.app.keys - 1.0, was[j][1]))
         db, dp = b - was[j][0], p - was[j][1]
         pts = json.loads(json.dumps(was))
         sh = self.ends()[0 if name == "first" else 1]
         moved = [j]
-        if sh["kind"] == "curve" and j % 3 == 0:  # (an anchor takes its handles along, like the pen tool)
+        if sh["kind"] == "curve" and j % 3 == 0:  # an anchor moves its two handles along
             moved += [k for k in (j - 1, j + 1) if 0 <= k < len(pts)]
         for k in moved:
             pts[k] = [pts[k][0] + db, pts[k][1] + dp]
@@ -614,7 +618,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
     # no push.
 
     def build_pad(self, parent):
-        """The pad beside the preview (parent's grid column 1), as tall as it, its title on the preview's title row."""
+        """Build the push pad beside the preview, as tall as it."""
         self.pad_title = ttk.Label(parent, text="", foreground=look.LABEL)
         self.pad_title.grid(row=0, column=1, sticky="w", padx=(8, 0))
         n = self.pad_size = self.ph
@@ -625,10 +629,10 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         pad.bind("<B1-Motion>", self.pad_motion)
         pad.bind("<ButtonRelease-1>", self.pad_release)
         bind_double(pad, self.pad_reset, self.pad_press)
-        pad.bind("<ButtonPress-2>", self.pad_middle)  # (THE CONTROL SCHEME: middle-click = back to no push)
+        pad.bind("<ButtonPress-2>", self.pad_middle)  # middle-click = no push (control scheme)
         self.pad_info = ttk.Label(parent, text="", foreground=look.HINT, font=look.font(8))
         self.pad_info.grid(row=2, column=1, sticky="nw", padx=(8, 0), pady=(2, 0))
-        for w in (self.pad_title, self.pad_info):  # (not on the pad itself: it covered the stick, user)
+        for w in (self.pad_title, self.pad_info):  # not on the pad: it covered the stick (user)
             Tooltip(w, tr("between.push_tip"))
 
     def pad_radius(self):
@@ -669,7 +673,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
                                 a=round(math.degrees(math.atan2(y, x))) % 360))
 
     def pad_at(self, e):
-        """The push for the mouse at e: Ctrl = 8 ways, the middle sticky unless Shift (user)."""
+        """Push for the mouse at e; Ctrl = 8 ways; the middle is sticky unless Shift (user)."""
         c, r = self.pad_size / 2, self.pad_radius()
         x, y = (e.x - c) / r, (c - e.y) / r
         n = math.hypot(x, y)
@@ -687,7 +691,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             return
         self.pad_was = (self.hist.at, len(self.hist.states))
         self.pad_drag = True
-        self.app.scrubbing = True  # (slow notes wait for the mouse to rest / let go: App.shapes_changed)
+        self.app.scrubbing = True  # slow notes wait until the mouse rests or lets go
         self.pad_motion(e)
 
     def pad_motion(self, e):
@@ -714,8 +718,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
             self.hist.mark()
 
     def pad_reset(self, e):
-        """Double-click: no push. Its first click already pushed and made an undo step: that step is dropped, so
-        Ctrl+Z gives back the push from before the double-click (hunt 2026-10-08)."""
+        """Double-click: no push; drops the undo step its first click made."""
         self.pad_drag = None
         self.app.scrubbing = False
         h, was = self.hist, self.pad_was
@@ -727,7 +730,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         h.mark()
 
     def pad_middle(self, e):
-        """Middle-click the pad: no push (one step of its own; nothing while the left button holds it)."""
+        """Middle-click: no push; does nothing while the left button holds the pad."""
         if self.pad_drag is not None:
             return "break"
         self.set_push([0.0, 0.0])
@@ -753,7 +756,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         cv.create_text(x0, bot + 4 * s, text=tr("between.first"), anchor="nw", fill=look.LABEL, font=look.font(7))
         cv.create_text(x1, bot + 4 * s, text=tr("between.last"), anchor="ne", fill=look.LABEL, font=look.font(7))
         n = self.set["steps"]
-        shapes = self.app.shapes  # (where each step / key is: a tick on the line)
+        shapes = self.app.shapes  # a tick for each step / key
         for u in [shapes[i]["between"]["at"] for i in between.ordered(shapes, self.gid)[1:-1]]:
             x, y = self.u2x(u), self.y2c(between.change_at(self.pts, u))
             cv.create_line(x, bot, x, y, fill=look.CHART_LINE_FAINT)
@@ -770,10 +773,10 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
                            text=tr("between.at", n=round(at[0] * (n + 1), 1), y=round(at[1] * 100)))
 
     def press(self, e):
-        if menu_click(e):  # (the click that closed the right-click menu: nothing)
+        if menu_click(e):  # the click that closed the right-click menu does nothing
             return
         i = self.point_at(e.x, e.y)
-        if i in (0, len(self.pts) - 1):  # (the ends are the first and last shapes: they stay)
+        if i in (0, len(self.pts) - 1):  # the ends are the first and last shapes; they stay
             return
         if i is None:
             u, y = self.snapped(e)
@@ -805,7 +808,7 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
         self.hist.mark()
 
     def delete_point(self, i):
-        """Right-click menu > Delete point (the ends are the first and last shapes: they stay)."""
+        """Right-click menu > Delete point; the ends stay."""
         if not 0 < i < len(self.pts) - 1 or self.drag is not None:
             return
         pts = [list(p) for p in self.pts]
@@ -821,16 +824,14 @@ class BetweenWindow(DefaultPin, PointGraph, tk.Toplevel):
 
 
 class _Sandbox:
-    """The main window as Add between's "your default" window sees it: its own shape list (two stand-in lines), its
-    own selection; selecting, notes made again and the piano roll's draft do nothing; everything else is the main
-    window's (Tk, scale, colours...)."""
+    """Main window as Add between's default editor sees it: own shapes and selection; the rest is the main window's."""
 
     class _Roll:
         def __init__(self, roll):
             self._roll = roll
 
         def cancel_draft(self):
-            """(no draft of the sandbox's)"""
+            """No draft in the sandbox."""
 
         def __getattr__(self, name):
             return getattr(self._roll, name)
@@ -851,16 +852,14 @@ class _Sandbox:
         return (set(self.sels), None)
 
     def shapes_changed(self, *a, **k):
-        """(the sandbox's lines are no shape of the project)"""
+        """No-op: the sandbox's lines are not project shapes."""
 
     def catch_up_notes(self):
-        """(nothing waiting)"""
+        """No notes wait in the sandbox."""
 
 
 def between_editor(cls):
-    """Add between changing the user's DEFAULT only (Settings → User set defaults; like default_pin.default_editor):
-    the window on a group of two stand-in lines in a sandbox (_Sandbox) no one sees; no shape, selection or undo
-    step touched; OK saves, Cancel changes nothing."""
+    """Editor for the user's Add between default: a sandbox group; OK saves, Cancel changes nothing."""
     class Editor(cls):
         ATTR = cls.ATTR + "_defaults"
         editing_default = True
@@ -876,12 +875,12 @@ def between_editor(cls):
                 shapes = between.rebuild(shapes, gid, dict(between.settings_of(shapes, gid), **mine), remake=True)[0]
             super().__init__(_Sandbox(app, shapes), gid, json.dumps(shapes), "")
             self.title(tr("defaults.edit_title", name=cls.default_title()))
-            self.rev_tick.state(["disabled"])  # (Reverse comes from the ends, pushes from the shapes: never saved)
+            self.rev_tick.state(["disabled"])  # Reverse comes from the ends and pushes from the shapes; never saved.
             for seq in self.pad.bind():
                 self.pad.unbind(seq)
 
         def pin_row(self, row):
-            """(no pin here: OK is what saves)"""
+            """No pin here: OK saves."""
 
         def ok(self):
             if self.closed:
@@ -909,30 +908,30 @@ class BetweenGroups:
             return None
         if all(between.usable(self.shapes[i]) for i in sels):
             return sels
-        from notes.between_draw import morphable  # (a closed line with a drawn shape: it's one closed piece, hunt
-        pair = [self.shapes[i] for i in sels]      # 2026-11-25)
+        from notes.between_draw import morphable  # a closed line with a drawn shape is one closed piece
+        pair = [self.shapes[i] for i in sels]
         if any(morphable(sh) for sh in pair) and all(between.usable(sh) or between.closed_line(sh) for sh in pair):
             return sels
         return None
 
     def between_blocked(self):
-        """Two shapes selected that Add between can't use only because one is text, pasted notes, a picture or a
-        Hz bass (the menu shows the item greyed, saying so: user 2026-11-25)."""
+        """Two shapes Add between can't use (text, pasted notes, a picture or a Hz bass); the menu greys it (user
+        2026-11-25)."""
         from notes.between_draw import unmorphable
         sels = [i for i in self.sels if i < len(self.shapes)]
         return (len(sels) == 2 and not self.between_pair() and not any("between" in self.shapes[i] for i in sels)
                 and any(unmorphable(self.shapes[i]) for i in sels))
 
     def add_between(self):
-        """Right-click → Add between… on two open lines: the group made, the window opened."""
+        """Right-click > Add between: makes the group and opens its window."""
         pair = self.between_pair()
         if not pair:
             return
         self.roll.cancel_draft()
-        self.settle_windows()  # (another window's try = its own step first, while the shape numbers still fit it)
+        self.settle_windows()  # settle another window's edit first, while shape numbers still fit it
         before, sel = json.dumps(self.shapes), self.sel_state()
         self.shapes[:], gid = between.start_group(self.shapes, *pair, most_colours(self.all16()))
-        mine = BetweenWindow.saved_default(BetweenWindow)  # (the user's own default: the new group starts from it)
+        mine = BetweenWindow.saved_default(BetweenWindow)  # the new group starts from the user's default
         if mine:
             s = dict(between.settings_of(self.shapes, gid), **mine)
             if s["colours"]:
@@ -945,7 +944,7 @@ class BetweenGroups:
         self.tips.show("between", wait=True)
 
     def edit_between(self, i):
-        """The window for the group shape i is in."""
+        """Window for the group that shape i is in."""
         gid = between.group_of(self.shapes[i])
         if not gid:
             return
@@ -962,7 +961,7 @@ class BetweenGroups:
         self.select_many(got, got[0])
 
     def unkey(self, i):
-        """A key shape back to an ordinary step (made again from the shapes around it)."""
+        """Turn a key shape back into a step, rebuilt from its neighbors."""
         self.push_undo(name=tr("between.unkey"))
         b = self.shapes[i]["between"]
         b["role"] = "step"
@@ -972,7 +971,7 @@ class BetweenGroups:
         self.sync_panel()
 
     def group_velocity(self, i):
-        """A step with a velocity of its own (changed by hand) takes the group's velocity again."""
+        """Drop the step's own velocity; it takes the group's again."""
         self.push_undo(name=tr("between.group_vel"))
         b = self.shapes[i]["between"]
         b.pop("vel", None)
@@ -981,20 +980,19 @@ class BetweenGroups:
         self.sync_panel()
 
     def unlink_between(self, i):
-        """The group shape i is in becomes plain shapes."""
+        """The group that shape i is in becomes plain shapes."""
         self.push_undo(name=tr("between.unlink"))
         between.unlink(self.shapes, between.group_of(self.shapes[i]))
         self.shapes_changed()
         self.sync_panel()
 
     def unlink_groups(self, indices):
-        """Every group with one of these shapes in it becomes plain shapes (before Join / Turn into live shape /
-        Split / Slice change them: user)."""
+        """Groups with these shapes become plain shapes before Join / Turn into live shape / Split / Slice (user)."""
         for gid in {between.group_of(self.shapes[i]) for i in indices if i < len(self.shapes)} - {None}:
             between.unlink(self.shapes, gid)
 
     def between_part(self, sh):
-        """" — first shape of an Add between" for the panel's title (None when it's not in a group)."""
+        """Panel title part for a group shape; None outside a group."""
         b = sh.get("between")
         if not b:
             return None
@@ -1008,9 +1006,8 @@ class BetweenGroups:
     # ---- the Shapes list: a group is one row (user)
 
     def shape_rows(self):
-        """The Shapes list's rows: each a list of shape numbers (a group's: first, steps, last)."""
-        # (one pass, every group's members gathered on the way: between.ordered per group went over all shapes
-        # again, groups x shapes, ~3 s of the speed groups, 2026-12-18; the same rows, sorted as ordered sorts)
+        """Shapes list rows: lists of shape numbers; a group's are first, steps, last."""
+        # one pass: a per-group scan would be groups x shapes
         rows, groups = [], {}
         for i, sh in enumerate(self.shapes):
             gid = between.group_of(sh)
@@ -1029,9 +1026,9 @@ class BetweenGroups:
         return next((r for r, row in enumerate(self.shape_rows()) if i in row), None)
 
     def fill_shape_list(self, counts, chans, many, tints=None):
-        """The Shapes list from scratch (counts / chans: per shape; many: the channel count shown orange; tints: per
-        shape the colours used, App.colours_used: with repeats on new channels the orange goes by these)."""
-        self._list_args = (counts, chans, many, tints)  # (filled again as it is: App.meter_changed)
+        """Fill the Shapes list from scratch. counts / chans / tints per shape; many = the channel count shown orange.
+        tints = the colours used (App.colours_used): with repeats on new channels the orange goes by them."""
+        self._list_args = (counts, chans, many, tints)  # kept so App.meter_changed can refill it
         rendered = getattr(self, "rendered", None)
         want = []
         for r, row in enumerate(self.shape_rows()):
@@ -1047,7 +1044,7 @@ class BetweenGroups:
                 uses = tr("app.channels_2", chans=used) if used > 1 else ""
                 n = sum(1 for j in row if self.shapes[j]["between"]["role"] in ("step", "key"))
                 total = sum(counts[j] for j in row)
-                own = own_name(sh)  # (the user's own name for the group: QoL 20)
+                own = own_name(sh)  # the user's own name for the group
                 text = tr("between.row_named" if own else "between.row", i=i + 1, steps=trn("n.steps", n, n=n),
                           notes=trn("n.notes", total, n=total), uses=uses, name=own or "")
             else:
@@ -1055,26 +1052,26 @@ class BetweenGroups:
                 warn = used if tints is None else tints[i]
                 uses = tr("app.channels_2", chans=used) if used > 1 else ""
                 label = self.shape_label(sh, named=False)
-                if all_flipped(sh):  # (its gates laid from the right: gateflip.py)
+                if all_flipped(sh):
                     label = tr("gate_flip.list", name=label)
-                if is_sustained(sh):  # (its notes held on: sustain.py)
+                if is_sustained(sh):
                     label = tr("sustain.list", name=label)
-                if subtracts(sh):  # (its gates made shorter: subtract.py)
+                if subtracts(sh):
                     label = tr("subtract.list", name=label)
-                if is_extended(sh):  # (its gates made longer: extend.py)
+                if is_extended(sh):
                     label = tr("extend.list", name=label)
-                if has_strips(sh):  # (each strip its own channels: strips.py)
+                if has_strips(sh):
                     label = tr("strips.list", name=label)
-                if "cc" in sh:  # (pasted notes carrying CCs: passengers.py, user 2026-10-22)
+                if "cc" in sh:  # pasted notes carrying CCs (user 2026-10-22)
                     label = tr("app.with_cc_list", name=label)
-                label = with_own_name(sh, label)  # (the user's own name first: QoL 20)
+                label = with_own_name(sh, label)  # the user's own name goes first
                 text =tr("app.notes_one" if counts[i] == 1 else "app.notes", i=i + 1,
                           shape_label=label, counts=counts[i], uses=uses)
                 if (not counts[i] and (self.overlap_rule() or {}).get("across") and not (is_mask(sh) and silent(sh))
-                        and len(self.notes_of(sh))):  # (a silent mask has none to lose: hunt 2026-11-06)
-                    # (Remove overlaps took every note: said, else "0 notes" looked like a bug, user 2026-11-06)
+                        and len(self.notes_of(sh))):  # a silent mask has no notes to lose
+                    # say so, not "0 notes" (user 2026-11-06)
                     text = tr("app.notes_overlapped", i=i + 1, shape_label=label)
-            want.append((text, warn > many))  # (past many the note colours and channel numbers repeat)
+            want.append((text, warn > many))  # past many, colours and channel numbers repeat
         lb, shown = self.listbox, getattr(self, "_list_shown", None)
         if shown is None or lb.size() != len(shown):
             shown = []
@@ -1082,9 +1079,7 @@ class BetweenGroups:
         if not var:
             var = str(tk.StringVar(lb, name=f"{lb}.rows"))
             lb.configure(listvariable=var)
-        # every text in one call (keeps the scroll place, the picked rows and the colours by row number): rows
-        # deleted one by one made Tk measure every row again each time the widest went, ~9 ms a row at 1,000
-        # shapes (speed hunt 2026-10-29)
+        # one call keeps scroll, picks and colours; one by one re-measured every row
         lb.tk.call("set", var, tuple(text for text, _ in want))
         for r, (_, warn) in enumerate(want):
             if r >= len(shown) or warn != shown[r][1]:

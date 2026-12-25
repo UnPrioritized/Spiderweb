@@ -74,23 +74,23 @@ PATH_DEFAULTS = {"pts": None, "mids": None, "kind": "straight", "mode": "every",
                  "flip": "none", "way": "keys", "top": "last", "half": True, "anchor": True,
                  "inside": False, "low": 0, "high": 127, "pattern": None, "curve": None, "restart": False,
                  "grp": [0.0, 0.0, 0.0, 0.0]}
-LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"  # the points' names
-MOST_POINTS = len(LETTERS) - 1  # B .. Z
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+MOST_POINTS = len(LETTERS) - 1
 EVERY_LIMITS = (1e-6, 1024.0)  # beats
-COUNT_LIMITS = (2, 10_000)  # copies (the shape itself counts)
+COUNT_LIMITS = (2, 10_000)  # copies, the shape itself counted
 SIZE_LIMITS = (1.0, 1000.0)  # %
-TURN_LIMITS = (-36000.0, 36000.0)  # degrees (plus = clockwise as the piano roll shows it, like Turn by)
+TURN_LIMITS = (-36000.0, 36000.0)  # degrees; plus = clockwise
 STEP_LIMITS = (-15, 15)
-KEY_LIMITS = (0, 255)  # Keep inside's Lowest / Highest
+KEY_LIMITS = (0, 255)  # piano roll rows
 MOST_COPIES = 10_000
-MOST_NOTES = 20_000_000  # notes with the copies: past it the last copies are left out (memory)
-FAR = 1e6  # beats / keys: a path point further than this from A is a broken file
-SAMPLES = 1024  # points along each stretch
-SPEED_POWER = 2.0  # how bunched up Speed up / Slow down are
+MOST_NOTES = 20_000_000  # past it the last copies are dropped (memory)
+FAR = 1e6  # a point further out than this from A = broken file
+SAMPLES = 1024  # points per stretch
+SPEED_POWER = 2.0  # bunching of Speed up / Slow down
 SPEED_CURVES = {"even": [[0.0, 0.0, 0.5], [1.0, 1.0, 0.5]], "up": [[0.0, 0.0, 0.25], [1.0, 1.0, 0.5]],
-                "down": [[0.0, 0.0, 0.75], [1.0, 1.0, 0.5]]}  # (Speed up / Slow down as a curve: the same places)
-CURVE_POINTS = 200  # the most points a Speed curve keeps
-BEND_LIMITS = (0.02, 0.98)  # a bend handle's height in its stretch
+                "down": [[0.0, 0.0, 0.75], [1.0, 1.0, 0.5]]}  # Speed even / up / down as curves
+CURVE_POINTS = 200  # most points a Speed curve keeps
+BEND_LIMITS = (0.02, 0.98)  # bend height, kept off 0 and 1 (bent() takes a log)
 
 
 def _pt(v):
@@ -113,12 +113,12 @@ def _num(v, lo, hi, whole=False):
 
 
 def clean_path(c):
-    """A page's settings from a file -> valid ones, or None when there is none or it does nothing (no B yet)."""
+    """A page's settings from a file -> valid ones, or None if it does nothing (no B yet)."""
     if not isinstance(c, dict):
         return None
     out = dict(PATH_DEFAULTS)
     pts, mids = c.get("pts"), c.get("mids")
-    if pts is None and c.get("b") is not None:  # (the first days' pages: B and one middle point)
+    if pts is None and c.get("b") is not None:  # old pages: B and one middle point
         pts, mids = [c["b"]], [c.get("mid")]
     if not isinstance(pts, (list, tuple)) or not pts:
         return None
@@ -156,7 +156,7 @@ def clean_path(c):
     if c.get("pattern") is not None:
         out["pattern"] = clean_pattern(c["pattern"])
     out["curve"] = clean_curve(c.get("curve"))
-    if "restart" not in c:  # (pages from before the tick: One copy every's Speed up / Slow down started again)
+    if "restart" not in c:  # old pages: One copy every's Speed up / Slow down restart
         out["restart"] = out["mode"] == "every" and out["speed"] in ("up", "down")
     grp = c.get("grp")
     if isinstance(grp, (list, tuple)) and len(grp) == 4:
@@ -167,8 +167,7 @@ def clean_path(c):
 
 
 def clean_curve(g):
-    """A Speed curve from a file -> valid points (from [0, 0] to [1, 1], both rising, bends in BEND_LIMITS), or
-    None."""
+    """A Speed curve from a file -> valid points (from [0, 0] to [1, 1], both rising), or None."""
     if not isinstance(g, (list, tuple)) or len(g) < 2:
         return None
     out = []
@@ -185,8 +184,7 @@ def clean_curve(g):
 
 
 def bent(t, m):
-    """A stretch 0..1 bent so its middle is at height m (0.5: straight): t ** e under the line, 1 - (1 - t) ** e
-    over it (a bend halfway down = t², the old Speed up; halfway up = Slow down)."""
+    """Stretch 0..1 bent so its middle is at height m (0.5 = straight)."""
     if abs(m - 0.5) < 1e-9:
         return t
     if m < 0.5:
@@ -195,7 +193,7 @@ def bent(t, m):
 
 
 def curve_at(curve, u):
-    """Speed curve: places 0..1 along the path for copies u 0..1 (an array)."""
+    """Speed curve: copies u (0..1) -> places 0..1 along the path."""
     u = np.clip(np.asarray(u, float), 0.0, 1.0)
     out = np.zeros_like(u)
     for (u0, p0, m), (u1, p1, _) in zip(curve, curve[1:]):
@@ -210,35 +208,34 @@ def _sign(v):
 
 
 def corner_a(cfg, size):
-    """A: the corner of the group's box the path starts from (size = its (beats, keys)): bottom-left, top-left when
-    B is below the box's middle key, right when B is before its middle in time. From the box's start, lowest key."""
+    """The box's corner the path starts from: size = (beats, keys)."""
     w, h = size
     b = cfg["pts"][0]
     return [0.0 if b[0] >= w / 2 else float(w), 0.0 if b[1] >= h / 2 else float(h)]
 
 
 def all_points(cfg, size):
-    """A, B, C, ... as [beats, keys] from the group's first start, lowest key."""
+    """A, B, C ... as [beats, keys], from the group's first start and lowest key."""
     return [corner_a(cfg, size)] + [list(p) for p in cfg["pts"]]
 
 
 def bend_of(cfg, i):
-    """Stretch i's own middle point, or None (straight)."""
+    """Stretch i's own middle point, or None when straight."""
     return cfg["mids"][i] if cfg["kind"] != "straight" else None
 
 
 def mid_of(cfg, size, i, pts=None):
-    """Stretch i's middle point (its own, or half way), like the points."""
+    """Stretch i's middle point: its own, or half way."""
     pts = pts or all_points(cfg, size)
     m = bend_of(cfg, i)
     return list(m) if m is not None else [(pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2]
 
 
 def _stretch(b, m, kind, k, n):
-    """One stretch's points from (0, 0) to b, bent through m (None: straight): an (n, 2) array."""
+    """Stretch (0, 0) to b, bent through m: an (n, 2) array."""
     b = np.asarray(b, float)
     t = np.linspace(0.0, 1.0, n)[:, None]
-    if m is not None and kind == "curve":  # (a bend whose middle is the middle point: control = 2 m - b / 2)
+    if m is not None and kind == "curve":  # m is the curve's middle, so the control point is 2m - b / 2.
         c = 2 * np.asarray(m, float) - b / 2
         return 2 * (1 - t) * t * c + t * t * b
     if m is not None and kind == "arc":
@@ -249,9 +246,8 @@ def _stretch(b, m, kind, k, n):
 
 
 def arc_centre(b, m, k):
-    """The middle of the circle through (0, 0), m and b, round on screen (k beats per key): (x on screen = beats / k,
-    keys), with the three points on screen, or None when they're in a line."""
-    pts = np.array([[0.0, 0.0], [m[0] / k, m[1]], [b[0] / k, b[1]]])  # (on screen's proportions)
+    """Centre of the circle through (0, 0), m and b, on screen (x = beats / k, keys); None when in a line."""
+    pts = np.array([[0.0, 0.0], [m[0] / k, m[1]], [b[0] / k, b[1]]])  # x on screen = beats / k
     (ax, ay), (mx, my), (bx, by) = pts
     d = 2 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
     size = max(np.abs(pts).max(), 1e-9)
@@ -263,8 +259,7 @@ def arc_centre(b, m, k):
 
 
 def arc_points(b, m, k, n):
-    """The circle's piece from (0, 0) through m to b, round on screen (k beats per key), or None when they're in a
-    line."""
+    """Circle piece from (0, 0) through m to b on screen: n points; None when in a line."""
     got = arc_centre(b, m, k)
     if got is None:
         return None
@@ -272,7 +267,7 @@ def arc_points(b, m, k, n):
     (ax, ay) = pts[0]
     a0, am, a1 = (math.atan2(y - uy, x - ux) for x, y in pts)
     span = (a1 - a0) % (2 * math.pi)
-    if (am - a0) % (2 * math.pi) > span:  # (the middle isn't on the way round: the other way)
+    if (am - a0) % (2 * math.pi) > span:  # middle not on the short way round: go the other way
         span -= 2 * math.pi
     r = math.hypot(ax - ux, ay - uy)
     ang = a0 + np.linspace(0.0, 1.0, n) * span
@@ -280,8 +275,8 @@ def arc_points(b, m, k, n):
 
 
 def runs(pts):
-    """The path's runs going one way: [(first stretch, last stretch, time way, key way)] (ways 1 / -1). A stretch
-    level in keys (or still in time) goes on with the run before it."""
+    """Runs going one way: [(first stretch, last stretch, time way, key way)], ways 1 / -1. A level stretch joins the
+    run before."""
     out = []
     for i in range(len(pts) - 1):
         dt, dk = _sign(pts[i + 1][0] - pts[i][0]), _sign(pts[i + 1][1] - pts[i][1])
@@ -294,12 +289,12 @@ def runs(pts):
     return [(s, e, wt or 1, wk or 1) for s, e, wt, wk in out]
 
 
-_KEPT = {}  # the last few track / places results (one change asked for them 4-5 times: window text, size check,
-KEEP = 8    # notes, piano roll line; a formula with many loops made each take about 0.2 s, hunt)
+_KEPT = {}  # track / places results: one change asks for them 4-5 times
+KEEP = 8  # each took about 0.2 s with a formula of many loops
 
 
 def _kept(fn, cfg, *args):
-    """fn(cfg, *args), remembered by the settings it depends on (read-only arrays: callers make new ones)."""
+    """fn(cfg, *args), remembered by its settings; the arrays come back read-only."""
     key = (fn.__name__, json.dumps({k: v for k, v in cfg.items() if k not in ("grp", "most")}, sort_keys=True),
            tuple(float(a) if not isinstance(a, tuple) else tuple(map(float, a)) for a in args))
     got = _KEPT.get(key)
@@ -324,12 +319,11 @@ def places(cfg, size):
 
 
 def _track(cfg, size, n=SAMPLES):
-    """The path sampled, each stretch n points (its ends twice where two meet): the points (m, 2) from the group's
-    first start, lowest key; the corner on the line there as parts of the box (m, 2: 0 = start / lowest key, 1 = end
-    / highest); its run (m,); does it go down there (m,)."""
+    """The path sampled, n points a stretch (ends twice where two meet: run edges need both): points (m, 2) from the
+    first start / lowest key, corner as box parts (m, 2; 0 = start, 1 = end), run (m,), goes down (m,)."""
     pts = all_points(cfg, size)
     got_p, got_f, got_r, got_d = [], [], [], []
-    whole = not cfg["anchor"]  # (Copies on the points off: in time the corner slides across the whole path)
+    whole = not cfg["anchor"]  # anchor off: the corner slides across the whole path in time
     t0, t_span = pts[0][0], pts[-1][0] - pts[0][0]
     segs = []
     for i in range(len(pts) - 1):
@@ -337,7 +331,7 @@ def _track(cfg, size, n=SAMPLES):
         segs.append(np.array(pts[i], float) + _stretch(np.subtract(pts[i + 1], pts[i]),
                                                        None if m is None else np.subtract(m, pts[i]), cfg["kind"],
                                                        cfg["k"], n))
-    if cfg.get("pattern"):  # (the formula along the whole path, round as the piano roll looked: cfg "k")
+    if cfg.get("pattern"):  # pattern laid along the whole path, on screen scale k
         segs = [np.asarray(a, float).reshape(-1, 2) for a in
                 pattern_paths(segs, dict(cfg["pattern"], k=cfg["k"], each=False))]
     for r, (s, e, wt, wk) in enumerate(runs(pts)):
@@ -347,7 +341,7 @@ def _track(cfg, size, n=SAMPLES):
         for i in range(s, e + 1):
             seg = segs[i]
             f = np.zeros_like(seg)
-            for c in (0, 1):  # (how far along the run, in time and in keys)
+            for c in (0, 1):
                 if abs(span[c]) > 1e-9:
                     f[:, c] = np.clip((seg[:, c] - r0[c]) / span[c], 0.0, 1.0)
             if wt < 0:
@@ -364,7 +358,7 @@ def _track(cfg, size, n=SAMPLES):
 
 
 def eased(u, cfg):
-    """Places 0..1 along the copies' run, bunched up as the page's Speed says."""
+    """Place 0..1 bunched up as the page's Speed says."""
     speed = cfg["speed"]
     if speed == "up":
         return u ** SPEED_POWER
@@ -376,13 +370,13 @@ def eased(u, cfg):
 
 
 def unease(u, cfg):
-    """eased the other way round: a place 0..1 -> where it is in the copies' even steps."""
+    """Inverse of eased: place -> its even-step position."""
     speed = cfg["speed"]
     if speed == "up":
         return u ** (1 / SPEED_POWER)
     if speed == "down":
         return 1 - (1 - u) ** (1 / SPEED_POWER)
-    if speed == "custom" and cfg.get("curve"):  # (read backwards: always rising a little, so flat parts read too)
+    if speed == "custom" and cfg.get("curve"):  # a tiny rise keeps flat parts invertible
         steps = np.unique(np.r_[np.linspace(0.0, 1.0, SAMPLES + 1), [p[0] for p in cfg["curve"]]])
         places = curve_at(cfg["curve"], steps) + steps * 1e-9
         return float(np.interp(u, places / places[-1], steps))
@@ -390,8 +384,7 @@ def unease(u, cfg):
 
 
 def speed_of(cfg):
-    """The page's Speed, a Custom line still straight from corner to corner counting as Even (hunt: the same
-    places, half copies included)."""
+    """The page's Speed; a straight Custom line counts as Even."""
     c = cfg.get("curve")
     if cfg["speed"] == "custom" and (not c or all(abs(u - p) < 1e-9 and (abs(m - 0.5) < 1e-9 or i == len(c) - 1)
                                                   for i, (u, p, m) in enumerate(c))):
@@ -400,9 +393,7 @@ def speed_of(cfg):
 
 
 def _run_places(along, spans, speed):
-    """Each run's start and end as places 0..1 in the copies' even steps: the whole path once (Speed starts again
-    at each point off), or 0..1 for every run (on). [(a, b)], and how to make them lengths along the path:
-    [(run start, length)]."""
+    """Each run's (a, b) places and (start, length) along the path; restart: each run 0..1."""
     total = along[-1]
     if speed.get("restart"):
         return [(0.0, 1.0) for _ in spans], [(along[lo], along[hi] - along[lo]) for lo, hi in spans]
@@ -411,21 +402,19 @@ def _run_places(along, spans, speed):
 
 
 def _counted(along, spans, count, speed):
-    """Number of copies: places along the samples (sample number + part of the way to the next). Each run gets a
-    copy on both its ends (user: the last copy going up and the first going down touch at the point), the rest
-    shared out by how long the runs are (bunched up as Speed says (speed = the page's settings), over the whole
-    path, or each run on its own with Speed starts again at each point)."""
+    """Places for Number of copies: a copy on both ends of each run, the rest shared by run length (user: the copies at
+    a turn touch)."""
     total = along[-1]
     if total <= 0:
         return np.zeros(count)
-    if count < 2 * len(spans):  # (too few for both ends of every run: spread over the whole path)
+    if count < 2 * len(spans):  # too few for both ends of each run: one span
         spans = [(spans[0][0], spans[-1][1])]
     v, scale = _run_places(along, spans, speed)
     room = np.array([along[hi] - along[lo] for lo, hi in spans]) if speed.get("restart") else \
         np.array([b - a for a, b in v])
     share = room / room.sum() * (count - 2 * len(spans)) if room.sum() > 0 else np.zeros(len(spans))
     n = np.floor(share).astype(int)
-    n[np.argsort(n - share)[:count - 2 * len(spans) - n.sum()]] += 1  # (largest remainders)
+    n[np.argsort(n - share)[:count - 2 * len(spans) - n.sum()]] += 1
     pos = []
     for (lo, hi), (a, b), (s0, length), k in zip(spans, v, scale, n + 2):
         pos.extend(_along_pos(along, lo, hi, s0 + eased(np.linspace(a, b, k), speed) * length))
@@ -433,34 +422,29 @@ def _counted(along, spans, count, speed):
 
 
 def _spaced(along, spans, count):
-    """Number of copies with Half copies at the points (user: the same spacing up and down): each run gets as many
-    of the path's steps (its length / (count - 1)) as fit, evened out so a copy sits on both its ends. (Places along
-    the samples, each run's step in length.)"""
+    """Places with Half copies: whole steps per run, a copy on both ends (user: same spacing up and down)."""
     step = along[-1] / max(1, count - 1)
     pos, steps = [], []
     for lo, hi in spans:
         room = along[hi] - along[lo]
-        n = min(MOST_COPIES, max(1, math.floor(room / step + 0.5 + 1e-6))) if step > 0 else 1  # (halves: up)
+        n = min(MOST_COPIES, max(1, math.floor(room / step + 0.5 + 1e-6))) if step > 0 else 1  # rounded half up
         pos.extend(_along_pos(along, lo, hi, np.linspace(along[lo], along[hi], n + 1)))
         steps.append(room / n)
     return pos[:MOST_COPIES], steps
 
 
 def _every(along, start, spans, every, speed):
-    """One copy every: each run gets one copy per step of time its copies' starts span (start: each sample's, in
-    beats), spread EVENLY along it (user: a curve's copies bunched up where it flattened out, timed by the grid); a
-    straight run's copies land right on the steps. Bunched up as Speed says over the whole path, or each run on its
-    own with Speed starts again at each point (the old way). (Places along the samples, each run's spacing in
-    length.)"""
+    """Places for One copy every: one copy per 'every' beats, spread evenly (user: copies bunch where a curve
+    flattens)."""
     pos, steps = [], []
     v, scale = _run_places(along, spans, speed) if along[-1] > 0 else ([(0.0, 1.0)] * len(spans), None)
     for (lo, hi), (a, b), i in zip(spans, v, range(len(spans))):
         span, room = abs(start[hi] - start[lo]), along[hi] - along[lo]
         n = min(MOST_COPIES, int(span / every + 1e-9))
         step = room * every / span if span > 0 else 0.0
-        if n and speed.get("restart"):  # (each run on its own: as it always was)
+        if n and speed.get("restart"):  # restart: each run on its own
             at = along[lo] + eased(np.arange(n + 1) / n, speed) * n * step
-        elif n and scale:  # (the copies' even steps, i x every of the run's time, as places in the run's share)
+        elif n and scale:  # even steps: i x every of the run's time
             s0, length = scale[i]
             at = s0 + eased(a + np.arange(n + 1) * (every / span) * (b - a), speed) * length
         else:
@@ -471,7 +455,7 @@ def _every(along, start, spans, every, speed):
 
 
 def _along_pos(along, lo, hi, at):
-    """Lengths along the path (in run lo..hi's) -> places along the samples."""
+    """Lengths along the path (within run lo..hi) -> sample places."""
     seg = along[lo:hi + 1]
     j = np.clip(np.searchsorted(seg, at, "right") - 1, 0, max(0, hi - lo - 1))
     gap = seg[np.minimum(j + 1, hi - lo)] - seg[j]
@@ -480,9 +464,7 @@ def _along_pos(along, lo, hi, at):
 
 
 def _places(cfg, size):
-    """Each copy (size = the group's box (beats, keys)): how far it moves from the shape ((n, 2) beats, keys; the
-    first (0, 0)), its corner on the path (the point it grows / shrinks round: from the group's first start, lowest
-    key) and does the path go down there."""
+    """Per copy (size = box (beats, keys)): move from the shape, corner on the path, goes down there."""
     p, f, run, down = track(cfg, size)
     wh = np.array(size, float)
     moved = p - f * wh
@@ -491,9 +473,9 @@ def _places(cfg, size):
     ways = [(wt, wk) for _, _, wt, wk in runs(all_points(cfg, size))]
     halves = cfg["half"] and speed_of(cfg) == "even" and cfg["anchor"]
     half = []
-    if not cfg["anchor"]:  # (user: evenly spaced through the points, none sitting on them)
+    if not cfg["anchor"]:  # anchor off: evenly spaced through the points (user: none sit on them)
         spans = [(0, m - 1)]
-    screen = moved / [cfg["k"], 1.0]  # (how far the copies go on screen; nothing across a turn's jump)
+    screen = moved / [cfg["k"], 1.0]  # on-screen distance; no jump across a turn
     along = np.r_[0.0, np.cumsum(np.where(run[1:] == run[:-1], np.hypot(*np.diff(screen, axis=0).T), 0.0))]
     if cfg["mode"] == "count":
         if halves:
@@ -504,7 +486,7 @@ def _places(cfg, size):
         pos = np.array(pos, float)
     else:
         pos, steps = _every(along, moved[:, 0], spans, cfg["every"], cfg)
-        have = set(pos)  # (user: a copy ends right on each turn; copies on one spot (a flat Speed line) all kept)
+        have = set(pos)  # user: a copy ends on each turn; copies on one spot all kept
         pos = sorted(pos + [float(hi) for _, hi in spans[:-1] if float(hi) not in have])
         if halves:
             half = _halves(p, along, moved, f, down, spans, steps, ways, size)
@@ -527,20 +509,13 @@ def _places(cfg, size):
 
 
 def _halves(p, val, moved, f, down, spans, steps, ways, size):
-    """Half copies at the points (user, 2026-10-12, from a mock-up): where the path turns, the copies before the
-    point carry on past it at their spacing; of those, only what pokes in on the near side of the point's time and
-    on the inside of its key (under a peak, over a dip) is kept, so the turn is as full as the rest; the other side
-    gets the same mirrored left-right at the point (user: whatever the Flip, like the shape's own halves).
-    val = how far along each sample is (time for One copy every, length for Number of copies), steps = each run's
-    spacing in it, ways = runs' (time, key) ways, size = the box's (beats, keys). Only at peaks and dips. [(place to
-    sort it in among the samples,
-    how far it moves, its corner as parts of the box, does the path go down there, (cut: beats from the group's
-    start, 1 = what's before stays / -1 = after, key, 1 = what's at or under it stays / -1 = at or over, 1 =
-    mirrored left-right at the point))]."""
+    """Half copies at each peak / dip (user, 2026-10-12; mirrored side whatever the Flip): copies carry past the point;
+    near part kept. Returns [(place, moved, corner, goes down, cut)]. val: sample places; steps: run spacing; ways: run
+    (time, key) ways; size: box; cut: (time, side 1 / -1, key, key side 1 / -1, mirrored 1 / 0)."""
     out = []
     wide, tall = size
     for r in range(len(spans) - 1):
-        if ways[r][1] == ways[r + 1][1]:  # (a turn back in time only: no peak or dip to fill; hunt)
+        if ways[r][1] == ways[r + 1][1]:  # a turn back in time only: no peak or dip
             continue
         hi, lo2 = spans[r][1], spans[r + 1][0]
         at, key = p[hi]
@@ -548,32 +523,32 @@ def _halves(p, val, moved, f, down, spans, steps, ways, size):
         b, o, step = hi, hi - 1, steps[r]
         if o < 0 or step <= 0 or abs(val[b] - val[o]) <= 1e-12:
             continue
-        d = moved[b] - moved[o]  # (one sample further away from the point)
-        if abs(d[0]) <= 1e-12:  # (copies not moving on in time: they'd never get past the point)
+        d = moved[b] - moved[o]  # one sample back: its direction
+        if abs(d[0]) <= 1e-12:  # no time move: copies never get past the point
             continue
-        if d[1] * under < -1e-12:  # (a bend overshooting the point comes into it the wrong way: its peak is inside
-            continue               # the stretch, not here; carried on they went straight down in a column, user)
+        if d[1] * under < -1e-12:  # a bend overshooting the point comes in the wrong way: its peak is inside the
+        # stretch
+            continue  # else copies drop straight down in a column (user)
         keep = 1.0 if d[0] > 0 else -1.0
         for k in range(1, MOST_COPIES):
             a = k * step / abs(val[b] - val[o])
             mv = moved[b] + a * d
             if (keep > 0 and mv[0] >= at - 1e-9) or (keep < 0 and mv[0] + wide <= at + 1e-9):
-                break  # (nothing of it left on the near side)
+                break  # nothing left on the near side
             if (under > 0 and mv[1] > key + 1e-9) or (under < 0 and mv[1] + tall < key - 1e-9):
-                break  # (wholly past the point's key: nothing kept; a tall tower made thousands of empty ones, hunt)
+                break  # wholly past the key: nothing kept (stops empty copies on tall towers)
             if abs(mv[0] - moved[b][0]) > wide + 1e-9 or abs(mv[1] - moved[b][1]) > tall + 1e-9:
-                break  # (a whole copy away from the last one: it can't fill the turn any more)
+                break  # a whole copy away: it can't fill the turn any more
             fr = f[b] + a * (f[b] - f[o])
             out.append((hi + 0.1 + 0.3 * k / (k + 1), mv, fr, bool(down[b]), (at, keep, key, under, 0.0)))
-            # (the other side of the point: the same, mirrored left-right there; user: like the shape's own halves)
+            # the other side: mirrored left-right at the point (user: like the shape's own halves)
             out.append((lo2 - 0.1 - 0.3 * k / (k + 1), mv, fr, bool(down[b]), (at, keep, key, under, 1.0)))
     return out
 
 
 def pages_reach(sh, r):
-    """r = (first beat, lowest key, highest key, last beat) of sh's drawing, grown by where its Copy along a path pages'
-    copies reach (each run's copies stay between its points: the path's samples), so Keep notes made there keeps
-    copies past the keys / before beat 0 too (user 2026-11-24). A page's group box from r and its "grp"."""
+    """Drawing box r = (first beat, lowest key, highest key, last beat), grown by where path copies reach, past the keys
+    / before beat 0 too (user 2026-11-24)."""
     for st in sh.get("fx") or ():
         cfg = st.get("cfg") if st.get("tool") == "path" and not st.get("off") else None
         if not cfg or not cfg.get("pts"):
@@ -585,8 +560,8 @@ def pages_reach(sh, r):
             p = track(cfg, size)[0]
         except (KeyError, TypeError, ValueError, IndexError):
             continue
-        m = 0.0  # (turned copies reach past the corners: up to half the grown box's diagonal round its middle)
-        t = cfg.get("turn") or (0.0, 0.0)  # (any copy turned: 0 -> 360 turns the ones between, hunt 2026-11-24)
+        m = 0.0  # turned copies reach past the corners: up to half the grown box's diagonal.
+        t = cfg.get("turn") or (0.0, 0.0)  # a 0 -> 360 turn still turns the copies between.
         if abs(t[1] - t[0]) > 1e-9 or abs((t[0] + 180) % 360 - 180) > 1e-9:
             m = 0.5 * max(cfg["size"]) / 100 * math.hypot(size[0] / cfg["k"], size[1] + 1)
         r = (min(r[0], b0 + float(p[:, 0].min()) - m * cfg["k"]), min(r[1], k0 + float(p[:, 1].min()) - 0.5 - m),
@@ -595,12 +570,12 @@ def pages_reach(sh, r):
 
 
 def box_size(box, ppq):
-    """A group_box's size: (beats, keys)."""
+    """group_box -> (beats, keys) size."""
     return (box[1] - box[0]) / ppq, box[3] - box[2]
 
 
 def shifts(cfg, ppq, size):
-    """Where each copy goes: an (n, 2) int array of (ticks, keys) from the shape, the first (0, 0) = the shape."""
+    """(ticks, keys) per copy as an (n, 2) array; row 0 = the shape (0, 0)."""
     got = places(cfg, size)[0]
     out = np.column_stack([np.round(got[:, 0] * ppq), np.round(got[:, 1])]).astype(np.int64)
     out[0] = 0
@@ -608,9 +583,8 @@ def shifts(cfg, ppq, size):
 
 
 def _stretch_peak(b, m, kind, k):
-    """Beats from the stretch's start where it turns back in keys inside it (a curve's / arc's top or bottom), or
-    None."""
-    if kind == "curve":  # (keys 2 (1-t) t c + t^2 b: still where t = c / (2c - b))
+    """Beats from the stretch's start where it turns back in keys, or None."""
+    if kind == "curve":
         cb, ck = 2 * m[0] - b[0] / 2, 2 * m[1] - b[1] / 2
         if abs(2 * ck - b[1]) > 1e-12:
             t = ck / (2 * ck - b[1])
@@ -624,12 +598,11 @@ def _stretch_peak(b, m, kind, k):
     moving = np.flatnonzero(np.abs(dk) > 1e-9)
     if len(moving) < 2 or not np.any(np.sign(dk[moving])[1:] != np.sign(dk[moving])[:-1]):
         return None
-    return float(arc_centre(b, m, k)[0] * k)  # (an arc turns at its circle's top / bottom: right above its middle)
+    return float(arc_centre(b, m, k)[0] * k)  # an arc turns right above its centre.
 
 
 def peak(cfg, size):
-    """Beats from the group's first start where the path first turns back in keys (a peak or a dip: a point where
-    it turns, or a bent stretch's top / bottom), or None (it never does)."""
+    """Beats from the group's first start where the path turns back in keys, or None."""
     pts = all_points(cfg, size)
     last = 0
     for i in range(len(pts) - 1):
@@ -647,14 +620,14 @@ def peak(cfg, size):
 
 
 def group_box(a, cfg, ppq):
-    """The group's box (first start, last end, lowest, highest key: ticks / keys) from this shape's notes a."""
+    """Group box (ticks / keys) of notes a, grown by cfg's grp."""
     g = cfg.get("grp") or (0, 0, 0, 0)
     return (int(a[:, 0].min()) + round(g[0] * ppq), int(a[:, 1].max()) + round(g[1] * ppq),
             int(a[:, 2].min()) + round(g[2]), int(a[:, 2].max()) + round(g[3]))
 
 
 def flipped(x, box, way):
-    """Notes x flipped within box (group_box): "keys" upside down, "time" left-right, "both"."""
+    """Notes x mirrored within box: "keys", "time" or "both"."""
     x = x.copy()
     if way in ("keys", "both"):
         x[:, 2] = box[2] + box[3] - x[:, 2]
@@ -665,8 +638,8 @@ def flipped(x, box, way):
 
 
 def scaled(x, s, at, key, by_key):
-    """Notes x (by_key = (x sorted by key, its keys)) grown / shrunk s times round (tick at, key). Each key row then
-    = the row it came from (nearest), like a stretched picture."""
+    """Notes x grown s times round (at, key); by_key = (x sorted by key, its keys). Each row copies its nearest source
+    row."""
     xs, keys = by_key
     lo, hi = keys[0], keys[-1]
     r0 = math.ceil(key + (lo - 0.5 - key) * s - 1e-9)
@@ -685,10 +658,8 @@ def scaled(x, s, at, key, by_key):
 
 
 def coloured(tracks, i, cfg, own, laps=None):
-    """Copy i's tracks (colour groups): Keep / Shift / Turn within its own (own = the shape's, sorted, rounds taken
-    off) / One each. A Colours round (custom.ROUND) stays: only the colour moves. laps: (lowest, how many) of the
-    copies' own rounds (copy_laps; "New channels each Colours round"): each time a copy's colours go round past the
-    last one = a round of its own too, paired with the shape's."""
+    """Copy i's colour groups: Keep / Shift / Turn within own / One each. Colour rounds stay. laps = copy_laps' (lowest,
+    count): a copy's colour wrap = its own round if "New channels each Colours round" is on, paired with the shape's."""
     how, step, most = cfg["colours"], cfg["step"], cfg["most"]
     lap = tracks // ROUND
     tracks = tracks % ROUND
@@ -707,7 +678,7 @@ def coloured(tracks, i, cfg, own, laps=None):
 
 
 def copy_laps(cfg, own, n):
-    """(lowest, how many) of the rounds coloured() gives copies 0 .. n - 1 (copies' colours going round)."""
+    """(lowest, count) of the colour rounds copies 0 .. n - 1 go through."""
     how, step = cfg["colours"], cfg["step"]
     size = len(own) if how == "turn" else cfg["most"]
     lo, hi = (0, len(own) - 1) if how == "turn" else (0, 0) if how == "one" else (int(own.min()), int(own.max()))
@@ -716,8 +687,7 @@ def copy_laps(cfg, own, n):
 
 
 def mirrored_after(out, p, tag=0):
-    """The notes before tick p, then the same mirrored left-right after it (a note across p cut there). tag: added to
-    the mirrored ones' last column (apply_path's copy numbers: each mirrored copy one of its own)."""
+    """Notes before tick p, then their left-right mirror past it (cut at p); tag: added to the mirrored copy numbers."""
     out = out[out[:, 0] < p].copy()
     out[:, 1] = np.minimum(out[:, 1], p)
     back = out.copy()
@@ -728,7 +698,7 @@ def mirrored_after(out, p, tag=0):
 
 
 def _merged(starts, ends):
-    """Spans (any order, may overlap) -> sorted spans that don't (touching ones joined)."""
+    """Spans (any order, may overlap) -> sorted, non-overlapping spans; touching ones join."""
     order = np.argsort(starts, kind="stable")
     s, e = starts[order], ends[order]
     reach = np.maximum.accumulate(e)
@@ -738,8 +708,7 @@ def _merged(starts, ends):
 
 
 def _minus(x, cs, ce, wide):
-    """Notes x with the parts inside the spans (cs, ce: sorted, apart; key x wide + tick) taken out: what's left of
-    each note, in pieces."""
+    """Notes x with spans cs..ce (sorted, apart; key * wide + tick) cut out, notes split in pieces."""
     if not len(cs) or not len(x):
         return x
     s, e = x[:, 2] * wide + x[:, 0], x[:, 2] * wide + x[:, 1]
@@ -758,8 +727,7 @@ def _minus(x, cs, ce, wide):
 
 
 def on_top(parts, wide):
-    """parts: each copy's notes, top first -> all of them, a copy's notes cut away where copies above cover them
-    (halves at a time: the top half, then the bottom half less what the top half covers)."""
+    """Copies' notes, top first -> (all notes cut where copies above cover them, covered spans)."""
     if len(parts) == 1:
         x = parts[0]
         cs, ce = _merged(x[:, 2] * wide + x[:, 0], x[:, 2] * wide + x[:, 1])
@@ -773,8 +741,7 @@ def on_top(parts, wide):
 
 
 def covered(parts, wide):
-    """on_top for each bunch of copies whose times overlap (copies apart in time can't cover each other: no cutting
-    work for them; 2M notes side by side took 0.8 s, hunt). parts top first."""
+    """on_top per group of time-overlapping copies (apart ones can't cover each other); parts top first."""
     t0 = np.array([int(x[:, 0].min()) for x in parts])
     t1 = np.array([int(x[:, 1].max()) for x in parts])
     order = np.argsort(t0, kind="stable")
@@ -782,16 +749,14 @@ def covered(parts, wide):
     starts = np.flatnonzero(np.r_[True, t0[order][1:] >= reach[:-1]])
     out = []
     for g in np.split(order, starts[1:]):
-        g = np.sort(g)  # (top first again)
+        g = np.sort(g)
         out.append(parts[g[0]] if len(g) == 1 else on_top([parts[k] for k in g], wide)[0])
     return np.concatenate(out)
 
 
 def first_copy(a, cfg, ppq):
-    """The first copy (the shape itself) as apply_path shows it, for Turn into plain shapes: the arguments
-    engine.remade_shape makes its drawing with ((s, at, key, dt, dk, fk, rows, turn), worked out as apply_path does
-    for copy 0), or None when it shows as the shape is (100 %, not turned, not flipped). a = the notes before the
-    page; cfg its settings (with "grp")."""
+    """a: notes before the page, cfg: settings (with grp) -> engine.remade_shape args (s, at, key, dt, dk, fk, rows,
+    turn), or None if drawn as is."""
     if not len(a) or not cfg:
         return None
     box = group_box(a, cfg, ppq)
@@ -813,12 +778,8 @@ def first_copy(a, cfg, ppq):
 
 
 def apply_path(a, cfg, ppq, keys=256, tag=False, remake=None):
-    """Notes a (start, end, key, then columns riding along; with 5+ columns the last is the colour group) and their
-    copies along the path. tag: one more column at the end, each note's copy (0 = the shape; Turn into plain
-    shapes). remake(s, at, key, dt, dk, fk, rows, turn): the shape's notes (a's columns) made again from its drawing
-    s times as big round (tick at, key: a row's middle; fk = that corner's place in the box's keys 0..1, rows = the
-    shape's lowest / highest key), turned (engine.remade_copy), moved dt ticks / dk keys, or None (then the notes
-    are stretched: scaled; not turned)."""
+    """Notes a copied along the path -> all copies' notes. remake(...) redraws the shape (None: stretch it); tag adds a
+    copy-number column."""
     if not len(a) or not cfg:
         return a
     box = group_box(a, cfg, ppq)
@@ -828,11 +789,10 @@ def apply_path(a, cfg, ppq, keys=256, tag=False, remake=None):
     d = np.column_stack([np.round(got[:n, 0] * ppq), np.round(got[:n, 1])]).astype(np.int64)
     d[0] = 0
     at, key = box[0] + corner[:n, 0] * ppq, box[2] + corner[:n, 1]
-    # (grown / shrunk round the box's OUTER row edge there, not its row's middle: the top copy's top row stays on B's
-    # key; round the middle, half a key above it grew past B: user 2026-11-24, "one or two key rows too high")
+    # grown round the box's outer row edge, not the row's middle (user 2026-11-24: one or two key rows too high).
     h = box[3] - box[2]
-    fk = corner[:n, 1] / h if h > 0 else np.full(n, 0.5)  # (the corner's place in the box's keys, 0 .. 1)
-    mid = key  # (remade copies: round the drawing's own top / bottom there, remade_copy)
+    fk = corner[:n, 1] / h if h > 0 else np.full(n, 0.5)  # corner's place in the box's keys, 0..1.
+    mid = key  # remade copies: round the drawing's own top / bottom.
     if h > 0:
         key = key + fk - 0.5
     rows = (int(a[:, 2].min()), int(a[:, 2].max()))
@@ -840,24 +800,23 @@ def apply_path(a, cfg, ppq, keys=256, tag=False, remake=None):
     size = (cfg["size"][0] + (cfg["size"][1] - cfg["size"][0]) * u) / 100
     t0, t1 = cfg.get("turn") or (0.0, 0.0)
     deg = t0 + (t1 - t0) * u
-    turned = np.abs((deg + 180) % 360 - 180) > 1e-9  # (whole turns: as it is)
-    middle = ((box[0] + box[1]) / 2 / ppq, (box[2] + box[3]) / 2)  # (the group's box's middle: copies turn round it)
+    turned = np.abs((deg + 180) % 360 - 180) > 1e-9  # 360 degrees (whole turns) counts as not turned.
+    middle = ((box[0] + box[1]) / 2 / ppq, (box[2] + box[3]) / 2)  # copies turn round the group box's middle.
     flips = down[:n] if cfg["flip"] == "each" else np.zeros(n, bool)
     col = a.shape[1] - 1 if a.shape[1] >= 5 and cfg["colours"] != "keep" else None
     own = np.unique(a[:, col] % ROUND) if col is not None else None
-    # (one colour to go round never repeats: Turn on a shape of one colour, or one colour to shift over, hunt)
+    # colour rounds only with more than one colour to go round.
     turns = col is not None and (len(own) if cfg["colours"] == "turn" else cfg["most"]) > 1
     laps = copy_laps(cfg, own, n) if turns and cfg.get("rounds") else None
     order = np.argsort(a[:, 2], kind="stable")
     by_key = (a[order], a[order, 2])
     flip_key = None
     parts, total = [], 0
-    sharp = remake is not None  # (False after the first copy the drawing can't make: stretched from then on)
+    sharp = remake is not None  # False once the drawing can't make a copy: stretched from then on.
     for i in range(n):
         x = a
         got = None
-        if sharp and (abs(size[i] - 1) > 1e-9 or turned[i]):  # (made again from the drawing at its size, angle and
-            # place: sharp edges)
+        if sharp and (abs(size[i] - 1) > 1e-9 or turned[i]):  # made again from the drawing: sharp edges.
             turn = {"deg": float(deg[i]), "k": cfg["k"], "middle": middle, "box": box, "ppq": ppq,
                     "flip": cfg["way"] if flips[i] else None} if turned[i] else None
             got = remake(float(size[i]), float(at[i]), float(mid[i]), int(d[i, 0]), int(d[i, 1]), float(fk[i]), rows,
@@ -866,11 +825,10 @@ def apply_path(a, cfg, ppq, keys=256, tag=False, remake=None):
                 sharp, got = False, None
         if got is not None:
             x = got
-            if flips[i] and len(x) and not turned[i]:  # (within the group's box as this copy has it: grown round its
-                # corner, moved; a turned copy was flipped in its drawing, before turning)
+            if flips[i] and len(x) and not turned[i]:  # a turned copy is flipped in its drawing, before turning.
                 s = size[i]
                 b = (round(at[i] + (box[0] - at[i]) * s) + d[i, 0], round(at[i] + (box[1] - at[i]) * s) + d[i, 0],
-                     # (keys: its own rows (the drawing's true height), the group's other rows past them grown)
+                     # keys: own rows at the drawing's true height; the group's other rows grown past them.
                      int(x[:, 2].min()) - round((rows[0] - box[2]) * s),
                      int(x[:, 2].max()) + round((box[3] - rows[1]) * s))
                 x = flipped(x, b, cfg["way"])
@@ -891,21 +849,20 @@ def apply_path(a, cfg, ppq, keys=256, tag=False, remake=None):
         if got is None:
             x[:, :2] += d[i, 0]
             x[:, 2] += d[i, 1]
-            if turned[i] and len(x):  # (pasted notes, text...: no drawing to make again, so the notes themselves
-                # are turned as a Turn step turns them, round the group's box's middle as this copy has it (grown,
-                # moved: several shapes turn together); user 2026-11-24: jagged, but it turns)
+            if turned[i] and len(x):  # pasted notes have no drawing: turned as a Turn step does, round the box's middle
+                # (user 2026-11-24: jagged, but it turns).
                 from notes.fx import turn_notes
                 s = size[i]
                 mt = at[i] + ((box[0] + box[1]) / 2 - at[i]) * s + d[i, 0]
                 mk = key[i] + ((box[2] + box[3]) / 2 - key[i]) * s + d[i, 1]
-                # (room both ways, so rows turned past the keys aren't squeezed onto the edge rows: cut below)
+                # room both ways: rows turned past the keys aren't squeezed onto the edge rows.
                 room = int((x[:, 1].max() - x[:, 0].min()) / (cfg["k"] * ppq) + x[:, 2].max() - x[:, 2].min()
                            + abs(mk - (x[:, 2].min() + x[:, 2].max()) / 2)) + 2
                 x[:, 2] += room
                 x = turn_notes(x, float(deg[i]), cfg["k"] * ppq, int(x[:, 2].max()) + room + 1,
                                mid=(mt, mk + room))[0]
                 x[:, 2] -= room
-        if not np.isnan(cut[i, 0]):  # (a half copy: only what's on the near side of the point)
+        if not np.isnan(cut[i, 0]):  # half copy: only the near side of the cut point stays.
             c, k = box[0] + round(cut[i, 0] * ppq), box[2] + round(cut[i, 2])
             if cut[i, 1] > 0:
                 x = x[x[:, 0] < c]
@@ -914,7 +871,7 @@ def apply_path(a, cfg, ppq, keys=256, tag=False, remake=None):
                 x = x[x[:, 1] > c]
                 x[:, 0] = np.maximum(x[:, 0], c)
             x = x[x[:, 2] <= k] if cut[i, 3] > 0 else x[x[:, 2] >= k]
-            if cut[i, 4] > 0:  # (the point's other side: mirrored left-right there)
+            if cut[i, 4] > 0:  # the cut's other side: mirrored left-right.
                 s = x[:, 0].copy()
                 x[:, 0], x[:, 1] = 2 * c - x[:, 1], 2 * c - s
         if col is not None:
@@ -922,7 +879,7 @@ def apply_path(a, cfg, ppq, keys=256, tag=False, remake=None):
         if tag:
             x = np.column_stack([x, np.full(len(x), i, x.dtype)])
         total += len(x)
-        if total > MOST_NOTES and parts:  # (grown copies have more notes than the shape: counted as made; hunt)
+        if total > MOST_NOTES and parts:  # grown copies can hold more notes than the shape: counted as made.
             break
         parts.append(x)
     if cfg["flip"] == "mirror":

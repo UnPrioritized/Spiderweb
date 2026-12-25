@@ -10,10 +10,8 @@ from notes.app_layout import all_notes, landing_clashes, wrap_landing
 
 
 def alone_slots(sh, notes, alone, keys, ppq, use10, real):
-    """Slots for sh's kept notes (start, end, key, ...) from sh's channels worked out ALONE, made whole on a taller
-    keyboard (past_edges' lifted shape; alone(shapes, keys) -> (channel 10 used, rendered rows) = all_notes with the
-    project's settings), each alone slot -> the slot most of sh's real notes (real: rendered rows, or None) with that
-    alone slot are on; one never on the keys moves by the shift most of them made. -1 = not found; None = no lift."""
+    """Slots for sh's kept notes, worked out alone on a taller keyboard and matched to the real notes' slots. None = no
+    lift; -1 = not found."""
     got = past_edges(sh, keys, ppq)
     if got is None:
         return None
@@ -30,28 +28,26 @@ def alone_slots(sh, notes, alone, keys, ppq, use10, real):
 
 
 def project_slots(a, used10, use10):
-    """Slots a made with channel 10 skipped (used10 False) in the project's numbering (use10)."""
+    """Slots made without channel 10 (used10 False) moved to the project's numbering when it uses channel 10 (use10)."""
     if use10 and not used10:
         return a // 15 * 16 + np.asarray(SKIP10, np.int64)[a % 15]
     return a
 
 
 def lined_up(rows, used10, notes, use10, real):
-    """notes' slots from rows (rendered's columns, one shape's, worked out elsewhere: alone / on a taller keyboard;
-    used10 = their channel 10 rule) by start + key, each of those slots -> the slot most of the shape's real notes
-    (real: its rendered rows, or None) with it are on; one never on the keys moves by the shift most of them made.
-    -1 = not found."""
+    """Slots for notes, looked up by start + key in rows (see alone_slots); each slot becomes the one most real notes
+    sit on, else moves by the most common shift. -1 = not found."""
     if not len(rows):
         return np.full(len(notes), -1, np.int64)
     a = project_slots(rows[:, 4], used10, use10)
 
-    def code(r):  # (start + key as one number; keys stay inside -8192 .. 8191)
+    def code(r):  # start + key as one number (keys -8192 .. 8191)
         return r[:, 0] * 16384 + (r[:, 2] + 8192)
     rc = code(rows)
     o = np.lexsort((rows[:, 3], rows[:, 1], rc))
     rc, a, fine_rows = rc[o], a[o], rows[o]
-    stacked = np.zeros(len(rc), bool)  # (notes sharing a start + key: told apart by end + velocity too, hunt
-    same = rc[1:] == rc[:-1]           # 2026-11-14: a paste's stacked tracks all showed the first one's colour)
+    stacked = np.zeros(len(rc), bool)  # told apart by end + velocity too
+    same = rc[1:] == rc[:-1]  # 2026-11-14: a paste's stacked tracks all showed the first one's colour
     stacked[1:] |= same
     stacked[:-1] |= same
 
@@ -84,21 +80,20 @@ def lined_up(rows, used10, notes, use10, real):
     d = pairs[:, 1] - pairs[:, 0]
     ds, dc = np.unique(np.repeat(d, counts), return_counts=True)
     shift = int(ds[dc.argmax()])
-    # (a slot the shift takes under 0 moves up by whole channel sets: same colour, slot % channels; tester
-    # 2026-11-15: more colours past the keys than on them, laid first, went to -1 and all fell on one slot)
+    # below 0: moved up by whole channel sets (same colour); tester 2026-11-15: all of them fell on one slot at -1
     per = 16 if use10 or used10 else 15
 
     def moved(k):
         k += shift
         return k if k >= 0 else k + -(k // per) * per
-    kinds, back = np.unique(out, return_inverse=True)  # (a few alone slots: one look-up each, not per note)
+    kinds, back = np.unique(out, return_inverse=True)  # one look-up per distinct slot, not per note
     return np.array([best[k][0] if k in best else moved(k) if k >= 0 else -1 for k in kinds.tolist()],
                     np.int64)[back.ravel()]
 
 
 def colour_slots_of(sh, mine, make, rounds):
-    """App.colour_slots without the App (its docstring says what): make = a notes_tracks (the notes thread's own
-    too), rounds = App.rounds_apart()."""
+    """App.colour_slots without the App: make = notes_tracks, rounds = App.rounds_apart()'s value. Returns a slot per
+    colour."""
     vals, counts = np.unique(mine[:, 4], return_counts=True)
     most = int(vals[counts.argmax()])
     n, t = make(dict(sh, _rounds=True) if rounds and has_colours(sh) else sh)
@@ -112,16 +107,16 @@ def colour_slots_of(sh, mine, make, rounds):
     have, slot = have[o], mine[o, 4]
     want = n[:, 0] * 1024 + n[:, 2]
     lo, hi = np.searchsorted(have, want), np.searchsorted(have, want, side="right")
-    many = hi - lo  # (rendered notes on each note's start + key)
+    many = hi - lo
     each = np.repeat(lo, many) + np.arange(int(many.sum())) - np.repeat(np.cumsum(many) - many, many)
     colours = int(colour.max()) + 1
     pair = np.repeat(colour, many) * len(vals) + np.searchsorted(vals, slot[each])
     weight = np.bincount(pair, 1.0 / np.repeat(many, many), colours * len(vals)).reshape(colours, len(vals))
     best = weight.max(axis=1)
     out, taken = [most] * colours, set()
-    for k in sorted(range(colours), key=lambda k: -best[k]):  # (the surest colours first)
+    for k in sorted(range(colours), key=lambda k: -best[k]):
         if best[k] <= 0:
-            continue  # (none of its notes found: the slot most notes are on)
+            continue  # none of its notes found: keeps the most used slot
         order = np.argsort(-weight[k], kind="stable")
         pick = order[0]
         for j in order:
@@ -137,13 +132,13 @@ def colour_slots_of(sh, mine, make, rounds):
 
 class AppOffrange:
     def keeps_offrange(self):
-        """Settings "Keep notes made there" on AND some space to keep them in (user 2026-11-08: the tick is greyed
-        without Space past the keys / before the start, so then it counts as off)."""
+        """Settings "Keep notes made there" on and some Space to keep them in (user 2026-11-08: without Space the tick
+        is greyed, so it counts as off)."""
         return bool(self.keep_offrange.get() and (self.space_keys.get() > 0 or self.space_bars.get() > 0))
 
     def offrange_tracks(self, sh):
-        """(notes, tracks) sh makes past the keys / before beat 0 (engine.off_part) while "Keep notes made there" is
-        on; empty otherwise. From the same remembered lifted notes as the real ones (no note making of its own)."""
+        """(notes, tracks) of sh's notes past the keys / before beat 0, from the remembered lifted notes; empty when
+        Keep is off."""
         from notes.engine import off_part
         from notes.mask import silent
         empty = np.zeros((0, 4), np.int64), None
@@ -160,9 +155,8 @@ class AppOffrange:
         return off_part(notes, tracks, up, self.keys, round(later * self.ppq))
 
     def kept_notes(self, sh):
-        """sh's (start, end, key, velocity) notes for the tools: with "Keep notes made there" on, its notes past the
-        keys / before beat 0 too (the whole shape, a note across beat 0 whole: engine.whole_notes_tracks' way, from
-        the remembered notes); else its notes as made (notes_of)."""
+        """sh's (start, end, key, velocity) notes for the tools: with Keep on, the kept notes past the keys / before
+        beat 0 too (a note across beat 0 whole); else notes_of."""
         if not self.keeps_offrange() or sh.get("hz"):
             return self.notes_of(sh)
         out = past_edges(sh, self.keys, self.ppq)
@@ -176,44 +170,36 @@ class AppOffrange:
         return n
 
     def offrange_changed(self, remake=True):
-        """Settings → Piano roll "Keep notes made there" / its Opacity / the Space settings changed: the kept notes
-        worked out again and painted at the new opacity (no undo step: an app setting). remake False (Opacity,
-        Wrap them around): the same kept notes, only painted again (hunt 2026-11-14: remaking them threw the Exact
-        colours away and took ~1 s at 1 M kept notes)."""
+        """Settings "Keep notes made there" / Opacity / Space changed: redo the kept notes (no undo step). remake False
+        (Opacity, Wrap): only repaint, since remaking drops Exact colours and takes ~1 s at 1 M kept notes."""
         from roll.roll_draw import OFF_FADE
         OFF_FADE[0] = min(100, max(1, int(self.offrange_opacity.get())))
         if remake or not self.keeps_offrange():
-            # (made with the notes, as after an edit: a big project's in the background, the kept notes in its
-            # thread too (App._start_coming); laid shapes count their kept colours, all_notes kept)
+            # as after an edit: a big project does it in the background (App._start_coming), kept notes too
             self.shapes_changed()
-            if self._bg_notes:  # (the rest when they're in: shapes_changed does it)
+            if self._bg_notes:  # background notes still coming: shapes_changed finishes the rest
                 return
         self.made_version += 1
         self.off_masked = self.masked_offrange() if self.mask_preview.get() else None
         self._outgoing = None
         self.track_view()
         self.roll.request_redraw()
-        self.update_status()  # (the red "+n off-range" count)
-        self.play_changed()  # (Wrap them around: heard from now on, or no longer)
+        self.update_status()  # updates the red "+n off-range" count
+        self.play_changed()  # Wrap them around: playback changes from now on
 
     def wraps_offrange(self):
-        """Settings → Piano roll "Wrap them around in exports and Domino copies" on (and Keep notes working)."""
+        """Settings "Wrap them around" on, and kept notes working."""
         return self.keeps_offrange() and bool(self.wrap_offrange.get())
 
     def outgoing(self):
-        """The notes that leave Spiderweb (Export MIDI / to Domino, Copy to Domino, Spiderweb Notes, playback): the
-        rendered notes, + with "Wrap them around" on the kept notes past the keys put back inside (all_notes wrap=:
-        key mod the project's keys, before beat 0 never; overlaps / channels worked out with them like any other
-        note in that mode). Rows like rendered's. Made only when asked (and kept until the notes change), so the
-        piano roll and the tools never pay for it; never part of app.rendered (the tools would see them twice)."""
+        """Notes that leave Spiderweb (exports, Domino copies, playback): rendered rows, plus wrapped kept notes when
+        Wrap is on. Made only when asked; never part of app.rendered."""
         return self.outgoing_layout()[0]
 
     def outgoing_layout(self):
-        """(App.outgoing's notes, their voice_slots {shape: {track: slot}}): the export's own channel layout, so the
-        Hz basses' CC lines and pasted notes' CCs go on the channels their notes are WRITTEN on (hunt 2026-11-08:
-        wrapped notes moved a Hz bass to another channel, its Cutoff stayed on the old one). Wrap off / nothing
-        wrapped = (rendered, voice_slots) as always. A colour step being edited (its later steps skipped on the piano
-        roll, panel_recolour.edit_shapes): the WHOLE result all the same."""
+        """(notes, voice_slots {shape: {track: slot}}) as written in the export: Hz bass and pasted CCs follow the
+        written channels. Wrap off or nothing wrapped = (rendered, voice_slots). Colour step being edited (edit_shown):
+        the whole result."""
         wrap = self.wraps_offrange() and bool(len(self.off_all))
         hidden = self.edit_shown
         if not wrap and not hidden:
@@ -226,18 +212,14 @@ class AppOffrange:
         got = all_notes(self.shapes, self.ppq, self.keys, mode, self.channel_split, self.all16(), self.notes_tracks,
                         rounds=self.rounds_apart(), order=self.in_order(), keep=self.keep_colours.get(),
                         busy=self.cc_busy(mode), own=self.own_channels(), overlaps=self.overlap_rule(), wrap=wrap,
-                        kept=self.keeps_offrange())  # (laid shapes on the same tracks as shown)
+                        kept=self.keeps_offrange())  # laid on the same tracks as shown
         self._outgoing = (key, (got[2], got[4]))
         return self._outgoing[1]
 
     def wrapped_rows(self):
-        """Where the kept notes past the keys LAND with "Wrap them around" on, for the piano roll ("Show wrapped
-        notes", user 2026-11-08): (rows, boxes, clash). rows = off_drawn's rows put where they land by wrap_landing
-        (the export's own rule: shown = written), only the selected shapes' in "Selected shapes", every shown one in
-        "Always", none when "Off". boxes = [(owner, t0, t1, k0, k1)] each landing area (a shape's notes from over the
-        top land at the bottom, from under key 0 at the top: one box each), only in "Selected shapes" (the dashed
-        outline). clash = (start, end, key) stretches where a landing note sits on a real note on the same key (the
-        export will see them overlap): drawn red. Kept until something it reads changes."""
+        """(rows, boxes, clash) for the piano roll (user 2026-11-08): rows = kept notes where they land; boxes = (owner,
+        t0, t1, k0, k1) landing areas, Selected shapes only; clash = (start, end, key) spots where a landing note sits
+        on a real one (drawn red)."""
         none = (NO_NOTES, [], np.zeros((0, 3), np.int64))
         mode = self.show_wrapped.get()
         off = self.off_drawn
@@ -255,7 +237,7 @@ class AppOffrange:
         rows, ok = wrap_landing(off, self.keys)
         boxes = []
         if mode == "selected" and len(rows):
-            below = off[ok, 2] < 0  # (from under key 0: lands at the top)
+            below = off[ok, 2] < 0  # from under key 0: lands at the top
             for owner in np.unique(rows[:, 5]).tolist():
                 mine = rows[:, 5] == owner
                 for side in (below, ~below):
@@ -269,10 +251,8 @@ class AppOffrange:
         return got
 
     def export_view(self, on):
-        """W held on the piano roll (user 2026-11-08): the piano roll shows exactly what the export gets: drawn =
-        App.outgoing (wrapped notes solid where they land, the track list's one-track view applied like track_view),
-        the kept notes past the keys, their landing copies, red marks and dashed boxes hidden (roll_draw.note_rects).
-        Only with Keep notes + Wrap on; off = back to the normal view."""
+        """W held on the piano roll (user 2026-11-08): show what the export gets (App.outgoing), hiding kept notes,
+        landing copies, red marks and boxes. Only with Keep and Wrap on."""
         on = bool(on) and self.wraps_offrange()
         if on == self.export_held:
             return
@@ -281,17 +261,15 @@ class AppOffrange:
         self.roll.request_redraw()
 
     def export_drawn(self):
-        """track_view's last step while W is held: drawn from the export's notes instead of the piano roll's."""
+        """track_view's last step while W is held: drawn from App.outgoing, not the piano roll's notes."""
         out = self.outgoing()
         self.drawn, self.behind_owner = self.track_list.filtered(out, track_ids(out[:, 4]), len(self.shapes))
         self.picture_owners = self.picture_owners_all if self.behind_owner is None else np.append(
             self.picture_owners_all, False)
 
     def scrub_wrapped(self):
-        """Right-drag listening's wrapped notes (user 2026-11-08: heard whenever "Wrap them around" is on, like Play,
-        whatever "Show wrapped notes" says): every shown kept note (off_drawn: hidden shapes / tracks never) put where
-        it lands by wrap_landing, the export's own rule. Rows like rendered's; kept until off_drawn / keys change, so
-        a mouse move only picks rows."""
+        """Wrapped rows for right-drag listening, over the shown kept notes (user 2026-11-08: heard whenever Wrap is on,
+        whatever Show wrapped notes says). Kept until off_drawn or keys change."""
         off = self.off_drawn
         if not len(off) or not self.wraps_offrange():
             return NO_NOTES
@@ -302,24 +280,18 @@ class AppOffrange:
         return got[1]
 
     def offrange_rows(self, stash):
-        """Every shape's "Keep notes made there" notes as rendered rows (start, end, key, velocity, slot, owner): the
-        piano roll paints them see-through (roll_draw OFF_BASE). Laid out WITH every other note (all_notes' tall
-        world: stash["off"], PLAN 2026-11-18, user: "behave as if it's inside the valid key range"), so each has
-        the channel it would have inside. Never part of rendered / drawn: nothing that leaves Spiderweb sees them.
-        A colour step being edited: from the shapes as shown (edit_shapes), like the real notes."""
+        """Kept notes as rendered rows (start, end, key, velocity, slot, owner), see-through. Laid with all notes (user
+        2026-11-18: as if inside the valid key range), so each has its channel. Never in rendered. Editing a colour
+        step: shapes as shown."""
         if not self.keeps_offrange() or self.companion is not None or not self.shapes:
             return NO_NOTES
         off = stash.get("off")
         return NO_NOTES if off is None else off
 
     def kept_mask_world(self, pattern=None):
-        """The masks worked out over the kept notes past the keys (hunt 2026-11-08, user: masks work on them like on
-        any note): the masks' areas only reach key 0 .. the top key, so everything is lifted by `up` whole keys onto
-        a taller keyboard (nkeys): (shapes with every drawn mask lifted, notes = the real rows of the shapes with kept
-        notes + the kept rows, lifted, a 7th column 1 on the kept ones, nkeys, up, notes_of for those shapes: a lifted
-        mask's notes made WHOLE there (engine.whole_notes_tracks), others' as made, lifted). None: no mask or no kept
-        note. pattern: the rows the masks cover (App.pattern's; None = rendered); with it, the kept notes of that same
-        pass (pattern_off: Single with sounding masks, their own notes left out; hunt 2026-11-18)."""
+        """Mask inputs over kept notes (user 2026-11-08: masks work on them like any note); None = no mask or kept note.
+        pattern = rows the masks cover; with it, pattern_off's kept notes (Single + sounding masks: their own notes out,
+        2026-11-18)."""
         po = getattr(self, "pattern_off", None)
         off = po if pattern is not None and po is not None else self.off_all
         if not len(off) or not any(map(is_mask, self.shapes)):
@@ -337,7 +309,7 @@ class AppOffrange:
         ppq = self.ppq
 
         def notes_of(s):
-            if "_up" in s:  # (fills make their rows that high too: paths.rows_up_to, as past_edges' shapes)
+            if "_up" in s:  # fills make rows that high too (paths.rows_up_to)
                 with rows_up_to(nkeys - 1):
                     return whole_notes_tracks({k: v for k, v in s.items() if k != "_up"}, ppq, nkeys,
                                               over_top=True)[0]
@@ -347,14 +319,15 @@ class AppOffrange:
         return shapes, notes, nkeys, up, notes_of
 
     def masked_offrange(self):
-        """off_all as the masks' preview shows it (mask.mask_view over kept_mask_world): the kept rows of shapes a
-        mask covers as ghosts (velocity -1, painted faint) + the parts that show; None = no mask over kept notes."""
+        """off_all as the mask preview shows it: covered kept rows as faint ghosts (velocity -1) plus the visible parts;
+        None = no mask over kept notes."""
         world = self.kept_mask_world()
         if world is None:
             return None
         import notes.mask as mask_mod
         shapes, notes, nkeys, up, notes_of = world
-        saved = dict(mask_mod._shown)  # (mask_view's own memory is the real notes' one: Apply mask reuses it)
+        saved = dict(mask_mod._shown)  # mask_view's memory is the real notes' one (Apply mask reuses it): put it back
+        # after
         try:
             rows, covered = mask_view(notes, shapes, self.ppq, nkeys, notes_of, None, GHOST_FADE[0] > 0)
         finally:
@@ -367,8 +340,8 @@ class AppOffrange:
         return rows
 
     def masked_kept_shown(self):
-        """For Apply mask: {first mask of a unit: the kept rows (rendered's columns) that unit shows}, worked out in
-        kept_mask_world like the preview (mask.worked_now)."""
+        """For Apply mask: {unit: the kept rows (rendered's columns) it shows}, worked out like the preview
+        (mask.worked_now)."""
         from notes.mask import unmasked, worked_now
         world = self.kept_mask_world(self.pattern)
         if world is None:

@@ -37,7 +37,7 @@ def _num(v, lo, hi, plain):
 
 
 def clean(d):
-    """Deform settings -> every one filled in and kept in its range (Stir's ranges)."""
+    """Settings -> every key filled in, kept in range."""
     d = d if isinstance(d, dict) else {}
     out = {"turn": _num(d.get("turn"), -rc.MOST_TURN, rc.MOST_TURN, 0.0),
            "twist": _num(d.get("twist"), -rc.MOST_TIGHT, rc.MOST_TIGHT, 0.0),
@@ -69,33 +69,29 @@ def _spot(p):
 
 
 def moves(d):
-    """Whether settings d (cleaned) move anything. d may also be a bender of its own (notes/shape_bend.py: Stir's
-    Shape tabs, any "spot goes there" maths): a dict with "ripple" / "ripple_len" (how finely lines are checked) and
-    a bend2((n, 2) points) -> (n, 2) method."""
+    """Cleaned settings (or a bender with bend2) -> whether anything moves."""
     if hasattr(d, "bend2"):
         return True
     return bool(d["turn"] % 360 or d["twist"] or d["bulge"] or d["ripple"])
 
 
 def as_stir(area):
-    """A cleaned area -> a filled-in stir holding it, for Stir's own area maths (area_spot_q, area_outlines,
-    area_corners): Size / Stretch / Angle / Slant counted the board's way (square, Size of the box)."""
+    """Cleaned area -> a Stir dict for Stir's area maths (Size counts the box)."""
     return dict(rc.STIR_DEFAULTS, reach=area["size"], area=area["kind"], shape=area["shape"],
                 stretch=area["stretch"], stretch_up=area["stretch_up"], tilt=area["tilt"], skew=area["skew"],
                 hard=area["hard"], spot=[v * 100 for v in area["middle"]], centre=[v * 100 for v in area["middle"]])
 
 
-ONE = (1.0, 1.0)  # (the board is square: Stir's area_scales without "Round as seen")
+ONE = (1.0, 1.0)  # square board: no "Round as seen" scale
 
 
 def area_q(x, y, area):
-    """How far points (x, y) sit from the area's middle out to its outline: 0 in the middle, 1 on it and past it."""
+    """Points (x, y) -> 0 at the area's middle, 1 on its outline and past."""
     return rc.area_spot_q(np.asarray(x, np.float64), np.asarray(y, np.float64), as_stir(area), ONE)
 
 
 def weight(x, y, area):
-    """How much the area lets Turn / Twist / Ripple move points (x, y): 1 everywhere without an area; inside one
-    1 in the middle fading smoothly to 0 at its outline (Stir's fade), Hard edge = 1 inside, 0 outside."""
+    """Points (x, y) -> 0..1 how far Turn / Twist / Ripple move them (fades at the outline; Hard edge = 0 or 1)."""
     if area is None:
         return np.ones(np.shape(x))
     q = area_q(x, y, area)
@@ -103,7 +99,7 @@ def weight(x, y, area):
 
 
 def bend(x, y, d):
-    """Points (x, y) on the board -> where settings d (cleaned) put them, as two float arrays."""
+    """Points (x, y) -> bent (x, y) float arrays, for cleaned settings d."""
     x, y = np.array(x, np.float64, ndmin=1), np.array(y, np.float64, ndmin=1)
     if hasattr(d, "bend2"):
         p = d.bend2(np.column_stack((x, y)))
@@ -116,7 +112,7 @@ def bend(x, y, d):
         x, y = _turned(x, y, d, cx, cy, w)
     if d["ripple"]:
         x, y = _rippled(x, y, d, cx, cy, w)
-    if w is not None:  # (a point the area leaves alone keeps its EXACT place: one stuck on a line stays on it)
+    if w is not None:  # points outside the area keep their exact place (a point on a line stays on it)
         x, y = np.where(w > 0, x, x0), np.where(w > 0, y, y0)
     if d["bulge"]:
         x, y = _bulged(x, y, d, cx, cy)
@@ -124,8 +120,8 @@ def bend(x, y, d):
 
 
 def _turned(x, y, d, cx, cy, w):
-    """Turn + Twist round the Centre (Stir's stir_from forwards): Twist grows with the square root of the distance,
-    out to the board's farthest corner (an area: to its outline)."""
+    """Turn + Twist round the Centre; Twist grows with sqrt of distance, out to the board's far corner or the area's
+    outline."""
     dx, dy = x - cx, y - cy
     turns = d["turn"] / 360
     if w is not None:
@@ -141,9 +137,8 @@ def _turned(x, y, d, cx, cy, w):
 
 
 def _rippled(x, y, d, cx, cy, w):
-    """Ripple: points pushed along a wave measured from the Centre (Stir's way round: the drawn line waves the way
-    Stir's stripes do). Sideways = pushed across by the height up the board, Up and down = pushed up by the place
-    across, Rings = pushed in / out by the distance."""
+    """Ripple: points pushed along a wave from the Centre. Side = across, Up = up / down, Rings = in / out by
+    distance."""
     X, Y = x - cx, y - cy
     h, L = d["ripple"] / 100, d["ripple_len"] / 100
     f = 1.0 if w is None else w
@@ -160,9 +155,7 @@ def _rippled(x, y, d, cx, cy, w):
 
 
 def _bulged(x, y, d, cx, cy):
-    """Bulge / Pinch: a lens (Stir's bulge forwards: a point q of the way out goes to m q / (1 + (m - 1) q), the
-    middle m times as big, the edge 1 / m). An area: inside it round its own middle, its outline stays. Else round
-    the Centre inside the oval touching the board's four sides."""
+    """Bulge / Pinch: a lens round the area's middle (outline stays), else round the Centre inside the board's oval."""
     m = rc.bulge_size(d["bulge"])
     area = d["area"]
     if area is not None:
@@ -175,13 +168,13 @@ def _bulged(x, y, d, cx, cy):
                      np.where(dy > 0, dy / max(1 - my, 1e-12), -dy / max(my, 1e-12)))
     ok = (q < 1) & (q > 1e-12)
     x, y = x.copy(), y.copy()
-    g = m / (1 + (m - 1) * q[ok])  # (the new distance / the old; the rest keep their exact place)
+    g = m / (1 + (m - 1) * q[ok])
     x[ok], y[ok] = mx + (x[ok] - mx) * g, my + (y[ok] - my) * g
     return x, y
 
 
 def bend_points(pts, d):
-    """A list of [u, v] points -> the bent list (d cleaned)."""
+    """[u, v] points + cleaned settings -> bent [u, v] list."""
     if not len(pts):
         return []
     p = np.asarray(pts, np.float64)
@@ -190,32 +183,29 @@ def bend_points(pts, d):
 
 
 def _bend2(p, d):
-    """bend on an (n, 2) array -> (n, 2)."""
+    """(n, 2) points -> bent (n, 2) points."""
     if hasattr(d, "bend2"):
         return d.bend2(p)
     x, y = bend(p[:, 0], p[:, 1], d)
     return np.column_stack((x, y))
 
 
-# STROKES MADE BENDABLE (stage B). A bent straight piece is no longer straight: points are added along it only
-# where the bent line would stray more than TOL from the straight piece between them (a piece the bend leaves
-# alone or only turns / moves stays 2 points). Curves stay curves: their bent stretches fitted again with as few
-# anchors as stay within TOL (_curve_fitted); one bent too wavy (too_heavy) becomes a fine polyline (user).
-TOL = 0.0005  # (board units: under half a pixel on a 1000 px board)
-MOST_DEPTH = 12  # (each piece split in two at most this many times: 4096 pieces; a Hard edge never settles)
-CHECK_STEP = 0.02  # (a piece is checked at least every this much of its length, and 8 times a ripple's wave)
+# Bent strokes: points added only where the bend strays more than TOL from the straight piece; curves refitted with as
+# few anchors as fit; too wavy curves become fine lines (user 2026-11-16).
+TOL = 0.0005  # board units: under half a pixel on a 1000 px board
+MOST_DEPTH = 12  # halvings per piece at most: 4096 pieces; a Hard edge never settles
+CHECK_STEP = 0.02  # checks at most this share of a piece's length apart
 PLAIN_KEEP = ("role", "colour", "layer", "src")
 
 
 def _with_pen(st, out):
-    """A bent stroke keeps the wide pen it had (pen.pen_kept; hunt 2026-11-19, a Stir with Moves = Shape made a
-    thick live stroke thin)."""
+    """A bent stroke keeps the wide pen it had."""
     from notes.pen import pen_kept
     return pen_kept(st, out)
 
 
 def _checks(longest, d):
-    """How many spots inside a piece of this length are checked."""
+    """Spots checked inside a piece of this length."""
     step = CHECK_STEP
     if d["ripple"]:
         step = min(step, d["ripple_len"] / 100 / 8)
@@ -223,8 +213,7 @@ def _checks(longest, d):
 
 
 def _line_pieces(p, d, tol):
-    """Points p (n, 2) of a polyline -> its bent points with points added where needed (every point of p kept,
-    bent exactly as bend does it)."""
+    """Polyline points (n, 2) -> bent points, with points added where the bend strays. Every point of p is kept."""
     a, b = p[:-1], p[1:]
     seg = np.arange(len(a))
     t0, t1 = np.zeros(len(a)), np.ones(len(a))
@@ -238,8 +227,7 @@ def _line_pieces(p, d, tol):
         P1 = np.where((t1 == 1)[:, None], b[seg], a[seg] + ab * t1[:, None])
         B0 = np.where((t0 == 0)[:, None], end_bent[seg], _bend2(P0, d))
         B1 = np.where((t1 == 1)[:, None], end_bent[seg + 1], _bend2(P1, d))
-        # (each piece checked at spots by its OWN length: a bend far away never changes how a piece is cut;
-        # Liquify Shape rebuild, a twirl at the bottom moved the far side by a tick)
+        # each piece's own length sets its checks: a bend far away must not change how it is cut
         ks = np.array([_checks(v, d) for v in np.hypot(*(P1 - P0).T).tolist()], np.int64)
         e = B1 - B0
         ee = np.maximum((e * e).sum(1), 1e-300)
@@ -269,8 +257,7 @@ def _line_pieces(p, d, tol):
         was[inner] = a[seg[inner]] + (b - a)[seg[inner]] * t1[inner, None]
         out[inner] = _bend2(was[inner], d)
     out, was = np.vstack((end_bent[:1], out)), np.vstack((p[:1], was))
-    # (halving puts some added points where nothing bends, e.g. a line whose middle crosses the area: an added
-    # point that didn't move, between two that didn't either, lies on the old straight piece: dropped)
+    # points added where nothing bends, between two unbent ones, lie on the old straight line: dropped
     still = (out == was).all(1)
     added = np.concatenate(([False], inner, ))
     drop = added.copy()
@@ -280,28 +267,26 @@ def _line_pieces(p, d, tol):
 
 
 def _bez(c, t):
-    """Points at t (k,) on cubic pieces c (n, 4, 2) -> (n, k, 2)."""
+    """Cubic pieces (n, 4, 2) at t (k,) -> points (n, k, 2)."""
     t = t[None, :, None]
     mt = 1 - t
     p0, p1, p2, p3 = (c[:, j][:, None, :] for j in range(4))
     return mt ** 3 * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t ** 3 * p3
 
 
-HEAVY = 4  # (a bent curve needing more than this many times its pieces (+ this many) becomes a fine polyline: each
-# curve piece is drawn / made into notes with custom.CURVE_STEPS 240 points however short, so a short ripple on a
-# curve made 50,000+ points and ran a test drawing out of memory; user 2026-11-16 picked lines for those)
+HEAVY = 4  # bent curve with more than this many times its pieces (+4) becomes a fine polyline; a short ripple on a
+# curve once made 50,000+ points (user 2026-11-16: lines for those)
 
 
 def too_heavy(old, new):
-    """Whether a bent curve (new points) has too many pieces against the curve it came from (old points)."""
+    """Old and new curve points -> True if the new one has too many pieces."""
     a, b = (len(old) - 1) // 3, (len(new) - 1) // 3
     return b > HEAVY * a + HEAVY
 
 
 def _thin(p, tol):
-    """Points p (n, 2) of a fine line with the ones left out that it doesn't need: what's left strays at most tol
-    from every point (Ramer-Douglas-Peucker; both ends kept). Every piece of one level split in one go (the very
-    same points kept as _thin_plain, one piece at a time: a bent ellipse took ~45 ms there, hunt 2026-11-17 #4)."""
+    """Points (n, 2) -> the ones needed: every dropped point strays at most tol (Ramer-Douglas-Peucker, all pieces of a
+    level at once)."""
     p = np.asarray(p, np.float64)
     n = len(p)
     if n < 3:
@@ -326,7 +311,7 @@ def _thin(p, tol):
         s = np.clip(((m - a) * e).sum(1) / np.where(flat, 1.0, ee), 0, 1)
         off = np.where(flat, np.hypot(*(m - a).T), np.hypot(*(a + s[:, None] * e - m).T))
         top = np.maximum.reduceat(off, first)
-        # (the first spot of each piece at its largest stray, as argmax picks)
+        # first spot at the largest stray
         at = np.flatnonzero(off == top[seg])
         firsts = at[np.r_[True, seg[at][1:] != seg[at][:-1]]]
         k = idx[firsts]
@@ -337,7 +322,7 @@ def _thin(p, tol):
 
 
 def _thin_plain(p, tol):
-    """_thin one piece at a time (the reference: dev/scratch/thin_same.py)."""
+    """the reference: dev/scratch/thin_same.py"""
     if len(p) < 3:
         return p
     keep = np.zeros(len(p), bool)
@@ -363,10 +348,8 @@ def _thin_plain(p, tol):
 
 
 def _curve_fitted(pts, sharp, d, tol):
-    """A curve's points (bezier.py list) -> (bent points, sharp anchors), with as few anchors as fit within tol:
-    pieces the bend leaves alone stay EXACTLY as they were; each run of bent pieces (between those, and between
-    corners) is drawn finely, bent, and fitted again (bezier.fit: about half the anchors halving needed). Corners
-    stay corners; fit may find new sharp turns."""
+    """Curve points -> (bent points, sharp anchors), fewest anchors within tol. Unbent pieces stay exact; bent runs are
+    refitted. Corners stay corners."""
     from notes.bezier import fit, sample
     p = np.asarray(pts, np.float64)
     n = (len(p) - 1) // 3
@@ -377,7 +360,7 @@ def _curve_fitted(pts, sharp, d, tol):
     spots = _bez(cs, ts)
     moved = (_bend2(spots.reshape(-1, 2), d) != spots.reshape(-1, 2)).any(1).reshape(n, -1).any(1)
     corners = set(sharp)
-    out, new_sharp = [list(map(float, _bend2(p[:1], d)[0]))], []  # (moved or not: bent exactly)
+    out, new_sharp = [list(map(float, _bend2(p[:1], d)[0]))], []
     i = 0
     while i < n:
         if i and i in corners:
@@ -386,7 +369,7 @@ def _curve_fitted(pts, sharp, d, tol):
             out += [list(map(float, q)) for q in p[3 * i + 1:3 * i + 4]]
             i += 1
             continue
-        j = i + 1  # (the run of bent pieces: up to an unbent one or a corner)
+        j = i + 1  # a run of bent pieces: up to an unbent piece or a corner
         while j < n and moved[j] and j not in corners:
             j += 1
         run = p[3 * i:3 * j + 1].tolist()
@@ -394,7 +377,7 @@ def _curve_fitted(pts, sharp, d, tol):
         fine = _bend2(np.asarray(sample(run, int(min(max(math.ceil(longest / step), 32), 2000))), np.float64), d)
         found = []
         got = fit([tuple(q) for q in fine], tol=tol, sharp=found)
-        got[0], got[-1] = list(map(float, fine[0])), list(map(float, fine[-1]))  # (the ends exactly the bent anchors)
+        got[0], got[-1] = list(map(float, fine[0])), list(map(float, fine[-1]))  # ends stay exactly the bent anchors
         start = (len(out) - 1) // 3
         new_sharp += [start + a for a in found]
         out += [list(map(float, q)) for q in got[1:]]
@@ -403,7 +386,7 @@ def _curve_fitted(pts, sharp, d, tol):
 
 
 def _moves_between(p, d):
-    """Whether the bend moves any spot along the line p (n, 2) between its points (a small area there)."""
+    """Whether the bend moves any spot between the points of line p (n, 2)."""
     seg = np.hypot(*(p[1:] - p[:-1]).T)
     k = _checks(float(seg.max()), d) if len(seg) else 0
     ts = np.arange(1, k + 1) / (k + 1)
@@ -412,25 +395,23 @@ def _moves_between(p, d):
 
 
 def _plain_line(st):
-    """Whether a stroke is bent as its own points (a line / polyline / freehand without formulas or smoothing)."""
+    """Whether a stroke is just its own points: a line / polyline / freehand, no formulas or smoothing."""
     from notes.custom import has_formula
     return st["kind"] == "poly" and not st.get("smooth") and not has_formula(st) and not st.get("sides")
 
 
 def bent_stroke(st, d, tol=TOL):
-    """One drawer stroke bent by settings d (cleaned) -> the new stroke (the same dict back when nothing of it
-    moves). Curves stay curves (extra anchors where needed; symmetric halves dropped); lines, polylines and
-    freehand keep every point and get more where the bend curves them; ellipses, arcs, freehand made perfect and
-    strokes with formulas become polylines (like Slice). Role, outline colour and layer kept."""
+    """Stroke + cleaned settings -> bent stroke (same dict if nothing moves); ellipses, arcs and formula strokes become
+    polylines. Keeps role, colour, layer."""
     from notes.custom import has_formula, stroke_points
     keep = {k: st[k] for k in PLAIN_KEEP if k in st}
     if not moves(d):
         return st
-    if st["kind"] == "curve" and not has_formula(st):  # (unchanged = nothing split, every point where it was)
+    if st["kind"] == "curve" and not has_formula(st):  # unchanged = same dict back
         pts, sharp = _curve_fitted(st["pts"], st.get("sharp", ()), d, tol)
         if pts == [[float(u), float(v)] for u, v in st["pts"]]:
             return st
-        if too_heavy(st["pts"], pts):  # (user 2026-11-16: a wavy curve becomes a fine line instead)
+        if too_heavy(st["pts"], pts):  # too wavy: becomes a fine line instead (user 2026-11-16)
             return _with_pen(st, dict(keep, kind="poly",
                                       pts=_thin(preview_points(st, d, step=2 * tol, thin=0.0), tol).tolist()))
         out = dict(keep, kind="curve", pts=pts)
@@ -441,18 +422,18 @@ def bent_stroke(st, d, tol=TOL):
     p = np.asarray(st["pts"] if plain else stroke_points(st), np.float64)
     if len(p) < 2:
         return st
-    if plain:  # (every point drawn kept)
+    if plain:  # every drawn point is kept
         got = _line_pieces(p, d, tol)
         if len(got) == len(p) and not (got != p).any():
             return st
-    else:  # (an ellipse / arc / formula's points weren't drawn by hand: only those needed, like a wavy curve)
+    else:  # not drawn by hand: only the needed points kept
         if not (_bend2(p, d) != p).any() and not _moves_between(p, d):
             return st
         got = _thin(preview_points(st, d, step=2 * tol, thin=0.0), tol)
     out = dict(keep, kind="poly", pts=[[float(u), float(v)] for u, v in got])
     if plain and st.get("free"):
         out.update(free=True, k=st.get("k", 1.0))
-    if st.get("ink"):  # (a wide pen's widths from speed: carried to the bent points, pen.ink_moved)
+    if st.get("ink"):  # wide pen widths carried to the bent points (pen.ink_moved)
         from notes.pen import ink_moved, pen_k
         ink = ink_moved((st["pts"], st["ink"]), out["pts"], pen_k(st))
         if ink:
@@ -462,17 +443,12 @@ def bent_stroke(st, d, tol=TOL):
     return _with_pen(st, out)
 
 
-# TOUCHES KEPT EXACT (the drawer's rule: a point stuck on a line counts as touching only when it's exactly on it):
-# a bent point and the bent line it sat on agree only within TOL, so after the bend each such point is put back
-# exactly onto the bent line (onto both, where two cross); it moves at most about TOL.
-# A point counts as sitting on a line as near as the drawer counts an end landing on one (custom.LAND_SHARE of the
-# drawing's size: user 2026-11-16, stuck points saved to 5 decimals sat 5e-6 off an ellipse; turned, they came loose)
+# touching points stay exactly on the line they sit on, within custom.LAND_SHARE of the drawing's size (user 2026-11-16:
+# stuck points saved to 5 decimals came loose when turned)
 
 
 def _key_points(st):
-    """[(place in st["pts"], point)] of a stroke's points that can be stuck onto another stroke and come back from
-    bent_stroke exactly bent: every point of a line / polyline / freehand, a curve's ends and corners, an arc's
-    ends."""
+    """Stroke -> [(index in pts, point)] of the points that can be stuck onto another stroke."""
     from notes.custom import has_formula
     if "pts" not in st or has_formula(st) or st.get("smooth") or st.get("sides"):
         return []
@@ -486,8 +462,7 @@ def _key_points(st):
 
 
 def touches(strokes, idx):
-    """Of strokes idx (the ones bent): [([strokes with a point here], the point (u, v), [strokes b it sits on])], b
-    also in idx, the point on one of b's pieces as near as the drawer counts it touching."""
+    """Bent strokes idx -> [(strokes with a point there, point (u, v), strokes it sits on)]."""
     from notes.custom import LAND_SHARE, stroke_points
     idx = list(idx)
     every = np.asarray([p for s in strokes for p in stroke_points(s)], np.float64).reshape(-1, 2)
@@ -501,7 +476,7 @@ def touches(strokes, idx):
         return []
     owner, P = np.asarray(owner), np.asarray(pts, np.float64)
     found = {}
-    for b in idx:  # (each stroke against the points inside its box, its pieces in chunks)
+    for b in idx:  # each stroke checked against the points in its box, in chunks
         q = np.asarray(stroke_points(strokes[b]), np.float64).reshape(-1, 2)
         if len(q) < 2:
             continue
@@ -511,7 +486,7 @@ def touches(strokes, idx):
             continue
         s0, e = q[:-1], q[1:] - q[:-1]
         ee = np.maximum((e * e).sum(1), 1e-300)
-        step = max(1, 2_000_000 // len(s0))  # (points x pieces per go: memory stays small)
+        step = max(1, 2_000_000 // len(s0))  # points x pieces per chunk: keeps memory small
         for c in range(0, len(near), step):
             k = near[c:c + step]
             w = P[k][:, None, :] - s0[None]
@@ -519,9 +494,7 @@ def touches(strokes, idx):
             gap = np.hypot(*(w - t[..., None] * e[None]).transpose(2, 0, 1)).min(1)
             for j in k[gap <= TOUCH]:
                 found.setdefault(int(j), []).append(b)
-    # (one entry per spot: every stroke with a point there goes to the same place; only lines passing THROUGH it
-    # (not ending / turning there themselves) say where. Ends meeting on a line stayed apart by a hair when each
-    # went onto the line on its own)
+    # one entry per spot; only lines passing through it say where it goes, so meeting ends stay together
     spots = {}
     for j in range(len(P)):
         key = (float(P[j, 0]), float(P[j, 1]))
@@ -532,7 +505,7 @@ def touches(strokes, idx):
 
 
 def _onto(p, q):
-    """Point p put exactly onto the nearest piece of the line q (n, 2)."""
+    """Point p and line q (n, 2) -> p moved exactly onto q's nearest piece."""
     s0, e = q[:-1], q[1:] - q[:-1]
     ee = np.maximum((e * e).sum(1), 1e-300)
     t = np.clip(((p - s0) * e).sum(1) / ee, 0, 1)
@@ -542,7 +515,7 @@ def _onto(p, q):
 
 
 def _crossing(p, q1, q2, near):
-    """Where lines q1 and q2 cross nearest p (within near), or None."""
+    """Crossing of lines q1, q2 nearest p (within near), or None."""
     def pieces(q):
         s0, e = q[:-1], q[1:] - q[:-1]
         lo, hi = np.minimum(q[:-1], q[1:]) - near, np.maximum(q[:-1], q[1:]) + near
@@ -568,8 +541,8 @@ def _crossing(p, q1, q2, near):
 
 
 def keep_touching(new, touched, d):
-    """new: {stroke: its bent stroke} (bent_stroke's); touched = touches() of the strokes before. Each point that
-    sat on another bent stroke is put back exactly onto it (where it sat on two: onto their crossing)."""
+    """new = {stroke: its bent stroke}, touched = touches(): moves each touching point onto the line it sat on (their
+    crossing if two); returns new."""
     from notes.custom import stroke_points
     lines = {}
 
@@ -577,8 +550,8 @@ def keep_touching(new, touched, d):
         if b not in lines:
             lines[b] = np.asarray(stroke_points(new[b]), np.float64).reshape(-1, 2)
         return lines[b]
-    now = {}  # (each spot: where its points are now; bent at first)
-    for _ in range(3):  # (a line a point went onto may itself move a hair at its own touch: again till still)
+    now = {}  # point -> where it is now
+    for _ in range(3):  # repeat while a moved line moves its own touches, 3 passes at most
         moved = False
         for owners, p, on in touched:
             on = [b for b in on if b in new]
@@ -591,7 +564,7 @@ def keep_touching(new, touched, d):
             to = _crossing(hp, line(on[0]), line(on[1]), 4 * TOL) if len(on) > 1 else None
             if to is None:
                 to = _onto(hp, line(on[0]))
-            if np.hypot(*(to - hp)) <= 1e-15:  # (already on it but for float noise: left)
+            if np.hypot(*(to - hp)) <= 1e-15:  # already there, up to float noise
                 continue
             for a in owners:
                 st = new.get(a)
@@ -601,12 +574,12 @@ def keep_touching(new, touched, d):
                     continue
                 pts = [list(q) for q in st["pts"]]
                 pts[j] = [float(to[0]), float(to[1])]
-                if st["kind"] == "curve":  # (an anchor's handles come along: the curve leaves it the same way)
+                if st["kind"] == "curve":  # handles move with the anchor
                     for h in (j - 1, j + 1):
                         if 0 <= h < len(pts):
                             pts[h] = [pts[h][0] + to[0] - hp[0], pts[h][1] + to[1] - hp[1]]
                 if len(pts) > 2 and st["pts"][0] == st["pts"][-1] and j in (0, len(pts) - 1):
-                    pts[0] = pts[-1] = pts[j]  # (closed: both ends)
+                    pts[0] = pts[-1] = pts[j]  # closed stroke: first and last point together
                 new[a] = dict(st, pts=pts)
                 lines.pop(a, None)
             now[p] = np.array([float(to[0]), float(to[1])])
@@ -616,23 +589,23 @@ def keep_touching(new, touched, d):
     return new
 
 
-SAME_TOL = 0.0015  # (board share: a stroke within this of another all along, both ways, looks the same as it; above
-#                     a circle's 64 pieces (0.0006 off at the board's size) + the preview's thinning)
+SAME_TOL = 0.0015  # share of the board: strokes this close all along look the same (circle pieces are 0.0006 off)
 
 
 def lies_on(p, q, tol=SAME_TOL):
-    """Every point of p (n, 2) within tol of the line through q's points (m, 2)."""
+    """p (n, 2), q (m, 2): True if every point of p lies within tol of q's line"""
     if not len(q):
         return False
     if len(q) < 2:
         return bool((np.hypot(*(p - q[0]).T) <= tol).all())
     s0, e = q[:-1], q[1:] - q[:-1]
     ee = np.maximum((e * e).sum(1), 1e-300)
-    step = max(1, 2_000_000 // len(s0))  # (points x pieces per go: memory stays small)
+    step = max(1, 2_000_000 // len(s0))  # points x pieces per chunk: bounds memory
     spread = lambda n: p[np.unique(np.linspace(0, len(p) - 1, min(len(p), n)).astype(np.int64))]
-    few, p = spread(16), spread(256)  # (256 spread points tell strokes apart: a sampled curve has ~240 a piece)
-    for part in [few] + [p[c:c + step] for c in range(0, len(p), step)]:  # (a few spread points first: strokes
-        w = part[:, None, :] - s0[None]  # that differ fail at once; hunt speed check 2026-11-24)
+    few, p = spread(16), spread(256)  # spread samples; a sampled curve has ~240 points a piece
+    for part in [few] + [p[c:c + step] for c in range(0, len(p), step)]:  # few spread points first: strokes that differ
+    # fail at once
+        w = part[:, None, :] - s0[None]
         t = np.clip((w * e[None]).sum(2) / ee[None], 0, 1)
         if (np.hypot(*(w - t[..., None] * e[None]).transpose(2, 0, 1)).min(1) > tol).any():
             return False
@@ -640,19 +613,19 @@ def lies_on(p, q, tol=SAME_TOL):
 
 
 class OnTop:
-    """The strokes of a drawing, to ask whether another stroke would lie exactly on one of them (Deform's Copies: a
-    copy landing on a stroke already there is left out)."""
+    """Strokes of a drawing; asks whether a stroke lies exactly on one (Deform's Copies leave such copies out)."""
 
     def __init__(self, strokes):
-        self.lines, self.boxes = [], np.empty((max(len(strokes), 16) * 2, 4))  # (boxes: rows 0..len(lines),
-        for st in strokes:  # grown by doubling: rebuilding them for every copy grew with the square)
+        self.lines, self.boxes = [], np.empty((max(len(strokes), 16) * 2, 4))  # bounding box per stroke; rows
+        # 0..len(lines) in use
+        for st in strokes:  # grows by doubling
             self.add(st)
 
     @staticmethod
     def _line(st):
         from notes.custom import stroke_points
         q = np.asarray(stroke_points(st), np.float64).reshape(-1, 2)
-        # (a curve's ~240 sampled points a piece thinned within a quarter of SAME_TOL; lines are already lean)
+        # thin curves (~240 points a piece) to a quarter of SAME_TOL
         return _thin(q, SAME_TOL / 4) if st["kind"] == "curve" and len(q) > 64 else q
 
     def add(self, st):
@@ -664,7 +637,7 @@ class OnTop:
         self.lines.append(q)
 
     def covered(self, st):
-        """st looks the same as a stroke already there: each lies along the other all the way."""
+        """True if st looks the same as a stroke already there (each lies along the other)"""
         p = self._line(st)
         if not len(p) or not self.lines:
             return False
@@ -673,23 +646,20 @@ class OnTop:
         return any(lies_on(p, self.lines[k]) and lies_on(self.lines[k], p) for k in near)
 
 
-PREVIEW_TOL = 0.0003  # (the live look: a third of a pixel on a 1000 px board)
+PREVIEW_TOL = 0.0003  # share of the board: a third of a pixel at 1000 px
 
 
 def preview_points(st, d, step=0.004, thin=PREVIEW_TOL):
-    """A stroke's look bent by d, quickly (the live preview: no fitting): its drawn points, each piece cut to at
-    most step long (shorter for short ripples), all bent, then only those needed to stay within thin of it."""
+    """Stroke's points bent by d, thinned to within thin; no fitting (fast, for the live preview)"""
     p = _dense(st, d, step)
     if len(p) < 2:
         return p
-    # (only the points the look needs: hundreds of tiny pieces drew 1 px jogs on straight runs, and the area colours
-    # worked out on 28,000 preview points took 8 s on a busy drawing)
+    # tiny pieces would draw 1 px jogs on straight runs
     return _thin(_bend2(p, d), thin)
 
 
 def _dense(st, d, step=0.004, marked=False):
-    """A stroke's drawn points, each piece cut to at most step long (shorter for short ripples). marked: also which
-    of them are the stroke's own points (True) rather than added between."""
+    """Stroke's points, each piece cut to at most step long; marked=True also returns which are the stroke's own"""
     from notes.custom import stroke_points
     p = np.asarray(stroke_points(st), np.float64)
     own = np.ones(len(p), bool)
@@ -706,21 +676,19 @@ def _dense(st, d, step=0.004, marked=False):
     return (p, own) if marked else p
 
 
-ON_LINE = 1e-4  # (a point this share of the way from the area's middle to its line, or nearer the line, counts as
-# on it = inside: a stroke drawn on the area's line stays, hunt 2026-11-24)
+ON_LINE = 1e-4  # share of the way from the middle to the line that still counts as inside (a stroke on the line stays)
 
 
 def in_area(x, y, area):
-    """Which points are inside the area for Cut off: inside, or on its line (within ON_LINE of it, measured towards
-    the area's middle)."""
+    """x, y -> which points are inside the area or on its line, for Cut off"""
     mx, my = area["middle"]
     x, y = np.asarray(x, np.float64), np.asarray(y, np.float64)
     return area_q(mx + (x - mx) * (1 - ON_LINE), my + (y - my) * (1 - ON_LINE), area) < 1
 
 
 def reached(sts, area):
-    """Which strokes the area reaches (a point inside it or on its line): Cut off only cuts those (hunt 2026-11-24,
-    user took it: with nothing picked, strokes the area never touches stay whole)."""
+    """Per stroke: does the area reach it (a point inside or on its line); Cut off only cuts those. user 2026-11-24:
+    strokes the area never touches stay whole."""
     from notes.custom import stroke_points
     pts, who = [], []
     for i, st in enumerate(sts):
@@ -733,17 +701,13 @@ def reached(sts, area):
         return [False] * len(sts)
     P, W = np.vstack(pts), np.concatenate(who)
     hit = np.zeros(len(sts), bool)
-    hit[W[in_area(P[:, 0], P[:, 1], area)]] = True  # (asked once for every stroke's points)
+    hit[W[in_area(P[:, 0], P[:, 1], area)]] = True
     return hit.tolist()
 
 
 def cut_many(sts, area):
-    """Bent strokes cut off at the area's line (PLAN.md "Never escape" stage C, user 2026-11-24: the Deform area's own
-    line is the boundary), a list per stroke: [st] when wholly inside, [] when wholly outside, else the inside runs as
-    fine lines (each keeps the stroke's role / colour / layer / group; a closed line cut becomes open runs, the run
-    over its start joined). Crossings found to ~1e-7 of the board by halving each crossing piece. All strokes at once:
-    the area asked once for all their points and once per halving for all their crossings (one stroke at a time asked
-    it ~25 times each: 0.75 ms a stroke, Deform's Copies make hundreds)."""
+    """Each stroke cut at the area's line: [st] inside, [] outside, else its inside runs. Crossings halved to ~1e-7 of
+    the board. User 2026-11-24: the area's own line is the boundary."""
     from notes.custom import stroke_points
     out = [None] * len(sts)
     dense, owner, owns = [], [], []
@@ -761,19 +725,19 @@ def cut_many(sts, area):
     who = np.concatenate(owner) if owner else np.zeros(0, np.int64)
     inside = in_area(P[:, 0], P[:, 1], area) if len(P) else np.zeros(0, bool)
     starts = np.cumsum([0] + [len(p) for p in dense])
-    # (crossings: between two points of one stroke, one in and one out; all halved together)
+    # crossings: neighbouring points of one stroke on opposite sides of the line
     flips = np.nonzero((inside[1:] != inside[:-1]) & (who[1:] == who[:-1]))[0] if len(P) > 1 else np.zeros(0, np.int64)
     a, b = P[flips], P[flips + 1]
     ina = inside[flips]
     lo, hi = np.zeros(len(flips)), np.ones(len(flips))
     if len(flips):
-        for _ in range(24):  # (halving: lo stays on a's side, hi on b's)
+        for _ in range(24):  # lo stays on a's side, hi on b's
             mid = (lo + hi) / 2
             m = a + (b - a) * mid[:, None]
             same = in_area(m[:, 0], m[:, 1], area) == ina
             lo, hi = np.where(same, mid, lo), np.where(same, hi, mid)
     cross = a + (b - a) * ((lo + hi) / 2)[:, None]
-    cut_at = np.searchsorted(flips, starts)  # (each stroke's crossings: flips[cut_at[i]:cut_at[i + 1]])
+    cut_at = np.searchsorted(flips, starts)  # crossings per stroke: a slice of flips
     for i, st in enumerate(sts):
         s0, s1 = starts[i], starts[i + 1]
         ins = inside[s0:s1]
@@ -790,18 +754,19 @@ def cut_many(sts, area):
 
 
 def _runs(st, p, inside, at, own):
-    """cut_many's pieces of one stroke: its points p, which are inside, the crossings at (place -> point); a piece
-    keeps the stroke's own points (own) + its crossings, the points added only to find them are left out."""
+    """One stroke's pieces: p = its points, inside = which are in, at = crossings (place -> point); own points only,
+    plus crossings"""
     from notes.custom import stroke_closed
     n = len(p)
     starts = np.nonzero(inside & np.r_[True, ~inside[:-1]])[0]
     ends = np.nonzero(inside & np.r_[~inside[1:], True])[0]
     runs = []
-    for s, e in zip(starts, ends):  # (one per inside run: few)
+    for s, e in zip(starts, ends):
         r = p[s:e + 1][own[s:e + 1]]
         parts = ([at[int(s) - 1][None]] if s > 0 else []) + [r] + ([at[int(e)][None]] if e < n - 1 else [])
         runs.append(np.vstack(parts))
-    if stroke_closed(st) and inside[0] and inside[-1] and len(runs) > 1:  # (the run over the closed line's start)
+    if stroke_closed(st) and inside[0] and inside[-1] and len(runs) > 1:  # closed line: the last run joins the first
+    # across its start
         runs[0] = np.vstack((runs.pop()[:-1], runs[0]))
     keep = {k: st[k] for k in PLAIN_KEEP if k in st}
     out = []
@@ -812,8 +777,7 @@ def _runs(st, p, inside, at, own):
 
 
 def left_alone(st, d):
-    """Whether bending by d leaves the stroke where it is: an area that doesn't reach any of it, no Bulge (Deform's
-    Copies: a copy of it would only lie on itself, so it isn't bent again for each copy)."""
+    """True if bending by d leaves the stroke where it is (no area reaches it, no Bulge)"""
     if d["area"] is None or d["bulge"]:
         return False
     p = _dense(st, d).reshape(-1, 2)

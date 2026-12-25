@@ -18,66 +18,66 @@ from roll.roll_shared import ALT, CTRL, SHIFT
 from window import look
 from window.widgets import long_line
 
-CLOSE_PX = 8  # a Polygonal click this near the first point closes the loop
-POINT_PX = 6  # a waiting loop's point / handle grabbed this near
-FREE_PX = 3  # a freehand point every this many pixels
-CURVE_PX = 2  # a curved piece drawn / cut as straight bits about this long on screen
-PULL_PX = 2  # handles pulled out less than this = none
-FASTEN_PX = 120  # a Magnetic loop's line longer than this behind the mouse is fastened by itself
-MOST_WIDTH = 256  # Magnetic Width (pixels), like a pen tool's
-MAGNET_SLOW_S = 0.02  # a Magnetic search this slow: mouse moves show a straight line, the search waits for a rest
-MAGNET_REST_MS = 60  # ... of this long
+CLOSE_PX = 8
+POINT_PX = 6
+FREE_PX = 3  # freehand point spacing
+CURVE_PX = 2  # curve sampling: straight bits about this long
+PULL_PX = 2  # a shorter pull-out makes no handles
+FASTEN_PX = 120  # magnetic: a line this far behind the mouse gets fastened
+MOST_WIDTH = 256  # largest Magnetic Width
+MAGNET_SLOW_S = 0.02  # a slower search shows a straight line until the mouse rests
+MAGNET_REST_MS = 60  # mouse rest time (ms)
 
 
 class LassoDrawing:
-    lasso_right_used = False  # the last right-click worked on the loop (a quick next one isn't a double right-click)
-    lasso_mouse = None  # (x, y) of the mouse last seen with the Magnetic lasso: its Width circle
-    lasso = None  # {"pts": [[beat, key], ...], "mode": "free" / "poly", "closed", "hover": [beat, key] or None,
-    #                "hd": each point's handles [in, out, corner] or None, once closed}
+    lasso_right_used = False  # last right-click worked on the loop, so a quick next one isn't a double
+    lasso_mouse = None  # last mouse spot, for the Magnetic Width circle
+    lasso = None  # {"pts": [[beat, key], ...], "mode": "free" / "poly" / "magnet", "closed", "hover": [beat, key] or
+    # None,
+    # "hd": handles [in, out, corner] per point, or None; once closed}
 
     def lasso_pt(self, e):
-        """The mouse as (beat, key), free (no grid: the cut goes exactly along it), down to under key 0; past the
-        piano roll's edge = on the edge."""
+        """The mouse as (beat, key), unsnapped, clamped to the roll's edges."""
         x = min(max(e.x, self.kb_w), self.winfo_width())
         y = min(max(e.y, self.ruler_h), self.winfo_height())
         return self.lasso_kept_in([self.x2t(x), self.y2p(y)])
 
-    # (what the drawer's lasso does its own way: window/drawer_lasso.py overrides these)
+    # overridden by window/drawer_lasso.py
 
     def lasso_canvas(self):
         return self
 
     def lasso_back(self, x, y):
-        """A screen spot as a loop point."""
+        """screen (x, y) -> loop point [beat, key]"""
         return [self.x2t(x), self.y2p(y)]
 
     def lasso_mode_now(self):
         return self.app.lasso_mode.get()
 
     def lasso_magnet_on(self):
-        """The Magnetic lasso picked (its Width circle, [ ] keys)."""
+        """True when the Magnetic lasso is picked."""
         return self.app.tool.get() == "lasso" and self.app.lasso_mode.get() == "magnet"
 
     def lasso_say(self, kind):
-        """The status line's hint: kind = draw / poly / magnet / ready."""
+        """Shows the status-line hint for kind: draw / poly / magnet / ready."""
         self.app.status.show(tr("pianoroll.lasso_" + kind))
 
     def lasso_do_cut(self, line):
-        """The loop cuts (JoinSplit.lasso_cut): None = it stays (a question answered No)."""
+        """Cuts the loop; None when it stays (a question answered No)."""
         return self.app.lasso_cut(line)
 
     def lasso_synced(self):
-        self.app.sync_lasso()  # (the panel's Cut / Cancel)
+        self.app.sync_lasso()  # the panel's Cut / Cancel buttons follow it
 
     def lasso_hd(self):
-        """The loop's handles, one per point (a loop set from outside without them gets none)."""
+        """The loop's handles, one per point (added if missing)."""
         las = self.lasso
         if len(las.get("hd") or ()) != len(las["pts"]):
             las["hd"] = [None] * len(las["pts"])
         return las["hd"]
 
     def lasso_line(self, las=None):
-        """The loop as points along its line, curved pieces sampled (what's drawn and what cuts)."""
+        """The loop as points, curves sampled (drawn and cut alike)."""
         las = las or self.lasso
 
         def steps(i, c):
@@ -90,9 +90,8 @@ class LassoDrawing:
         return curved_loop(las["pts"], las["hd"], steps)
 
     def lasso_snap(self, pt, e, angle=True):
-        """A clicked / dragged point (not freehand): its time on the snap grid (user 2026-10-23, B), Ctrl = free,
-        Shift = 45° from the last point (angle; the angle wins over the grid). Keys stay free (only where it crosses
-        a row's middle counts)."""
+        """Clicked point snapped to the time grid (user 2026-10-23); Ctrl = free, Shift = 45° from the last point; keys
+        stay free."""
         if angle and e.state & SHIFT:
             return self.lasso_angle(pt, e)
         sb = self.app.snap_beats()
@@ -112,16 +111,15 @@ class LassoDrawing:
         return self.lasso_kept_in(self.lasso_back(x, y))
 
     def lasso_kept_in(self, pt):
-        """A point kept on the piano roll: beat 0 at least, keys from under key 0 to over the top one (hunt 10-23: a
-        45° point went under the keyboard). The Space past the keys / before the start widen it (main piano roll)."""
+        """A point kept on the roll: beat 0 or later, keys from under key 0 to over the top; room_edges widens it."""
         b0, lo, hi = getattr(self, "room_edges", lambda: (0.0, 0, self.app.keys - 1))()
         return [max(b0, pt[0]), min(max(pt[1], lo - 0.5), hi + 0.5)]
 
     def lasso_point_at(self, x, y):
-        """The waiting loop's point (number) near the mouse, or None."""
+        """Index of the loop point near the mouse, or None."""
         pts = self.lasso["pts"]
         best = None
-        for i in range(len(pts)):  # (every point of a waiting loop: its handles all show too; hunt 10-23)
+        for i in range(len(pts)):
             px, py = self.to_xy(pts[i])
             d = math.hypot(px - x, py - y)
             if d <= POINT_PX * self.scale and (best is None or d < best[0]):
@@ -129,7 +127,7 @@ class LassoDrawing:
         return None if best is None else best[1]
 
     def lasso_handle_at(self, x, y):
-        """The waiting loop's handle (point number, 0 = in / 1 = out) near the mouse, or None."""
+        """(point index, side: 0 = in / 1 = out) of the handle near the mouse, or None."""
         best = None
         for i, h in enumerate(self.lasso_hd()):
             for side in (0, 1):
@@ -141,28 +139,28 @@ class LassoDrawing:
         return None if best is None else best[1]
 
     def lasso_saved(self):
-        """The loop's points and handles as they are (put back by Ctrl+Z while one is held)."""
+        """Copy of the loop's points and handles, for undo."""
         return ([list(p) for p in self.lasso["pts"]],
                 [None if h is None else [list(h[0]), list(h[1]), h[2]] for h in self.lasso_hd()])
 
     def lasso_press(self, e, kept):
-        """A press with the Lasso tool."""
-        if kept:  # (the kept Select boxes stay: only what's in them is cut, like Slice)
+        """Press with the Lasso tool."""
+        if kept:  # kept Select boxes: only what's in them is cut
             self.box_kept = (kept, set(self.app.sels))
         las, pt = self.lasso, self.lasso_pt(e)
         if las and las["closed"]:
             hit = self.lasso_handle_at(e.x, e.y)
             i = None if hit else self.lasso_point_at(e.x, e.y)
-            if hit:  # (Alt: that handle alone from now on, a corner)
+            if hit:  # Alt: this handle alone becomes a corner
                 self.drag = ("lasso_point", hit[0], self.lasso_saved(), ("handle", hit[1]), bool(e.state & ALT))
-            elif i is not None:  # (Alt: new handles pulled out of it)
+            elif i is not None:  # Alt: pull new handles out of it
                 self.drag = ("lasso_point", i, self.lasso_saved(), "pull" if e.state & ALT else "move", False)
-            return  # (a click elsewhere: nothing, user)
+            return  # a click elsewhere does nothing (user's choice)
         if las and las["mode"] == "magnet":
             if len(las["pts"]) >= 3 and math.dist(self.to_xy(las["pts"][0]), (e.x, e.y)) <= CLOSE_PX * self.scale:
                 return self.magnet_close()
             self.lasso_follow(e, now=True)
-            self.fasten(las["live"])  # (a click = a point by hand, where the line now goes)
+            self.fasten(las["live"])  # a click adds a point where the line now goes
             self.drag = ("lasso_magnet",)
         elif las and las["mode"] == "poly":
             if len(las["pts"]) >= 3 and math.dist(self.to_xy(las["pts"][0]), (e.x, e.y)) <= CLOSE_PX * self.scale:
@@ -184,14 +182,12 @@ class LassoDrawing:
         self.draw_lasso()
 
     def magnet_width(self):
-        """The Magnetic lasso's Width on screen: how far from the mouse it looks for a note corner."""
+        """Magnetic Width on screen (px): how far from the mouse it looks for a note corner."""
         return self.app.lasso_px() * self.scale
 
     def lasso_follow(self, e, now=False):
-        """A Magnetic loop following the mouse: the line from its last point to where the mouse points, clinging to
-        the notes (notes/lasso.py); the part far behind the mouse is fastened by itself (like a pen tool's). When the
-        last search was slow (dense notes: up to ~0.1 s a move, audit 2026-12-07), a mouse move shows a straight line
-        to the mouse and the search runs once the mouse rests (now: at once, a click / closing)."""
+        """Magnetic loop follows the mouse: line clings to notes, far-behind part fastened; a slow search waits for a
+        rest unless now."""
         las = self.lasso
         self.lasso_mouse = (e.x, e.y)
         self._magnet_event = SimpleNamespace(x=e.x, y=e.y, state=getattr(e, "state", 0))
@@ -201,7 +197,7 @@ class LassoDrawing:
             self._magnet_rest = None
         spot = magnet_spot(las["rows"], self.lasso_pt(e), self.sx, self.sy, self.magnet_width())
         if not now and self.__dict__.get("_magnet_took", 0.0) > MAGNET_SLOW_S:
-            las["live"] = [spot]  # (for now; the clinging line after the rest)
+            las["live"] = [spot]  # straight for now; clings after the rest
             self._magnet_rest = self.after(MAGNET_REST_MS, self.magnet_settle)
             return
         began = time.perf_counter()
@@ -215,7 +211,7 @@ class LassoDrawing:
         if run[-1] > FASTEN_PX * self.scale:
             k = max(k for k in range(len(path) - 1) if run[k] <= keep)
             a, b = path[k], path[k + 1]
-            if a[1] == b[1] and run[k] < keep:  # (part way along a stretch between rows: a point there)
+            if a[1] == b[1] and run[k] < keep:  # horizontal stretch: fasten a point part-way along it
                 t = (keep - run[k]) / (run[k + 1] - run[k])
                 p = [a[0] + t * (b[0] - a[0]), a[1]]
                 self.fasten(path[1:k + 1] + [p])
@@ -226,7 +222,7 @@ class LassoDrawing:
         las["live"] = path[1:]
 
     def magnet_settle(self):
-        """The mouse rested (or the loop is being closed): a Magnetic line shown straight for now clings again."""
+        """Mouse rested (or loop closing): straight line clings again."""
         self._magnet_rest = None
         e = self.__dict__.get("_magnet_event")
         las = self.lasso
@@ -236,7 +232,7 @@ class LassoDrawing:
         self.draw_lasso()
 
     def fasten(self, pts):
-        """Points added to a Magnetic loop for good (Backspace takes them off together)."""
+        """Adds points to a Magnetic loop for good; Backspace takes them off together."""
         las = self.lasso
         if pts:
             las["pts"] += [list(p) for p in pts]
@@ -244,10 +240,9 @@ class LassoDrawing:
             las["live"] = []
 
     def magnet_close(self):
-        """A Magnetic loop closed: the line shown to the mouse kept (as a click does; hunt 10-23: Enter dropped it and
-        the loop could vanish), then the clinging line from there back to the first point."""
+        """Closes a Magnetic loop: keeps the line shown to the mouse, then clings back to the first point."""
         las = self.lasso
-        if self.__dict__.get("_magnet_rest"):  # (shown straight for now: the clinging line first)
+        if self.__dict__.get("_magnet_rest"):  # straight for now: settle the clinging line first
             self.after_cancel(self._magnet_rest)
             self.magnet_settle()
         self.fasten(las.get("live"))
@@ -261,13 +256,13 @@ class LassoDrawing:
         _, i, _, what, alt = self.drag
         pts, hd = self.lasso["pts"], self.lasso_hd()
         pt = self.lasso_pt(e)
-        if what == "move":  # (its handles go along)
+        if what == "move":  # its handles move along
             new = self.lasso_snap(pt, e, angle=False)
             d = [new[0] - pts[i][0], new[1] - pts[i][1]]
             pts[i] = new
             if hd[i]:
                 hd[i][:2] = [[h[0] + d[0], h[1] + d[1]] for h in hd[i][:2]]
-        elif what == "pull":  # (both sides alike, like the Curve tool)
+        elif what == "pull":  # both handles mirror through the point, like the Curve tool
             a = pts[i]
             hd[i] = [[2 * a[0] - pt[0], 2 * a[1] - pt[1]], pt, False]
         else:
@@ -275,7 +270,7 @@ class LassoDrawing:
             h[side] = pt
             if alt or e.state & ALT:
                 h[2] = True
-            elif not h[2]:  # (a smooth point: the other handle turns with it, keeping its length on screen)
+            elif not h[2]:  # smooth point: the other handle turns with it, same length on screen
                 (ax, ay), (hx, hy), (ox, oy) = self.to_xy(pts[i]), self.to_xy(pt), self.to_xy(h[1 - side])
                 d, length = math.hypot(hx - ax, hy - ay), math.hypot(ox - ax, oy - ay)
                 if d > 0 and length > 0:
@@ -286,12 +281,12 @@ class LassoDrawing:
         pt = self.lasso_pt(e)
         if kind == "lasso_point":
             self.lasso_held(e)
-        elif kind == "lasso_magnet":  # (held down: the same as moving)
+        elif kind == "lasso_magnet":  # held down: same as moving
             self.lasso_follow(e)
-        elif kind == "lasso_free" and e.state & ALT:  # (Alt: a straight line to the mouse)
+        elif kind == "lasso_free" and e.state & ALT:  # Alt: straight line to the mouse
             las["hover"] = pt
-        elif kind == "lasso_free" or kind == "lasso_poly" and e.state & ALT:  # (Polygonal: Alt-drag = freehand)
-            if las["hover"] and kind == "lasso_free":  # (Alt let go: the straight line's end stays)
+        elif kind == "lasso_free" or kind == "lasso_poly" and e.state & ALT:  # Polygonal: Alt-drag = freehand
+            if las["hover"] and kind == "lasso_free":  # Alt let go: the straight line's end point stays
                 las["pts"].append(las["hover"])
             las["hover"] = None
             x, y = self.to_xy(las["pts"][-1])
@@ -312,19 +307,19 @@ class LassoDrawing:
             h = self.lasso_hd()[i]
             if drag[3] == "pull" and h and math.dist(self.to_xy(h[1]),
                                                      self.to_xy(self.lasso["pts"][i])) < PULL_PX * self.scale:
-                self.lasso_hd()[i] = None  # (pulled out barely: no handles)
+                self.lasso_hd()[i] = None  # barely pulled out: no handles
             if self.lasso_saved() != drag[2]:
                 self.lasso_edited(drag[2])
         self.draw_lasso()
 
     def lasso_edited(self, saved):
-        """A waiting loop changed (saved = how it was before): one step of its own undo (user 2026-10-23: Ctrl+Z
-        took the whole loop away, handles too)."""
+        """A waiting loop changed (saved = before): one undo step (user 2026-10-23: Ctrl+Z undoes an edit, not the whole
+        loop)."""
         self.lasso.setdefault("past", []).append(saved)
         self.lasso["future"] = []
 
     def lasso_redo(self):
-        """Ctrl+Y while there's a loop: a waiting loop's edit taken back by Ctrl+Z comes back. True when one did."""
+        """Ctrl+Y: brings back an edit that Ctrl+Z took off a waiting loop. True when one did."""
         las = self.lasso
         if not las or not las["closed"] or self.drag or not las.get("future"):
             return False
@@ -334,11 +329,10 @@ class LassoDrawing:
         return True
 
     def lasso_motion(self, e):
-        """The mouse moving with no button: a Polygonal loop's next line follows it, a Magnetic one's clinging line.
-        True when it's the lasso's."""
+        """Mouse moves with no button: the next line follows it. True when the lasso took it."""
         las = self.lasso
         if self.lasso_magnet_on():
-            self.lasso_mouse = (e.x, e.y)  # (the Width circle follows the mouse)
+            self.lasso_mouse = (e.x, e.y)  # Width circle follows the mouse
             if not las:
                 self.draw_lasso()
         if not las or las["closed"] or las["mode"] == "free":
@@ -351,8 +345,8 @@ class LassoDrawing:
         return True
 
     def lasso_close(self):
-        """The loop closed straight back to its start: it waits for Enter / Esc. Too small = gone. A freehand Lasso
-        loop is smoothed into curves (like Straighten; user 2026-10-22)."""
+        """Closes the loop onto its start; it waits for Enter / Esc. Too small = gone; freehand loops smooth into curves
+        (user 2026-10-22)."""
         las = self.lasso
         pts = tidy_loop(las["pts"])
         if pts is None:
@@ -370,26 +364,25 @@ class LassoDrawing:
         self.draw_lasso()
 
     def lasso_key(self, e):
-        """Enter / Esc / Backspace while there's a loop. True when the key was the lasso's."""
+        """Enter / Esc / Backspace / brackets for the loop. True when the lasso took the key."""
         las = self.lasso
         k = e.keysym.lower()
-        if k in ("bracketleft", "bracketright") and self.lasso_magnet_on():  # (Magnetic Width smaller / bigger,
-            #                                                                         like a pen tool's)
+        if k in ("bracketleft", "bracketright") and self.lasso_magnet_on():  # [ ] keys: Magnetic Width smaller / bigger
             self.app.lasso_width.set(str(min(MOST_WIDTH, max(1, self.app.lasso_px() + (1 if k == "bracketright"
                                                                                        else -1)))))
             self.draw_lasso()
             return True
         if not las:
             return False
-        if k == "escape":  # (a point / handle held: back where it was first, like Ctrl+Z; Esc calls off what's
-            if self.drag and self.drag[0] == "lasso_point":  # going on first, hunt 10-23)
+        if k == "escape":  # Esc: a held point / handle goes back first, like Ctrl+Z; else the loop is dropped.
+            if self.drag and self.drag[0] == "lasso_point":
                 self.lasso_undo()
             else:
                 self.drop_lasso()
         elif k in ("return", "kp_enter"):
             self.lasso_enter()
         elif k == "backspace" and not las["closed"] and las["mode"] != "free" and not self.drag:
-            if las["mode"] == "magnet":  # (back to the point fastened before)
+            if las["mode"] == "magnet":  # back to the last fastened point
                 las["marks"].pop()
                 del las["pts"][las["marks"][-1] if las["marks"] else 0:]
                 las["live"] = []
@@ -403,9 +396,9 @@ class LassoDrawing:
         return True
 
     def lasso_enter(self):
-        """Enter (or the panel's Cut): a waiting loop cuts, an open Polygonal / Magnetic one closes."""
+        """Enter / panel Cut: a waiting loop cuts; an open Polygonal / Magnetic one closes."""
         las = self.lasso
-        if not las or self.drag:  # (the loop stays shown while it asks about plain notes, user; No = it stays)
+        if not las or self.drag:  # loop stays while a question asks about plain notes (user; No = it stays)
             return
         if las["closed"]:
             if self.lasso_do_cut(self.lasso_line()) is not None:
@@ -416,7 +409,7 @@ class LassoDrawing:
             self.lasso_close()
 
     def lasso_double(self):
-        """A double-click closes a Polygonal / Magnetic loop (its first click added a point). True when it did."""
+        """Double-click closes a Polygonal / Magnetic loop. True when it did."""
         las = self.lasso
         if not las or las["closed"] or las["mode"] == "free":
             return False
@@ -425,11 +418,8 @@ class LassoDrawing:
         return True
 
     def lasso_undo(self, whole=False):
-        """Ctrl+Z / Undo / a History click while there's a loop: it acts on the loop, nothing else is undone (like a
-        shape half drawn; hunt 2026-10-23, user saw an earlier change undone and half a loop left). A waiting loop's
-        point / handle held = back where it was pressed; a waiting loop's last edit (points, handles) taken back
-        one at a time (user 2026-10-23), with none left (or whole: a History click) = gone; a loop being drawn /
-        open = gone. True when it did."""
+        """Undo with a loop: only the loop changes, never other edits. A held point goes back; edits come back one at a
+        time (user 2026-10-23); then the loop goes (whole = at once). True when it did."""
         las = self.lasso
         if not las:
             return False
@@ -450,9 +440,8 @@ class LassoDrawing:
         return bool(self.drag) and self.drag[0].startswith("lasso")
 
     def lasso_right(self, e):
-        """Right-click: an open Polygonal loop closes (like a polyline; too few points = gone); on a waiting loop's
-        point its handles go first, then the point (3 points stay at least); on a handle its point's handles go.
-        True when it was the lasso's (no menu)."""
+        """Right-click: closes an open Polygonal loop (too few points = gone); on a point or handle its handles go
+        first, then the point (3 points stay). True when the lasso took it (no menu)."""
         las = self.lasso
         if las and not las["closed"] and not self.drag:
             if len(las["pts"]) >= 3:
@@ -477,12 +466,11 @@ class LassoDrawing:
         return True
 
     def lasso_middle(self, e):
-        """A middle click (no drag) on a waiting loop's line adds a point there (on a curve: the curve stays as it
-        is). True when it was on the line."""
+        """Middle click on a waiting loop's line adds a point (a curve stays as it is). True when it was on the line."""
         las = self.lasso
         if not las or not las["closed"]:
             return False
-        if self.lasso_point_at(e.x, e.y) is not None:  # (on a point: nothing, like a funnel's; hunt 10-23)
+        if self.lasso_point_at(e.x, e.y) is not None:  # on a point: nothing (like a funnel)
             return True
         pts, hd = las["pts"], self.lasso_hd()
         best = None
@@ -511,7 +499,7 @@ class LassoDrawing:
         return True
 
     def drop_lasso(self, unfinished=False):
-        """The loop gone (unfinished: only one not closed yet; a waiting one stays, a point held going back)."""
+        """Removes the loop; unfinished = only a loop not closed yet (a waiting one stays, a held point goes back)."""
         if unfinished and self.lasso and self.lasso["closed"]:
             if self.drag and self.drag[0] == "lasso_point":
                 self.lasso_undo()
@@ -523,8 +511,7 @@ class LassoDrawing:
             self.draw_lasso()
 
     def draw_lasso(self):
-        """The loop (+ a Magnetic one's Width circle), kept UNDER the piano roll's keyboard + ruler (user 2026-11-23:
-        it showed over them; like the Liquify brush, liquify_under_frame). The drawer's board has no frame."""
+        """Draws the loop under the roll's keyboard and ruler (user 2026-11-23; like liquify_under_frame)."""
         self._draw_lasso()
         c = self.lasso_canvas()
         if not self.__dict__.get("_redrawing") and c.find_withtag("frame") and c.find_withtag("lasso"):
@@ -537,8 +524,8 @@ class LassoDrawing:
         self.lasso_synced()
         las = self.lasso
         s = self.scale
-        if self.lasso_mouse and self.lasso_magnet_on() and not (las and las["closed"]):  # (Magnetic: its Width
-            #                                                                                 as a circle round the mouse)
+        if self.lasso_mouse and self.lasso_magnet_on() and not (las and las["closed"]):  # Magnetic: Width circle round
+            # the mouse
             (x, y), w = self.lasso_mouse, self.magnet_width()
             c.create_oval(x - w, y - w, x + w, y + w, outline=look.CUT, width=max(1, round(s)), tags="lasso")
         if not las:
@@ -547,8 +534,8 @@ class LassoDrawing:
         xy = [v for p in pts for v in self.to_xy(p)]
         if las["closed"]:
             xy += xy[:2]
-        # (on a white edge, like the handles: it shows on notes and in the dark look; user 10-23; only its part on
-        # the view: zoomed in, a thick dashed loop reached 100,000 px off screen)
+        # white edge so it shows on notes and in the dark look (user 2026-10-23); only the part on view is drawn (zoomed
+        # in, a thick dashed loop reached 100,000 px off screen).
         for piece in on_canvas(c, xy) if len(xy) >= 4 else ():
             long_line(c, piece, fill=look.HANDLE_FILL, width=max(3, round(4 * s)), tags="lasso")
             long_line(c, piece, fill=look.CUT, width=max(1, round(2 * s)), dash=(6, 3), tags="lasso")
@@ -556,7 +543,7 @@ class LassoDrawing:
         hd = self.lasso_hd() if las["closed"] else []
         lines = [(self.to_xy(las["pts"][i]), self.to_xy(h[side])) for i, h in enumerate(hd) if h
                  for side in (0, 1) if h[side] != las["pts"][i]]
-        # (handles like the Curve tool's / funnel's: blue lines on a white edge, solid dots, round points)
+        # handles as in the Curve tool: blue lines on a white edge, solid dots
         for width, edge in ((max(3, round(3.5 * s)), True), (max(1, round(1.5 * s)), False)):
             for (ax, ay), (hx, hy) in lines:
                 c.create_line(ax, ay, hx, hy, fill=look.HANDLE_FILL if edge else look.HANDLE, width=width,
@@ -570,7 +557,7 @@ class LassoDrawing:
                  else [0] + [m - 1 for m in las["marks"][1:]] if las["mode"] == "magnet" else (0,))
         for i in shown:
             x, y = self.to_xy(las["pts"][i])
-            if hd and hd[i]:  # (a point with handles: round, like a curve's anchor)
+            if hd and hd[i]:  # a point with handles: round, like a curve's anchor
                 q = 5.5 * s
                 c.create_oval(x - q, y - q, x + q, y + q, fill=look.HANDLE_FILL, outline=look.CUT,
                                  width=max(2, round(2 * s)), tags="lasso")

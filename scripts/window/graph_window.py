@@ -25,10 +25,11 @@ PRESETS = [(tr("graph_window.flat_off"), FLAT), (tr("graph_window.rise"), [[0.0,
            (tr("graph_window.fall"), [[0.0, 1.0], [1.0, 0.0]]),
            (tr("graph_window.hill"), [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]]),
            (tr("graph_window.valley"), [[0.0, 1.0], [0.5, 0.0], [1.0, 1.0]])]
-VIEWS = [(0, 100), (0, 200), (0, 400), (-100, 100), (-200, 200), (-400, 400), (-1000, 1000)]  # shown heights, %
-LIMIT = GRAPH_LIMIT * 100  # the highest (and minus: lowest) value, %
-MIN_SPAN = 1  # a typed height is at least this many %
-U_SNAP, F_SNAP = 1 / 40, 0.05  # dragging moves points in these steps (Shift = free)
+VIEWS = [(0, 100), (0, 200), (0, 400), (-100, 100), (-200, 200), (-400, 400), (-1000, 1000)]  # shown heights, (from,
+# to) in %
+LIMIT = GRAPH_LIMIT * 100  # highest (and lowest, minus) value, %
+MIN_SPAN = 1  # smallest typed height, %
+U_SNAP, F_SNAP = 1 / 40, 0.05  # drag steps (Shift = free)
 HINT = tr("graph_window.drag_a_point_to_move_it")
 FORMULA_HINT = tr("graph_window.x_0_at_the_line_s")
 
@@ -38,62 +39,62 @@ def view_text(v):
 
 
 def block_undo(win):
-    """Ctrl+Z / Ctrl+Y do nothing in win (they'd reach the main window's undo)."""
+    """Stops Ctrl+Z / Ctrl+Y in win from reaching the main undo."""
     for k in UNDO_KEYS + REDO_KEYS:
         win.bind(k, lambda e: "break")
 
 
 class GraphSource:
-    """What a GraphWindow edits: the shapes it changes and where their graphs live. Tumours: TumourGraphs."""
+    """Where a GraphWindow's graphs live: the shapes it changes."""
 
     def __init__(self, owner, anchor=None):
-        self.owner, self.app = owner, getattr(owner, "app", owner)  # (the window that opened it)
-        self.anchor = anchor or owner  # (the graph opens beside this, the first time)
+        self.owner, self.app = owner, getattr(owner, "app", owner)
+        self.anchor = anchor or owner  # the graph opens beside this, the first time
 
     def value_text(self, key, f):
-        """What f (a multiplier) means, when it isn't "f % = the box's number times f" (None)."""
+        """Own text for f, or None for the default."""
         return None
 
     def info_text(self, key, label):
-        """The line at the top, when it isn't "100 % = the box's number" (None)."""
+        """Own top line, or None for the default."""
         return None
 
     def number_row(self, key):
-        """Point > Value… also offers the number it makes."""
+        """Whether Point > Value… offers the point's number."""
         return True
 
     def hint(self, key):
-        """The help line under the graph."""
+        """Help line under the graph."""
         return HINT
 
     def zero_text(self, label):
-        """Shown while the box's number is 0 (the graph multiplies it, so it changes nothing)."""
+        """Shown while the box's number is 0: the graph changes nothing then."""
         return tr("graph_window.box_is_zero", label=label)
 
     def note(self, key, pts):
-        """An orange warning about the graph itself (None = none)."""
+        """Orange warning about the graph, or None."""
         return None
 
     def done(self, key):
-        """One change finished (a drag let go, a preset, a typed point...): the next one is its own undo step."""
+        """A change finished: the next one is its own undo step."""
 
     def targets(self):
-        """The shapes the graph is on (empty = greyed: nothing fitting is selected)."""
+        """Shapes the graph is on; empty = greyed out."""
         return []
 
     def graph(self, key):
-        """The first target's graph for key (None = flat)."""
+        """Graph of the first target, or None for flat."""
         return None
 
     def store(self, key, pts):
-        """Put pts on every target."""
+        """Store pts on every target."""
 
     def box_number(self, key):
-        """The box's number as the box shows it (what 100 % is)."""
+        """The box's number, which 100 % means."""
         return 1.0
 
     def band(self):
-        """(start, end) of the part of the line the setting works on (outside it greyed), or None."""
+        """(start, end) of the part the setting works on, or None."""
         return None
 
     def band_label(self):
@@ -104,14 +105,14 @@ class GraphSource:
         return ""
 
     def snapshot(self, tgts, key):
-        """The targets' graphs for key as they are now (Cancel puts them back)."""
+        """The targets' graphs for key, to restore on Cancel."""
         return None
 
     def restore(self, tgts, saved, key):
-        """Cancel: the graphs from snapshot back on those targets still there."""
+        """Put the snapshot graphs back on those targets."""
 
     def closed(self, gw):
-        """The graph window closed."""
+        """Called when the graph window closes."""
 
 
 class GraphWindow(tk.Toplevel):
@@ -124,10 +125,10 @@ class GraphWindow(tk.Toplevel):
         self.resizable(False, False)
         s = self.s = self.app.scale
         self.w, self.h = int(440 * s), int(220 * s)
-        self.ml, self.mb = chart_edges(s, ("-100 %", "100 %", "-25.5 %"), 46, 22)  # (wider fonts: room for them)
+        self.ml, self.mb = chart_edges(s, ("-100 %", "100 %", "-25.5 %"), 46, 22)  # room for the widest label
         self.mr, self.mt = int(12 * s), int(10 * s)
         self.pts = [list(p) for p in FLAT]
-        self.drag = None  # {"i": point being dragged}
+        self.drag = None  # {"i": index of the point being dragged}
         self.job = None
         self.hover = None
 
@@ -135,8 +136,8 @@ class GraphWindow(tk.Toplevel):
         box.pack(fill="both", expand=True)
         self.info = ttk.Label(box, text="")
         self.info.pack(anchor="w")
-        # the box's number is 0: the graph multiplies it, so it changes nothing (shown only then, user)
-        # (or what the source warns about: patterns' Loops graph at 0 everywhere)
+        # shown only at 0 (user's choice); the graph changes nothing
+        # or the source's own warning (patterns' Loops graph at 0)
         self.zero_note = ttk.Label(box, text=src.zero_text(label), foreground=GAP_COLOR,
                                    wraplength=int(640 * s), justify="left")
         self.canvas = tk.Canvas(box, width=self.w, height=self.h, bg=look.CHART_BG, highlightthickness=1,
@@ -146,7 +147,7 @@ class GraphWindow(tk.Toplevel):
         row.pack(fill="x")
         for name, pts in PRESETS:
             ttk.Button(row, text=name, command=lambda pts=pts: self.set_points(pts)).pack(side="left", padx=(0, 4))
-        # the shown height: a preset, or typed in From / to
+        # shown height: a preset, or typed in From / to
         row = ttk.Frame(box)
         row.pack(fill="x", pady=(6, 0))
         self.lo, self.hi = VIEWS[1]
@@ -166,7 +167,7 @@ class GraphWindow(tk.Toplevel):
             e.bind("<Return>", lambda ev, sd=side: (self.on_range(sd), "break")[1])
             e.bind("<FocusOut>", lambda ev, sd=side: self.on_range(sd))
             Scrub(self.app, [(e, var, lambda sd=side: self.on_range(sd))], (10, 100, 1), -LIMIT, LIMIT, label=lb)
-        # (between From's box and To: drags both, gap kept)
+        # drags both ends, gap kept
         pair_grip(self.app, row, [(self.range_boxes[sd], self.range_vars[sd], lambda sd=sd: self.on_range(sd))
                                   for sd in ("lo", "hi")], (10, 100, 1), -LIMIT, LIMIT).pack(
             side="left", padx=(4, 0), after=self.range_boxes["lo"])
@@ -187,7 +188,7 @@ class GraphWindow(tk.Toplevel):
         row.pack(anchor="e", pady=(6, 0))
         ttk.Button(row, text=tr("graph_window.ok"), command=self.ok).pack(side="left")
         ttk.Button(row, text=tr("graph_window.cancel"), command=self.cancel).pack(side="left", padx=(4, 0))
-        self.session = None  # the graph as it was when the window opened / these shapes were selected (see begin)
+        self.session = None  # graph at open / shape selection, for Cancel
 
         cv = self.canvas
         cv.bind("<ButtonPress-1>", self.press)
@@ -202,7 +203,7 @@ class GraphWindow(tk.Toplevel):
         self._storing = False
         self.hist = LocalUndo(self, lambda: json.dumps(self.pts), self.put_state)
         self.sync(fit_view=True)
-        # where it was last time, else beside the window that opened it (on its left when there's no room on its right)
+        # last place, else beside the opener (left if no room right)
         self.update_idletasks()
         geo = placed(self, self.app.graph_pos)
         if not geo:
@@ -210,12 +211,12 @@ class GraphWindow(tk.Toplevel):
             x, gap, w = at.winfo_rootx() + at.winfo_width() + int(8 * s), int(8 * s), self.winfo_reqwidth()
             left, _, right, _ = work_area(self, at.winfo_rootx(), at.winfo_rooty())
             if x + w + gap > right and at.winfo_rootx() - gap - w - 2 * gap >= left:
-                x = at.winfo_rootx() - gap - w - 2 * gap  # (the frame's edges too)
+                x = at.winfo_rootx() - gap - w - 2 * gap  # room for the frame's edges too
             geo = f"+{x}+{at.winfo_rooty()}"
         self.geometry(geo)
         fit_screen(self)
         self.bind("<Configure>", self.remember, add="+")
-        # opened from a window that holds the mouse and keys (Custom…): this one holds them till it closes
+        # opened from a grabbing window (Custom…): takes the grab till closed
         self.grab_back = tw if tw.grab_current() is tw else None
         if self.grab_back:
             self.grab_set()
@@ -223,27 +224,27 @@ class GraphWindow(tk.Toplevel):
     # ------------------------------------------------------------ the shapes' graph
 
     def sync(self, fit_view=False):
-        """Show the first selected line's graph (not while a point is being dragged)."""
+        """Show the first selected line's graph; not while dragging."""
         tgts = self.src.targets()
         old = self.session["tgts"] if self.session else None
         new = old is None or len(old) != len(tgts) or any(a is not b for a, b in zip(old, tgts))
         if new:
-            self.begin()  # (other shapes selected: what was done to the last ones is kept, like OK)
+            self.begin()  # other shapes selected: changes to the last ones are kept, like OK
         if self.drag:
             return
         g = self.src.graph(self.key)
         self.pts = [list(p) for p in (g or FLAT)]
-        # other shapes, or the graph changed from outside (the main window's undo): its steps here start again
+        # other shapes or outside change: undo steps start again
         if new or not self._storing and self.hist.get() != self.hist.states[self.hist.at]:
             self.hist.reset()
-            if not new:  # (changed elsewhere, e.g. Custom…'s Apply: Cancel goes back to it, not past it)
+            if not new:  # changed elsewhere (Custom… Apply): Cancel goes back to here
                 self.begin()
         if fit_view or new and not self.fits(self.view_range()):
             self.fit_view()
         self.draw()
 
     def store(self):
-        """Put the graph on the selected lines (while dragging at most once per idle moment)."""
+        """Put the graph on the selected lines; while dragging, once per idle moment."""
         self.job = None
         self._storing = True
         try:
@@ -266,7 +267,7 @@ class GraphWindow(tk.Toplevel):
         self.mark()
 
     def put_state(self, state):
-        """Ctrl+Z / Ctrl+Y in the window: the graph as it was then."""
+        """Ctrl+Z / Ctrl+Y: show the graph from state."""
         if self.job:
             self.after_cancel(self.job)
             self.job = None
@@ -296,25 +297,24 @@ class GraphWindow(tk.Toplevel):
             return
         self.formula_box.config(style="TEntry")
         self.formula_note.config(text=FORMULA_HINT, foreground=look.HINT)
-        # (points on a straight stretch aren't needed)
+        # drop points on straight stretches
         keep = [pts[0]] + [b for a, b, c in zip(pts, pts[1:], pts[2:])
                            if abs((b[1] - a[1]) - (c[1] - b[1])) > 1e-9] + [pts[-1]]
         self.set_points(keep)
 
     def begin(self):
-        """Start again from the selected shapes' graphs as they are now (Cancel goes back to this)."""
+        """Take the selected shapes' graphs as the Cancel point."""
         tgts = self.src.targets()
         self.session = {"tgts": tgts, "saved": self.src.snapshot(tgts, self.key)}
 
     def ok(self):
-        """Keep the graph."""
         if self.job:
             self.after_cancel(self.job)
             self.store()
         self.close()
 
     def cancel(self):
-        """Put the graph back as it was when the window opened (or when these shapes were selected)."""
+        """Put the graph back to the session start, then close."""
         if self.job:
             self.after_cancel(self.job)
             self.job = None
@@ -330,12 +330,12 @@ class GraphWindow(tk.Toplevel):
             self.grab_back.grab_set()
 
     def mark(self):
-        """A change done: a step for Ctrl+Z here, and for the source (its own undo step)."""
+        """One change done: an undo step here and in the source."""
         self.hist.mark()
         self.src.done(self.key)
 
     def open_point(self, i):
-        """Right-click > Value…: while it's open it holds the mouse and keys, then this window again if it did."""
+        """Point > Value… dialog; regains the grab after, if it had it."""
         d = PointDialog(self, i)
         if self.grab_back:
             self.wait_window(d)
@@ -355,12 +355,12 @@ class GraphWindow(tk.Toplevel):
         return all(v[0] / 100 - 1e-9 <= f <= v[1] / 100 + 1e-9 for _, f in self.pts)
 
     def fit_view(self):
-        """The smallest view the graph fits in (0 to 200 % when it does)."""
+        """Smallest view the graph fits in."""
         order = [VIEWS[1], VIEWS[0], VIEWS[2], VIEWS[3], VIEWS[4], VIEWS[5], VIEWS[6]]
         self.set_view(*next((v for v in order if self.fits(v)), VIEWS[-1]))
 
     def set_view(self, lo, hi):
-        """Show from lo to hi % (the dropdown names the preset, if it's one; the From / to boxes show them)."""
+        """Show lo to hi %; the dropdown names it if it's a preset."""
         self.lo, self.hi = lo, hi
         self.view.set(next((view_text(v) for v in VIEWS if v == (lo, hi)), tr("graph_window.custom_view")))
         for side, value in (("lo", lo), ("hi", hi)):
@@ -371,12 +371,12 @@ class GraphWindow(tk.Toplevel):
         v = next((v for v in VIEWS if view_text(v) == self.view.get()), None)
         if v:
             self.set_view(*v)
-        else:  # (Custom: type it in the boxes)
+        else:  # Custom: focus the From box
             self.range_boxes["lo"].focus_set()
             self.range_boxes["lo"].select_range(0, "end")
 
     def on_range(self, side):
-        """A number typed in From / to (the other end moves along when they'd cross)."""
+        """Number typed in From / to; the other end moves when they'd cross."""
         value = read_number(self.range_vars[side].get())
         if value is None:
             return self.set_view(self.lo, self.hi)
@@ -395,7 +395,7 @@ class GraphWindow(tk.Toplevel):
             self.range_vars[side].set(fmt(value))
 
     def grid_step(self):
-        """% between the grid's lines: a round number, about 8 lines (25 % at 0 to 100 %)."""
+        """% between grid lines: a round number, about 8 lines."""
         span = self.hi - self.lo
         raw = max(span / 8, min(25, span / 4))
         step = 10 ** math.floor(math.log10(raw))
@@ -417,20 +417,20 @@ class GraphWindow(tk.Toplevel):
         return min(hi / 100, max(lo / 100, f))
 
     def box_number(self):
-        """The box's number as the box shows it (what 100 % is)."""
+        """The box's number, which 100 % means."""
         return self.src.box_number(self.key)
 
     def value_text(self, f):
-        """What f (a multiplier) makes of the box's number, as the box shows it."""
+        """Text for f times the box's number; the source can override."""
         own = self.src.value_text(self.key, f)
         if own is not None:
             return own
         v = fmt(round(self.box_number() * f, 2))
-        # (strip: a number without a unit word ("4", not "4 ."))
+        # strip: no stray space with no unit word
         return tr("graph_window.text", f=fmt(round(f * 100, 1)), v=v, unit=unit_text(v, self.unit)).strip()
 
     def f_snap(self):
-        """Dragging moves points in steps of this (5 %, finer when the view is small)."""
+        """Drag step: 5 %, finer in a small view."""
         return min(F_SNAP, self.grid_step() / 500)
 
     def draw(self):
@@ -439,7 +439,7 @@ class GraphWindow(tk.Toplevel):
         lo, hi = self.view_range()
         x0, x1 = self.u2x(0), self.u2x(1)
         y_top, y_bot = self.f2y(hi / 100), self.f2y(lo / 100)
-        # outside the part the setting works on (tumours: their range): greyed out
+        # greyed outside the band (tumours: their range)
         r0, r1 = sorted(self.src.band() or (0.0, 1.0))
         for a, b in ((0.0, r0), (r1, 1.0)):
             if b - a > 1e-9:
@@ -468,7 +468,7 @@ class GraphWindow(tk.Toplevel):
             x, y = self.u2x(u), self.f2y(f)
             shape = cv.create_rectangle if i in (0, len(self.pts) - 1) else cv.create_oval
             shape(x - r, y - r, x + r, y + r, fill=look.CHART_POINT, outline=look.CHART_LINE, width=lw)
-        # what's under the mouse (or the point being dragged)
+        # the point under the mouse or being dragged
         at = self.pts[self.drag["i"]] if self.drag else self.hover
         if at is not None:
             text = tr("graph_window.at_of_the_line", at=fmt(round(at[0] * 100, 1)), value_text=self.value_text(at[1]))
@@ -502,10 +502,10 @@ class GraphWindow(tk.Toplevel):
         return None if best is None else best[1]
 
     def press(self, e):
-        if not self.src.targets() or menu_click(e):  # (the click that closed the right-click menu: nothing)
+        if not self.src.targets() or menu_click(e):  # the click that closed the menu does nothing
             return
         i = self.point_at(e.x, e.y)
-        if i is None:  # a new point here
+        if i is None:  # a click off a point adds one
             u = self.x2u(e.x)
             if not e.state & 0x1:
                 u = round(u / U_SNAP) * U_SNAP
@@ -527,7 +527,7 @@ class GraphWindow(tk.Toplevel):
         if not free:
             u, f = round(u / U_SNAP) * U_SNAP, self.snap_f(f)
         if i == 0 or i == len(self.pts) - 1:
-            u = self.pts[i][0]  # the ends stay at the line's start / end
+            u = self.pts[i][0]  # ends keep their u
         else:
             u = min(max(u, self.pts[i - 1][0]), self.pts[i + 1][0])
         if [u, f] == self.pts[i]:
@@ -542,25 +542,25 @@ class GraphWindow(tk.Toplevel):
 
     def release(self, e):
         self.drag = None
-        if self.job:  # (the last move not on the shapes yet: it belongs to this drag's step)
+        if self.job:  # last move not stored yet: it's part of this drag's step
             self.after_cancel(self.job)
             self.store()
         self.draw()
         self.mark()
 
     def point_menu(self, e):
-        """Right-click a point: type its exact value, or delete it (not when only the two ends are left)."""
+        """Right-click menu of a point: exact value or delete."""
         i = self.point_at(e.x, e.y)
         if i is None or not self.src.targets():
             return
         m = tk.Menu(self, tearoff=0)
         m.add_command(label=tr("graph_window.value"), command=lambda: self.open_point(i))
         m.add_command(label=tr("graph_window.delete_point"), command=lambda: self.delete_point(i),
-                      state="disabled" if i in (0, len(self.pts) - 1) else "normal")  # (ends stay: THE CONTROL SCHEME)
+                      state="disabled" if i in (0, len(self.pts) - 1) else "normal")  # ends stay (control scheme)
         popup_menu(m, e.widget, e)
 
     def delete_point(self, i):
-        """A point between the ends taken away (the first and last stay)."""
+        """Remove point i (the ends stay)."""
         if not 0 < i < len(self.pts) - 1 or not self.src.targets():
             return
         del self.pts[i]
@@ -569,7 +569,7 @@ class GraphWindow(tk.Toplevel):
         self.mark()
 
     def set_point(self, i, u, f):
-        """Point i typed in (PointDialog)."""
+        """Set point i to (u, f)."""
         if [u, f] == self.pts[i] or not self.src.targets():
             return
         self.pts[i] = [u, f]
@@ -580,7 +580,7 @@ class GraphWindow(tk.Toplevel):
         self.mark()
 
     def on_hover(self, e):
-        """Under the mouse: the graph's value at that spot along the line."""
+        """Hover readout: the graph's value at the mouse's x."""
         self.hover = None
         if e is not None and not self.drag and self.ml <= e.x <= self.w - self.mr:
             u = self.x2u(e.x)
@@ -590,8 +590,7 @@ class GraphWindow(tk.Toplevel):
 
 
 class PointDialog(tk.Toplevel):
-    """Right-click a graph point > Value…: where it is along the line and its value, typed (in %, or as the number
-    it makes of the box's number)."""
+    """Point position and value typed in %, or as the box's number."""
 
     def __init__(self, gw, i):
         super().__init__(gw)
@@ -602,7 +601,7 @@ class PointDialog(tk.Toplevel):
         block_undo(self)
         u, f = gw.pts[i]
         self.end = i in (0, len(gw.pts) - 1)
-        self.number = gw.box_number()  # (100 %)
+        self.number = gw.box_number()  # number at 100 %
         self._linking = False
         box = ttk.Frame(self, padding=10)
         box.pack(fill="both", expand=True)
@@ -620,7 +619,7 @@ class PointDialog(tk.Toplevel):
             e.grid(row=r, column=1, sticky="w", padx=(6, 4), pady=2)
             unit_word(ttk.Label(box), var, unit).grid(row=r, column=2, sticky="w")
             if key == "along" and self.end:
-                e.config(state="disabled")  # (the ends stay at the line's start / end)
+                e.config(state="disabled")  # ends can't move along the line
                 continue
             Scrub(gw.app, [(e, var, None)], steps, lo, hi, label=lb)
         if "number" in self.vars:
@@ -641,7 +640,7 @@ class PointDialog(tk.Toplevel):
         e.select_range(0, "end")
 
     def link(self, src, dst, factor):
-        """% and the number it makes follow each other."""
+        """Set dst from src times factor: keeps % and the number in step."""
         if self._linking:
             return
         value = read_number(self.vars[src].get())

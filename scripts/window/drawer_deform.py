@@ -17,7 +17,7 @@ from files.mathexpr import fmt
 from notes import deform
 from notes import recolour as rc
 from notes.custom import stroke_points
-from window.widgets import bind_class_owned, enter_presses  # (THE CONTROL SCHEME)
+from window.widgets import bind_class_owned, enter_presses
 from window import look
 from window.drawer_mirror import mirror_fns
 from window.layers import pasted
@@ -25,43 +25,42 @@ from window.widgets_tips import greyed_why
 from window.widgets import (LocalUndo, Scrub, Tooltip, bad, good, name_index, name_list, name_place, read_number,
                             remember_place, set_names)
 
-# key: (text key, slider low, slider high, box low, box high, default)
+# text key, slider low / high, box low / high, default
 SLIDERS = {"turn": ("deform.turn", -360.0, 360.0, -rc.MOST_TURN, rc.MOST_TURN, 0.0),
            "twist": ("deform.twist", -5.0, 5.0, -rc.MOST_TIGHT, rc.MOST_TIGHT, 0.0),
            "bulge": ("deform.bulge", -200.0, 200.0, -rc.MOST_BULGE, rc.MOST_BULGE, 0.0),
            "ripple": ("deform.ripple", 0.0, 20.0, 0.0, rc.MOST_RIPPLE, 0.0),
            "ripple_len": ("deform.ripple_len", 1.0, 50.0, rc.LEAST_RIPPLE_LEN, rc.MOST_RIPPLE_LEN, 10.0),
            "size": ("deform.size", 1.0, 200.0, rc.LEAST_REACH, rc.MOST_REACH, 50.0)}
-MOST_COPIES = 360  # (Copies: one a degree at most)
+MOST_COPIES = 360  # one copy a degree at most
 BOXES = {"stretch": (rc.LEAST_STRETCH, rc.MOST_STRETCH, 100.0), "stretch_up": (rc.LEAST_STRETCH, rc.MOST_STRETCH, 100.0),
          "tilt": (-360.0, 360.0, 0.0), "slant": (-100 * rc.MOST_SKEW, 100 * rc.MOST_SKEW, 0.0),
          "copies": (1.0, float(MOST_COPIES), 1.0), "pos_u": (-100.0, 200.0, 50.0), "pos_v": (-100.0, 200.0, 50.0)}
-POS = {"pos_u": 0, "pos_v": 1}  # (the area's middle in % of the board, user 2026-11-24: couldn't centre it by hand)
-# a number box's steps (Up / Down, wheel, a drag): (step, Shift step, Ctrl step)
+POS = {"pos_u": 0, "pos_v": 1}  # the area's middle in % of the board (user 2026-11-24)
+# step, Shift step, Ctrl step
 STEPS = {"copies": (1, 4, 1), "pos_u": (1, 10, 0.1), "pos_v": (1, 10, 0.1),"turn": (1, 15, 0.1), "twist": (0.05, 0.5, 0.01), "bulge": (1, 10, 0.1), "ripple": (0.1, 1, 0.01),
          "ripple_len": (0.5, 5, 0.1), "size": (1, 10, 0.1), "stretch": (1, 10, 0.1), "stretch_up": (1, 10, 0.1),
          "tilt": (1, 15, 0.1), "slant": (1, 10, 0.1)}
-STICKY = ("turn", "twist", "bulge")  # (a slider's knob dragged near 0 stays there, user 2026-11-16)
-STICK_PX = 6  # (that near, in pixels along the slider)
+STICKY = ("turn", "twist", "bulge")  # a knob dragged near 0 sticks there (user 2026-11-16)
+STICK_PX = 6  # how near, in pixels along the slider
 AREAS = ("whole", "circle", "square", "diamond")
-REST_MS = 300  # (the sliders resting this long: area colours worked out again)
-BLOCK = "DrawerDeformBlock"  # (the board's bind tag while the window is open: its own clicks / keys wait)
+REST_MS = 300  # sliders at rest this long before the area colours are worked out again
+BLOCK = "DrawerDeformBlock"  # the board's bind tag while open: its clicks / keys wait
 BLOCKED = ("<Double-Button-1>", "<ButtonRelease-3>", "<Double-Button-3>", "<KeyRelease>")
-GRAB = 8  # px: how near the Centre mark / the area's line the mouse must be to grab it
-BOX_LEAST = 40  # px: an area box with a side shorter than this on screen isn't shown (its line sizes it then)
-RING_POINTS = 72  # (a round area's line: pieces)
-TURN_STEP = 15  # degrees: the area box turned in steps of this (Shift = free), like a shape's box
-CORNERS = ((0, 0), (1, 0), (1, 1), (0, 1))  # (the box's corners going round, in its own (across, up))
+GRAB = 8  # px: how near the Centre mark / area line the mouse must be to grab it
+BOX_LEAST = 40  # px: smaller area boxes aren't shown; their line sizes them
+RING_POINTS = 72  # pieces in a round area's line
+TURN_STEP = 15  # degrees per step; Shift = free
+CORNERS = ((0, 0), (1, 0), (1, 1), (0, 1))  # box corners in order, in its own (across, up)
 
 
 class DrawerDeform:
-    """The Drawer's side of Deform…"""
+    """The drawer's side of Deform…"""
     deform_win = None
-    areas_wait = False  # (the area colours not worked out again until the sliders rest: drawer_areas.area_image)
+    areas_wait = False  # area colours wait until the sliders rest (drawer_areas.area_image)
 
     def deform_targets(self):
-        """What Deform bends: the selected strokes the board can change, else every stroke but locked ones (hidden
-        ones too, user)."""
+        """The picked strokes the board can change, else all unlocked strokes (hidden ones too, user)."""
         if self.chosen():
             return self.movable()
         return [i for i in range(len(self.strokes)) if not self.is_locked(i)]
@@ -75,14 +74,12 @@ class DrawerDeform:
         if not self.deform_targets():
             return messagebox.showinfo(tr("drawer.spiderweb"),
                                        tr("deform.all_locked" if self.strokes else "deform.nothing"), parent=self)
-        # (the drawer's keyboard goes to the board first, which ignores keys while it's open: the Deform… button
-        # kept it, so Ctrl+Z / Delete / flips reached the drawing behind the preview, hunt 2026-11-16)
+        # focus on the board: it ignores keys while open
         self.canvas.focus_set()
         self.deform_win = DeformWindow(self)
 
     def deform_key(self, e):
-        """A key pressed in the drawer while Deform… is open: Esc cancels it, Ctrl+Z / Ctrl+Y step the window's own
-        undo (user 2026-11-24: they did nothing unless the window was in front), the rest wait."""
+        """Esc cancels; Ctrl+Z / Ctrl+Y step the window's own undo (user 2026-11-24); other keys wait."""
         win = self.deform_win
         if e.keysym == "Escape" and win:
             win.cancel()
@@ -100,7 +97,7 @@ class DeformWindow(tk.Toplevel):
         self.transient(dr)
         self.resizable(False, False)
         remember_place(self, "drawer_deform")
-        # the drawing as it was: everything is worked out from it again at each change
+        # the drawing as it was: every change is worked out from it
         self.base_snap = dr.snap()
         self.base_strokes, self.base_areas = json.loads(self.base_snap)
         self.base_sel = dr.sel_state()
@@ -117,29 +114,29 @@ class DeformWindow(tk.Toplevel):
         self.mirror_ways = mirror_fns(dr.mirror_mode())
         pts = np.asarray([p for i in self.idx for p in stroke_points(self.base_strokes[i])], float).reshape(-1, 2)
         mid = ((pts.min(0) + pts.max(0)) / 2).tolist() if len(pts) else [0.5, 0.5]
-        self.mid = list(mid)  # (where the Centre mark starts: right-click puts it back)
+        self.mid = list(mid)  # where the Centre mark starts; right-click puts it back
         self.centre, self.area_middle = list(mid), list(mid)
-        self.grab = None  # (what the mouse holds on the board: the Centre mark / the area / a box handle)
-        self.shape = None  # (a library drawing picked as the area: recolour's area shape)
+        self.grab = None  # what the mouse holds: Centre mark, area or a box handle
+        self.shape = None  # library drawing picked as the area
         self.vars, self.scales, self.boxes = {}, {}, {}
-        self.holding = None  # (the slider whose knob the mouse holds)
+        self.holding = None  # slider whose knob the mouse holds
         self._job = self._rest = None
-        self._curves = None  # (settings, {stroke: bent curve}): rested() works them out, Apply reuses them
-        self._touched = None  # (points stuck on other bent strokes: deform.touches, once)
+        self._curves = None  # (settings, {stroke: bent curve}); Apply reuses them
+        self._touched = None  # points stuck on other bent strokes, worked out once
         self.applied = False
-        # the window's own Ctrl+Z / Ctrl+Y (hunt 2026-11-16, user took it): each slider / box / area / board change
-        # a step, one drag = one step; Apply stays ONE drawer step
+        # own Ctrl+Z / Ctrl+Y (user 2026-11-16): each change a step, a drag one step; Apply stays one drawer step
         self.steps = None
         self._restoring = False
-        self._gesture = None  # (a board drag: its changes are one step)
-        self._shapes = {}  # (area dropdown place -> the library drawing it lent, for undo)
-        self.newpos = None  # (Cut off outside the area: stroke places before -> after, cut_strokes)
-        self._dead, self._pressed = False, None  # (a board drag called off by Ctrl+Z: undo_key)
+        self._gesture = None  # a board drag: one step
+        self._shapes = {}  # area dropdown place -> the library drawing it lent (undo)
+        self.newpos = None  # stroke places before -> after, from cut_strokes
+        self._dead, self._pressed = False, None  # a board drag called off by Ctrl+Z
         self._build()
         self.steps = LocalUndo(self, self.state_text, self.put_state)
         from window.widgets import REDO_KEYS, UNDO_KEYS
-        for keys, redo in ((UNDO_KEYS, False), (REDO_KEYS, True)):  # (the window's own keys too: a drag held on the
-            for k in keys:  # board is called off, never undone under the mouse; undo_key)
+        for keys, redo in ((UNDO_KEYS, False), (REDO_KEYS, True)):  # the window's own keys too: a board drag held is
+        # called off, never undone under the mouse
+            for k in keys:
                 self.bind(k, lambda e, r=redo: (self.undo_key(r), "break")[1])
         self.block(True)
         self.protocol("WM_DELETE_WINDOW", self.cancel)
@@ -160,7 +157,7 @@ class DeformWindow(tk.Toplevel):
             what += " " + tr("deform.what_locked")
         if self.remade:
             what += " " + tr("deform.what_mirror")
-        wrap = int(330 * s)  # (fixed: the window is as big as what's in it, wrap_to_room would loop)
+        wrap = int(330 * s)  # fixed: the window is as big as its content (wrap_to_room would loop)
         self.what = ttk.Label(top, text=what, justify="left", wraplength=wrap)
         bends = ttk.LabelFrame(top, text=tr("deform.bends"), padding=(int(6 * s), int(2 * s), int(6 * s), int(4 * s)))
         bends.pack(fill="x")
@@ -174,7 +171,7 @@ class DeformWindow(tk.Toplevel):
         self.kind.bind("<<ComboboxSelected>>", lambda e: self.changed())
         Tooltip(self.kind, tr("deform.ripple_kind_tip"))
 
-        # Copies (user 2026-11-24: turned copies in one go, e.g. the spokes of a wheel; its own box under Bends)
+        # turned copies in one go, e.g. a wheel's spokes (user 2026-11-24)
         copies = ttk.LabelFrame(top, text=tr("deform.copies_box"),
                                 padding=(int(6 * s), int(2 * s), int(6 * s), int(4 * s)))
         copies.pack(fill="x", pady=(int(8 * s), 0))
@@ -185,7 +182,7 @@ class DeformWindow(tk.Toplevel):
         box.grid_configure(padx=(int(6 * s), int(6 * s)))
         Tooltip(box, tr("deform.copies_tip"))
         ttk.Label(copies, text=tr("deform.copies_hint"), foreground=look.HINT).grid(row=0, column=2, sticky="w")
-        if self.dr.mirror_mode() != "off":  # (copies of linked Mirror strokes: not worked out, greyed)
+        if self.dr.mirror_mode() != "off":  # copies of linked Mirror strokes are not worked out: greyed
             box.state(["disabled"])
             greyed_why(box, tr("deform.why_copies_mirror"))
 
@@ -210,7 +207,7 @@ class DeformWindow(tk.Toplevel):
                 w = ttk.Label(r, text=tr(word))
                 w.pack(side="left", padx=(int(8 * s), int(3 * s)))
                 self.area_parts.append(self.number_box(r, key, label=w))
-        for key, j in POS.items():  # (they start where the area starts: the strokes' middle)
+        for key, j in POS.items():  # start at the strokes' middle
             self.boxes[key].value = round(self.area_middle[j] * 100, 3)
             self.vars[key].set(fmt(self.boxes[key].value))
         r = ttk.Frame(area)
@@ -225,8 +222,7 @@ class DeformWindow(tk.Toplevel):
         b.grid(row=5, column=0, columnspan=3, sticky="w", pady=(4, 0))
         Tooltip(b, tr("deform.hard_tip"))
         self.area_parts.append(b)
-        # (Cut off outside the area, PLAN.md "Never escape" stage C, user 2026-11-24: the area's own line is the
-        # boundary, only the strokes Deform bends are cut; greyed while Mirror is on, like Copies)
+        # the area's line is the boundary; only bent strokes are cut (user 2026-11-24); greyed with Mirror on
         self.cut_off = tk.BooleanVar(value=False)
         b = self.cut_tick = ttk.Checkbutton(area, text=tr("deform.cut_off"), variable=self.cut_off,
                                             command=lambda: self.changed("cut_off"))
@@ -246,10 +242,10 @@ class DeformWindow(tk.Toplevel):
         btns.pack(fill="x", pady=(int(8 * s), 0))
         ttk.Button(btns, text=tr("deform.cancel"), command=self.cancel).pack(side="right")
         ttk.Button(btns, text=tr("deform.apply"), command=self.apply).pack(side="right", padx=(0, int(6 * s)))
-        enter_presses(self, lambda: next((b for b in btns.winfo_children() if b.cget("text") == tr("deform.apply")), None))  # (Enter = Apply)
+        enter_presses(self, lambda: next((b for b in btns.winfo_children() if b.cget("text") == tr("deform.apply")), None))
 
     def slider_row(self, parent, row, key):
-        """Label, slider, number box. The slider covers the usual range, the box takes the whole range."""
+        """Label, slider, number box: the slider the usual range, the box the whole range."""
         text, lo, hi, blo, bhi, plain = SLIDERS[key]
         lab = ttk.Label(parent, text=tr(text))
         lab.grid(row=row, column=0, sticky="w")
@@ -258,8 +254,7 @@ class DeformWindow(tk.Toplevel):
         scale = ttk.Scale(parent, from_=lo, to=hi, variable=var, length=int(200 * self.s),
                           command=lambda v, k=key: self.slid(k, float(v)))
         scale.grid(row=row, column=1, padx=(int(6 * self.s), int(6 * self.s)), pady=1)
-        # (user 2026-11-16: a double-click reset fired while clicking quickly to step by 1: middle-click instead,
-        # like Stir's knobs; the knob held = a drag, sticking at 0)
+        # middle-click resets, not double-click (user 2026-11-16)
         scale.bind("<ButtonPress-2>", lambda e, k=key: (self.put(k, SLIDERS[k][5]), self.step_done(k), "break")[2])
         scale.bind("<ButtonPress-1>", lambda e, k=key, sc=scale: setattr(
             self, "holding", k if "slider" in str(sc.identify(e.x, e.y)) else None), add="+")
@@ -270,8 +265,7 @@ class DeformWindow(tk.Toplevel):
         return box
 
     def number_box(self, parent, key, grid=None, label=None):
-        """A number box like the program's others (user 2026-11-16): typing, Up / Down, the wheel once clicked,
-        dragging its label or the box itself sideways (Shift = big steps, Ctrl = fine; widgets.Scrub)."""
+        """Number box: typing, Up / Down, wheel, sideways drag (Shift = big, Ctrl = fine; user 2026-11-16)."""
         lo, hi, plain = (SLIDERS[key][3:] if key in SLIDERS else BOXES[key])
         var = self.vars[key] = tk.StringVar(value=fmt(plain))
         e = ttk.Entry(parent, textvariable=var, width=7, justify="center")
@@ -289,9 +283,10 @@ class DeformWindow(tk.Toplevel):
         return e
 
     def area_names(self):
-        from window.drawer_library import library_choices  # (folders = grey headings: PLAN.md stage E)
+        from window.drawer_library import library_choices  # folders are grey headings
         top, saved, folders = library_choices()
-        self.library = list(top) + list(saved) + [n for _, _, names in folders for n in names]  # (the order shown)
+        self.library = list(top) + list(saved) + [n for _, _, names in folders for n in names]  # (same order as the
+        # dropdown: area_picked indexes it)
         set_names(self.area, [tr("deform.area_" + k) for k in AREAS], list(top) + list(saved), folders)
 
     def focus_first(self):
@@ -304,7 +299,7 @@ class DeformWindow(tk.Toplevel):
         return self.boxes[key].value
 
     def put(self, key, v):
-        """A number set (slider / box / double-click): shown in both, the board updated."""
+        """Set a value: the slider and box show it, the board updates."""
         lo, hi, _ = SLIDERS[key][3:] if key in SLIDERS else BOXES[key]
         v = min(max(float(v), lo), hi)
         if key == "copies":
@@ -320,7 +315,7 @@ class DeformWindow(tk.Toplevel):
         self.changed(key)
 
     def show_middle(self):
-        """The Position boxes say where the area's middle is now (a board drag moves it too)."""
+        """Position boxes show the area's middle (a board drag moves it too)."""
         for key, j in POS.items():
             v = round(self.area_middle[j] * 100, 3)
             e = self.boxes[key]
@@ -330,7 +325,7 @@ class DeformWindow(tk.Toplevel):
                 good(e)
 
     def slid(self, key, v):
-        if self.holding == key and key in STICKY:  # (dragged near 0: stays at 0, like a centre detent)
+        if self.holding == key and key in STICKY:  # a drag near 0 stays at 0
             _, lo, hi = SLIDERS[key][:3]
             if abs(v) <= (hi - lo) * STICK_PX * self.s / max(self.scales[key][0].winfo_width(), 1):
                 v = 0.0
@@ -341,7 +336,7 @@ class DeformWindow(tk.Toplevel):
     def typed(self, key):
         lo, hi, _ = SLIDERS[key][3:] if key in SLIDERS else BOXES[key]
         e = self.boxes[key]
-        if key == "copies":  # (halves round up, then the range: 2.5 = 3, 0.6 = 1; hunt 2026-11-24)
+        if key == "copies":  # halves round up, then the range: 2.5 = 3, 0.6 = 1
             v = read_number(self.vars[key].get())
             v = None if v is None else math.floor(v + 0.5)
             v = v if v is not None and lo <= v <= hi else None
@@ -380,7 +375,7 @@ class DeformWindow(tk.Toplevel):
         on = self.area_kind() != "whole"
         for w in self.area_parts:
             w.state(["!disabled"] if on else ["disabled"])
-        if self.dr.mirror_mode() != "off":  # (cut pieces of linked Mirror strokes: not worked out, greyed)
+        if self.dr.mirror_mode() != "off":  # cut pieces of linked Mirror strokes are not worked out: greyed
             self.cut_tick.state(["disabled"])
             greyed_why(self.cut_tick, tr("deform.why_cut_mirror"))
         else:
@@ -389,7 +384,7 @@ class DeformWindow(tk.Toplevel):
         scale.state(["!disabled"] if on else ["disabled"])
 
     def settings(self):
-        """The window's settings for notes/deform.py (cleaned)."""
+        """The window's settings for notes/deform.py, cleaned."""
         d = {k: self.value(k) for k in ("turn", "twist", "bulge", "ripple", "ripple_len")}
         d["ripple_kind"] = deform.RIPPLE_KINDS[max(self.kind.current(), 0)]
         d["centre"] = self.centre
@@ -401,17 +396,15 @@ class DeformWindow(tk.Toplevel):
         return deform.clean(d)
 
     def copy_settings(self, d):
-        """The settings each copy is bent by: Copies 1 = just d; 2 or more = the strokes themselves with Turn 0 (the
-        other bends still work), then each copy turned by Turn more than the one before."""
+        """Settings per copy: one copy = d; more = copy k turned k times Turn (the first has Turn 0)."""
         n = 1 if self.dr.mirror_mode() != "off" else int(self.value("copies"))
         if n <= 1:
             return [d]
         return [deform.clean(dict(d, turn=k * d["turn"])) for k in range(n)]
 
     def bent(self, d, final, first, skip=()):
-        """{stroke: bent by d} of the strokes bent: for real (final; first = the curves kept by bent_curves) or quickly
-        as fine lines (the live look); points stuck on lines put back exactly on them. skip: strokes d leaves where
-        they are (deform.left_alone), given back as they were."""
+        """{stroke: bent by d}: for real if final (first keeps the curves), else fine preview lines; skip stays as
+        is."""
         done = self.bent_curves(d) if final and first else {}
         new = {}
         for i in self.bend_idx:
@@ -425,12 +418,12 @@ class DeformWindow(tk.Toplevel):
             else:
                 new[i] = {k: st[k] for k in deform.PLAIN_KEEP if k in st}
                 new[i].update(kind="poly", pts=deform.preview_points(st, d).tolist())
-        # (points stuck on lines put back exactly on them, live too: no new red dots / closing lines, user)
+        # stuck points back exactly on their lines, live too: no new red dots or closing lines (user)
         return deform.keep_touching(new, self.touched(), d)
 
     @staticmethod
     def turned_copy(st, d):
-        """A bent stroke (points only: bent_stroke makes circles / arcs / formulas points) turned by d, exactly."""
+        """Points-only bent stroke (circles / arcs / formulas have no pts) turned by d, exactly."""
         p = np.asarray(st["pts"], np.float64).reshape(-1, 2)
         x, y = deform.bend(p[:, 0], p[:, 1], d)
         return dict(st, pts=np.column_stack((x, y)).tolist())
@@ -440,7 +433,7 @@ class DeformWindow(tk.Toplevel):
     # ---- the window's own undo (LocalUndo): the settings as a text, put back
 
     def state_text(self):
-        # (not the Position boxes: "middle" is where the area is, the boxes catch up in show_middle)
+        # not the Position boxes: middle is the area's; show_middle catches them up
         return json.dumps({"v": {k: self.boxes[k].value for k in self.boxes if k not in POS}, "kind": self.kind.current(),
                            "area": name_place(self.area), "hard": self.hard.get(), "cut": self.cut_off.get(),
                            "centre": self.centre,
@@ -453,9 +446,9 @@ class DeformWindow(tk.Toplevel):
             for k, v in s["v"].items():
                 self.put(k, v)
             self.kind.current(s["kind"])
-            self.area.current(s["area"])  # (the dropdown's own place: the divider row counts)
-            self.area.set(self.area.get().lstrip(" "))  # (a shape inside a folder: shown without the indent)
-            self.area.shown_at = s["area"]  # (that very row: another row may hold the same name, hunt 2026-11-24)
+            self.area.current(s["area"])  # the dropdown's own place (divider rows count)
+            self.area.set(self.area.get().lstrip(" "))  # a folder's shape shown without its indent
+            self.area.shown_at = s["area"]  # that very row: another row may share the name
             self.shape = self._shapes.get(name_index(self.area))
             self.area_line.config(text="")
             self.hard.set(s["hard"])
@@ -467,37 +460,33 @@ class DeformWindow(tk.Toplevel):
         self.changed()
 
     def step_done(self, key):
-        """A gesture ended (a slider let go, a board drag): its changes are one step, the next is new."""
+        """A gesture ended: its changes were one step; the next is new."""
         if self.steps and not self._restoring:
             self.steps.mark(key, end=True)
 
     def changed(self, key=None):
-        """Shown on the board once things settle (a held slider sends many moves). key: what changed (changes of
-        the same thing in a row = one undo step; a board drag = one)."""
+        """Redraw the board once things settle. key: what changed (same thing in a row = one undo step)."""
         if self.steps and not self._restoring:
             self.steps.mark(self._gesture or key)
         if self._job is None:
             self._job = self.after_idle(self.show)
 
     def show(self, final=False):
-        """The drawing bent by the window's settings, from the drawing as it was. final: bent for real
-        (deform.bent_stroke), else quickly as fine lines (deform.preview_points)."""
+        """Draw the drawing bent by the settings; final = for real, else fine preview lines."""
         self._job = None
         self.show_middle()
         dr, d = self.dr, self.settings()
         sets = self.copy_settings(d)
         strokes = list(self.base_strokes)
-        # (Turn and Twist, no area: each copy is the first copy turned further, its points turned: no bending again;
-        # Twist only goes by the distance from the Centre, so turning after it = turning before it)
+        # Turn + Twist with no area: copies turned from the first, no bending again; order doesn't matter
         rigid = len(sets) > 1 and d["area"] is None and not (d["bulge"] or d["ripple"])
         first = on_top = None
-        # (hidden strokes bend but get no copies, hunt; asked of the drawing as it was: a cut preview's pieces renumber
-        # the drawer's own list)
+        # hidden strokes bend, get no copies; a cut preview would renumber the list
         copied = [i for i in self.bend_idx if not (self.base_strokes[i].get("layer") or {}).get("hidden")]
-        # (strokes the area doesn't reach: their copies would only lie on them, left out without bending each one)
+        # strokes the area doesn't reach: copies would only lie on them, so left out unbent
         alone = {i for i in copied if deform.left_alone(self.base_strokes[i], d)} if len(sets) > 1 else set()
         for k, dk in enumerate(sets):
-            if not deform.moves(dk) or k and not copied:  # (a copy turned whole turns would only lie on the strokes)
+            if not deform.moves(dk) or k and not copied:  # a copy turned by whole turns would lie on the strokes
                 continue
             if rigid and first is not None and all("pts" in st for st in first.values()):
                 turn = deform.clean({"turn": (k - 1) * d["turn"], "centre": d["centre"]})
@@ -509,11 +498,11 @@ class DeformWindow(tk.Toplevel):
             if k == 0:
                 for i, st in new.items():
                     strokes[i] = st
-            else:  # (copies go on top, out of any group, like pasted ones)
+            else:  # copies go on top, out of any group, like pastes
                 if on_top is None:
                     on_top = deform.OnTop(strokes)
-                for i in copied:  # (a copy lying exactly on a stroke already there is left out: a circle turned
-                    if i in alone:  # round its middle, angles past a whole turn, strokes an area leaves alone; hunt)
+                for i in copied:  # a copy lying exactly on a stroke already there is left out
+                    if i in alone:  # (a circle turned round its middle, whole turns, strokes the area leaves alone)
                         continue
                     st = new[i]
                     if not on_top.covered(st):
@@ -523,7 +512,7 @@ class DeformWindow(tk.Toplevel):
         dr.strokes = strokes
         dr.mirror_from(self.leads)
         dr.areas = self.moved_areas(sets[0])
-        if final:  # (Apply: changed() draws it once)
+        if final:  # Apply: changed() draws it once
             return
         if self._rest is not None:
             self.after_cancel(self._rest)
@@ -536,36 +525,35 @@ class DeformWindow(tk.Toplevel):
                 and str(self.cut_tick.cget("state")) != "disabled")
 
     def cut_strokes(self, strokes, d):
-        """Cut off outside the area: the strokes Deform bent (and every copy) cut at the area's line, pieces in their
-        place; self.newpos = {place before: [places after]} for the picks (None when not cutting)."""
+        """Cut bent strokes and copies at the area's line, pieces in place; sets self.newpos = {before: [after]} (None
+        when not cutting)."""
         was, self.newpos = self.newpos, None
         if not self.cutting(d):
-            if was is not None:  # (ticked off again: the picks as they were)
+            if was is not None:  # unticked: the picks as they were
                 self.dr.sel, picks, _ = self.base_sel
                 self.dr.picks = set(picks)
             return strokes
         n = len(self.base_strokes)
-        # (only strokes the area reaches, as drawn before the bend (hunt 2026-11-24, user took it): with nothing
-        # picked, strokes far from the area stay whole instead of being cut away; copies always count)
+        # only strokes the area reaches, judged before the bend; far strokes stay whole when nothing is picked (user
+        # 2026-11-24)
         idx = list(self.bend_idx)
         bent = {i for i, yes in zip(idx, deform.reached([self.base_strokes[i] for i in idx], d["area"])) if yes}
         out, newpos = [], {}
         which = [j for j in range(len(strokes)) if j in bent or j >= n]
-        cut = dict(zip(which, deform.cut_many([strokes[j] for j in which], d["area"])))  # (all at once: fast)
+        cut = dict(zip(which, deform.cut_many([strokes[j] for j in which], d["area"])))  # all at once (faster)
         for j, st in enumerate(strokes):
             pieces = cut.get(j, [st])
             newpos[j] = list(range(len(out), len(out) + len(pieces)))
             out.extend(pieces)
         self.newpos = newpos
-        dr = self.dr  # (the drawer's picks follow while the preview shows: never a pick past the strokes)
+        dr = self.dr  # picks follow the preview: never past the strokes
         picks = {k for i in self.base_sel[1] for k in newpos.get(i, ())}
         dr.picks = picks
         dr.sel = max(picks) if picks else None
         return out
 
     def rested(self):
-        """The sliders rested: the area colours worked out for the bent drawing, and the line saying which curves
-        Apply turns into fine lines."""
+        """Sliders rested: redo the area colours and the heavy-curve count for the bent drawing."""
         self._rest = None
         dr = self.dr
         dr.areas_wait = False
@@ -576,13 +564,13 @@ class DeformWindow(tk.Toplevel):
         dr.redraw()
 
     def touched(self):
-        """deform.touches of the strokes bent (worked out once: the drawing as it was doesn't change)."""
+        """Strokes the bend touches; worked out once (the base drawing never changes)."""
         if self._touched is None:
             self._touched = deform.touches(self.base_strokes, self.bend_idx)
         return self._touched
 
     def bent_curves(self, d):
-        """The curves Apply bends, bent for real (deform.bent_stroke), kept for these settings."""
+        """Curves bent for these settings, cached by their key."""
         key = json.dumps(d)
         if self._curves is None or self._curves[0] != key:
             got = {i: deform.bent_stroke(self.base_strokes[i], d) for i in self.bend_idx
@@ -591,8 +579,7 @@ class DeformWindow(tk.Toplevel):
         return self._curves[1]
 
     def moved_areas(self, d):
-        """The coloured areas' spots (those the bent strokes carry) bent too; on Mirror's grey side by the mirrored
-        bend (the copies bend as mirror images)."""
+        """Area spots bent with the drawing; mirror-side spots bend as mirror images."""
         if not deform.moves(d):
             return json.loads(json.dumps(self.base_areas))
         out = []
@@ -608,8 +595,7 @@ class DeformWindow(tk.Toplevel):
         return out
 
     def block(self, on):
-        """While open: the drawer's bars and side panel wait (tk busy), the board's clicks and keys go nowhere
-        (its own bind tag first), the view still scrolls / zooms."""
+        """Hold the drawer's bars and panel, and stop the board's clicks and keys while open."""
         dr = self.dr
         c = dr.canvas
         for w in dr.winfo_children():
@@ -626,21 +612,19 @@ class DeformWindow(tk.Toplevel):
         if on:
             for seq in BLOCKED:
                 bind_class_owned(self, BLOCK, seq, lambda e: "break")
-            # (the board's own left / right clicks wait; the Centre mark and the area take them: stage D)
             for seq, fn in (("<Key>", dr.deform_key), ("<ButtonPress-1>", self.board_press), ("<B1-Motion>", self.board_drag),
                             ("<ButtonRelease-1>", self.board_release), ("<Motion>", self.board_hover),
                             ("<ButtonPress-3>", self.board_right)):
                 bind_class_owned(self, BLOCK, seq, lambda e, fn=fn: (fn(e), "break")[1])
-            # (middle drag still moves the view: "<Motion>" above would catch it; a middle click without a drag
-            # adds no curve point while bending)
+            # Middle drag still pans (this empty binding keeps <Motion> from eating it); a middle click adds no curve
+            # point.
             bind_class_owned(self, BLOCK, "<B2-Motion>", lambda e: None)
             bind_class_owned(self, BLOCK, "<ButtonRelease-2>", lambda e: (setattr(dr, "_pan", None), self.pan_done(), "break")[2])
             tags.insert(0, BLOCK)
         c.bindtags(tuple(tags))
 
     def pan_done(self):
-        """The middle button let go while open: the closed hand gives back the pointer it had (the board's own let go,
-        roll_shared.grab_while_panning, never runs behind the block: the hand stayed; hunt 2026-11-24)."""
+        """Middle let go: give back the cursor from before the pan (the board's own let-go never runs here)."""
         c = self.dr.canvas
         was = getattr(c, "_before_grab", None)
         if was is not None:
@@ -650,11 +634,11 @@ class DeformWindow(tk.Toplevel):
     # ------------------------------------------------------------ Centre mark + area on the board (stage D)
 
     def area_now(self):
-        """The area as set now (cleaned), or None (Whole drawing)."""
+        """The area as set now, or None for the whole drawing."""
         return self.settings()["area"]
 
     def area_rings(self, a):
-        """The area's outline(s) on the board, each an (n, 2) array of (u, v), closed (a drawn area: one per loop)."""
+        """Area outlines on the board: (n, 2) arrays of (u, v), one per loop."""
         st = deform.as_stir(a)
         out = []
         for dx, dy in rc.area_outlines(st, RING_POINTS):
@@ -663,21 +647,20 @@ class DeformWindow(tk.Toplevel):
         return out
 
     def area_corners(self, a):
-        """The area's box: its four corners (u, v) going round from its own (-, -)."""
+        """The area's box corners (u, v), from its (-, -) corner round."""
         dx, dy = rc.area_corners(deform.as_stir(a), deform.ONE)
         m = a["middle"]
         return [(m[0] + float(dx[i]), m[1] + float(dy[i])) for i in range(4)]
 
     def screen_box(self, a):
-        """The area box's corners on screen, or None when a side is too short there (BOX_LEAST)."""
+        """Box corners on screen, or None when a side is shorter than BOX_LEAST."""
         c = [self.dr.to_screen(*p) for p in self.area_corners(a)]
         if min(math.dist(c[0], c[1]), math.dist(c[0], c[3])) < BOX_LEAST * self.s:
             return None
         return c
 
     def draw_marks(self, board):
-        """Drawn by the drawer's redraw (through its board): the area's dashed line + its box (green, like the
-        piano roll's Stir area box), then the Centre mark (a green ring with a dot, like Stir's Centre point)."""
+        """Draw the area's dashed line, its box and the Centre mark on the board."""
         dr, s = self.dr, self.s
         line = max(1, round(2 * s))
         band = line + 2 * max(1, round(s))
@@ -695,7 +678,7 @@ class DeformWindow(tk.Toplevel):
                 for (hx, hy), hr in [(p, 6 * s) for p in c] + [(p, 5 * s) for p in self.side_middles(c)]:
                     board.create_oval(hx - hr, hy - hr, hx + hr, hy + hr, outline=look.STIR_BOX_BAND,
                                       fill=look.STIR_BOX_FILL, width=line + 1)
-        x, y = map(round, dr.to_screen(*self.centre))  # (whole pixels: else the dot sits half a pixel off its ring)
+        x, y = map(round, dr.to_screen(*self.centre))  # whole pixels: otherwise the dot sits half a pixel off its ring.
         r = round(6 * s)
         q = round(r * 0.4)
         board.create_oval(x - r, y - r, x + r, y + r, outline=look.PATH_LINE, fill=look.ROLL_BG, width=line)
@@ -706,9 +689,8 @@ class DeformWindow(tk.Toplevel):
         return [((c[i][0] + c[(i + 1) % 4][0]) / 2, (c[i][1] + c[(i + 1) % 4][1]) / 2) for i in range(4)]
 
     def hit(self, e):
-        """What the mouse is over: ("centre",) / ("corner", k) / ("side", k) / ("turn", k) / ("skew", k) (just
-        outside a corner / a side's middle, like a shape's box) / ("size",) (the line of an area too small for a
-        box) / ("move",) (inside the area or on its line) / None."""
+        """The part under the mouse: ("centre",), ("corner" / "side" / "turn" / "skew", k), ("size",), ("move",) or
+        None."""
         dr, s = self.dr, self.s
         x, y = dr.to_screen(*self.centre)
         near_centre = math.hypot(x - e.x, y - e.y)
@@ -717,7 +699,8 @@ class DeformWindow(tk.Toplevel):
             return ("centre",) if near_centre <= GRAB * s else None
         c = self.screen_box(a)
         line = min(self.line_near(dr.screen_points(r.tolist()), e.x, e.y) for r in self.area_rings(a))
-        if near_centre <= GRAB * s and near_centre <= line:  # (a small area's line by the mark: the nearer wins)
+        if near_centre <= GRAB * s and near_centre <= line:  # Near both the mark and a small area's line: the nearer
+        # wins.
             return ("centre",)
         if c:
             dist = lambda p: math.hypot(p[0] - e.x, p[1] - e.y)
@@ -744,7 +727,7 @@ class DeformWindow(tk.Toplevel):
 
     @staticmethod
     def line_near(coords, x, y):
-        """How near (px) the point x, y is to the polyline coords [x0, y0, x1, y1, ...]."""
+        """Pixel distance from x, y to the polyline coords (flat x0, y0, x1, y1 ...)."""
         p = np.asarray(coords, np.float64).reshape(-1, 2)
         if len(p) < 2:
             return math.inf
@@ -754,7 +737,7 @@ class DeformWindow(tk.Toplevel):
 
     @staticmethod
     def inside(poly, x, y):
-        """Whether x, y is inside the closed line poly (odd crossings)."""
+        """Whether x, y is inside the closed polygon poly."""
         p = np.asarray(poly, np.float64).reshape(-1, 2)
         a, b = p, np.roll(p, -1, axis=0)
         cross = (a[:, 1] > y) != (b[:, 1] > y)
@@ -765,8 +748,7 @@ class DeformWindow(tk.Toplevel):
         return bool((xs > x).sum() % 2)
 
     def on_grid(self, u, v, e):
-        """A board spot snapped to the drawer's grid points (user 2026-11-24: the area wasn't snapped; Shift = free,
-        like drawing)."""
+        """Snap a board spot to the drawer's grid (user 2026-11-24); Shift = free, like drawing."""
         if e.state & 0x0001:
             return round(u, 5), round(v, 5)
         n = int(self.dr.grid_n.get())
@@ -783,9 +765,8 @@ class DeformWindow(tk.Toplevel):
             self.dr.canvas.config(cursor=cursor)
 
     def undo_key(self, redo):
-        """Ctrl+Z / Ctrl+Y from the drawer. While the board holds something (hunt 2026-11-24, user took A): Ctrl+Z calls
-        the drag off (back to where the press found it, the press dead until let go, like a number box drag),
-        Ctrl+Y does nothing."""
+        """Ctrl+Z / Ctrl+Y: while a board drag is held, Ctrl+Z cancels it and the press is dead until let go; Ctrl+Y
+        does nothing (user 2026-11-24)."""
         if self.grab is not None or self._dead:
             if not redo and not self._dead:
                 self.grab, self._dead = None, True
@@ -800,8 +781,8 @@ class DeformWindow(tk.Toplevel):
         self._dead = False
         if h is None:
             return
-        self._pressed = self.state_text()  # (how it was at the press: a Ctrl+Z mid drag goes back here)
-        self._gesture = "board"  # (the whole drag = one step of the window's own undo)
+        self._pressed = self.state_text()  # state at the press; a Ctrl+Z mid drag goes back here.
+        self._gesture = "board"  # the whole drag is one undo step.
         a = self.area_now()
         at = self.dr.from_screen(e.x, e.y)
         if h[0] == "centre":
@@ -818,7 +799,7 @@ class DeformWindow(tk.Toplevel):
         u, v = self.dr.from_screen(e.x, e.y)
         if h[0] in ("centre", "move"):
             off = self.grab[1]
-            spot = list(self.on_grid(u - off[0], v - off[1], e))  # (the middle / Centre mark on a grid point)
+            spot = list(self.on_grid(u - off[0], v - off[1], e))  # Centre and middle land on grid points.
             if h[0] == "centre":
                 self.centre = spot
             else:
@@ -826,20 +807,20 @@ class DeformWindow(tk.Toplevel):
             return self.changed()
         at, a, c = self.grab[1:]
         m = a["middle"]
-        if h[0] != "turn":  # (a held corner / side / line lands on the grid; turning keeps its 15° steps)
+        if h[0] != "turn":  # Corners, sides and lines snap to the grid; turn does not.
             u, v = self.on_grid(u, v, e)
-        if h[0] == "size":  # (the line of a small area: Size grows with the mouse's distance from its middle)
+        if h[0] == "size":  # Small area's line: Size grows with the mouse's distance from the middle.
             d0 = math.hypot(at[0] - m[0], at[1] - m[1])
             if d0 > 1e-9:
                 self.put("size", round(a["size"] * math.hypot(u - m[0], v - m[1]) / d0, 3))
             return
         if h[0] == "turn":
             turn = math.degrees(math.atan2(v - m[1], u - m[0]) - math.atan2(at[1] - m[1], at[0] - m[0]))
-            if not e.state & 0x0001:  # (Shift = free, else in steps)
+            if not e.state & 0x0001:  # Shift = free turn; else TURN_STEP steps.
                 turn = round(turn / TURN_STEP) * TURN_STEP
             return self.put("tilt", self.angle(a["tilt"] + turn))
         p0, pu, pv = (np.asarray(p, np.float64) for p in (c[0], c[1], c[3]))
-        if h[0] == "skew":  # (the side's two corners slide along it with the mouse)
+        if h[0] == "skew":  # Skew: the side's two corners slide along it.
             k = h[1]
             j = (k + 1) % 4
             along = np.asarray(c[j], np.float64) - np.asarray(c[k], np.float64)
@@ -847,7 +828,7 @@ class DeformWindow(tk.Toplevel):
             shift = along * float(np.dot((u - at[0], v - at[1]), along))
             new = [np.asarray(p, np.float64) + (shift if i in (k, j) else 0) for i, p in enumerate(c)]
             return self.box_to_area(a, new[0], new[1], new[3], "size")
-        # a corner / a side: the opposite one stays, the held one follows the mouse (in the box's own across / up)
+        # Opposite corner (or side) stays; the held one follows the mouse in the box's own axes.
         A = np.column_stack((pu - p0, pv - p0))
         try:
             fa, fb = np.linalg.solve(A, np.array([u, v]) - p0)
@@ -856,21 +837,20 @@ class DeformWindow(tk.Toplevel):
         k = h[1]
         if h[0] == "corner":
             cu, cv = CORNERS[k]
-        else:  # (side k runs from corner k to k + 1: it moves one way only)
+        else:  # side k runs corner k to k + 1; it moves one way only.
             cu, cv = ((None, 0), (1, None), (None, 1), (0, None))[k]
         ctrl = h[0] == "corner" and e.state & 0x0004
-        if ctrl:  # (Ctrl on a corner: both ways by the same share = proportions kept, Size changes)
+        if ctrl:  # Ctrl corner: both ways by one share; proportions kept, Size changes.
             f = ((fa - (1 - cu)) / (2 * cu - 1) + (fb - (1 - cv)) / (2 * cv - 1)) / 2
             fa, fb = (1 - cu) + f * (2 * cu - 1), (1 - cv) + f * (2 * cv - 1)
-        lo = 0.02  # (never flat or inside out)
+        lo = 0.02  # never flat or inside out.
         ua = (0.0, 1.0) if cu is None else ((0.0, max(fa, lo)) if cu else (min(fa, 1 - lo), 1.0))
         va = (0.0, 1.0) if cv is None else ((0.0, max(fb, lo)) if cv else (min(fb, 1 - lo), 1.0))
         P = lambda s, t: p0 + s * (pu - p0) + t * (pv - p0)
         self.box_to_area(a, P(ua[0], va[0]), P(ua[1], va[0]), P(ua[0], va[1]), "stretch" if ctrl else "size")
 
     def box_to_area(self, a, p0, pu, pv, keep):
-        """A box dragged on the board (its corners (-, -), (+, -), (-, +)) -> the area's middle, Size, Stretch,
-        Angle and Slant (Stir's area_from_box); a box past a limit stays as it was last."""
+        """Box dragged on the board -> area middle, Size, Stretch, Angle, Slant; out of limits = no change."""
         st = deform.as_stir(a)
         got = rc.area_from_box(st, *(np.asarray(p) * 100 for p in (p0, pu, pv)), deform.ONE, keep=keep)
         if got is None:
@@ -888,7 +868,7 @@ class DeformWindow(tk.Toplevel):
 
     @staticmethod
     def angle(v):
-        """An angle kept within -180..180."""
+        """Angle wrapped into -180..180."""
         return (v + 180) % 360 - 180
 
     def board_release(self, e):
@@ -899,7 +879,7 @@ class DeformWindow(tk.Toplevel):
             self._gesture = None
 
     def board_right(self, e):
-        """A right-click on the Centre mark: back to where it started (the strokes' middle)."""
+        """Right-click on the Centre mark: back to the strokes' middle."""
         if self.hit(e) == ("centre",):
             self.centre = list(self.mid)
             self.changed()
@@ -907,7 +887,7 @@ class DeformWindow(tk.Toplevel):
     # ------------------------------------------------------------ done
 
     def apply(self):
-        for key in self.boxes:  # (a number typed without Enter counts)
+        for key in self.boxes:  # a typed number counts without Enter.
             if str(self.focus_get()) == str(self.boxes[key]):
                 self.typed(key)
         if not any(deform.moves(d) for d in self.copy_settings(self.settings())):
@@ -915,7 +895,7 @@ class DeformWindow(tk.Toplevel):
         self.show(final=True)
         dr = self.dr
         n = len(self.base_strokes)
-        if self.newpos is not None:  # (cut: the pieces of the strokes + copies picked)
+        if self.newpos is not None:  # cut: the pieces of the strokes and copies get picked.
             if not self.whole:
                 picks = {k for i in self.idx for k in self.newpos.get(i, ())}
                 picks |= {k for i, ks in self.newpos.items() if i >= n for k in ks}
@@ -923,7 +903,7 @@ class DeformWindow(tk.Toplevel):
                 dr.sel = max(picks) if picks else None
             else:
                 dr.picks, dr.boxes, dr.sel = set(), [], None
-        elif len(dr.strokes) > n and not self.whole:  # (the copies picked with the strokes: they move on together)
+        elif len(dr.strokes) > n and not self.whole:  # copies move with the picked strokes.
             dr.picks, dr.boxes = set(self.idx) | set(range(n, len(dr.strokes))), []
             dr.sel = len(dr.strokes) - 1
         dr.push_undo(before=self.base_snap)

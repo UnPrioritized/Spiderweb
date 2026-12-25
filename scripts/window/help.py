@@ -19,15 +19,14 @@ from window.help_texts import (BY_ID, DRAWER_TOOL_TOPICS, NEXT, PAGE_LINK, SECTI
                                TOOL_TOPICS, TOPICS, link_words)
 
 TOOL_TIPS = set(TOOL_TOPICS.values()) | set(DRAWER_TOOL_TOPICS.values())
-# the tips' place once dragged (window_places; "tip" was saved where the first tip showed, moved or not: left behind)
+# window_places key: the tips' spot once one is dragged (not "tip": that key also held unmoved spots)
 TIP_PLACE = "tip_moved"
-CLIPS = os.path.join(BUNDLE or HERE, "clips")  # (spiderweb/clips, or data/<version>/clips)
-TOPIC_LINKS = 3  # a page with this many "## " headings or more gets a line of links to them at its top (user 2026-10-29)
+CLIPS = os.path.join(BUNDLE or HERE, "clips")  # spiderweb/clips; a built copy: data/<version>/clips
+TOPIC_LINKS = 3  # a page with this many "## " headings gets a line of links to them (user 2026-10-29)
 
 
 def with_build_date(page):
-    """What's new with this build's date line under its own version's heading, when the page has none there yet
-    (released versions have theirs written in; the newest gets one at its next release). From source: none."""
+    """This page with this build's date under its version heading (none from source)."""
     if not BUILT:
         return page
     head = "## Version " + VERSION.split("-")[0] + "\n"
@@ -39,9 +38,8 @@ def with_build_date(page):
 
 
 def gif_frames(path):
-    """Split a GIF into its frames without decoding them: ((width, height), [(one-frame GIF, x, y, delay in ms,
-    disposal)]), or None if it isn't a GIF. (Tk's own "gif -index n" decodes every frame before n again, so loading
-    a clip frame by frame took seconds.)"""
+    """GIF path -> ((width, height), [(one-frame GIF, x, y, delay ms, disposal)]), or None if not a GIF. Reads the bytes
+    itself: Tk's gif -index decodes earlier frames again (seconds per clip)."""
     with open(path, "rb") as f:
         d = f.read()
     if d[:3] != b"GIF" or len(d) < 13:
@@ -54,7 +52,7 @@ def gif_frames(path):
     frames, gce = [], None
     try:
         while i < len(d) and d[i] != 0x3B:
-            if d[i] == 0x21:  # extension; only the frame's timing / transparency one is kept
+            if d[i] == 0x21:  # graphic control block (0xF9): timing and transparency
                 start, label = i, d[i + 1]
                 i += 2
                 while d[i]:
@@ -62,7 +60,7 @@ def gif_frames(path):
                 i += 1
                 if label == 0xF9:
                     gce = d[start:i]
-            elif d[i] == 0x2C:  # a frame: its box, then (maybe) its own colours and the picture data
+            elif d[i] == 0x2C:  # image block: its box, optional colour table, then the picture data
                 start = i
                 x, y, w, h = (int.from_bytes(d[i + 1 + 2 * k:i + 3 + 2 * k], "little") for k in range(4))
                 f = d[i + 9]
@@ -78,24 +76,24 @@ def gif_frames(path):
                     delay, disposal = int.from_bytes(gce[4:6], "little"), (gce[3] >> 2) & 7
                 one = (b"GIF89a" + w.to_bytes(2, "little") + h.to_bytes(2, "little") + bytes([flags & 0x87, 0, 0])
                        + table + (gce or b"") + b"\x2C" + bytes(4) + d[start + 5:i] + b"\x3B")
-                # (like web browsers: no delay or a tiny one = a tenth of a second)
+                # no or tiny delay = 100 ms, as in browsers
                 frames.append((one, x, y, delay * 10 if delay >= 2 else 100, disposal))
                 gce = None
             else:
                 break
-    except IndexError:  # cut off: play the frames that are whole
+    except IndexError:  # cut-off file: keep the whole frames
         pass
     return (size, frames) if frames else None
 
 
 class Clip:
-    """A GIF playing in a label. Each frame is decoded when it's shown and drawn over the picture so far, so a
-    clip opens at once, GIFs that only store the pixels that changed play right, and the GIF's own timing is kept."""
+    """A GIF playing in a label; each frame decodes when shown, drawn over the picture so far, with the GIF's own
+    timing."""
 
     def __init__(self, parent, path):
         (w, h), self.frames = gif_frames(path)
         self.image = tk.PhotoImage(width=w, height=h)
-        self.clear = tk.PhotoImage(width=1, height=1)  # (see-through: copied over a spot to empty it)
+        self.clear = tk.PhotoImage(width=1, height=1)  # see-through 1x1: copied over a spot to clear it
         self.label = tk.Label(parent, image=self.image, borderwidth=0)
         self.i, self.saved, self.job = 0, None, None
         self.step()
@@ -106,7 +104,7 @@ class Clip:
         img, n = self.image, self.i % len(self.frames)
         if n == 0:
             img.blank()
-        else:  # what the frame before asked for once it's been shown
+        else:  # clear or keep what the previous frame asked for (its disposal)
             _, x, y, _, disposal = prev = self.frames[n - 1]
             if disposal == 2:
                 w, h = self.size(prev)
@@ -120,7 +118,7 @@ class Clip:
         try:
             pic = tk.PhotoImage(data=data, format="gif")
             img.tk.call(img, "copy", pic, "-to", x, y)
-        except tk.TclError:  # a broken frame: skip it
+        except tk.TclError:
             pass
         self.i += 1
         self.job = self.label.after(delay, self.step)
@@ -137,7 +135,7 @@ class Clip:
 
 
 def companion_bar(app):
-    """The floating bar while drawing on Domino (window/domino_companion.py), else None."""
+    """Floating bar while drawing on Domino (window/domino_companion.py), else None."""
     c = getattr(app, "companion", None)
     bar = getattr(c, "bar", None)
     try:
@@ -151,19 +149,18 @@ def topic_words(t):
 
 
 class Tips:
-    """Which tips were seen, whether they show at all, and the popup."""
+    """Tips seen, tips on or off, and the open popup."""
 
     def __init__(self, app):
         self.app = app
         self.seen = set()
         self.on = tk.BooleanVar(value=True)
         self.popup = None
-        self.waiting = []  # [(topic, parent, force)] shown one after another once the open tip is closed
+        self.waiting = []  # (topic, parent, force) tuples, shown in turn once the open tip closes
 
     def show(self, topic_id, parent=None, force=False, wait=False, done=False):
-        """The topic's tip, unless it was seen before or tips are off (force: anyway). wait: if another tip is
-        open, show it once that one is closed instead of replacing it. done: the open tip was read ("Got it" going
-        on to the next one), so it isn't shown again later."""
+        """Topic id -> its tip, unless seen or tips are off. force: show anyway; wait: queue behind an open tip; done:
+        the open tip was read."""
         if topic_id not in BY_ID or not force and (not self.on.get() or topic_id in self.seen):
             return
         open_now = self.popup is not None and self.popup.winfo_exists()
@@ -173,14 +170,14 @@ class Tips:
             return
         self.waiting = [w for w in self.waiting if w[0] != topic_id]
         if open_now and not done and self.popup.topic != topic_id and self.popup.topic not in TOOL_TIPS:
-            # a tip pushed aside (by a tool's tip, say) comes back next; one tool's tip replacing another's doesn't
+            # a pushed-aside tip comes back next; a tool tip replaced by another doesn't
             self.waiting.insert(0, (self.popup.topic, self.popup.master, True))
         self.seen.add(topic_id)
         self.app.schedule_autosave()
         parent = parent or self.app
         bar = companion_bar(self.app)
         if parent is self.app and bar is not None:
-            parent = bar  # (drawing on Domino: the main window is hidden, so is anything it owns)
+            parent = bar  # main window hidden while drawing on Domino, so its children too
         if open_now and self.popup.master is parent:
             self.popup.set_topic(topic_id)
         else:
@@ -193,8 +190,7 @@ class Tips:
         self.popup = None
 
     def closed(self):
-        """A tip was closed: the next one waiting, if any (skipping ones seen in the meantime). Tips turned off:
-        the waiting ones are dropped too."""
+        """Shows the next waiting tip (skipping seen ones); tips off = drop the queue."""
         if not self.on.get():
             self.waiting = []
             return
@@ -208,7 +204,7 @@ class Tips:
         self.app.schedule_autosave()
 
     def state(self):
-        """For the autosave's window settings."""
+        """Tips' part of the autosaved window settings."""
         from window import widgets_tips
         return {"tips_seen": sorted(self.seen), "tips_on": self.on.get(), "hover_tips": widgets_tips.hover}
 
@@ -222,14 +218,13 @@ class Tips:
 
 
 class TipPopup(tk.Toplevel):
-    """A small window in the top right corner of the roll (or the drawer): the tip, "More…" (the Help window at
-    that topic), "Got it". It doesn't block anything."""
-    APP_ONLY = True  # (keys pressed here never change the shapes: App.app_only)
+    """Small non-blocking tip window at the roll's top right corner: text, More (Help at its topic), Got it."""
+    APP_ONLY = True  # keys here never change shapes (App.app_only)
 
     def __init__(self, tips, parent, topic_id):
         try:
-            f = parent.focus_get()  # (before this window exists)
-        except (KeyError, tk.TclError):  # (a dropdown's list has it: older Pythons raise)
+            f = parent.focus_get()  # read before this window takes the focus
+        except (KeyError, tk.TclError):  # a dropdown list's focus raises KeyError on older Pythons
             f = None
         super().__init__(parent)
         self.tips, self.parent = tips, parent
@@ -256,8 +251,8 @@ class TipPopup(tk.Toplevel):
         self.bind("<Escape>", lambda e: self.got_it())
         self.protocol("WM_DELETE_WINDOW", lambda: (self.destroy(), tips.closed()))
         self.set_topic(topic_id)
-        # back to what you were doing: the popup doesn't take the keyboard (a box being typed in keeps it)
-        back = f if f is not None else parent  # (in whichever window it is: a number box in Settings keeps it)
+        # the popup never takes the keyboard; a box being typed in keeps it
+        back = f if f is not None else parent  # whichever window has focus (e.g. a Settings number box)
         self.after(30, lambda: (back if back.winfo_exists() else parent).focus_force() if parent.winfo_exists()
                    else None)
 
@@ -268,7 +263,7 @@ class TipPopup(tk.Toplevel):
         self.body.config(text=t["tip"])
         self.update_idletasks()
         p = self.parent
-        if p is companion_bar(self.tips.app):  # (drawing on Domino: right under the floating bar)
+        if p is companion_bar(self.tips.app):  # drawing on Domino: right under the floating bar
             x = p.winfo_rootx() + p.winfo_width() - self.winfo_reqwidth()
             y = p.winfo_rooty() + p.winfo_height() + int(8 * self.scale)
             left, top, right, bottom = system.work_area(self, x, y)
@@ -277,7 +272,7 @@ class TipPopup(tk.Toplevel):
             area = getattr(p, "roll", None) or getattr(p, "canvas", None) or p
             x = area.winfo_rootx() + area.winfo_width() - self.winfo_reqwidth() - int(16 * self.scale)
             y = area.winfo_rooty() + int(16 * self.scale)
-        # dragged once: every tip stays where it was put; until then each one goes to its own window's corner
+        # once dragged, every tip stays put; until then each goes to its window's corner
         places = self._root().__dict__.setdefault("window_places", {})
         moved = placed(self, places.get(TIP_PLACE, ""))
         if moved:
@@ -292,7 +287,7 @@ class TipPopup(tk.Toplevel):
         self.deiconify()
 
     def keep_place(self, e):
-        """Remembered only when the user moved it (not where it was put)."""
+        """Saves the spot only when the user moved the tip."""
         if e.widget is not self or not self.winfo_ismapped():
             return
         m = re.search(r"\+(-?\d+)\+(-?\d+)$", self.wm_geometry())
@@ -301,7 +296,7 @@ class TipPopup(tk.Toplevel):
             self.put = None
 
     def got_it(self):
-        """Close it, or go on to the tip that follows this one (NEXT) if that wasn't seen yet."""
+        """Closes it, or shows the next tip (NEXT) if not seen yet."""
         nxt = NEXT.get(self.topic)
         if nxt and self.tips.on.get() and nxt not in self.tips.seen:
             self.tips.show(nxt, parent=self.parent, done=True)
@@ -310,15 +305,14 @@ class TipPopup(tk.Toplevel):
             self.tips.closed()
 
     def more(self):
-        """The Help window at this topic. A tip waiting stays waiting (it would take the keyboard from Help)."""
+        """Opens Help at this topic; a waiting tip stays queued (it would steal the keyboard)."""
         open_help(self.tips.app, self.topic)
         self.destroy()
 
 
 class HelpWindow(tk.Toplevel):
-    """Every topic: a list by section with a search box (all the words typed have to be in the topic), the chosen
-    topic on the right (the words searched for highlighted), its clip if there is one."""
-    APP_ONLY = True  # (Ctrl+Z / Ctrl+A / Ctrl+V... here never change the shapes behind it: App.app_only)
+    """All help topics: section list with search (every word must match), chosen page on the right, its clip."""
+    APP_ONLY = True  # shortcuts here never change shapes (App.app_only)
 
     def __init__(self, app):
         super().__init__(app)
@@ -329,22 +323,18 @@ class HelpWindow(tk.Toplevel):
         self.minsize(int(600 * s), int(360 * s))
         remember_place(self, "help")
         self.topic = None
-        self.drawn = None  # (topic, search) on the page now: the same again isn't drawn twice
-        self.clips = []  # the Clip objects playing in the shown topic
-        self.pictures = {}  # clips/<name>.png read once while the window is open
-        # Back / Forward (user 2026-11-14): pages left behind as (topic, its top line shown); a search's own picks
-        # aren't kept (typing would fill the list), only pages opened by a click / link
+        self.drawn = None  # (topic, search) on the page now; the same again isn't redrawn
+        self.clips = []
+        self.pictures = {}  # clips/<name>.png, read once per open window
+        # Back / Forward (user 2026-11-14): pages as (topic, top line); a search's own picks aren't kept, only clicked
+        # or linked pages.
         self.back, self.forward = [], []
-        self.auto_pick = None  # (the topic the search picked by itself: showing it isn't a step)
+        self.auto_pick = None  # topic the search picked itself: not a Back step
 
         left = ttk.Frame(self, padding=(8, 8, 4, 8))
         left.pack(side="left", fill="y")
-        # Alt+arrows and the mouse's back / forward buttons (Tk 8.7+ gives them the numbers 8 / 9 everywhere). The
-        # buttons BOTH ways: a real press on Windows reached only a plain <ButtonPress> (the user's mouse,
-        # 2026-11-14: e.num 8 / 9, "<Button-8>" never fired), a generated one only "<Button-8>". Tk runs one
-        # binding per tag for an event, so a press never steps twice. Tk 8.6 on Linux refuses the names
-        # "<Button-8>" / "<Button-9>" (bad button number: the window never opened there); its X presses still
-        # reach <ButtonPress> with e.num 8 / 9.
+        # Alt+arrows and mouse buttons 8 / 9, both ways (a real Windows press reached only <ButtonPress>, user
+        # 2026-11-14); Tk 8.6 on Linux refuses "<Button-8>".
         for seq, step in (("<Alt-Left>", -1), ("<Alt-Right>", 1), ("<Button-8>", -1), ("<Button-9>", 1)):
             try:
                 self.bind(seq, lambda e, step=step: self.go(step) or "break")
@@ -362,14 +352,14 @@ class HelpWindow(tk.Toplevel):
         tree_box = ttk.Frame(left)
         tree_box.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(tree_box, show="tree", selectmode="browse")
-        font = tkfont.nametofont(look.TK)  # (wide enough for the longest title, in any language, bold too)
+        font = tkfont.nametofont(look.TK)  # wide enough for the longest title, bold too, in any language
         bold = tkfont.Font(font=font)
         bold.configure(weight="bold")
-        self._bold = bold  # (kept: Tk forgets a font nobody holds)
+        self._bold = bold  # kept: Tk drops a font nobody holds
         self.tree.column("#0", width=max(bold.measure(t["title"]) for t in TOPICS) + int(48 * s))
         sb = ttk.Scrollbar(tree_box, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")  # (packed first: a tight window never squeezes it out)
+        sb.pack(side="right", fill="y")  # packed first: a tight window never squeezes it out
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_pick())
         self.tree.tag_configure("title_some", font=bold)
@@ -385,16 +375,15 @@ class HelpWindow(tk.Toplevel):
         self.reset_note = ttk.Label(bottom, text="", foreground=look.GOOD)
         self.reset_note.pack(side="left", padx=(6, 0))
         version = ttk.Label(bottom, text=tr("help.spiderweb", VERSION=FULL_VERSION), foreground=look.FAINT_TEXT, cursor="hand2",
-                            font=look.font(9))  # (the hover's font from the start: it didn't change width on hover)
+                            font=look.font(9))  # hover font from the start: no width jump on hover
         version.pack(side="right")
         version.bind("<Button-1>", lambda e: self.open_topic("about"))
         version.bind("<Enter>", lambda e: version.config(font=look.font(9, "underline")))
         version.bind("<Leave>", lambda e: version.config(font=look.font(9)))
-        # Back / Forward: two small coloured arrows at the top right, grey when there's nowhere to go (user
-        # 2026-11-14: buttons were too big)
+        # Back / Forward: small arrows top right, grey when nowhere to go (user 2026-11-14)
         steps = ttk.Frame(right)
         steps.pack(side="top", fill="x")
-        # (◀ ▶: the user's pick of 6, 2026-11-14; the side panel's shut strip uses ◀ too)
+        # ◀ ▶ picked by the user (6, 2026-11-14); the side panel's shut strip uses ◀ too
         self.forward_button = self.step_arrow(steps, "▶", 1, tr("help.go_forward_tip"))
         self.back_button = self.step_arrow(steps, "◀", -1, tr("help.go_back_tip"))
         text_box = ttk.Frame(right)
@@ -402,10 +391,10 @@ class HelpWindow(tk.Toplevel):
         bg = ttk.Style().lookup("TFrame", "background") or "SystemButtonFace"
         self.text = tk.Text(text_box, wrap="word", font=look.font(10), relief="flat", borderwidth=0,
                             highlightthickness=0, padx=10, pady=6, cursor="arrow", background=bg,
-                            spacing2=2, spacing3=4, width=20)  # (small ask: it fills what's there)
+                            spacing2=2, spacing3=4, width=20)  # small request: the page fills the space
         tsb = ttk.Scrollbar(text_box, orient="vertical", command=self.text.yview)
         self.text.configure(yscrollcommand=tsb.set)
-        tsb.pack(side="right", fill="y")  # (packed first: a tight window never squeezes it out)
+        tsb.pack(side="right", fill="y")  # packed first: a tight window never squeezes it out
         self.text.pack(side="left", fill="both", expand=True)
         self._banner_label, self._banner_job = None, None
         self.text.bind("<Configure>", self.banner_later, add="+")
@@ -414,30 +403,26 @@ class HelpWindow(tk.Toplevel):
         self.text.tag_configure("heading", font=look.font(12, "bold"), spacing1=6)
         self.text.tag_configure("hit", background=look.SEARCH_HIT)
         self.text.tag_configure("link", foreground=look.LINK)
-        self.text.tag_configure("back_top", font=look.font(8))  # (the small link after a heading)
-        self.text.tag_configure("small", font=look.font(8), foreground=look.HINT)  # ("^^ " lines: What's new dates)
+        self.text.tag_configure("back_top", font=look.font(8))  # the small "back to top" link after a heading
+        self.text.tag_configure("small", font=look.font(8), foreground=look.HINT)  # the "^^ " lines: build dates
         self.text.tag_configure("hover", underline=True)
-        # (a long bullet line wraps under its text, not under the •)
+        # wrapped lines indent under the text, not the bullet
         self.text.tag_configure("bullet", lmargin2=tkfont.Font(font=self.text.cget("font")).measure("•  "))
         self.text.config(state="disabled")
         self.bind("<Escape>", lambda e: self.destroy())
-        self.bind("<F1>", lambda e: "break")  # (already open: stays on the page being read)
-        for key in ("<Control-f>", "<Control-F>"):  # (F: Caps Lock on, user 2026-10-29)
+        self.bind("<F1>", lambda e: "break")  # already open: F1 keeps the page being read
+        for key in ("<Control-f>", "<Control-F>"):  # also capital F (Caps Lock on, user 2026-10-29)
             self.bind(key, lambda e: (search.focus_set(), search.select_range(0, "end"), search.icursor("end"),
                                       "break")[-1])
         self.bind("<Key>", lambda e: self.type_to_search(e, search))
-        # (also on the list, search box and page themselves: their own Left / Right keys would fold a section or
-        # move the cursor first)
+        # also on the list, search box and page: their own Left / Right keys would act first
         for w in (self.tree, search, self.text):
             for seq, step in (("<Alt-Left>", -1), ("<Alt-Right>", 1)):
                 w.bind(seq, lambda e, step=step: self.go(step) or "break")
         self.fill_list()
         self.sync_steps()
         search.focus_set()
-        # (never narrower than the bottom row's tick, button and version beside the topic list: cut off in a wider
-        # font or a longer translation otherwise)
-        # the bottom row onto two lines when the window is too narrow for it (the note after "Show all tips again",
-        # a wider font, a longer translation: cut off otherwise); never narrower than its widest piece
+        # bottom row wraps to two lines when narrow; window never narrower than the topic list + the row's widest piece
         def fit(*_):
             if self.winfo_exists() and right.winfo_width() > 1:
                 row.fit(right.winfo_width() - int(12 * s))
@@ -447,7 +432,7 @@ class HelpWindow(tk.Toplevel):
 
     def type_to_search(self, e, search):
         """Typing anywhere in the window types into the search box (Backspace too)."""
-        if e.widget is search or e.state & 0x4 or e.state & 0x20000:  # (Ctrl / Alt: shortcuts)
+        if e.widget is search or e.state & 0x4 or e.state & 0x20000:  # Ctrl / Alt keys are shortcuts, not text
             return None
         if e.keysym == "BackSpace":
             search.focus_set()
@@ -456,7 +441,7 @@ class HelpWindow(tk.Toplevel):
         if not e.char or not e.char.isprintable():
             return None
         if e.char == " " and isinstance(e.widget, (ttk.Button, ttk.Checkbutton)):
-            return None  # (Space presses a button that has the keyboard)
+            return None  # Space presses a focused button
         search.focus_set()
         search.select_clear()
         search.insert("end", e.char)
@@ -468,8 +453,7 @@ class HelpWindow(tk.Toplevel):
         return [t for t in TOPICS if all(w in topic_words(t) for w in words)]
 
     def title_rank(self, topic):
-        """How well a page's title fits the search (user 2026-11-14: the best ones stand out in the list):
-        2 = every word in its title, 1 = some, 0 = none (or no search)."""
+        """Title match: 2 = every search word in the title, 1 = some, 0 = none (user 2026-11-14: best stand out)."""
         words = self.query.get().lower().split()
         n = sum(w in topic["title"].lower() for w in words)
         return 2 if words and n == len(words) else 1 if n else 0
@@ -483,7 +467,7 @@ class HelpWindow(tk.Toplevel):
             if not topics:
                 continue
             node = self.tree.insert("", "end", iid="section:" + section, text=SECTION_NAMES[section], open=True)
-            # pages whose title has the words first (in their section), bold; every word = also the search colour
+            # title matches first in their section, bold; all words = search colour too
             for t in sorted(topics, key=lambda t: -rank[t["id"]]):
                 self.tree.insert(node, "end", iid=t["id"], text=t["title"],
                                  tags=((), ("title_some",), ("title_all",))[rank[t["id"]]])
@@ -491,16 +475,16 @@ class HelpWindow(tk.Toplevel):
         if self.topic and self.tree.exists(self.topic) and rank[self.topic] >= best:
             self.tree.selection_set(self.topic)
             self.tree.see(self.topic)
-            self.show(self.topic)  # (the highlighted words changed)
+            self.show(self.topic)  # redrawn: the highlighted words changed
         elif found:
-            self.pick_first()  # (a page whose title has the words, when there is one)
+            self.pick_first()  # the best title match (first hit when none)
         else:
             self.show(None)
 
     def pick_first(self):
         kids = [c for s in self.tree.get_children() for c in self.tree.get_children(s)]
         ranks = {c: self.title_rank(BY_ID[c]) for c in kids}
-        first = max(kids, key=lambda c: ranks[c], default=None)  # (the first of the best: max keeps the first)
+        first = max(kids, key=lambda c: ranks[c], default=None)  # ties: the first of the best
         if first:
             self.auto_pick = first
             self.tree.selection_set(first)
@@ -511,7 +495,7 @@ class HelpWindow(tk.Toplevel):
         if not sel:
             return
         iid = sel[0]
-        if iid.startswith("section:"):  # a section: its first topic
+        if iid.startswith("section:"):
             kids = self.tree.get_children(iid)
             if kids:
                 self.tree.selection_set(kids[0])
@@ -522,13 +506,13 @@ class HelpWindow(tk.Toplevel):
         self.show(iid)
 
     def here(self):
-        """The page shown now and its top line, for Back / Forward (None: nothing shown yet)."""
+        """The page now and its top line, for Back / Forward (None: none shown)."""
         if self.topic is None or self.drawn is None or self.drawn[0] != self.topic:
             return None
         return self.topic, self.text.index("@0,0")
 
     def step_from(self, topic_id):
-        """Going to topic_id by a click: the page now goes on the Back list, Forward is forgotten."""
+        """Click to topic_id: the page now goes on Back, Forward is cleared."""
         now = self.here()
         if now and topic_id != now[0]:
             self.back.append(now)
@@ -550,7 +534,7 @@ class HelpWindow(tk.Toplevel):
         self.sync_steps()
 
     def side_button(self, e):
-        """The mouse's back (8) / forward (9) button anywhere in the window: Back / Forward."""
+        """Mouse buttons 8 (Back) / 9 (Forward), anywhere in the window."""
         step = {8: -1, 9: 1}.get(e.num)
         if step:
             self.go(step)
@@ -558,7 +542,7 @@ class HelpWindow(tk.Toplevel):
         return None
 
     def step_arrow(self, row, arrow, step, tip):
-        """One Back / Forward arrow: link-coloured text, a click goes there; grey (nothing to do) when it can't."""
+        """One Back / Forward arrow: link-coloured, grey when it can't step."""
         label = ttk.Label(row, text=arrow, font=look.font(12, "bold"), padding=(6, 0))
         label.pack(side="right")
         label.bind("<Button-1>", lambda e: self.go(step))
@@ -571,8 +555,7 @@ class HelpWindow(tk.Toplevel):
             label.config(foreground=look.LINK if can else look.FAINT_TEXT, cursor="hand2" if can else "")
 
     def open_topic(self, topic_id, step=True, spot=None):
-        """Show that page (step: the page now goes on the Back list); spot = words of the part a link is about:
-        the page opens scrolled there and that line flashes."""
+        """Show a page (step: adds it to the Back list); spot: words to scroll to and flash."""
         if step:
             self.step_from(topic_id)
         if self.query.get() and topic_id not in [t["id"] for t in self.matches()]:
@@ -586,8 +569,7 @@ class HelpWindow(tk.Toplevel):
             self.go_to_spot(spot)
 
     def find_spot(self, spot):
-        """The line holding the spot words (a heading first, else the first paragraph with them; never the title,
-        the section name or the "On this page" line); None if they aren't on the page."""
+        """Line number of the spot words (a heading first); None if they aren't on the page."""
         t, first, at = self.text, None, "1.0"
         while True:
             at = t.search(spot, at, "end", nocase=True)
@@ -603,7 +585,7 @@ class HelpWindow(tk.Toplevel):
         return first
 
     def go_to_spot(self, spot):
-        """Scroll the page so the spot's line is near the top (the empty line above it showing) and pulse it."""
+        """Scroll the spot's line near the top and pulse it."""
         line = self.find_spot(spot)
         if line is None:
             return
@@ -615,14 +597,14 @@ class HelpWindow(tk.Toplevel):
     FLASH_STEPS = (1.0, 0.75, 0.5, 0.25, 0.0, 0.0, 0.5, 1.0, 0.8, 0.6, 0.4, 0.25, 0.1, 0.0)  # two pulses, ~1.2 s
 
     def flash(self, line):
-        """A short pulse on the line (user 2026-11-14: shows "here" after a link jumped down the page)."""
+        """Pulse the line (user 2026-11-14: shows "here" after a link jumped down the page)."""
         t = self.text
         job = getattr(self, "_flash_job", None)
         if job:
             self.after_cancel(job)
         t.tag_remove("flash", "1.0", "end")
         t.tag_add("flash", f"{line}.0", f"{line}.end+1c")
-        t.tag_lower("flash")  # (search hits and links stay readable on top)
+        t.tag_lower("flash")  # keeps search hits and links readable
         page = [c / 65535 for c in self.winfo_rgb(t.cget("background"))]
         strong = [c / 65535 for c in self.winfo_rgb(look.HELP_FLASH)]
 
@@ -640,7 +622,7 @@ class HelpWindow(tk.Toplevel):
         step()
 
     def show(self, topic_id):
-        """The topic's page (None: "Nothing found", the open topic kept for when the search finds it again)."""
+        """Draw a topic's page; None shows "Nothing found" and keeps the open topic."""
         if (topic_id, self.query.get()) == self.drawn:
             return
         self.drawn = (topic_id, self.query.get())
@@ -649,10 +631,10 @@ class HelpWindow(tk.Toplevel):
         t = self.text
         t.config(state="normal")
         self.stop_clip()
-        for w in t.winfo_children():  # (deleting the text leaves them to Python, with their pictures)
+        for w in t.winfo_children():
             w.destroy()
         t.delete("1.0", "end")
-        if getattr(self, "_flash_job", None):  # (a pulse from the page before stops)
+        if getattr(self, "_flash_job", None):
             self.after_cancel(self._flash_job)
             self._flash_job = None
         if topic_id is None:
@@ -664,18 +646,17 @@ class HelpWindow(tk.Toplevel):
             hidden = self.found_by(topic)
             if hidden:
                 t.insert("end", tr("help.found_by") + ", ".join(hidden) + "\n\n", "section")
-            top = t.index("end-1c")  # (where the topic links go)
+            top = t.index("end-1c")
             if topic_id == "about":
                 self.about_banner()
             page = topic["page"]
-            # (the page's own-named clip goes at the top, unless the page places it itself: not shown twice)
             if f"[clip:{topic_id}]" not in page and self.add_clip(topic_id):
                 t.insert("end", "\n\n")
             if topic_id == "whats_new":
                 page = with_build_date(page)
             links = 0
             for n, part in enumerate(re.split(r"\[clip:([^\]]*)\]\n?", page)):
-                if n % 2:  # (the odd parts are the clip names)
+                if n % 2:  # odd parts = clip names
                     if self.add_clip(part):
                         t.insert("end", "\n")
                 else:
@@ -684,11 +665,11 @@ class HelpWindow(tk.Toplevel):
             for i in range(1, int(t.index("end").split(".")[0])):
                 if t.get(f"{i}.0") == "•":
                     t.tag_add("bullet", f"{i}.0", f"{i}.end")
-                elif t.get(f"{i}.0", f"{i}.3") == "## ":  # ("## Name" line = a heading)
+                elif t.get(f"{i}.0", f"{i}.3") == "## ":
                     t.delete(f"{i}.0", f"{i}.3")
                     t.tag_add("heading", f"{i}.0", f"{i}.end")
                     heads.append(i)
-                elif t.get(f"{i}.0", f"{i}.3") == "^^ ":  # ("^^ text" line = small grey text)
+                elif t.get(f"{i}.0", f"{i}.3") == "^^ ":
                     t.delete(f"{i}.0", f"{i}.3")
                     t.tag_add("small", f"{i}.0", f"{i}.end")
             self.topic_links(top, heads)
@@ -707,8 +688,7 @@ class HelpWindow(tk.Toplevel):
         t.config(state="disabled")
 
     def found_by(self, topic):
-        """The search words found only in the topic's hidden search words or its tip (not on its page): the
-        words holding them, so the page shows why it was found and they get highlighted."""
+        """Search words found only in hidden words or the tip: the words holding them, shown on the page."""
         shown = (topic["title"] + " " + topic["text"]).lower()
         hidden = re.findall(r"[\w'-]+", (topic.get("words", "") + " " + topic["tip"]).lower())
         out = []
@@ -718,9 +698,7 @@ class HelpWindow(tk.Toplevel):
         return out
 
     def put_text(self, part, links):
-        """A piece of a page at the end of the text, its "[page:<id>|words]" marks as links that open that page
-        (an unknown page: the words as plain text). links = how many were put before (each gets its own tag, so
-        only the one under the mouse is underlined); returns the new count."""
+        """Add a page piece at the end with its [page:<id>|words] links; links = count so far; returns the new count."""
         t, at = self.text, 0
         for m in PAGE_LINK.finditer(part):
             t.insert("end", part[at:m.start()])
@@ -737,21 +715,20 @@ class HelpWindow(tk.Toplevel):
         return links
 
     def topic_links(self, top, heads):
-        """One line of links at the page's top (at index top) to its headings (their line numbers), when it has
-        TOPIC_LINKS or more: a click scrolls the page to that heading."""
+        """Line of links to the headings at index top, only when there are TOPIC_LINKS or more."""
         t = self.text
         if len(heads) < TOPIC_LINKS:
             return
         names = [t.get(f"{i}.0", f"{i}.end") for i in heads]
-        for n, i in enumerate(heads):  # (marks move along with the text put in above them)
+        for n, i in enumerate(heads):  # marks move with text inserted above them
             t.mark_set(f"head:{n}", f"{i}.0")
             t.mark_gravity(f"head:{n}", "left")
-            # a small "Back to top" link after each heading (user 2026-11-03), on pages with the links at the top
+            # Back-to-top link after each heading (user 2026-11-03).
             t.insert(f"{i}.end", "   ")
             t.insert(f"{i}.end", tr("help.back_to_top"), ("back_top", "link", f"back_top:{n}"))
-            self.bind_link(f"back_top:{n}", lambda: t.yview("1.0"))  # (own tag each: only it underlined)
+            self.bind_link(f"back_top:{n}", lambda: t.yview("1.0"))  # own tag each: only that link underlines
         t.mark_set("links", top)
-        t.mark_gravity("links", "right")  # (each piece goes after the one before)
+        t.mark_gravity("links", "right")
         t.insert("links", tr("help.on_this_page"), "section")
         for n, name in enumerate(names):
             if n:
@@ -762,7 +739,7 @@ class HelpWindow(tk.Toplevel):
         t.insert("links", "\n\n")
 
     def see_also(self, ids):
-        """The clickable "See also" line: each related topic's title opens it."""
+        """Clickable "See also" line of related topic titles."""
         t = self.text
         if not ids:
             return
@@ -775,7 +752,7 @@ class HelpWindow(tk.Toplevel):
             self.bind_link(tag, lambda tid=tid: self.open_topic(tid))
 
     def bind_link(self, tag, command):
-        """Text under tag works as a link: a hand pointer and underline under the mouse, a click = command()."""
+        """Make text under tag a link: command() on click; hand pointer and underline on hover."""
         t = self.text
         t.tag_bind(tag, "<Button-1>", lambda e: command())
         t.tag_bind(tag, "<Enter>",
@@ -783,9 +760,8 @@ class HelpWindow(tk.Toplevel):
         t.tag_bind(tag, "<Leave>", lambda e: (t.config(cursor="arrow"), t.tag_remove("hover", "1.0", "end")))
 
     def about_banner(self):
-        """The About page's picture (half its file's size, growing with the screen scaling up to the whole file), if
-        it's there. Never wider than the page: a narrower window shrinks it, a wider one gives it back up to that
-        size (fit_banner)."""
+        """The About page picture, at half its file size scaled up by the screen; fit_banner fits it to the page
+        width."""
         from notes.picture import pixels
         try:
             self._banner_pixels = pixels(BANNER, self)
@@ -793,14 +769,14 @@ class HelpWindow(tk.Toplevel):
             return
         w = self._banner_pixels[0].shape[1]
         self._banner_most = min(w, round(w / 2 * self.scale))
-        self._banner = None  # (the picture shown, kept in self, or Tk forgets it)
+        self._banner = None  # kept on self: Tk drops unreferenced pictures
         self._banner_label = tk.Label(self.text, borderwidth=0)
         self.fit_banner()
         self.embed(self._banner_label)
         self.text.insert("end", "\n\n")
 
     def banner_later(self, e=None):
-        """The page's width changed: the About picture fitted once the window rests for a moment."""
+        """Refit the About picture once the width has settled."""
         if self._banner_label is None:
             return
         if self._banner_job:
@@ -812,7 +788,7 @@ class HelpWindow(tk.Toplevel):
         self.fit_banner()
 
     def fit_banner(self):
-        """The About picture made as wide as the page has room for (at most its own size)."""
+        """Resize the About picture to the page width, at most its own size."""
         label = getattr(self, "_banner_label", None)
         if label is None or not label.winfo_exists():
             return
@@ -823,7 +799,7 @@ class HelpWindow(tk.Toplevel):
         self.text.update_idletasks()
         room = self.text.winfo_width() - 2 * int(self.text.cget("padx")) - 4
         most = self._banner_most
-        width = most if room < 50 else max(50, min(most, room))  # (not shown yet: its own size)
+        width = most if room < 50 else max(50, min(most, room))  # (window not shown yet: own size)
         if self._banner is not None and self._banner.size[0] == width:
             return
         height = max(1, round(h * width / w))
@@ -834,7 +810,7 @@ class HelpWindow(tk.Toplevel):
         self._banner = photo
 
     def about_buttons(self):
-        """The About page's website link and buttons: the website, the license, Spiderweb's folder."""
+        """The About page's website link and its buttons (website, license, folder)."""
         t = self.text
         at = t.search(WEBSITE, "1.0", "end")
         if at:
@@ -851,22 +827,21 @@ class HelpWindow(tk.Toplevel):
                        command=lambda: open_path(LICENSE, text=True)).pack(side="left")
         ttk.Button(row, text=tr("help.open_spiderweb_s_folder"), takefocus=False,
                    command=lambda: open_path(HERE)).pack(side="left", padx=(8, 0))
-        if BUNDLE:  # (the folder version: every program file against its fingerprint; files/repair.py)
+        if BUNDLE:  # Folder version only: checks every program file (files/repair.py).
             self.check_button = ttk.Button(row, text=tr("about.check_files"), takefocus=False, command=self.check_files)
             self.check_button.pack(side="left", padx=(8, 0))
-            if getattr(self.app, "files_checking", None):  # (a check still running: shown as such)
+            if getattr(self.app, "files_checking", None):
                 self.check_button.state(["disabled"])
         self.text.insert("end", "\n\n")
         self.embed(row)
 
     def check_files(self):
-        """Help → About's "Check program files": every file's SHA-256 on a thread (a few seconds), then fine / the
-        repair offered (Spiderweb closes as usual first; closing cancelled = nothing happens)."""
+        """Check the program files' SHA-256 on a thread, then OK or offer a repair (closes Spiderweb first)."""
         import threading
         from tkinter import messagebox
         from files import repair
         app = self.app
-        if getattr(app, "files_checking", None):  # (one check at a time: the About page shown again mid-check)
+        if getattr(app, "files_checking", None):
             return
         seen, result = [0, 1], {}
         app.files_checking = seen
@@ -881,7 +856,7 @@ class HelpWindow(tk.Toplevel):
         worker.start()
 
         def button():
-            """The About page's button as it is now (the page may have been left / shown again, Help closed)."""
+            """The About page's check button now, or None if Help has closed it."""
             h = getattr(app, "help_window", None)
             b = getattr(h, "check_button", None) if h is not None else None
             try:
@@ -889,7 +864,7 @@ class HelpWindow(tk.Toplevel):
             except tk.TclError:
                 return None
 
-        def poll():  # (on the main window: the answer comes even when Help was closed meanwhile; hunt 2026-11-26)
+        def poll():  # Polls on the main window so the answer shows even after Help closes.
             b = button()
             if worker.is_alive():
                 if b is not None:
@@ -919,7 +894,7 @@ class HelpWindow(tk.Toplevel):
             shown = "\n".join(bad[:8]) + ("\n" + tr("about.files_more", n=len(bad) - 8) if len(bad) > 8 else "")
             if messagebox.askyesno(tr("about.check_files"), trn("about.files_bad", len(bad), n=len(bad),
                                                                  files=shown), parent=parent):
-                app.after_end = repair.start_repair  # (closing may end at once: Kestrel stuck)
+                app.after_end = repair.start_repair  # closing may end the program at once (Kestrel stuck)
                 try:
                     app.on_close()
                 finally:
@@ -933,14 +908,13 @@ class HelpWindow(tk.Toplevel):
         app.after(100, poll)
 
     def add_clip(self, name):
-        """Put clips/<name>.gif (playing) or clips/<name>.png (a still picture) at the end of the text. False if
-        there's neither."""
+        """Put clips/<name>.gif (animated) or .png (still) at the end; False if neither exists."""
         path = os.path.join(CLIPS, name + ".gif")
         picture = os.path.join(CLIPS, name + ".png")
         if not os.path.exists(path) and os.path.exists(picture):
             image = self.pictures.get(name)
             if image is None:
-                try:  # (kept in self.pictures, or Tk forgets it)
+                try:  # kept in self.pictures: Tk drops unreferenced images
                     image = self.pictures[name] = tk.PhotoImage(file=picture)
                 except tk.TclError:
                     return False
@@ -957,7 +931,7 @@ class HelpWindow(tk.Toplevel):
         return bool(clip)
 
     def embed(self, widget):
-        """Put a widget (clip, picture, buttons) at the end of the text. The wheel over it still scrolls the text."""
+        """Put a widget at the end of the text; the wheel over it still scrolls the text."""
         self.text.window_create("end", window=widget)
         for w in [widget] + widget.winfo_children():
             w.bind("<MouseWheel>", lambda e: self.text.event_generate("<MouseWheel>", delta=e.delta) or "break")
@@ -974,9 +948,7 @@ class HelpWindow(tk.Toplevel):
 
 
 def open_help(app, topic_id=None):
-    """The Help window (one of it), at that topic. A window holding the mouse (Range, Add between, graphs: grab_set)
-    lets it go while Help shows and takes it back once Help is closed (hunt 2026-11-23: F1 there opened a Help page
-    that took no clicks)."""
+    """Show Help at a topic; a window holding the mouse (grab) lets go while Help is open."""
     held = app.grab_current()
     win = getattr(app, "help_window", None)
     if win is None or not win.winfo_exists():
@@ -991,7 +963,7 @@ def open_help(app, topic_id=None):
 
 
 def give_back_grab(app, help_win, held, every_ms=300):
-    """held gets the mouse back once the Help window is closed / hidden (if held is still open by then)."""
+    """Give held the mouse back once Help is closed or hidden (if held still exists)."""
     def check():
         try:
             if help_win.winfo_exists() and help_win.winfo_viewable():

@@ -35,11 +35,11 @@ from notes.glue import clean_glue
 from notes.strum import clean_strum
 from notes.trim import clean_trim
 
-# (old files' order first; "path" = Copy along a path, copypath.py; "trim" = Trim shape, trim.py + wrap.py)
+# the first three are the old files' chop / claw / strum (clean_fx)
 TOOLS = ("chop", "claw", "strum", "path", "trim")
 CLEAN = {"chop": clean_chop, "claw": clean_claw, "strum": clean_strum, "path": clean_path, "trim": clean_trim}
 AXES = ("time", "keys")
-MAX_STEPS = 2000  # (a file's list is cut there: a broken one; flips in a row make one step each way, see flipped)
+MAX_STEPS = 2000  # a broken file's list is cut here
 
 
 def is_page(step):
@@ -47,21 +47,18 @@ def is_page(step):
 
 
 def pages(fx):
-    """The tool pages of a step list."""
+    """Its tool pages (the steps that are pages) from a step list."""
     return [st for st in fx or () if is_page(st)]
 
 
 def idle(fx):
-    """Is no page of a step list switched on? (Then a flip / turn after them does nothing: engine.before_step.)"""
+    """True when no page of fx is switched on."""
     return not any(is_page(st) and not st.get("off") for st in fx or ())
 
 
 def clean_fx(sh, steps=False):
-    """sh["fx"] from a file -> a valid step list, or None. Without one: the old chop / claw / strum as pages.
-    steps: flips / turns / velocities before any page count too (a sliced piece's, see flipped). A merged shape's
-    velocity steps always count (with_velocity always)."""
-    # (a shape holding its own notes too: Properties' "Make the others like this" hands a merged shape's velocity
-    # step to Merge leftovers; the notes take it, so it was lost on Save + open, 2026-11-26)
+    """sh's saved steps -> a clean step list, or None; steps: keep flips / turns / velocities before any page too."""
+    # a shape with its own notes keeps velocity steps too (lost on Save + open before, 2026-11-26)
     vels = bool(sh.get("merge")) or isinstance(sh.get("notes"), str)
     fx = sh.get("fx")
     if not isinstance(fx, list):
@@ -76,11 +73,12 @@ def clean_fx(sh, steps=False):
             if cfg:
                 out.append({"tool": tool, "cfg": cfg, **({"off": True} if st.get("off") is True else {})})
         elif not pages(out) and not steps and not (vels and tool == "vel"):
-            continue  # (a flip / velocities before any page change nothing)
+            continue  # before any page: flips need steps=True; velocities also count on a merged or own-notes shape
         elif tool == "flip" and st.get("axis") in AXES:
             out.append({"tool": "flip", "axis": st["axis"]})
         elif tool == "turn" and isinstance(st.get("r"), (int, float)) and 1e-9 < st["r"] < 1e9:
-            deg = st.get("deg", (90 if st["cw"] else -90) if "cw" in st else None)  # (first tries: "cw")
+            deg = st.get("deg", (90 if st["cw"] else -90) if "cw" in st else None)  # old saves had cw: True = 90
+            # degrees, False = -90
             if isinstance(deg, (int, float)) and math.isfinite(deg) and abs(norm_deg(deg)) > 1e-9:
                 out.append({"tool": "turn", "deg": norm_deg(deg), "r": float(st["r"])})
         elif tool == "vel":
@@ -91,15 +89,15 @@ def clean_fx(sh, steps=False):
             k = st.get("from", 0)
             if not isinstance(k, int) or isinstance(k, bool) or k < 0:
                 continue
-            if out[-1]["tool"] == "glue":  # (two in a row: one place, the earlier's)
+            if out[-1]["tool"] == "glue":  # two glue places in a row: the first stays
                 continue
             out.append(dict(GLUE, **({"from": k} if k else {})))
     g = clean_glue(sh.get("glue"))
-    if not g:  # (no glue: no place for it)
+    if not g:  # no glue: its glue places go too
         out = without_glue(out) or []
-    else:  # (each place glues the boxes from its "from" on, up to the next place's: hunt 2026-11-07)
+    else:  # each place glues from its 'from' on, up to the next place
         n = len(g) if isinstance(g, list) else 1
-        if g is True:  # (glue everything: one place, the last)
+        if g is True:  # glue everything: one place, the last
             at = [j for j, st in enumerate(out) if st["tool"] == "glue"][-1:]
             out = [dict(GLUE) if [j] == at else st for j, st in enumerate(out) if st["tool"] != "glue" or [j] == at]
         last, kept = -1, []
@@ -118,7 +116,7 @@ GLUE = {"tool": "glue"}
 
 
 def glue_index(fx):
-    """Where the glue is first done among the steps fx (its step's index), or None: before them all."""
+    """Index of the first glue step in fx, or None (glue before them all)."""
     for k, st in enumerate(fx or ()):
         if st["tool"] == "glue":
             return k
@@ -126,15 +124,13 @@ def glue_index(fx):
 
 
 def without_glue(fx):
-    """The steps without the glue's places (None when none are left)."""
+    """fx without its glue places (None when none are left)."""
     out = [st for st in fx or () if st["tool"] != "glue"]
     return out or None
 
 
 def glue_from(glue, fx, k=None):
-    """glue cut to what's glued before step k of fx (k None: before every step = before the pages): the boxes
-    before the first glue place at or after k. True / no place there: glue as it is (True: only before its one place
-    or not at all)."""
+    """glue's boxes glued before step k (k None: before every step); all of glue when no place is at or after k."""
     for j, st in enumerate(fx or ()):
         if st["tool"] == "glue" and (k is None or j >= k):
             n = st.get("from", 0)
@@ -143,22 +139,17 @@ def glue_from(glue, fx, k=None):
 
 
 def at_step(glue, step):
-    """The boxes a glue place glues (step: its {"tool": "glue", "from"?}; the boxes after the later places are already
-    gone: engine.before_step)."""
+    """Boxes one glue place glues, from its 'from' on (later places' boxes are already gone: engine.before_step)."""
     n = step.get("from", 0)
     return glue[n:] or None if isinstance(glue, list) and n else glue
 
 
 def glue_after(fx, glue, before, whole=False):
-    """The steps after the shape is glued (again) (user: the last thing done happens; hunt 2026-11-07: each glue
-    keeps its own place, an earlier box stays where it was used): glue = its glue now, before = its glue before,
-    whole: glued all over (not a box).
-    Nothing new glued: the steps as they were. Glue on everything (True): its one place after every page. New boxes:
-    a place for them after every page (from the first new box on); none needed when no page comes after the last
-    place. No page at all: no place (glued before them all)."""
-    if glue is True and before is True and not whole:  # (a box on a shape glued all over: nothing new)
+    """Steps after a re-glue: glue = now, before = was; whole = glued all over, not by box (user: the last thing done
+    happens)."""
+    if glue is True and before is True and not whole:  # glued all over already: a new box changes nothing
         return fx
-    if glue is True:  # (glued all again: it glues again after the pages, user: "glue does nothing" confused)
+    if glue is True:  # glue on everything again: one place after the pages (user: glue must not do nothing)
         fx = without_glue(fx) or []
         return fx + [dict(GLUE)] if pages(fx) else (fx or None)
     if glue == before or not glue:
@@ -171,8 +162,7 @@ def glue_after(fx, glue, before, whole=False):
 
 
 def glue_groups(glue, fx):
-    """glue's boxes by where they're done: [before the pages, then each glue place in order] (lists; None: glue
-    isn't a list of boxes)."""
+    """glue's boxes split by place: before the pages, then each glue place; None when glue isn't a list."""
     if not isinstance(glue, list):
         return None
     cuts = [st.get("from", 0) for st in fx or () if st["tool"] == "glue"]
@@ -181,8 +171,7 @@ def glue_groups(glue, fx):
 
 
 def regrouped(groups, fx):
-    """(glue, steps) back from glue_groups' groups (each changed alike, e.g. cut to a piece): a place whose boxes are
-    all gone goes too; the froms counted again."""
+    """(glue, steps) from glue_groups' groups: a place with no boxes goes; froms counted again."""
     out, glue, g = [], list(groups[0]), 1
     for st in fx or ():
         if st["tool"] != "glue":
@@ -197,8 +186,7 @@ def regrouped(groups, fx):
 
 
 def before_page(sh, k):
-    """sh as its step k gets the notes: only the steps before it, and only the glue done before it (a shape whose
-    steps run in an order of its own: every step ordered before it, Sustain... too, steps.before_view)."""
+    """sh as step k gets its notes: only the steps and glue before it (own order: steps.before_view)."""
     from notes.steps import FX, before_view, order_of, runs_own_way
     if runs_own_way(sh) and (FX, k) in order_of(sh):
         return before_view(sh, (FX, k))
@@ -216,7 +204,7 @@ def before_page(sh, k):
 
 
 def tidy_glue(sh):
-    """sh without glue places when it has no glue any more. Changes sh."""
+    """Drops glue places when sh has no glue any more. Changes sh."""
     if not sh.get("glue") and glue_index(sh.get("fx")) is not None:
         fx = without_glue(sh["fx"])
         if fx:
@@ -227,9 +215,8 @@ def tidy_glue(sh):
 
 
 def chained(first, then, own_glue, first_n=0):
-    """Steps first, then steps then (a sliced piece's whole's, then the piece's own). own_glue: the piece has glue of
-    its own (its boxes come after the whole's first_n boxes in the joined glue): its glue before its own pages gets
-    a place right after first's pages, its places' froms move on by first_n. Else then's places go."""
+    """Joins first and then: a sliced piece's whole, then its own steps. own_glue: then's glue places move by first_n;
+    else they go."""
     first, then = list(first or []), list(then or [])
     if own_glue:
         then = [dict(st, **{"from": st.get("from", 0) + first_n}) if st["tool"] == "glue" else st for st in then]
@@ -257,65 +244,63 @@ def copied(fx):
 
 
 def flipped(fx, axis, always=False):
-    """The steps after the shape is flipped: a flip step added, or nothing when there's no page (flipping the drawing
-    is enough). Flips in a row make at most one step each way (the same one twice cancels out; sideways, upside
-    down, sideways = upside down: long lists of them made files too long to open whole). always: a step even so (a
-    sliced piece whose notes come from the shape it was cut from's pages, sliced.steps_kept)."""
+    """Steps after a flip: a flip step (none without a page). Flips in a row: one step per axis, a same-axis pair
+    cancels out. always: a step even without a page."""
     if not pages(fx) and not always:
         return fx
     fx = list(fx or [])
     axes = {axis}
-    while fx and fx[-1]["tool"] == "flip":  # (flips within one box: the order they're done in doesn't matter)
+    while fx and fx[-1]["tool"] == "flip":  # flips in a row: order doesn't matter
         axes ^= {fx.pop()["axis"]}
     fx += [{"tool": "flip", "axis": a} for a in sorted(axes)]
     return fx or None
 
 
 def flip_shape(sh, sideways, mid2):
-    """sh's drawing flipped sideways (time) or upside down (keys) around mid2 / 2 (beats or keys): its points, and
-    its tumours, formulas, velocities (sideways), glue and gate range along (not its pages: flipped). Changes sh."""
+    """Flips sh's drawing (sideways = time, upside down = keys) around mid2 / 2. Changes sh."""
     from notes.gaterange import flipped_range
     from notes.glue import flipped as glue_flipped
     from notes.joined import all_tumours
     sh["pts"] = [[mid2 - b, p] if sideways else [b, mid2 - p] for b, p in sh["pts"]]
-    for tm in all_tumours(sh):  # mirrored: the bumps swap sides too
+    for tm in all_tumours(sh):
         tm["mirror"] = not tm["mirror"]
-    for key in ("pattern", "shape"):  # and a curve's formulas (pattern.py)
+    for key in ("pattern", "shape"):  # curve formulas (pattern.py)
         if sh.get(key):
             sh[key]["mirror"] = not sh[key]["mirror"]
-    if sideways:  # the velocities flip with it
+    if sideways:
         reverse_velocity(sh)
-        if sh.get("fx") and not pages(sh["fx"]):  # (a merged shape's velocity steps: across its time, mirrored too)
+        if sh.get("fx") and not pages(sh["fx"]):  # a merged shape's velocity steps mirror too
             sh["fx"] = [dict(st, pts=[[1 - u, v] for u, v in reversed(st["pts"])]) if st["tool"] == "vel" else st
                         for st in sh["fx"]]
-    elif (sh.get("cycle") or {}).get("shift"):  # (Colours' Diagonal slants the other way, user)
+    elif (sh.get("cycle") or {}).get("shift"):  # Colours' Diagonal slant runs the other way on an upside-down flip
+    # (user).
         sh["cycle"] = dict(sh["cycle"], shift=[-sh["cycle"]["shift"][0], sh["cycle"]["shift"][1]])
-    if not sideways and sh.get("kind") == "gliss":  # (a Glissando run's copies above are below it now)
+    if not sideways and sh.get("kind") == "gliss":  # a Glissando's copies above and below swap
         g = sh.get("gliss") or {}
         if g.get("above") or g.get("below"):
             sh["gliss"] = dict(g, above=g.get("below", 0), below=g.get("above", 0))
-    if sh.get("glue"):  # (its boxes are shares of the shape's box)
+    if sh.get("glue"):  # glue boxes are shares of the shape's box
         sh["glue"] = glue_flipped(sh["glue"], sideways)
-    for k in ("range", "range_kept"):  # (a spam gate range runs the other way, the one kept while off too; a
-        if sh.get(k) and sh["kind"] != "funnel":  # funnel's runs from its line start to its wall, wherever it is)
+    for k in ("range", "range_kept"):  # spam gate ranges (the one kept while off too) run the other way
+        if sh.get(k) and sh["kind"] != "funnel":  # not for funnel: its range runs from its line start to its wall
             sh[k] = flipped_range(sh[k], sideways)
-    if sh.get("subtract"):  # (Gate subtract's graphs, like the Range's; sideways its end / start swap: subtract.py)
+    if sh.get("subtract"):  # Gate subtract's graphs flip like the Range's; sideways, ends swap.
         from notes.subtract import flipped_subtract
         sh["subtract"] = flipped_subtract(sh["subtract"], sideways)
-    if sh.get("extend"):  # (Gate extend's graph: extend.py)
+    if sh.get("extend"):
         from notes.extend import flipped_extend
         sh["extend"] = flipped_extend(sh["extend"], sideways)
     stops = (sh.get("sustain") or {}).get("stops")
-    if sideways and stops and stops.get("at"):  # (Sustain's stops put by hand: shares of the notes' time; past the
-        at = sorted(1 - f if f < 1 else f for f in stops["at"])  # end ones stay)
+    if sideways and stops and stops.get("at"):  # Sustain's stops set by hand (shares of the notes' time) flip sideways
+        at = sorted(1 - f if f < 1 else f for f in stops["at"])  # stops at 1 or past stay where they are
         sh["sustain"] = dict(sh["sustain"], stops=dict(stops, at=at))
     from notes.recolour import SIDEWAYS, UPSIDE, moved
-    moved(sh, SIDEWAYS if sideways else UPSIDE)  # (its colours mirrored with it: recolour.py FRAME)
+    moved(sh, SIDEWAYS if sideways else UPSIDE)  # its Clumps colours mirror with it (recolour.py)
     return sh
 
 
 def reverse_velocity(sh):
-    """sh's velocity line run the other way (what a sideways flip does to it). Changes sh."""
+    """Reverses sh's velocity line in time (sideways flip). Changes sh."""
     if sh.get("vel_env"):
         sh["vel_env"] = [[1 - u, v] for u, v in reversed(sh["vel_env"])]
     if "vel0" in sh and "vel1" in sh:
@@ -324,9 +309,8 @@ def reverse_velocity(sh):
 
 
 def with_turn(fx, deg, r, always=False):
-    """The steps after the shape is turned deg degrees clockwise on screen (r: beats per key there): a turn step
-    added, or added to the last one if that was a turn at the same zoom (turning back right after cancels it out),
-    or nothing when there's no page (turning the drawing is enough). always: a step even so (see flipped)."""
+    """Steps after a turn of deg (clockwise on screen; r = beats per key). Merges with a turn at the same zoom. No page:
+    none, unless always (see flipped)."""
     if not pages(fx) and not always:
         return fx
     fx = fx or []
@@ -340,26 +324,22 @@ def with_turn(fx, deg, r, always=False):
 
 
 def norm_deg(deg):
-    """deg as -180 < deg <= 180 (rounded a little, so turns that add up to a whole turn come out 0)."""
+    """deg as -180 < deg <= 180; rounding makes whole turns come out 0."""
     deg = round(float(deg), 9) % 360
     return deg - 360 if deg > 180 else deg + 0.0
 
 
 def typed_velocity(fx, v0, v1):
-    """The steps after a velocity typed for the whole shape (side panel / Properties: it replaces all): with note
-    tool pages a velocity step after them (with_velocity); without, the velocity steps lines left are dropped (a bent
-    paste or merged shape keeps a drawn line as a step: typing kept the notes under it, fix check 2026-12-18).
-    None = no steps left."""
+    """Steps after a velocity typed for the whole shape: with pages, a velocity step after them; without, drawn velocity
+    steps go. None = no steps."""
     if pages(fx):
         return with_velocity(fx, [[0.0, v0], [1.0, v1]])
     return [st for st in fx or () if st.get("tool") != "vel"] or None
 
 
 def with_velocity(fx, pts, always=False):
-    """The steps after velocities pts ([[u, v]], u across the shape's time) were drawn: a velocity step on top (one
-    that covers the last one replaces it), or nothing when there's no page (the drawing's own velocities do).
-    always: a step even so (a merged shape: its notes are made again from its parts when flipped / reshaped, so a line
-    written into its notes was lost; overlap hunt 2026-11-08)."""
+    """Steps after velocities pts ([[u, v]]) drawn: a velocity step on top, replacing one it covers. No page: none,
+    unless always (a merged shape: its notes are rebuilt from its parts)."""
     if not (pages(fx) or always) or not pts:
         return fx
     pts = clean_pts(pts)
@@ -371,14 +351,14 @@ def with_velocity(fx, pts, always=False):
 
 
 def notes_box(notes):
-    """(first start + last end, lowest + highest key) of notes: flipping within it keeps them in their box."""
+    """The box of notes (first start + last end, lowest + highest key); flips inside it keep them put."""
     if not len(notes):
         return 0, 0
     return int(notes[:, 0].min() + notes[:, 1].max()), int(notes[:, 2].min() + notes[:, 2].max())
 
 
 def mirrored(notes, axes, box):
-    """notes flipped within box (notes_box) along each of axes."""
+    """notes flipped inside box along axes."""
     if not len(notes) or not axes:
         return notes
     out = notes.copy()
@@ -394,8 +374,8 @@ def toggled(axes, axis):
 
 
 def velocities(notes, pts, t_lo, t_hi, at=None):
-    """notes' velocities with the drawn pts (u = 0..1 from tick t_lo to t_hi) put on the notes starting between the
-    first and last u (at: where each reads it instead of its start, engine.from0_starts)."""
+    """Notes' velocities from drawn pts (u = 0..1 over ticks t_lo..t_hi), for notes starting in that span. at: each
+    note's read point (engine.from0_starts)."""
     if not len(notes):
         return notes
     at = notes[:, 0] if at is None else at
@@ -409,31 +389,26 @@ def velocities(notes, pts, t_lo, t_hi, at=None):
 
 
 def swapped(axes):
-    """Flip axes seen after a quarter turn: time <-> keys."""
+    """Axes seen after a quarter turn: time <-> keys."""
     return sorted({"keys" if a == "time" else "time" for a in axes or ()})
 
 
 def turn_notes(a, deg, ticks, keys, same=None, mid=None):
-    """Notes a (start, end, key, then any columns riding along) turned deg degrees within their own box (mid: round
-    that (tick, key) instead of the box's middle), clockwise as
-    seen on screen; ticks = ticks per key on screen. Each note (a bar one key tall) becomes one note per key row whose
-    middle it then crosses (at least one), as long as it is on that row's middle line. Pieces that touch on a row
-    and came from notes on different keys join (a filled area stays filled: user, 2026-10-06; notes that followed
-    each other on one key stay apart) when same (one number per note of a; default: the columns after the key) is
-    the same. -> (the notes, which row of a each came from: the first piece's)."""
+    """Notes (start, end, key, extra columns) turned deg clockwise on screen -> (notes, source row of each); touching
+    pieces from different keys join (user, 2026-10-06); ticks = ticks per key."""
     if not len(a):
         return a, np.zeros(0, np.int64)
-    c, s = math.cos(-math.radians(deg)), math.sin(-math.radians(deg))  # (pitch goes up, screen y down)
+    c, s = math.cos(-math.radians(deg)), math.sin(-math.radians(deg))  # pitch goes up; screen y goes down
     if abs(deg / 90 - round(deg / 90)) < 1e-12:
-        c, s = round(c), round(s)  # (a quarter turn: exact)
+        c, s = round(c), round(s)  # quarter turns: exact
     x0, x1, k = a[:, 0] / ticks, a[:, 1] / ticks, a[:, 2].astype(float)
     xc, kc = ((x0.min() + x1.max()) / 2, (k.min() + k.max()) / 2) if mid is None else (mid[0] / ticks, mid[1])
     mx, my = (x0 + x1) / 2 - xc, k - kc
-    cx, cy = xc + mx * c - my * s, kc + mx * s + my * c  # each note's middle, turned
+    cx, cy = xc + mx * c - my * s, kc + mx * s + my * c
     h = (x1 - x0) / 2
-    reach = h * abs(s) + 0.5 * abs(c)  # (how far up / down it reaches from its middle, turned)
+    reach = h * abs(s) + 0.5 * abs(c)  # how far the turned note reaches up / down from its middle
     lo, hi = cy - reach, cy + reach
-    first, last = np.ceil(lo - 1e-9), np.ceil(hi - 1e-9) - 1  # (the key rows whose middle it covers)
+    first, last = np.ceil(lo - 1e-9), np.ceil(hi - 1e-9) - 1  # key rows whose middle line the note covers
     none = last < first
     first[none] = last[none] = np.round(cy[none])
     first, last = np.clip(first, 0, keys - 1).astype(np.int64), np.clip(last, 0, keys - 1).astype(np.int64)
@@ -441,7 +416,7 @@ def turn_notes(a, deg, ticks, keys, same=None, mid=None):
     idx = np.repeat(np.arange(len(a)), counts)
     rows = first[idx] + np.arange(len(idx)) - np.repeat(np.cumsum(counts) - counts, counts)
     dy, hh = rows - cy[idx], h[idx]
-    # on the row's middle line, x - cx = d: along the note |d c + dy s| <= h, across it |dy c - d s| <= 1/2
+    # the part of the row's middle line the note covers (d from its middle)
     far = np.full(len(idx), 1e18)
     if c:
         u0, u1 = (-hh - dy * s) / c, (hh - dy * s) / c
@@ -454,34 +429,33 @@ def turn_notes(a, deg, ticks, keys, same=None, mid=None):
     else:
         v0, v1 = -far, far
     d0, d1 = np.maximum(u0, v0), np.minimum(u1, v1)
-    miss = d0 > d1  # (a row it doesn't quite reach: a short note where it's nearest)
+    miss = d0 > d1  # a row it misses: a short note where it's nearest
     d0[miss] = d1[miss] = (d0[miss] + d1[miss]) / 2
     start = np.round((cx[idx] + d0) * ticks).astype(np.int64)
     end = np.maximum(np.round((cx[idx] + d1) * ticks).astype(np.int64), start + 1)
     out = a[idx].copy()
-    out[:, 0], out[:, 1], out[:, 2] = np.maximum(start, 0), end, rows  # (none before the song's start)
+    out[:, 0], out[:, 1], out[:, 2] = np.maximum(start, 0), end, rows  # nothing before the song's start
     keep = out[:, 1] > out[:, 0]
     return joined_pieces(out[keep], idx[keep], a[:, 2], same if same is not None else groups(a[:, 3:]))
 
 
 def groups(cols):
-    """One number per row of cols: the same for the same values."""
+    """One group number per row of cols (equal rows, equal numbers)."""
     if not cols.shape[1]:
         return np.zeros(len(cols), np.int64)
     return np.unique(cols, axis=0, return_inverse=True)[1].ravel()
 
 
 def joined_pieces(out, idx, keys_was, same):
-    """Turned pieces out (from rows idx) joined where they touch on a row, came from notes on different keys
-    (keys_was) and have the same `same` (see turn_notes)."""
+    """Joins turned pieces that touch on a row, came from different keys (keys_was) and share `same`."""
     if len(out) < 2:
         return out, idx
     g, k = same[idx], keys_was[idx]
     order = np.lexsort((out[:, 0], g, out[:, 2]))
     out, idx, g, k = out[order], idx[order], g[order], k[order]
-    part = np.r_[0, np.cumsum((out[1:, 2] != out[:-1, 2]) | (g[1:] != g[:-1]))]  # (one row, one kind)
+    part = np.r_[0, np.cumsum((out[1:, 2] != out[:-1, 2]) | (g[1:] != g[:-1]))]  # one part per row and kind
     big = int(out[:, 1].max()) + 2
-    reach = np.maximum.accumulate(out[:, 1] + part * big) - part * big  # (the furthest end so far there)
+    reach = np.maximum.accumulate(out[:, 1] + part * big) - part * big  # furthest end so far, per part
     new = np.r_[True, (part[1:] != part[:-1]) | (out[1:, 0] > reach[:-1] + 1) | (k[1:] == k[:-1])]
     first = np.flatnonzero(new)
     joined = out[first].copy()
@@ -490,49 +464,48 @@ def joined_pieces(out, idx, keys_was, same):
 
 
 def turn_pts(pts, deg, r, cb, cp):
-    """Points (beats, keys) turned deg degrees clockwise around (cb, cp) as they look on screen (r = beats per key)."""
+    """Points (beats, keys) turned deg clockwise around (cb, cp) on screen (r = beats per key)."""
     c, s = math.cos(-math.radians(deg)), math.sin(-math.radians(deg))
     return [[cb + ((b - cb) / r * c - (p - cp) * s) * r, cp + (b - cb) / r * s + (p - cp) * c] for b, p in pts]
 
 
 def turn_shape(sh, clockwise, r, cb, cp):
-    """sh turned 90 degrees around (cb, cp) (beats, keys) as it looks on screen, r = beats per key there (so how
-    many beats one key becomes): its points, and its roundness, tumours, formulas, text, glue and gate range along.
-    Changes sh."""
+    """Turns sh 90 degrees around (cb, cp) on screen (r = beats per key); its parts turn along. Changes sh."""
     from notes.gaterange import turned_range
     from notes.glue import turned as glue_turned
     from notes.joined import all_tumours
     sign = 1 if clockwise else -1
     sh["pts"] = [[cb + sign * (p - cp) * r, cp - sign * (b - cb) / r] for b, p in sh["pts"]]
-    if sh["kind"] == "arc" or sh["kind"] == "free" and "k" in sh:  # still round (arc.py, smooth.py)
+    if sh["kind"] == "arc" or sh["kind"] == "free" and "k" in sh:  # round kinds' k is remapped so they stay round
+    # (arc.py, smooth.py)
         sh["k"] = r * r / sh.get("k", 1.0)
-    if "pk" in sh:  # (a wide pen's own, any line kind: pen.pen_k)
+    if "pk" in sh:  # a wide pen's own size, any line kind (pen.pen_k)
         sh["pk"] = r * r / sh["pk"]
-    if sh.get("text"):  # its size / grow are measured the same way (see text.py)
+    if sh.get("text"):  # text size and grow are measured the same way (text.py)
         sh["text"]["k"] = r * r / sh["text"]["k"]
-    for tm in all_tumours(sh):  # the bumps turn with it (sizes as they look on screen, see tumour.py)
+    for tm in all_tumours(sh):  # bump sizes as seen on screen (tumour.py)
         tm["size"] *= tm["k"] / r
         tm["length"] *= r / tm["k"]
         tm["dist"] *= r / tm["k"]
         tm["ease"] = tm.get("ease", 0.0) * r / tm["k"]
         tm["k"] = r * r / tm["k"]
     pat = sh.get("pattern")
-    if pat:  # a pattern along a curve turns the same way (pattern.py)
+    if pat:  # curve pattern: same scale rule (pattern.py)
         pat["scale"] *= pat["k"] / r
         pat["k"] = r * r / pat["k"]
-    if sh.get("shape"):  # (its sizes are shares of the curve's length: only the screen proportions)
+    if sh.get("shape"):  # sizes are shares of the curve's length: only k changes
         sh["shape"]["k"] = r * r / sh["shape"]["k"]
     if sh.get("glue"):
         sh["glue"] = glue_turned(sh["glue"], clockwise)
     for k in ("range", "range_kept"):
         if sh.get(k) and sh["kind"] != "funnel":
             sh[k] = turned_range(sh[k], clockwise)
-    if sh.get("subtract"):  # (Gate subtract's graphs: subtract.py)
+    if sh.get("subtract"):
         from notes.subtract import turned_subtract
         sh["subtract"] = turned_subtract(sh["subtract"], clockwise)
-    if sh.get("extend"):  # (Gate extend's graph: extend.py)
+    if sh.get("extend"):
         from notes.extend import turned_extend
         sh["extend"] = turned_extend(sh["extend"], clockwise)
     from notes.recolour import ANTI, CLOCKWISE, moved
-    moved(sh, CLOCKWISE if clockwise else ANTI)  # (its Clumps areas turned with it: recolour.py FRAME)
+    moved(sh, CLOCKWISE if clockwise else ANTI)  # Clumps areas turn with it (recolour.py)
     return sh

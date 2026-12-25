@@ -27,34 +27,35 @@ from notes.custom import SPAM_FILLS, gate_ticks, library_lower, row_edges_can, r
 from notes.fx import is_page
 from notes.recolour import (MODES, clean_recolour, edited_step, new_seed, ordered, order_of as rc_order, shape_order,
                             tags_of as rc_tags)
-from window.widgets import help_page  # (THE CONTROL SCHEME)
+from window.widgets import help_page
 from window.shape_names import own_name, rename_shapes
 from window import look
 from window.edit_line import is_shape_tag, names_line, tag_name
 from window.props_text import (channel_text, clumps_hidden, colours_text, fill_text, is_custom, kind_text, made_like,
-                               made_text, number_of, place_in, removed, settle_steps, step_keys, with_number)  # (moved)
+                               made_text, number_of, place_in, removed, settle_steps, step_keys, with_number)
 from window.settings_window import ScrollPage
 from window.widgets import (ListTip, ShortLabel, Tooltip, bad, good, leave_box, read_number, remember_place, unchanged,
                             unhighlight)
 from window.widgets_tips import greyed_why
 
-LIST_CHARS = 22  # the shape list's width in letters (longer names: cut, the whole name in a tip)
-SHORT_CHARS = 32  # a folded basics group's grey line asks this many letters' room (the window a bit wider: user 2026-11-12 OK)
-TIP_MOST = 12  # a Mixed value's tip lists this many shapes' values at most
-DRAG_PX = 4  # (a press moving less than this is a click: opens the step's window)
-LIST_MOST = 330  # the tallest the step list shows at 100 % size, in pixels (longer lists scroll)
+LIST_CHARS = 22  # width in letters; longer names are cut, with the whole name in a tip
+SHORT_CHARS = 32  # grey summary line's width in letters; the window may be a bit wider (user 2026-11-12 OK)
+TIP_MOST = 12  # shapes listed in a Mixed value's tip, at most
+DRAG_PX = 4  # a press moving less than this is a click
+LIST_MOST = 330  # tallest step list at 100 % size, in pixels; longer lists scroll
 WRAP = 320  # grey lines' width at 100 % size
-START_AMOUNT = {"shuffle": 100.0, "scatter": 50.0, "clumps": 20.0}  # (as the side panel's dropdown)
+START_AMOUNT = {"shuffle": 100.0, "scatter": 50.0, "clumps": 20.0}  # default Amount per step, as in the side panel's
+# dropdown
 PAGE_WINDOWS = {"claw": ("window.claw_window", "open_claw", "claw_window"),
                 "strum": ("window.strum_window", "open_strum", "strum_window"),
                 "chop": ("window.chop_window", "open_chop", "chop_window"),
                 "trim": ("window.trim_window", "open_trim", "trim_window"),
                 "path": ("window.path_window", "open_path", "path_window")}
 ADD_TOOLS = ("claw", "strum", "chop", "trim", "path")
-EDGE_KEYS = {"lines": "props.edges_lines", "middles": "props.edges_middles"}  # ("Top and bottom:" choices)
-NUDGE_SHAPES = 16  # Length / Highest key typed for at most this many shapes: nudged until the notes land (sized)
-NUDGE_TRIES = 10  # notes made at most this many times a shape while nudging
-# (a step's main number in its box: (unit word key, lowest, highest); None = it has none: the click opens it)
+EDGE_KEYS = {"lines": "props.edges_lines", "middles": "props.edges_middles"}  # choices of the Top and bottom box
+NUDGE_SHAPES = 16  # Length / Highest key typed: at most this many shapes, nudged until their notes land
+NUDGE_TRIES = 10  # note makes per shape while nudging
+# (unit key, lowest, highest) of a step's main number; None = no box, a click opens the step
 NUMBERS = {"mode": ("props.unit_pct", 0.0, 100.0), "stir": ("props.unit_deg", -360000.0, 360000.0),
            "warp": ("props.unit_pct", 0.0, 400.0), "liquify": ("props.unit_pct", 0.0, 400.0),
            "sustain": ("unit.ticks", 0.0, 10 ** 7), "extend": ("unit.ticks", 0.0, 10 ** 7),
@@ -72,25 +73,25 @@ def open_properties(app):
 
 
 class PropertiesWindow(tk.Toplevel):
-    notes_pass = True  # (its clicks / keys don't wait for notes made in the background: notes_wait.pass_window)
+    notes_pass = True  # clicks and keys don't wait for background notes (notes_wait.pass_window)
     def __init__(self, app):
         super().__init__(app)
         self.withdraw()
         self.app = app
         app.properties_window = self
-        self.editing = None  # (the kind of step whose number was typed here last: it is being edited, stage C)
-        self.busy = False  # (a change from here is starting: its own boxes take nothing, begin)
+        self.editing = None  # kind of step whose number was typed here last: being edited
+        self.busy = False  # a change is starting from here: boxes take no input meanwhile
         self.title(tr("props.title"))
         self.transient(app)
         self.resizable(False, False)
         s = app.scale
-        self.listed = []  # (the shapes in the list on the left: the selection, stage E)
-        self.picked = []  # (the ones shown: picked in that list; all of them at first)
-        self.our_sels = None  # (a selection made here for Add ▾: the list stays as it was)
-        self.keys_of = {}  # (each picked shape's steps as keys: step_keys)
+        self.listed = []  # shapes in the list on the left (the selection)
+        self.picked = []  # the ones shown, picked in that list
+        self.our_sels = None  # a selection made by Add ▾: the list keeps its place
+        self.keys_of = {}  # each picked shape's steps as keys (step_keys)
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill="both", expand=True)
-        side = self.side = ttk.Frame(outer)  # (several selected: like the Settings window's list, user 2026-11-11)
+        side = self.side = ttk.Frame(outer)  # list on the left, shown for 2+ shapes (user 2026-11-11)
         head_lb = ttk.Label(side, text=tr("props.shapes_head"))
         head_lb.pack(anchor="w")
         Tooltip(head_lb, tr("props.list_tip"))
@@ -129,13 +130,13 @@ class PropertiesWindow(tk.Toplevel):
         self.scroll.most = int(LIST_MOST * s)
         self.scroll.pack(anchor="w", fill="x")
         self.list = self.scroll.page
-        self.rows = []  # [{"tag", "frame", "grip", "name", "tick", "var", "box", "boxvar", "x"}] in order
-        self.pool = []  # (every line made so far, kept: build fills them in)
-        self.shown = None  # (what the list shows: rebuilt only when it changes)
+        self.rows = []  # one dict per step line, in order
+        self.pool = []  # every line made so far, reused
+        self.shown = None  # what the list shows; rebuilt only when it changes
         self.drop_line = tk.Frame(self.list, height=2, background=look.HANDLE)
         self.press = None
         self.empty = ttk.Label(self.list, text=tr("props.no_steps"), foreground=look.HINT)
-        self.hidden = ttk.Frame(box)  # (stage C's line: the steps hidden while one is edited + Preview all)
+        self.hidden = ttk.Frame(box)  # line of steps hidden while one is edited, plus Preview all
         self.hidden_text = ttk.Label(self.hidden, text="", foreground=look.HINT, wraplength=int(WRAP * s),
                                      justify="left")
         self.hidden_text.pack(side="left", fill="x", expand=True)
@@ -153,35 +154,33 @@ class PropertiesWindow(tk.Toplevel):
         self.hz_button = ttk.Button(row, text=tr("props.hz_settings"), command=self.open_hz)
         Tooltip(self.hz_button, tr("props.hz_settings_tip"))
         ttk.Button(row, text=tr("merge_window.close"), command=self.close).pack(side="right")
-        self.edit_line = self  # (App.sync_edit_lines calls .sync() on it)
+        self.edit_line = self  # App.sync_edit_lines calls sync() on it
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Escape>", lambda e: self.close())
-        help_page(self, self.app, "properties")  # (THE CONTROL SCHEME: F1 = this window's page)
+        help_page(self, self.app, "properties")  # F1 opens this window's help page
         self.bind("<MouseWheel>", self.scroll.wheel)
         self.sync()
         remember_place(self, "properties")
         self.deiconify()
         tips = getattr(app, "tips", None)
         if tips is not None:
-            tips.show("properties", parent=self, wait=True)  # (the first time: what it does, Help → Properties)
+            tips.show("properties", parent=self, wait=True)  # first time only: what the window does
 
     # ---- the basics (settings_window.Form's look: a heading with a line, "Name:" + its control)
 
     def build_basics(self):
         f = self.basics
         self.r = 0
-        self.parts = {}  # name -> the widgets of its row (shown / hidden by sync)
+        self.parts = {}  # row name -> its widgets (shown / hidden by sync)
         self.vars, self.entries = {}, {}
-        self.tips, self.tip_base = {}, {}  # (a value's / box's tip: its own text, + each shape's value when Mixed)
+        self.tips, self.tip_base = {}, {}  # a value's / box's own tip; each shape's value is added when Mixed
 
         self.group_of, self.want, self.shorts, self.arrows = {}, {}, {}, {}
         self.group = None
 
         def head(key, group):
-            """A fold-away group's header (user 2026-11-12, the window was too tall): ▶ / ▼ + its name + (folded) a
-            grey line of what it holds; a click anywhere on it folds / unfolds (remembered, autosave). Folded at
-            first. The arrow in a spot of its own (▶ and ▼ differ in width: the name must not jump); the grey line
-            cut with "…" + a tip if long, so it never makes the window wider."""
+            """A fold-away group's header: arrow, name, grey summary line; a click folds it (user 2026-11-12). Folded at
+            first. Arrow has a fixed width: ▶ and ▼ differ, so the name would jump."""
             hd = ttk.Frame(f, cursor="hand2")
             hd.grid(row=self.r, column=0, columnspan=2, sticky="ew", pady=(6 if self.r else 0, 0))
             arrow = ttk.Label(hd, width=2, cursor="hand2")
@@ -243,7 +242,7 @@ class PropertiesWindow(tk.Toplevel):
 
         self.heads = {"shape": head("props.head_shape", "shape")}
         self.kind = value("kind", "props.kind")
-        # (the user's own name, typed here too: QoL 20, user 2026-11-30; empty = the automatic name)
+        # the user's own name, typed here too (user 2026-11-30); empty = automatic name
         var = self.vars["name"] = tk.StringVar()
         e = self.entries["name"] = ttk.Entry(f, textvariable=var, width=26)
         e.bind("<Return>", lambda ev: self.on_name())
@@ -253,10 +252,10 @@ class PropertiesWindow(tk.Toplevel):
         self.heads["place"] = head("props.head_place", "place")
         self.start = number("start", "props.start", "unit.ticks", "props.start_tip", self.on_place)
         self.length = number("length", "props.length", "unit.ticks", "props.length_tip", self.on_place)
-        # (Highest key above Lowest, like the keyboard: high keys on top, user 2026-11-20)
+        # Highest key above Lowest, like the keyboard (user 2026-11-20)
         self.high = number("high", "props.high", None, "props.high_tip", self.on_place)
         self.low = number("low", "props.low", None, "props.low_tip", self.on_place)
-        # (a straight box shape's top and bottom on the lines between keys / key middles, user 2026-11-24)
+        # top / bottom on key lines or key middles (user 2026-11-24)
         self.edges = row("edges", "props.edges", ttk.Combobox(
             f, state="readonly", width=max(len(tr(k)) for k in EDGE_KEYS.values()) + 2,
             values=[tr(k) for k in EDGE_KEYS.values()]), "props.edges_tip")
@@ -278,7 +277,7 @@ class PropertiesWindow(tk.Toplevel):
             self.want[name] = name.startswith("sep_")
 
     def show_part(self, name, on):
-        """Row name wanted or not (what the picked shapes have); shown only while its group is unfolded too."""
+        """Shows or hides a row; it also needs its group unfolded."""
         self.want[name] = on
         on = on and self.group_of.get(name) in self.app.props_open
         for w in self.parts[name]:
@@ -288,8 +287,7 @@ class PropertiesWindow(tk.Toplevel):
                 w.grid_remove()
 
     def on_fold(self, group):
-        """A basics group's header clicked: folded / unfolded (a number typed in another box stays typed: nothing
-        here touches the boxes; folding the group a typed box is in takes the number in first, like a new pick)."""
+        """Folds / unfolds a group; a number typed in its boxes is taken in first."""
         app = self.app
         if group in app.props_open:
             app.commit_typing()
@@ -297,7 +295,7 @@ class PropertiesWindow(tk.Toplevel):
         self.sync_folds()
 
     def sync_folds(self):
-        """Arrows, rows and the grey one-line summaries as each group is folded / unfolded now."""
+        """Refreshes arrows, rows and grey summaries after a fold change."""
         app = self.app
         for group, arrow in self.arrows.items():
             shown = group in app.props_open
@@ -320,13 +318,12 @@ class PropertiesWindow(tk.Toplevel):
         return got[0] if got else (None, None)
 
     def picks(self):
-        """[(index, shape)] shown together (picked in the list on the left; one selected: it)."""
+        """[(index, shape)] shown together: the picked ones, or the selection."""
         shapes = self.app.shapes
         return [(i, shapes[i]) for i in self.picked if i < len(shapes)]
 
     def follow(self):
-        """The list on the left follows the selection (a selection made here for Add ▾ keeps it); what is picked in
-        it stays picked while it is still there, else every shape in it is shown."""
+        """List follows the selection; picks stay while still listed, else all shown."""
         app = self.app
         sels = sorted(i for i in app.sels if i < len(app.shapes))
         if self.our_sels is not None and frozenset(app.sels) == self.our_sels:
@@ -336,7 +333,7 @@ class PropertiesWindow(tk.Toplevel):
             listed = sels
         if listed != self.listed:
             self.listed = listed
-            self.picked = listed[:]  # (my pick: several selected = all of them shown together)
+            self.picked = listed[:]  # MY PICK: several selected = all shown together.
         else:
             there = set(listed)
             keep = [i for i in self.picked if i in there]
@@ -344,7 +341,7 @@ class PropertiesWindow(tk.Toplevel):
         self.sync_list()
 
     def sync_list(self):
-        """The list on the left: shown while 2+ shapes are selected, its names and picks as they are now."""
+        """Shows the left list for 2+ shapes, with current names and picks."""
         app = self.app
         many = len(self.listed) > 1
         if many != bool(self.side.winfo_manager()):
@@ -371,7 +368,7 @@ class PropertiesWindow(tk.Toplevel):
         one = len(self.picked) == 1
         self.like.state(["!disabled" if one else "disabled"])
         self.like_tip.text = tr("props.like_this_tip" if one else "props.like_this_one")
-        self.like_tip.why = tr("props.like_this_one")  # (QoL H: its tip says why while greyed)
+        self.like_tip.why = tr("props.like_this_one")  # the tip says why while greyed
 
     def on_pick(self, e=None):
         got = [self.listed[k] for k in self.shape_list.curselection() if k < len(self.listed)]
@@ -383,7 +380,7 @@ class PropertiesWindow(tk.Toplevel):
         self.sync(follow=False)
 
     def after_notes(self):
-        """The notes were made again (App.shapes_changed's take-in): the numbers that come from them."""
+        """Refreshes the numbers after the notes are made again."""
         if self.winfo_exists():
             self.sync()
 
@@ -396,16 +393,15 @@ class PropertiesWindow(tk.Toplevel):
             self.sync_list()
         picks = self.picks()
         if self.status.winfo_manager() and tuple(id(s) for _, s in picks) != getattr(self, "said_for", None):
-            self.say("")  # (other shapes shown: the line was about the ones before)
+            self.say("")  # other shapes shown now: clear the line about the old ones
         i, sh = picks[0] if picks else (None, None)
         n = len(picks)
-        # (one shape: no title line, the folded Shape line names it (user 2026-11-12: the window was too tall))
+        # one shape: no title line; its Shape group names it (user 2026-11-12)
         self.what.config(text=tr("props.nothing") if sh is None else "" if n == 1 else tr("props.shapes", n=n))
         more = tr("props.several", n=n) if n > 1 else ""
         if more != self.more.cget("text"):
             self.more.config(text=more)
-        # (nothing selected: only the line saying so; a frame whose rows all go keeps its size in Tk, so whole parts
-        # are taken out; each shown part packed before the next shown one, in this order)
+        # Parts packed in this order; Tk keeps a frame's size when its rows go, so whole parts are removed.
         order = ((self.what, n != 1, dict(anchor="w", fill="x")), (self.more, bool(more), dict(anchor="w", fill="x")),
                  (self.basics, sh is not None, dict(anchor="w", fill="x", pady=(6 if n != 1 else 0, 0))),
                  (self.steps_head, sh is not None, dict(anchor="w", fill="x", pady=(10, 0))),
@@ -436,10 +432,10 @@ class PropertiesWindow(tk.Toplevel):
             else:
                 self.hz_button.pack_forget()
         self.add.state(["!disabled" if sh is not None else "disabled"])
-        greyed_why(self.add, tr("deform.why_select"))  # (QoL H)
+        greyed_why(self.add, tr("deform.why_select"))
 
     def put(self, key, text):
-        """A box's text set by the window (not while it is being typed in: that waits for Enter / leaving)."""
+        """Sets a box's text unless the user is typing in it."""
         var, e = self.vars[key], self.entries[key]
         if self.focus_get() is e and var.get() != text:
             return
@@ -452,14 +448,13 @@ class PropertiesWindow(tk.Toplevel):
         good(e)
 
     def put_all(self, key, pairs):
-        """Box key for several shapes, pairs = [(index, its text)]: the text when they're all the same, else empty
-        with every shape's value in its tip (the shared Mixed rule, widgets.same_or_blank); typing sets them all."""
+        """Box text for several shapes: the shared text, else blank with the Mixed tip; typing sets them all."""
         texts = {t for _, t in pairs}
         self.put(key, texts.pop() if len(texts) == 1 else "")
         self.tip_for(key, pairs)
 
     def show_value(self, name, widget, pairs):
-        """A read-only value for several shapes: the text, or "Mixed" with each shape's value in its tip."""
+        """Read-only value for several shapes: the common text, or Mixed."""
         texts = {t for _, t in pairs}
         widget.config(text=next(iter(texts)) if len(texts) == 1 else tr("widgets.mixed"))
         self.tip_for(name, pairs)
@@ -472,9 +467,8 @@ class PropertiesWindow(tk.Toplevel):
         tip.text = (mixed_text(pairs) + ("\n\n" + base if base else "")) if len({t for _, t in pairs}) > 1 else base
 
     def place_of(self, sh, i=None):
-        """(first tick, length in ticks, lowest key, highest key) of sh's notes as SHOWN (i: its place in app.shapes;
-        while a step is edited = without the later steps, as on the piano roll), or as made whole when those aren't
-        known; remembered ones only (never made here), or None (none known yet / no notes)."""
+        """(first tick, length in ticks, lowest key, highest key) of a shape's notes as shown; None if not known yet;
+        never makes notes."""
         app = self.app
         view = app.edit_view(sh, i)
         got = app.notes_known(view) if view is not sh else None
@@ -486,7 +480,7 @@ class PropertiesWindow(tk.Toplevel):
         if not isinstance(notes, np.ndarray):
             notes = np.asarray(notes)
             return place_in(notes)
-        places = self.__dict__.setdefault("_places", {})  # (kept per notes array, weakly: 1,000 shapes picked)
+        places = self.__dict__.setdefault("_places", {})  # per notes array, weakly referenced
         hit = places.get(id(notes))
         if hit is not None and hit[0]() is notes:
             return hit[1]
@@ -523,7 +517,7 @@ class PropertiesWindow(tk.Toplevel):
             self.put_all(key, [(i, fmt(p[k])) for i, _, p in known])
             ok = [1 for _, sh, _ in known if not (key in ("length", "high") and sh.get("hz"))]
             fr.boxes[0].config(state="normal" if ok else "disabled")
-            greyed_why(fr.boxes[0], tr("props.why_hz"))  # (QoL H)
+            greyed_why(fr.boxes[0], tr("props.why_hz"))
         from roll.roll_shared import note_name
         for k, fr in ((2, self.low), (3, self.high)):
             names = {note_name(p[k]) for _, _, p in known}
@@ -537,7 +531,7 @@ class PropertiesWindow(tk.Toplevel):
             pairs = [(i, tr(EDGE_KEYS[w]) if w else tr("props.edges_neither")) for i, sh in boxed
                      for w in (row_edges_of(sh),)]
             self.tip_for("edges", pairs)
-            if now == {None}:  # (all off both: blank, the tip says why)
+            if now == {None}:  # neither edge on: blank, the tip says why
                 self.tips["edges"].text = tr("props.edges_neither") + "\n\n" + self.tip_base["edges"]
         custom =[(i, sh) for i, sh in picks if is_custom(sh)]
         self.show_part("inside", bool(custom))
@@ -557,7 +551,7 @@ class PropertiesWindow(tk.Toplevel):
         self.show_part("colours", True)
         self.show_value("channel", self.channel, chans)
         self.show_part("channel", True)
-        # (the folded groups' grey lines: what each holds, "Mixed" (plain) where the picked shapes differ)
+        # grey summaries of folded groups; Mixed where shapes differ
         mixed = tr("widgets.mixed")
 
         def one(pairs):
@@ -594,16 +588,14 @@ class PropertiesWindow(tk.Toplevel):
     # ---- the steps
 
     def step_lines(self, picks):
-        """Every step any shown shape has, in order (stage E: shapes with different lists = each step once, a step
-        only some have placed after the step it follows in the first shape having it): [(key, [(index, shape,
-        tag)])]. Also keeps self.keys_of (each shape's own list as keys)."""
+        """Each step of the shown shapes in order: [(key, [(index, shape, tag)])]; also sets self.keys_of."""
         where, order = {}, []
         self.keys_of = {}
         for i, sh in picks:
             tags = S.order_of(sh)
             keys = step_keys(sh, tags)
             self.keys_of[i] = keys
-            if not order:  # (the first: its list as it is)
+            if not order:
                 order = list(keys)
                 for k, t in zip(keys, tags):
                     where[k] = [(i, sh, t)]
@@ -616,7 +608,7 @@ class PropertiesWindow(tk.Toplevel):
                     order.insert(order.index(prev) + 1 if prev is not None else 0, k)
                     where[k] = [(i, sh, t)]
                 prev = k
-        # (Stir tabs set to Shape run before every step: listed at the top, PLAN.md "Deform shapes" stage C)
+        # Shape-tab steps run before every step, so they go first.
         self.shape_keys = {k for k in order if is_shape_tag(where[k][0][1], where[k][0][2])}
         order = [k for k in order if k in self.shape_keys] + [k for k in order if k not in self.shape_keys]
         return [(k, where[k]) for k in order]
@@ -628,7 +620,8 @@ class PropertiesWindow(tk.Toplevel):
         offs = tuple(tuple(S.is_off(sh, t) for _, sh, t in h) for _, h in lines)
         shown = (tuple(id(sh) for _, sh in picks), tuple(k for k, _ in lines), tuple(len(h) for _, h in lines), names,
                  offs, tuple(sorted(hidden, key=repr)), self.fixed_lines(picks),
-                 tuple(number_spec(h[0][1], h[0][2]) for _, h in lines))  # (a unit switched: its word follows)
+                 tuple(number_spec(h[0][1], h[0][2]) for _, h in lines))  # a unit switch rebuilds the lines (the word
+                 # included)
         if shown != self.shown:
             self.shown = shown
             self.build_fixed(picks)
@@ -642,8 +635,7 @@ class PropertiesWindow(tk.Toplevel):
                 self.put_number(r)
 
     def fixed_lines(self, picks):
-        """The fixed steps at the top (they can't move: every step works on them): the notes as drawn, Single
-        channel's own overlap fix."""
+        """Fixed lines at the top, which can't move: notes as drawn, plus Single channel's overlap fix."""
         if not picks:
             return ()
         out = ["props.fixed_drawn"]
@@ -660,7 +652,7 @@ class PropertiesWindow(tk.Toplevel):
             Tooltip(lb, tr(key + "_tip"))
 
     def make_row(self, p):
-        """Line p's widgets, made once and kept (made again at every selection, 40 lines took ~0.4 s: speed_props)."""
+        """Line p's widgets, made once and kept."""
         fr = ttk.Frame(self.list)
         grip = ttk.Label(fr, text="≡", foreground=look.HINT, cursor="fleur", padding=(0, 0, 4, 0))
         grip.pack(side="left")
@@ -670,7 +662,7 @@ class PropertiesWindow(tk.Toplevel):
         tick.pack(side="left")
         lb = ttk.Label(fr, text="")
         lb.pack(side="left")
-        count = ttk.Label(fr, text="", foreground=look.HINT, padding=(6, 0, 0, 0))  # ("2 of 3": stage E)
+        count = ttk.Label(fr, text="", foreground=look.HINT, padding=(6, 0, 0, 0))
         x = ttk.Label(fr, text="×", foreground=look.CLOSE, cursor="hand2", padding=(8, 0, 2, 0))
         x.pack(side="right")
         x.bind("<Enter>", lambda e: x.config(foreground=look.CLOSE_HOT))
@@ -678,7 +670,7 @@ class PropertiesWindow(tk.Toplevel):
         x.bind("<ButtonRelease-1>", lambda e: self.on_remove(e, p))
         Tooltip(x, tr("props.remove_tip"))
         word = ttk.Label(fr, text="", foreground=look.HINT, padding=(4, 0, 0, 0),
-                         width=self.unit_width())  # (every box in one column, whatever its unit)
+                         width=self.unit_width())  # boxes line up in one column, whatever the unit
         boxvar = tk.StringVar()
         entry = ttk.Entry(fr, textvariable=boxvar, width=7)
         entry.bind("<Return>", lambda e: self.on_number(p))
@@ -693,7 +685,7 @@ class PropertiesWindow(tk.Toplevel):
                 "count_tip": Tooltip(count, "")}
 
     def build(self, picks, lines, names, hidden):
-        """The lines shown: the kept ones filled in again, more made when needed, the rest taken out."""
+        """Fills the row pool with these lines; spare rows are hidden."""
         self.empty.pack_forget()
         n = len(lines)
         for r in self.pool[n:]:
@@ -705,7 +697,7 @@ class PropertiesWindow(tk.Toplevel):
             return
         if not lines:
             self.empty.pack(anchor="w", padx=(20, 0))
-        clumps = {}  # (each shape's steps hidden by Split: Clumps)
+        clumps = {}  # steps hidden by Split: Clumps, per shape
         for p, ((key, holders), name) in enumerate(zip(lines, names)):
             if p == len(self.pool):
                 self.pool.append(self.make_row(p))
@@ -716,13 +708,13 @@ class PropertiesWindow(tk.Toplevel):
             r["tag"], r["key"], r["holders"] = tag, key, holders
             offs = [S.is_off(s, t) for _, s, t in holders]
             off = all(offs)
-            r["var"].set(not any(offs))  # (half ticked: a click switches them all on)
+            r["var"].set(not any(offs))  # half ticked (some off): a click switches them all on
             can_off = tag[0] != S.FX or is_page((sh.get("fx") or [])[tag[1]])
             r["tick"].state(["!disabled" if can_off else "disabled",
                              "alternate" if any(offs) and not off else "!alternate"])
             r["tick_tip"].text = tr("props.tick_tip" if can_off else "props.tick_never") + (
                 "\n\n" + tr("props.tick_mixed") if any(offs) and not off else "")
-            r["tick_tip"].why = tr("props.tick_never")  # (QoL H)
+            r["tick_tip"].why = tr("props.tick_never")
             some_clumps = any(t in clumps.setdefault(i, clumps_hidden(s)) for i, s, t in holders)
             grey = off or key in hidden or some_clumps
             opens = self.opens(sh, tag)
@@ -754,17 +746,17 @@ class PropertiesWindow(tk.Toplevel):
                     entry.pack(side="right", padx=(10, 0))
             self.rows.append(r)
         self.update_idletasks()
-        s = self.app.scale  # (a short screen: the list shorter, so Close stays on it)
+        s = self.app.scale  # short screen: the list is shorter, so Close stays visible
         rest = self.box.winfo_reqheight() - self.scroll.winfo_reqheight()
         self.scroll.most = min(int(LIST_MOST * s), max(int(100 * s), self.winfo_screenheight() - rest - int(120 * s)))
         self.scroll.fit()
 
     def unit_width(self):
-        """The unit words' width in letters: the longest one's (any language)."""
+        """Width in letters of the longest unit word, in any language."""
         return max(len(tr(k)) for k in {spec[0] for spec in NUMBERS.values()} | {"props.unit_pct"})
 
     def put_number(self, r):
-        """Line r's number: the same for every shape having its step, else empty + each one's in the tip."""
+        """Sets line r's box: the shared number, or empty when shapes differ (each one's in the tip)."""
         ppq = self.app.ppq
         pairs = []
         for i, sh, tag in r["holders"]:
@@ -785,7 +777,7 @@ class PropertiesWindow(tk.Toplevel):
         good(r["box"])
 
     def hidden_keys(self, picks):
-        """The steps (as keys) of the shown shapes hidden while one is edited now (stage C)."""
+        """Keys of the steps hidden while a shown shape is being edited."""
         out = set()
         for i, sh in picks:
             t = self.app.edit_tag(sh, i)
@@ -798,7 +790,7 @@ class PropertiesWindow(tk.Toplevel):
 
     def sync_hidden(self, picks):
         tags, sh = [], None
-        for i, s in picks:  # (the shape hiding the most, as the step windows' line: App.edit_hidden_steps)
+        for i, s in picks:  # the shape hiding the most sets the line, as App.edit_hidden_steps does
             t = self.app.edit_tag(s, i)
             got = S.hidden_after(s, t) if t is not None else []
             if len(got) > len(tags):
@@ -855,7 +847,7 @@ class PropertiesWindow(tk.Toplevel):
             self.open_step(pr["row"])
 
     def opens(self, sh, tag):
-        """Does step tag have a window of its own (a click on its name opens it)?"""
+        """True if the step has its own window (a click on its name opens it)."""
         kind, n = tag
         if kind == S.FX:
             fx = sh.get("fx") or []
@@ -865,7 +857,7 @@ class PropertiesWindow(tk.Toplevel):
     def open_step(self, p):
         if not 0 <= p < len(self.rows) or not self.rows[p]["holders"]:
             return
-        i, sh, (kind, n) = self.rows[p]["holders"][0]  # (several: as the first shape having it has it)
+        i, sh, (kind, n) = self.rows[p]["holders"][0]  # several shapes: the first one having the step decides
         app = self.app
         if kind == S.FX:
             fx = sh.get("fx") or []
@@ -886,9 +878,8 @@ class PropertiesWindow(tk.Toplevel):
             getattr(mod, "open_" + kind)(app)
 
     def begin(self, name):
-        """Before a change from this window: typing elsewhere taken, one undo step. While it runs, this window's own
-        boxes take nothing (busy): the box being typed in IS this change (Enter), or was taken first (take_typed);
-        asking it again went round and round (an error, nothing applied)."""
+        """Start of a change: takes typed numbers elsewhere, then one undo step. Own boxes ignore input while it runs
+        (busy): the box typed in is this change; asking again went round and round."""
         app = self.app
         self.busy = True
         try:
@@ -900,8 +891,7 @@ class PropertiesWindow(tk.Toplevel):
         app.push_undo(name=name)
 
     def take_typed(self):
-        """A number typed in one of this window's boxes but not entered: it goes in first (its own undo step), before
-        a tick / × / drag / Make the others like this works out its own change."""
+        """Enters a number typed but not entered yet, as its own undo step, before the change that follows."""
         try:
             w = self.focus_get()
         except KeyError:
@@ -911,8 +901,8 @@ class PropertiesWindow(tk.Toplevel):
             fn()
 
     def done(self, step=None, targets=None):
-        """After a change: the notes, the panel and the windows follow (step: the step it edited, stage C; targets:
-        the shapes it went to: the later steps are hidden only when that is the whole selection, App.colour_edit)."""
+        """After a change: refreshes notes, panel and windows; the step counts only when the targets are the whole
+        selection."""
         app = self.app
         if step is not None and targets is not None and set(targets) != set(app.sels):
             step = None
@@ -924,23 +914,23 @@ class PropertiesWindow(tk.Toplevel):
         self.sync()
 
     def same_list(self, r):
-        """The shown shapes whose list of steps is the same as the first one having line r's step (moving / ×
-        go to them only, user 2026-11-11), and how many shown shapes are left out."""
+        """Shown shapes whose step list matches the first one having line r's step, and how many are left out (moving /
+        × go to them only, user 2026-11-11)."""
         ref = self.keys_of.get(r["holders"][0][0])
         picks = self.picks()
         out = [(i, sh) for i, sh in picks if self.keys_of.get(i) == ref]
         return out, len(picks) - len(out)
 
     def skipped_line(self, done, left):
-        """The line saying how many shapes a move / × went to and why the others didn't follow ("" = all)."""
+        """Text for how many shapes a move / × reached and why the rest didn't follow; empty when all did."""
         return trn("props.done_on", done, n=done) + " " + trn("props.skipped", left, left=left) if left else ""
 
     def move(self, a, b):
-        """Line a to place b (one undo step) on every shown shape with the same list as the first one having it; an
-        order it can't keep = a line says why."""
+        """Moves line a to place b on every shape with the same list (one undo step); says why when the order can't be
+        kept."""
         if not (0 <= a < len(self.rows) and 0 <= b < len(self.rows)):
             return
-        self.take_typed()  # (first: the new order is worked out on the shapes with that number in)
+        self.take_typed()  # first: typed numbers may change the shapes the order is worked out on
         if not (0 <= a < len(self.rows) and 0 <= b < len(self.rows)):
             return
         r = self.rows[a]
@@ -948,13 +938,13 @@ class PropertiesWindow(tk.Toplevel):
         key = keys.pop(a)
         keys.insert(b, key)
         shapes = getattr(self, "shape_keys", set())
-        if key in shapes:  # (a Shape tab always runs first: it stays at the top)
+        if key in shapes:  # Shape tabs run first, so they can't move.
             return self.say(tr("props.shape_first"))
         targets, left = self.same_list(r)
         own = self.keys_of[targets[0][0]]
         mine = set(own)
         ra = own.index(key)
-        # (where it lands among the steps that aren't Shape tabs, as listed; then that place in the real order)
+        # its place among the non-Shape steps, then the same place in the full order
         p = [k for k in keys if k in mine and k not in shapes].index(key)
         rest = [k for k in own if k != key]
         plain = [k for k in rest if k not in shapes]
@@ -976,7 +966,7 @@ class PropertiesWindow(tk.Toplevel):
         self.done()
 
     def say(self, text):
-        """The orange line under the list; it goes once other shapes are shown (sync)."""
+        """The orange line under the list; sync clears it when the shown shapes change."""
         self.said_for = tuple(id(sh) for _, sh in self.picks())
         self.status.config(text=text)
         if bool(text) != bool(self.status.winfo_manager()):
@@ -986,10 +976,10 @@ class PropertiesWindow(tk.Toplevel):
                 self.status.pack_forget()
 
     def on_tick(self, p):
-        """On / off: every shown shape having that step (a half tick = some off: a click switches them all on)."""
+        """On / off for every shown shape having that step; a half tick (some off) switches all on."""
         if not 0 <= p < len(self.rows):
             return
-        off = not self.rows[p]["var"].get()  # (read first: taking a typed number may fill the ticks in again)
+        off = not self.rows[p]["var"].get()  # read first: taking a typed number may refill the ticks
         self.take_typed()
         if not 0 <= p < len(self.rows):
             return
@@ -1005,7 +995,7 @@ class PropertiesWindow(tk.Toplevel):
 
     def on_remove(self, e, p):
         if not (0 <= e.x < e.widget.winfo_width() and 0 <= e.y < e.widget.winfo_height()):
-            return  # (let go off the ×, like a button)
+            return  # released off the ×: no action, as with a button
         if not 0 <= p < len(self.rows):
             return
         self.take_typed()
@@ -1022,8 +1012,8 @@ class PropertiesWindow(tk.Toplevel):
         self.done()
 
     def on_number(self, p, left=None):
-        """A step's main number typed (Enter / the box left): every shown shape having that step (with the same unit)
-        gets it, and that step is being edited now (stage C)."""
+        """A step's main number typed (Enter or box left): shapes with that step and the same unit get it; that step is
+        being edited."""
         if self.app._loading or self.busy or not 0 <= p < len(self.rows):
             return
         r = self.rows[p]
@@ -1036,7 +1026,7 @@ class PropertiesWindow(tk.Toplevel):
         spec = number_spec(holders[0][1], tag0)
         text = r["boxvar"].get().strip().rstrip("%°")
         if not text and len({number_of(sh, t, self.app.ppq) for _, sh, t in holders}) > 1:
-            return good(r["box"])  # (a Mixed box left empty: nothing typed; Sustain too: 0 takes "at most" off all)
+            return good(r["box"])  # empty Mixed box: nothing typed; empty Sustain: removes the limit
         try:
             v = None if not text and tag0[0] == "sustain" else float(calc(text))
             if v is not None and not spec[1] <= v <= spec[2]:
@@ -1047,7 +1037,7 @@ class PropertiesWindow(tk.Toplevel):
         ppq = self.app.ppq
         changes, other_unit, step, tags = [], 0, None, set()
         for i, sh, tag in holders:
-            if number_spec(sh, tag) != spec:  # (Gate extend in % on one, in ticks on another: the same unit only)
+            if number_spec(sh, tag) != spec:  # other units are skipped (Gate extend in % vs ticks)
                 other_unit += 1
                 continue
             old = number_of(sh, tag, ppq)
@@ -1076,7 +1066,7 @@ class PropertiesWindow(tk.Toplevel):
     # ---- the basics typed
 
     def number_in(self, key, lo, hi):
-        """The number typed in basics box key, or None (wrong: back to the last good one)."""
+        """The number typed in basics box key; None if wrong (the box goes back)."""
         var, e = self.vars[key], self.entries[key]
         v = read_number(var.get(), lo, hi)
         if v is None:
@@ -1086,23 +1076,23 @@ class PropertiesWindow(tk.Toplevel):
         return v
 
     def on_place(self, key, left=None):
-        """Start / Length / Lowest key / Highest key typed: the shape moved or sized (one undo step)."""
+        """Start / Length / Lowest / Highest key typed: moves or sizes the shapes (one undo step)."""
         app = self.app
         if app._loading or self.busy or left is not None and unchanged(left):
             return
         if self.blank(key):
             return
-        if app._grid_finish:  # (a sizing typed just before still being worked out: put on first, this one after it)
+        if app._grid_finish:  # a sizing typed just before is put on first
             typed = self.vars[key].get()
             app._grid_finish()
-            self.vars[key].set(typed)  # (putting it on showed the boxes again: the number just typed stays)
+            self.vars[key].set(typed)  # putting it on refills the boxes: the typed number is restored
         t_lo, p_lo, p_hi = app.point_limits()
         lo_hi = {"start": (t_lo, 10 ** 9), "low": (p_lo, p_hi), "length": (1, 10 ** 9)}.get(key, (p_lo, p_hi))
         v = self.number_in(key, *lo_hi)
         if v is None:
             return
         v, ppq = round(v), app.ppq
-        changes = []  # (several shown: each one moved / sized the same way, user 2026-11-11: typing sets them all)
+        changes = []  # several shown: each moves / sizes the same way (user 2026-11-11)
         for i, sh in self.picks():
             got = self.place_of(sh, i)
             if got is None or key in ("length", "high") and sh.get("hz"):
@@ -1138,10 +1128,9 @@ class PropertiesWindow(tk.Toplevel):
             for sh, new in news:
                 sh.clear()
                 sh.update(new)
-            app.roll.box_kept = None  # (a kept Select box was round the old place)
+            app.roll.box_kept = None  # a kept Select box would sit at the old place
             self.done()
-        # (sized makes a shape's notes up to NUDGE_TRIES times: slow shapes' tries in a background thread, the
-        # window answers meanwhile; put on once found, if the shapes are still as they were; App._shape_took)
+        # slow shapes: sizing runs in a thread; put on once found, if the shapes are unchanged
         slow = nudge and sum(app._shape_took.get(id(sh), 0.0) for sh, c in changes if c[0] == "size") > 0.02
         if not slow or not app.count_later_ok():
             return put_on(news_of())
@@ -1152,12 +1141,11 @@ class PropertiesWindow(tk.Toplevel):
         def work():
             try:
                 got["news"] = news_of()
-            except Exception:  # (made the usual way below, which tells about it)
+            except Exception:  # on error the usual way below runs and tells
                 pass
 
         def settle():
-            """The sizing put on (when the shapes are still as they were), then the notes made as after an edit (a
-            click / key / undo / newer typed number waiting for it: App.finish_notes makes them at once)."""
+            """Put the sizing on if the shapes are unchanged, else make the notes as after an edit."""
             if app._grid_finish is not finish:
                 return
             app._grid_finish = None
@@ -1165,7 +1153,7 @@ class PropertiesWindow(tk.Toplevel):
                     and [shape_key(sh) for sh, _ in changes] == was):
                 put_on(got["news"] if "news" in got else news_of())
             else:
-                app.shapes_changed()  # (the waiting "Making notes…" ends as after any edit)
+                app.shapes_changed()  # ends the "Making notes…" wait as after any edit
 
         def check():
             if app._grid_finish is not finish:
@@ -1179,20 +1167,18 @@ class PropertiesWindow(tk.Toplevel):
             worker.join()
             settle()
         worker = threading.Thread(target=work, daemon=True, name="notes")
-        app._grid_finish = finish  # (clicks / Ctrl+Z / the next typed number wait for it: the newest one wins)
-        if not app._bg_notes:  # (the "Making notes…" box from the Enter on, as after an edit)
+        app._grid_finish = finish  # clicks, undo and typed numbers wait for it; the newest one wins
+        if not app._bg_notes:  # shows the Making notes box from Enter on, as after an edit
             app._bg_since = time.perf_counter()
             app.after(160, app.roll.request_redraw)
         app.notes_late = app._bg_notes = True
         from window import notes_wait
-        app._bg_serial = notes_wait.last_event  # (the Enter's other bindings don't wait for it)
+        app._bg_serial = notes_wait.last_event  # other Enter bindings don't wait for it
         worker.start()
         self.after(15, check)
 
     def sized(self, sh, change, key, v):
-        """sh sized so its notes' Length / Highest key come out as typed (v), or as near as its notes can (a spam
-        gate makes lengths in whole gates; key rows round): the stretch is nudged and the notes made again until they
-        land (NUDGE_TRIES at most), the nearest kept (a tie: the smaller stretch)."""
+        """Stretch sh so its notes' Length / Highest key match v as near as possible; returns the new shape."""
         from notes.engine import shape_notes_tracks
         app = self.app
         _, ab, kx, ap, ky = change
@@ -1223,7 +1209,7 @@ class PropertiesWindow(tk.Toplevel):
                 break
             lo = [t for t in tried if t[1] is not None and t[1] < v]
             hi = [t for t in tried if t[1] is not None and t[1] > v]
-            if lo and hi:  # (one under, one over: halfway between the nearest ones)
+            if lo and hi:  # halfway between the nearest under and over
                 k = (max(lo, key=lambda t: t[1])[0] + min(hi, key=lambda t: t[1])[0]) / 2
             else:
                 k = k * (v / max(r, 1) if key == "length" else (v + 0.5 - ap) / max(0.5, r + 0.5 - ap))
@@ -1232,7 +1218,7 @@ class PropertiesWindow(tk.Toplevel):
         return best[0] if best is not None else made(k0)[0]
 
     def blank(self, key):
-        """Box key left empty while it shows Mixed (several shapes, different values): nothing typed."""
+        """Empty box on Mixed: nothing typed; True when it was empty (then resync)."""
         if self.vars[key].get().strip():
             return False
         good(self.entries[key])
@@ -1240,8 +1226,8 @@ class PropertiesWindow(tk.Toplevel):
         return True
 
     def on_edges(self):
-        """"Top and bottom:" picked: every shown straight box shape's top and bottom moved onto the lines between keys
-        / key middles (half a key out / in; off both = to the nearest), one undo step (user 2026-11-24)."""
+        """Top and bottom: each shown straight box snaps to the key lines (half a key out / in; off both = nearest), one
+        undo step (user 2026-11-24)."""
         unhighlight(self.edges)
         app = self.app
         if app._loading or self.busy:
@@ -1256,7 +1242,7 @@ class PropertiesWindow(tk.Toplevel):
         self.begin(tr("props.undo_edges"))
         for sh, pts in news:
             sh["pts"] = pts
-        app.roll.box_kept = None  # (a kept Select box was round the old place)
+        app.roll.box_kept = None  # kept Select box would be at the old place
         self.done()
 
     def on_gate(self, key, left=None):
@@ -1278,13 +1264,13 @@ class PropertiesWindow(tk.Toplevel):
         self.begin(tr("panel_custom.spam_gate"))
         for sh in spam:
             sh["gate"] = beats
-            if sh.get("range"):  # (a gate typed = one flat gate again, kept for the Range window: like the panel)
+            if sh.get("range"):  # a typed gate = one flat gate; the range is kept as range_kept for the Range window,
+            # as in the panel
                 sh["range_kept"] = sh.pop("range")
         self.done()
 
     def on_name(self, left=None):
-        """A name typed (Enter / left the box): every picked shape gets it (empty = the automatic name back; empty
-        while it shows Mixed = nothing), one undo step (shape_names.rename_shapes)."""
+        """Name typed: every picked shape gets it; empty = automatic name back; one undo step."""
         app = self.app
         if app._loading or self.busy or left is not None and unchanged(left):
             return
@@ -1310,8 +1296,7 @@ class PropertiesWindow(tk.Toplevel):
         if v is None:
             return
         v = int(round(v))
-        # (the same number = nothing, even with a line / own velocities kept: Enter on an untouched box must never
-        # flatten a paste's own velocities; fix check 2026-12-18, typing over goes through the panel's keystrokes)
+        # same number = nothing, so a paste's own velocities survive Enter (2026-12-18)
         shapes = [sh for _, sh in self.picks() if sh.get(key, 100) != v or sh.get("vel_env")]
         if not shapes:
             return self.sync(follow=False)
@@ -1321,7 +1306,7 @@ class PropertiesWindow(tk.Toplevel):
             sh[key] = v
             sh.pop("vel_env", None)
             sh.pop("own_vel", None)
-            if sh.get("fx"):  # (a line kept as a step goes: fx.typed_velocity)
+            if sh.get("fx"):  # a velocity line kept as a step: fx.typed_velocity fixes it
                 sh["fx"] = typed_velocity(sh["fx"], sh.get("vel0", 100), sh.get("vel1", 100))
                 if sh["fx"] is None:
                     del sh["fx"]
@@ -1336,8 +1321,7 @@ class PropertiesWindow(tk.Toplevel):
         i, sh = self.shape()
         if sh is None:
             return
-        # (Add goes to every shown shape, user 2026-11-11: the tools work on the selection, so picking some in the list
-        # on the left selects just those first: to_picked; what is greyed is worked out on the shown ones)
+        # Add goes to every shown shape (user 2026-11-11); greyed = worked out on the shown ones
         picks = self.picks()
         was = (set(app.sels), app.sel)
         app.sels, app.sel = {i for i, _ in picks}, picks[0][0]
@@ -1373,7 +1357,7 @@ class PropertiesWindow(tk.Toplevel):
             rc = clean_recolour(s.get("recolour"))
             if rc and "mode" in rc_order(rc):
                 has.add("mode")
-        for mode in MODES:  # (one Shuffle / Split a shape: greyed while it has one)
+        for mode in MODES:  # one Shuffle / Split per shape: greyed while it has one
             m.add_command(label=tr("recolour." + mode), command=go(lambda mode=mode: self.add_mode(mode)),
                           state="disabled" if "mode" in has else "normal")
         m.add_command(label=tr("stir.button"), command=go(self.add_stir))
@@ -1385,8 +1369,8 @@ class PropertiesWindow(tk.Toplevel):
                       command=go(app.reverse_tracks), state="normal" if rev and not twice else "disabled")
 
     def to_picked(self, fn):
-        """fn run on the shown shapes: when only some of the selected ones are picked in the list on the left, they
-        are selected first (the list stays as it is: our_sels)."""
+        """Wrap fn to run on the shown shapes, selecting them first if only some are picked; the list on the left stays
+        as it is (our_sels)."""
         def run():
             app = self.app
             want = {i for i, _ in self.picks()}
@@ -1407,7 +1391,7 @@ class PropertiesWindow(tk.Toplevel):
         self.sync()
 
     def add_stir(self):
-        """A new Stir tab at the end (the Stir window's "+": saved once one of its settings changes)."""
+        """Adds a new Stir tab at the end, as the Stir window's + does."""
         app = self.app
         app.open_stir()
         w = app.stir_window
@@ -1416,9 +1400,8 @@ class PropertiesWindow(tk.Toplevel):
             w.on_add()
 
     def make_like(self):
-        """"Make the others like this": the one shape shown gives its whole list of steps (steps, order, numbers, off
-        ticks) to every other shape in the list on the left; one undo step (user 2026-11-11). What a shape can't
-        have (colour effects on a Hz bass, pages on an image...) is left out of it, and a line says so."""
+        """Copy this shape's steps to every other listed shape, one undo step (user 2026-11-11); steps a shape can't
+        have are left out and counted."""
         app = self.app
         picks = self.picks()
         if len(picks) != 1 or len(self.listed) < 2:
@@ -1446,7 +1429,7 @@ class PropertiesWindow(tk.Toplevel):
         app = self.app
         app.properties_window = None
         if self.editing is not None and not app.edit_window_open(self.editing):
-            app.colour_edit_leave(self.editing)  # (its number was edited here: the later steps come back)
+            app.colour_edit_leave(self.editing)  # its number was edited here: later steps come back
         self.editing = None
         self.destroy()
         app.roll.focus_set()
@@ -1455,7 +1438,7 @@ class PropertiesWindow(tk.Toplevel):
 # ---- the words and numbers it shows (the rest: window/props_text.py)
 
 def number_spec(sh, tag):
-    """(unit word key, lowest, highest) of step tag's main number box, or None (it has none)."""
+    """Return (unit key, lowest, highest) of the tag's number box, or None."""
     kind = tag[0]
     if kind == "mode":
         rc = clean_recolour(sh.get("recolour")) or {}
@@ -1466,7 +1449,7 @@ def number_spec(sh, tag):
 
 
 def open_page(app, sh, n):
-    """Shape sh's n-th note tool page: its tool's window opened on that page's tab."""
+    """Open the n-th note tool page of sh on its tab."""
     fx = sh.get("fx") or []
     at = [k for k, st in enumerate(fx) if is_page(st)]
     if n >= len(at) or fx[at[n]]["tool"] not in PAGE_WINDOWS:
@@ -1481,7 +1464,7 @@ def open_page(app, sh, n):
 # ---- several shapes (stage E)
 
 def mixed_text(pairs):
-    """A Mixed value's tip: the shared sentence, then each shape's value ("Shape 3: 120"), at most TIP_MOST."""
+    """Tip text: the shared sentence, then each shape's value, up to TIP_MOST values (then a "more" line)."""
     lines = [tr("props.value_of", n=i + 1, value=t) for i, t in pairs[:TIP_MOST]]
     if len(pairs) > TIP_MOST:
         lines.append(trn("props.more_values", len(pairs) - TIP_MOST, n=len(pairs) - TIP_MOST))

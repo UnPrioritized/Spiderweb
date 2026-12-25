@@ -37,11 +37,11 @@ from notes import tempo as T
 
 EPS = 1e-9
 LISTS = ("points", "catch", "sigs", "keysigs")
-NICE_DEN = 1 << 18  # (_nice: ticks of any PPQ up to this)
+NICE_DEN = 1 << 18  # ticks of any PPQ up to this
 
 
 class Rebar(tuple):
-    """(changes, groups): app.rebar. A tuple, never changed in place."""
+    """(changes, groups) of app.rebar; never changed in place."""
 
     @property
     def changes(self):
@@ -65,7 +65,7 @@ def change_of(app, cid):
 
 
 def changes(app):
-    """The editable changes, in bar order."""
+    """The changes in bar order."""
     return sorted(of(app).changes, key=lambda c: c["pl"]["a"])
 
 
@@ -74,21 +74,20 @@ def seq(c):
 
 
 def bars_now(app, c, sigs=None):
-    """[first, last] bar (from 0) a change is on now: from its beats (each old bar stayed one bar, so taking changes
-    back / making them again never renumbers bars; a time signature edited before it does)."""
+    """[first, last] bar (from 0) now, from its beats: only a time signature edited before it renumbers bars."""
     sigs = meter.sigs_of(app.tempo) if sigs is None else sigs
     first = meter.where(sigs, c["pl"]["a"] + EPS)[0]
     return [first, first + c["pl"]["count"] - 1]
 
 
 def touching(x, y):
-    """Two changes on bars right next to each other (one's end bar line = the other's start)."""
+    """Two changes whose bar lines meet (one's end = the other's start)."""
     return abs(x["pl"]["new_b"] - y["pl"]["a"]) <= 1e-6 or abs(y["pl"]["new_b"] - x["pl"]["a"]) <= 1e-6
 
 
 def linked(rb, c):
-    """The changes newer than c touching it, or touching one of those (in a row), oldest first: they replaced c's
-    bar-line items, so they are taken back before it and made again after."""
+    """The newer changes touching c (in a row), oldest first: they replaced c's bar-line items, so they are taken back
+    first."""
     out, todo = [], [c]
     while todo:
         x = todo.pop()
@@ -102,7 +101,7 @@ def linked(rb, c):
 # ------------------------------------------------------------------ the plan as numbers (JSON) and moved along
 
 def plan_data(pl):
-    """What of a plan its record keeps (where it is, its runs, ticks placed by sound / kept apart)."""
+    """What of a plan the record keeps: where it is, runs, placed ticks (JSON-safe)."""
     dm = pl.get("dense_map")
     snd = pl.get("sound")
     return {"a": pl["a"], "b": pl["b"], "new_b": pl["new_b"], "shift": pl["shift"],
@@ -114,7 +113,7 @@ def plan_data(pl):
 
 
 def plan_of(d):
-    """plan_data back as a plan map_ticks / cut_mapped can use."""
+    """plan_data back into a plan that map_ticks / cut_mapped can use."""
     pl = {k: copy.deepcopy(v) for k, v in d.items() if k not in ("dense_map", "sound", "runs", "sound_spans")}
     pl["runs"] = [tuple(r) for r in d["runs"]]
     pl["sound_spans"] = [tuple(s) for s in d.get("sound_spans") or ()]
@@ -134,7 +133,7 @@ def slid_plan(d, db, dt):
     out["sound_spans"] = [[a + dt, b + dt] for a, b in d.get("sound_spans") or ()]
     if d.get("sound"):
         out["sound"] = [[[t + dt, u] for t, u in side] for side in d["sound"]]
-        for side in out["sound"]:  # (the tempo before the first entry: the first one's, as heard_tempo starts at 0)
+        for side in out["sound"]:  # the tempo before the first entry = the first one's (heard_tempo starts at 0)
             if side and side[0][0] > 0:
                 side.insert(0, [0, side[0][1]])
     if d.get("dense_map"):
@@ -149,7 +148,7 @@ def shift_t(d, ppq):
 # ------------------------------------------------------------------ shapes moved along / back
 
 def _boxes_shift(sh, dt):
-    """sh with its Extract boxes (merge parts' too) moved dt ticks; sh itself when it holds none."""
+    """sh with its Extract boxes (and merge parts') moved dt ticks; sh itself when none."""
     from notes.loaded import extract_groups
     new = None
     if sh.get("extract") is not None and dt:
@@ -168,13 +167,13 @@ def _boxes_shift(sh, dt):
 
 
 def slide(sh, db, dt):
-    """A shape after a change's bars as the change moves it: rebar_work.moved + its Extract boxes along."""
+    """A shape after a change's bars, moved along with its Extract boxes."""
     from window.rebar_work import moved
     return _boxes_shift(moved(sh, db), dt)
 
 
 def _back_beat(y, d):
-    """The beat x with round(x + d, 9) + 0.0 == y (moved's own rounding), nearest to y - d."""
+    """x with round(x + d, 9) == y (moved's own rounding), nearest y - d."""
     x = round(y - d, 9) + 0.0
     if round(x + d, 9) + 0.0 == y:
         return x
@@ -186,9 +185,8 @@ def _back_beat(y, d):
 
 
 def slide_back(sh, db, dt, ppq=None):
-    """slide's way back: every point back where it was (moved rounds to 9 places: the beat that rounds to it). A
-    plain notes shape on whole ticks (a piece cut at another change's edges: tick / PPQ, not 9 places) = on the
-    tick dt before, as a piece cut there is made (else its notes are no longer "only moved")."""
+    """Undo of slide: points back where they were. Whole-tick notes shapes go back by tick (cut pieces are made that
+    way, else not "only moved"), the rest by 9-place rounding."""
     new = copy.deepcopy(sh)
     if ppq and "notes" in sh and dt and all(abs(b * ppq - round(b * ppq)) <= 1e-6 for b, _ in new["pts"]):
         new["pts"] = [[(round(b * ppq) - dt) / ppq, p] for b, p in new["pts"]]
@@ -198,7 +196,7 @@ def slide_back(sh, db, dt, ppq=None):
 
 
 def plain(x):
-    """Lists for tuples (a shape after JSON / an undo step), strings shared."""
+    """Lists for tuples, through nested dicts / lists."""
     if isinstance(x, dict):
         return {k: plain(v) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
@@ -207,7 +205,7 @@ def plain(x):
 
 
 def same(a, b):
-    """The same shape (one may have been through JSON / a project file: whole floats saved as ints, like a save)."""
+    """Same shape, also after a JSON / project-file round trip (floats saved as ints)."""
     if a is b:
         return True
     if a.keys() != b.keys() or a.get("kind") != b.get("kind"):
@@ -219,7 +217,7 @@ def same(a, b):
 
 
 def find(shapes, sh, taken=()):
-    """The index of sh in shapes (itself, else the same one), None."""
+    """index of sh in shapes (itself, else an equal one not taken), or None."""
     for i, s in enumerate(shapes):
         if s is sh and i not in taken:
             return i
@@ -242,7 +240,7 @@ def _beat(kind, item):
 
 
 def _fwd(kind, item, pl):
-    """An item after a change's bars as tempo_of moves it (map_beat; signatures + shift)."""
+    """An item after a change's bars, moved as tempo_of moves it."""
     it = copy.deepcopy(item)
     if kind == "sigs":
         it[0] = item[0] + pl["shift"]
@@ -260,16 +258,16 @@ def _fwd(kind, item, pl):
 
 
 def _nice(x):
-    """The simple fraction (a tick of any PPQ) x is, when it is one (else x): moved there and back, a beat like
-    245758/960 can come back a last digit off, and both map onto the same moved beat."""
+    """The simple fraction (a tick) x is, if it is one, else x. Keeps a beat like 245758/960 from coming back a last
+    digit off."""
     if x != x or x in (math.inf, -math.inf) or x == int(x):
         return x
     return float(Fraction(x).limit_denominator(NICE_DEN))
 
 
 def _inv(y, f, guess):
-    """x with f(x) == y, nearest to guess (a few steps of the last digit), else guess. A simple fraction (a tick)
-    that maps there wins (check-in 2026-11-15: two beats a digit apart map onto one: the tick is the one it was)."""
+    """x with f(x) == y, nearest guess, else guess. A simple fraction (a tick) that maps to y wins: two beats a digit
+    apart can map onto one."""
     nice = _nice(guess)
     if nice != guess and abs(nice - guess) < 1e-9 and f(nice) == y:
         return nice
@@ -286,8 +284,7 @@ def _inv(y, f, guess):
 
 
 def _unmap(pl, y):
-    """map_beat's way back, about (_inv finds the exact beat): before the stretch the same, after it moved back, inside
-    it through its run (a ramp's step a touching change held just before its edge lies in there)."""
+    """map_beat's way back (close enough for _inv); inside a run it goes through the run's ramp."""
     if y < pl["a"] - EPS:
         return y
     if y >= pl["new_b"] - EPS:
@@ -299,8 +296,7 @@ def _unmap(pl, y):
 
 
 def _back(kind, item, pl):
-    """_fwd's way back (the very beat that moves onto it, when there is one). A new item (only what holds beats
-    copied deeply: a long line's points one by one were the slow part)."""
+    """_fwd's way back. Copies only what holds beats (deep-copying a long line is slow)."""
     it = list(item)
     if kind == "points" and T.heard_of(it):
         it[7] = copy.deepcopy(it[7])
@@ -334,13 +330,13 @@ def _round(x):
 
 
 def _close(a, b):
-    """The same item, floats within a millionth (moved along by other changes; read back from a file)."""
+    """Same item, floats within a millionth (other changes move them; a file rounds them)."""
     return a == b or _round(plain(a)) == _round(plain(b))
 
 
 def _tail_same(kind, a, b, pl):
-    """b (after the change) is a (before it) moved: (True, None) exactly by _back; (True, [b's beat, a's beat]) when
-    only the beat comes back a last digit off (a "fix": tempo_back puts a's beat back); else (False, None)."""
+    """(True, None): b is a moved back exactly to a. (True, [b's beat, a's beat]): only the beat is a last digit off (a
+    fix). Else (False, None)."""
     back = _back(kind, b, pl)
     if back == a:
         return True, None
@@ -350,11 +346,8 @@ def _tail_same(kind, a, b, pl):
 
 
 def tempo_pieces(old, new, pl):
-    """{list: {"m0", "m1", "s1", "pb", "fix"}}: of each tempo list, the part the change replaced (m0) by what (m1);
-    before it the lists are the same, after it new = old moved (_back of new = old; "fix" = [[moved beat, beat]] for
-    the few whose beat comes back a last digit off). s1: the first item after it (where m1 goes when it's empty),
-    pb: the last item before it's beat. (Check-in 2026-11-15: one such beat stopped the match there and the whole
-    rest of a 35k-point line was kept twice per change: 6 MB, and a later change after it moved those = "edited".)"""
+    """{list: {m0, m1, s1, pb, fix}} per tempo list: m0 = replaced, m1 = made; s1 = first item after (only a hint); pb =
+    last beat before (fallback); fix = beats that come back a last digit off (else the match stops early)."""
     out = {}
     for kind in LISTS:
         a, b = list(old.get(kind) or []), list(new.get(kind) or [])
@@ -376,7 +369,7 @@ def tempo_pieces(old, new, pl):
 
 
 def _locate(kind, items, piece, pl):
-    """Where piece's m1 is in items now: its index, or None (changed since)."""
+    """index of piece's m1 in items now, or None if changed since."""
     m1, s1 = piece["m1"], piece["s1"]
     anchor = m1[0] if m1 else s1
     beats = [_beat(kind, x) for x in items]
@@ -391,16 +384,13 @@ def _locate(kind, items, piece, pl):
             i += 1
         if m1:
             return None
-    # (nothing made: right after the last item before it. s1 = the first one after it is only a hint: a later change
-    # after this one's bars moves it on (check-in 2026-11-15: a key signature far after both = "edited"))
+    # nothing made: right after pb. s1 is only a hint (later changes move it on).
     return 0 if pb is None else bisect.bisect_right(beats, pb + 1e-7)
 
 
 def tempo_back(tempo, pieces, pl, upto=None):
-    """The tempo line with a change taken back (a new dict), or None when a piece isn't there any more. upto (a beat
-    as it is now): only what comes before it taken back after the change (+ the next two items, for what glides into
-    them): enough to DRAW the change's own bars (the purple line pointed at: the whole rest of a 35k-point line took
-    130 ms, hunt 2026-11-15); the line after it is then cut short."""
+    """The tempo line with a change taken back (new dict), None if a piece is gone. upto: only items up to this beat are
+    taken back (+2 for glides): draws the change's bars without the whole line."""
     out = dict(tempo)
     for kind in LISTS:
         piece = pieces.get(kind)
@@ -428,7 +418,7 @@ def tempo_back(tempo, pieces, pl, upto=None):
 
 
 def tempo_slid(pieces, pl, fwd=True):
-    """A change's tempo pieces moved by another change before it (fwd: made; else taken back)."""
+    """A change's tempo pieces moved by another change: fwd = made, else taken back."""
     out = {}
     for kind, p in pieces.items():
         f = (lambda x: _fwd(kind, x, pl)) if fwd else (lambda x: _back(kind, x, pl))
@@ -447,15 +437,15 @@ def _slid_beat(kind, x, pl, fwd):
 # ------------------------------------------------------------------ the loaded MIDI's link taken out of the chain
 
 def _start(n, f):
-    """A link's first moving tick (its stretch's start) in the ticks it is given."""
+    """First tick where the link's stretch moves (its start)."""
     gd, fd = np.diff(n), np.diff(f)
     bad = np.flatnonzero(gd != fd)
     return int(n[bad[0]]) if len(bad) else int(n[-1])
 
 
 def link_out(saved, link):
-    """The links with one change's link taken out: later links over ticks after it are moved back by what it
-    added (they were made on its moved ticks). Returns (new list, {old text: new link}) or None (not there)."""
+    """Saved links with one change's link taken out: later links after it move back by what it added. Returns (list,
+    {old text: new link}), or None if not there."""
     k = next((i for i, ln in enumerate(saved or []) if ln["n"] == link["n"] and ln["f"] == link["f"]), None)
     if k is None:
         return None
@@ -465,7 +455,7 @@ def link_out(saved, link):
     d = int(xf[-1]) - int(xn[-1])
     out, renamed = list(saved[:k]), {}
     for ln, (n, f) in zip(saved[k + 1:], chain[k + 1:]):
-        if _start(n, f) >= s:  # (after it: its anchors there moved back)
+        if _start(n, f) >= s:  # after it: its anchors there move back
             on = n >= s
             nn, ff = n.copy(), f.copy()
             nn[on] -= d
@@ -473,7 +463,7 @@ def link_out(saved, link):
             new = loaded_map.make_link(nn, ff)
             renamed[ln["n"] + "|" + ln["f"]] = new
             out.append(new)
-        else:  # (before it: it moves where the change starts)
+        else:  # before it: it moves to where the change starts
             s = int(loaded_map.apply_link(n, f, s))
             out.append(ln)
     return out, renamed
@@ -482,8 +472,8 @@ def link_out(saved, link):
 # ------------------------------------------------------------------ made / slid / forgotten with the project
 
 def overlap(app, pl, but=None):
-    """A change already on these bars (pl's old stretch, beats now): {"why": "overlap", "at"} (user 2026-11-14: two
-    never overlap), else None. but: a change id left out (the one being moved)."""
+    """{"why": "overlap", "at"} for a change already on pl's bars, else None; but = an id to skip. Two changes never
+    overlap (user 2026-11-14)."""
     for c in of(app).changes:
         if c["id"] != but and c["pl"]["a"] < pl["b"] - 1e-6 and pl["a"] < c["pl"]["new_b"] - 1e-6:
             return {"why": "overlap", "at": c["pl"]["a"]}
@@ -491,12 +481,12 @@ def overlap(app, pl, but=None):
 
 
 def _after(c, end):
-    """Change c lies after beat end (a change's end)."""
+    """c starts at or after beat end."""
     return c["pl"]["a"] >= end - 1e-6
 
 
 def _group(recs, before, base, whole, made):
-    """A group; "base_same": its base is its one shape before (a paste only moved): saved once, not twice."""
+    """A group dict. base_same: its base is its one shape before (a paste only moved), so saved once."""
     same_base = base is not None and len(before) == 1 and same(
         {k: v for k, v in base.items() if k != "rebar_whole"}, before[0])
     return {"recs": list(recs), "before": list(before), "base": base, "whole": bool(whole), "made": list(made),
@@ -504,7 +494,7 @@ def _group(recs, before, base, whole, made):
 
 
 def _slid_change(c, d, ppq, fwd=True):
-    """Another change after this one's bars, moved with them (fwd) or back."""
+    """Change c moved with this change's bars: fwd = made, else taken back."""
     dt = shift_t(d, ppq)
     db = d["shift"]
     out = dict(c)
@@ -517,9 +507,8 @@ def _slid_change(c, d, ppq, fwd=True):
 
 
 def record(app, pl, kinds, old, owners, bases, old_tempo, link, old_deleted, dense, between):
-    """After rebar_work._apply made the change on the project: its record added to app.rebar, the others after its
-    bars moved along, groups it touched joined. old = the shapes before, owners = for each shape added at the end
-    its old index; bases = {old index: the plain notes shape it was cut from}."""
+    """Adds the change's record after rebar_work._apply made it: old = shapes before, owners = old index of each new
+    shape, bases = {old index: its plain notes shape}."""
     from window.rebar_work import moved
     ppq = app.ppq
     d = plan_data(pl)
@@ -530,7 +519,7 @@ def record(app, pl, kinds, old, owners, bases, old_tempo, link, old_deleted, den
     outs = {i: [app.shapes[i]] for i in range(n)}
     for k, i in enumerate(owners):
         outs[i].append(app.shapes[n + k])
-    status = {}  # (old index: "same" / "moved" (only along, the way taking back moves it back) / "changed")
+    status = {}  # same / moved (only along: taking back moves it back) / changed
     for i in range(n):
         if len(outs[i]) == 1 and outs[i][0] is old[i]:
             status[i] = "same"
@@ -538,14 +527,13 @@ def record(app, pl, kinds, old, owners, bases, old_tempo, link, old_deleted, den
             status[i] = "moved"
         else:
             status[i] = "changed"
-    found = []  # (each group: its shapes' old indexes (None: not in the project any more), changed by this one)
+    found = []  # each group: its shapes' old indexes, None = gone; changed by this one
     for g in rb.groups:
         idx = [find(old, m) for m in g["made"]]
         st = [status[i] for i in idx] if all(i is not None for i in idx) else None
         found.append((idx, st, st is not None and not all(s == "same" for s in st)
                       and not all(s == "moved" for s in st)))
-    # (a drawn shape (no base) a change stretched, changed by this one: that change becomes permanent, with every
-    # change sharing a group with it; this one keeps the shapes as they are now as its own "before")
+    # a drawn shape (no base) stretched: its changes become permanent; this one keeps the shapes as they are now
     bake = {r for g, (idx, st, chg) in zip(rb.groups, found) if chg and g["base"] is None for r in g["recs"]}
     while bake:
         more = {r for g in rb.groups if bake & set(g["recs"]) for r in g["recs"]} - bake
@@ -554,15 +542,15 @@ def record(app, pl, kinds, old, owners, bases, old_tempo, link, old_deleted, den
         bake |= more
     groups, claimed = [], set()
     for g, (idx, st, chg) in zip(rb.groups, found):
-        if st is None:  # (not in the project any more: an edit Stage B makes permanent)
+        if st is None:  # gone from the project: kept until bake() makes it permanent
             groups.append(g)
             continue
         claimed.update(idx)
         made = [s for i in idx for s in outs[i]]
         if bake & set(g["recs"]):
-            if chg:  # (those are permanent: this change's own group, from the shapes as they were just now)
+            if chg:  # those are permanent: this change's own group, from the shapes as they are now
                 groups.append(_group([cid], [old[i] for i in idx], None, False, made))
-            continue  # (else: forgotten with them)
+            continue  # else forgotten with them
         if not chg:
             if all(s == "same" for s in st):
                 groups.append(g)
@@ -594,7 +582,7 @@ def record(app, pl, kinds, old, owners, bases, old_tempo, link, old_deleted, den
 
 
 def bake_ids(app, ids):
-    """Changes made permanent (forgotten: their work stays), with every change sharing a group with them."""
+    """ids: changes to make permanent, with their group mates; returns the ids made permanent."""
     rb = of(app)
     ids = set(ids)
     while True:
@@ -609,7 +597,7 @@ def bake_ids(app, ids):
 
 
 def bake(app, cid):
-    """Make a change permanent (stage B). The ids made permanent."""
+    """cid: change to make permanent; returns the ids made permanent."""
     return bake_ids(app, {cid})
 
 
@@ -622,9 +610,7 @@ def _plain_rows(sh, ppq):
 
 
 def replay(base, plans, whole, ppq):
-    """base cut by these changes (bar order) the way rebar_work.apply does a plain notes shape: wholly before = as
-    it is, wholly after = moved along, else cut at the edges (a paste kept whole: one shape, its notes moved). None
-    when it can't be (not plain notes only moved)."""
+    """base cut by plans in bar order: before = kept, after = moved, across = cut; None if not plain notes."""
     from window.rebar_work import cut_mapped, moved
     pieces = [base]
     for pl in plans:
@@ -645,9 +631,8 @@ def replay(base, plans, whole, ppq):
 
 
 def take_back(app, cid):
-    """The project with change cid taken back, as {"shapes", "tempo", "loaded_map", "deleted", "rebar", "playhead"}
-    (nothing changed yet), or {"why": code}: "gone" (no such change), "ppq" (made at another PPQ), "edited" (what it
-    made isn't there as made: Stage B makes that permanent first)."""
+    """Project with change cid taken back, or {"why"}: gone (no such change), ppq (made at another PPQ), edited (its
+    output changed since)."""
     rb = of(app)
     c = next((x for x in rb.changes if x["id"] == cid), None)
     if c is None:
@@ -662,7 +647,7 @@ def take_back(app, cid):
     dt = shift_t(d, ppq)
     db = d["shift"]
     nb_t = round(d["new_b"] * ppq)
-    # (the others after it: back first, so a group's replay places them where they are without this one)
+    # others after it go back first: a group's replay needs them where they are
     chs = [_slid_change(x, d, ppq, fwd=False) if _after(x, d["new_b"]) else x for x in rb.changes if x is not c]
     plans = {x["id"]: plan_of(x["pl"]) for x in chs}
     shapes = list(app.shapes)
@@ -692,7 +677,7 @@ def take_back(app, cid):
                 for i in idx[1:]:
                     puts[i] = []
                 continue
-            if all(_starts(app, shapes[i], ppq) >= nb_t for i in idx):  # (wholly after it: back along)
+            if all(_starts(app, shapes[i], ppq) >= nb_t for i in idx):  # wholly after it: slide back
                 made = [slide_back(shapes[i], db, dt, ppq) for i in idx]
                 for i, s in zip(idx, made):
                     puts[i] = [s]
@@ -705,7 +690,7 @@ def take_back(app, cid):
             taken.discard(i)
         groups.append(g)
     r = np.asarray(app.rendered, np.int64)
-    for i, sh in enumerate(shapes):  # (everything after the bars, shapes made since too: back along)
+    for i, sh in enumerate(shapes):  # everything after it, shapes made since too: slide back
         if i in puts or i in taken:
             continue
         if _starts(app, sh, ppq, r, i) >= nb_t:
@@ -746,7 +731,7 @@ def take_back(app, cid):
 
 
 def _starts(app, sh, ppq, r=None, i=None):
-    """The first tick a shape's notes start on (as heard and its own), else its first point's."""
+    """First tick a shape's notes start on (heard or own), else its first point's."""
     own = np.asarray(app.notes_of(sh), np.int64).reshape(-1, 4)[:, 0]
     if r is not None and i is not None:
         heard = r[r[:, 5] == i, 0]
@@ -758,7 +743,7 @@ def _starts(app, sh, ppq, r=None, i=None):
 
 
 def put(app, got):
-    """take_back's project put in (no undo step: the caller pushed it)."""
+    """Puts take_back's project in; no undo step (the caller pushes it)."""
     from notes.tempo import changed as tempo_changed_now
     from window import track_tempo
     track_tempo.visual(app)
@@ -782,9 +767,9 @@ def put(app, got):
 
 
 def remove(app, cid, name):
-    """Remove a change: everything as it was before it (one undo step). {"ok": True} or {"why"}."""
+    """Remove change cid as one undo step; {"ok": True} or {"why"}."""
     c = change_of(app, cid)
-    if c is not None and linked(of(app), c):  # (newer touching ones: taken back first, made again after)
+    if c is not None and linked(of(app), c):  # newer touching changes are rebuilt around it
         return _rebuild(app, cid, name)
     got = take_back(app, cid)
     if "why" in got:
@@ -800,9 +785,8 @@ def bars_beats(sigs, first, last):
 
 
 def redo_as(app, cid, name, bars=None, sig=None, dense=None, between=None, dry=False):
-    """Change cid taken back and made again on other bars and / or with another signature (one undo step):
-    rebar_work.apply's answer, or {"why"} (a refusal: nothing changed, no step). dry: a test run (the box's OK
-    first), everything put back."""
+    """Remake change cid on other bars / signature as one undo step; apply's answer or {"why"}. dry: test run, all put
+    back."""
     c = change_of(app, cid)
     if c is None:
         return {"why": "gone"}
@@ -811,20 +795,20 @@ def redo_as(app, cid, name, bars=None, sig=None, dense=None, between=None, dry=F
     new = (list(bars) if bars else now, list(sig) if sig else list(c["sig"]),
            c["dense"] if dense is None else dense, c["between"] if between is None else between)
     if new[0] == now and new[1] == list(c["sig"]) and new[2] == c["dense"] and new[3] == c["between"]:
-        return {"why": "same", "at": c["pl"]["a"]}  # (the numbers + ticks it has: nothing would change; a ticks-only
-    return _rebuild(app, cid, name, new, dry, moved=new[0] != now)  # edit is a real one, user 2026-11-15)
+        return {"why": "same", "at": c["pl"]["a"]}  # nothing would change: same bars, signature, dense and between
+    return _rebuild(app, cid, name, new, dry, moved=new[0] != now)  # a ticks-only edit (dense / between) is a real one
+    # (user 2026-11-15)
 
 
 def _same_lengths(sigs, pl):
-    """The bars are that long already (the box's own check, conductor.rebar_same)."""
+    """True when the bars are already this long and this signature (conductor.rebar_same)."""
     return all(abs(r[4] - 1) < 1e-12 for r in pl["runs"]) and all(
         meter.at_beat(sigs, s)[1:] == pl["sig"] for s, _ in R.old_bars(sigs, pl["a"], pl["b"]))
 
 
 def forecast_back(app, cid, top, bottom):
-    """The Edit box's warning lines for change cid made again as top / bottom: rebar_work.forecast on its bars AS
-    THEY WERE (taken back for a moment, everything put back; hunt 2026-11-15: no forecast = the "Short BPM changes"
-    ticks never showed, so they couldn't be changed). {} for the bars' own length (= Remove) or a refusal."""
+    """Edit box's warning lines for cid made again as top / bottom (measured with cid taken back); {} for the same
+    length or a refusal."""
     from window import rebar_work as W
 
     def look(bars):
@@ -837,11 +821,9 @@ def forecast_back(app, cid, top, bottom):
 
 
 def _rebuild(app, cid, name, new=None, dry=False, moved=False, look=None):
-    """Change cid taken back (new None) or made again as new = (bars, sig, dense, between), one undo step. The newer
-    changes touching it (linked) are taken back first, newest first (undo's order: each one's record was made on
-    the line the newer ones then changed), and made again on their bars afterwards, oldest first, keeping their ids
-    (bar numbers stay: one old bar = one new bar). {"ok"} / apply's answer, or {"why"}: nothing changed, no step.
-    dry: a test run, everything put back (its marks too)."""
+    """Take cid back (new None) or remake it as new = (bars, sig, dense, between), one undo step. Linked newer changes
+    go back newest first (undo's order: each record was made on the state the newer ones changed), then are made again
+    oldest first."""
     from window import rebar_work as W
     rb = of(app)
     c = change_of(app, cid)
@@ -849,8 +831,9 @@ def _rebuild(app, cid, name, new=None, dry=False, moved=False, look=None):
         return {"why": "gone"}
     lm = app.loaded
     if lm is not None and lm.notes and lm._anchors is None and \
-            W.moves_loaded(app, round(c["pl"]["a"] * app.ppq)):  # (a safety net: the window reads them first on a
-        lm.anchors()  # thread; unread, a remade change squeezed short loaded notes to 0 ticks, hunt 2026-11-15)
+            W.moves_loaded(app, round(c["pl"]["a"] * app.ppq)):  # read the loaded notes' anchors first: else a remade
+            # change squeezes short notes to 0 ticks
+        lm.anchors()
     sigs = meter.sigs_of(app.tempo)
     later = linked(rb, c)
     specs = [(x["id"], bars_now(app, x, sigs), list(x["sig"]), x["dense"], x["between"]) for x in later]
@@ -862,7 +845,7 @@ def _rebuild(app, cid, name, new=None, dry=False, moved=False, look=None):
     if not dry:
         app.push_undo(name=name)
 
-    def back(out):  # (a refusal / a test run: all as it was, the step pushed gone)
+    def back(out):  # refusal or test run: everything put back, the step dropped
         from notes.tempo import changed as tempo_changed_now
         from window.history import undo_state
         app.shapes[:] = kept[0]
@@ -889,29 +872,29 @@ def _rebuild(app, cid, name, new=None, dry=False, moved=False, look=None):
         if "why" in got:
             return back(got)
         put(app, got)
-    if look is not None:  # (forecast_back: a look at the bars as they were, everything put back)
+    if look is not None:  # forecast_back's look: everything put back after
         return back(look(bars_now(app, c)))
     out = {"ok": True}
     for sid, (first, last), (top, bottom), dense, between in specs:
         sigs = meter.sigs_of(app.tempo)
         lo, hi = bars_beats(sigs, first, last)
         pl = R.plan(sigs, lo, hi, top, bottom)
-        if sid == cid and _same_lengths(sigs, pl):  # (edited back to what the bars were = Remove, user 2026-11-15)
-            if moved:  # (dragged onto bars that long already: refused, it stays where it was; a drag never
-                return back({"why": "same_there", "at": lo, "bar": first + 1})  # deletes, user 2026-11-15)
+        if sid == cid and _same_lengths(sigs, pl):  # back to the bars' own length = Remove (user 2026-11-15)
+            if moved:  # a drag onto bars already that long: refused, stays put
+                return back({"why": "same_there", "at": lo, "bar": first + 1})  # a drag never deletes (user 2026-11-15)
             out = {"ok": True, "removed": True}
             continue
         got = W.apply(app, pl, name, dense=dense, between=between, push=False)
         if "why" in got:
             return back(got)
-        if got["id"] != sid:  # (the same change made again: it keeps its id)
+        if got["id"] != sid:  # made again: keeps its id
             rb, made = of(app), got["id"]
             app.rebar = Rebar((tuple(dict(x, id=sid) if x["id"] == made else x for x in rb.changes),
                                tuple(dict(g, recs=[sid if r == made else r for r in g["recs"]]) for g in rb.groups)))
             got["id"] = sid
         if sid == cid:
             out = got
-    if new is None and later:  # (the marks of the ones made again aren't this step's news)
+    if new is None and later:  # remade changes' marks aren't news of this step
         pane._rebar = None
         pane.request_redraw()
     if dry:
@@ -925,8 +908,7 @@ def edit(app, cid, top, bottom, name, dense=None, between=None, dry=False):
 
 
 def move(app, cid, first, last, name, dry=False):
-    """Change cid moved to bars first..last (from 0, as numbered now; the same before and after any change: one old
-    bar = one new bar), same signature (one undo step). Another change there: refused."""
+    """Move change cid to bars first..last (from 0), same signature (one undo step); another change there: refused."""
     c = change_of(app, cid)
     if c is None:
         return {"why": "gone"}
@@ -939,13 +921,12 @@ def move(app, cid, first, last, name, dry=False):
 
 
 # ------------------------------------------------------------------ made permanent by an edit inside (stage B)
-# (user 2026-11-14: editing notes / shapes / the tempo INSIDE a change, or drawing a new shape there, makes it
-# permanent after a heads-up; its tick lasts until Spiderweb restarts; Cancel = the edit doesn't happen. Checked
-# ONCE per new undo step, after the mouse lets go: the step's state before vs now)
+# user 2026-11-14: an edit inside a change (notes, shapes, tempo, a new shape there) makes it permanent after a
+# heads-up; Cancel undoes the edit. Checked once per undo step, after the mouse lets go.
 
 def keep_clash(app, spans):
-    """The first bar (from 1) of an editable change that one of spans [(first beat, end beat)] (Keep timing parts)
-    reaches into, else None (user 2026-11-14: Keep timing and a change never share bars)."""
+    """First bar (from 1) of an editable change reaching into one of spans [(first beat, end beat)], else None. Keep
+    timing and changes never share bars (user 2026-11-14)."""
     for c in changes(app):
         a, b = c["pl"]["a"], c["pl"]["new_b"]
         if any(lo < b - 1e-9 and hi > a + 1e-9 for lo, hi in spans):
@@ -954,8 +935,7 @@ def keep_clash(app, spans):
 
 
 def _shape_key(sh):
-    """A shape as text, its big texts (pasted notes) as their string's identity: the same in an undo step's copy
-    (load_state shares the very strings) and in the project."""
+    """A shape as JSON text; big texts count by identity (same in an undo copy and the project)."""
     from window.history import _big_texts
     places = _big_texts(sh)
     texts = [d[k] for d, k in places]
@@ -969,11 +949,11 @@ def _shape_key(sh):
 
 
 def _shape_span(app, sh, ppq):
-    """(first, last) tick a shape reaches: its notes, its points, its Extract boxes. None: nothing."""
+    """(first, last) tick a shape reaches (notes, points, Extract boxes); None if none."""
     lo, hi = [], []
     try:
         notes = np.asarray(app.notes_of(sh), np.int64).reshape(-1, 4)
-    except Exception:  # (a shape the program can't make: its points still say where it is)
+    except Exception:  # shape can't be made: its points still give the span
         notes = np.zeros((0, 4), np.int64)
     if len(notes):
         lo.append(int(notes[:, 0].min()))
@@ -1004,8 +984,7 @@ def _tempo_beats(kind, item):
 
 
 def _tempo_edits(before, now):
-    """The beats of the tempo line's items an edit changed / added / removed (each list: the same start and end
-    left out, what's between them counted)."""
+    """Beats of tempo items an edit changed, added or removed (common start and end skipped)."""
     out = []
     for kind in LISTS:
         a, b = list(before.get(kind) or []), list(now.get(kind) or [])
@@ -1023,13 +1002,12 @@ def _tempo_edits(before, now):
 
 
 def inside_ids(app, step):
-    """The editable changes the newest edit (undo step `step` = the project before it) touched: something in their
-    bars changed (shapes / notes, a new shape there, tempo points, catch-ups, signatures, Delete loaded notes'
-    boxes), or a shape one of them made (a piece of a cut paste, anywhere: its record would be stale). Set of ids."""
+    """step: project before the edit. Returns the changes it touched: an edit in their bars (notes, tempo, signatures,
+    loaded-note boxes), or a shape one made, anywhere (a cut paste's piece; its record would go stale)."""
     from window.history import as_state, load_state, undo_state
     from notes.tempo import snap_line, tempo_snap
     rb = of(app)
-    if not rb.changes or app.step_rebar(step) is not rb:  # (no changes, or the step made / took back one itself)
+    if not rb.changes or app.step_rebar(step) is not rb:  # no changes, or the step changed them itself
         return set()
     ppq = app.ppq
     spans = [(c["id"], c["pl"]["a"], c["pl"]["new_b"]) for c in rb.changes]
@@ -1040,12 +1018,12 @@ def inside_ids(app, step):
             if any(a - 1e-6 <= x <= b + 1e-6 for x in xs):
                 hit.add(cid)
 
-    def ticks_in(lo, hi):  # (a shape / box reaching from tick lo to hi)
+    def ticks_in(lo, hi):
         for cid, a, b in spans:
             if hi > round(a * ppq) and lo < round(b * ppq):
                 hit.add(cid)
     was, now = app.step_tempo(step), tempo_snap(app.tempo)
-    if was != now:  # (both read back the same way: items compared as the step keeps them)
+    if was != now:  # compare items the way the step keeps them
         beats_in(_tempo_edits(snap_line(was), snap_line(now)))
     if app.step_deleted(step) != json.dumps(app.deleted):
         from notes.loaded import extract_groups
@@ -1062,7 +1040,7 @@ def inside_ids(app, step):
         ko, kn = [_shape_key(s) for s in old], [_shape_key(s) for s in app.shapes]
         gone, came = Counter(ko) - Counter(kn), Counter(kn) - Counter(ko)
         changed = set(gone) | set(came)
-        for g in rb.groups:  # (a shape a change made, edited anywhere: that change)
+        for g in rb.groups:  # a shape a change made, edited anywhere: that change is hit
             if any(m is not GONE and _shape_key(m) in changed for m in g["made"]):
                 hit.update(g["recs"])
         for keys, shapes, extra in ((ko, old, gone), (kn, app.shapes, came)):
@@ -1077,8 +1055,7 @@ def inside_ids(app, step):
 
 
 def busy(app):
-    """The mouse holds something (a drag, a box being drawn, a held number box), or a pop-up holds the window: the
-    check waits for it to end (asked once, after the edit, never mid-drag)."""
+    """True while the mouse or a pop-up holds something; the check waits (never mid-drag)."""
     tl = getattr(app, "track_list", None)
     sc = getattr(app, "_scrub", None)
     return bool(app.roll.drag or getattr(app.tempo_pane, "drag", None) or app.vel.edit or app.held_scrub
@@ -1100,9 +1077,8 @@ def bars_text(app, ids):
 
 
 def check_edit(app):
-    """After an edit (App.rebar_watch, at idle): the changes it touched made permanent after a heads-up; Cancel =
-    the edit taken back (not kept for redo). Changes made at another PPQ: permanent at once (their ticks no longer
-    fit; Undo brings them back with the old PPQ)."""
+    """After an edit: changes it touched are made permanent after a heads-up (Cancel = edit taken back); other-PPQ
+    changes at once."""
     rb = of(app)
     if not rb.changes:
         return
@@ -1135,15 +1111,14 @@ def check_edit(app):
             undo_edit(app)
             return
         if skip:
-            app.rebar_bake_skip = True  # (this session only, user 2026-11-14: back after a restart)
+            app.rebar_bake_skip = True  # this session only (user 2026-11-14)
     bake_ids(app, ids)
     _redraw_all(app)
     app.status.config(text=tr("conductor.rebar_baked" if many else "conductor.rebar_baked_one", bars=where))
 
 
 def _redraw_all(app):
-    """After changes were made permanent: the Conductor pane AND the piano roll / velocity pane (their faint purple
-    bar lines go; hunt 2026-11-15: they stayed until a scroll), the pointed-at one forgotten."""
+    """Redraw the Conductor, piano roll and velocity panes after changes were made permanent."""
     pane = app.tempo_pane
     pane._rebar_hot = None
     if hasattr(pane, "rebar_tint"):
@@ -1154,7 +1129,7 @@ def _redraw_all(app):
 
 
 def _sharing(rb, ids):
-    """ids with every change sharing a group with them (made permanent together, bake_ids)."""
+    """ids plus every change sharing a group with them (made permanent together)."""
     ids = set(ids)
     while True:
         more = {r for g in rb.groups if ids & set(g["recs"]) for r in g["recs"]} - ids
@@ -1164,8 +1139,8 @@ def _sharing(rb, ids):
 
 
 def undo_edit(app):
-    """The newest step taken back and forgotten (not kept for redo): the steps undone before it and the oldest ones
-    the 300 limit dropped come back (App.take_back_scrub's way)."""
+    """Forget the newest step taken back (not kept for redo): earlier steps and the 300-limit drops come back
+    (App.take_back_scrub's way)."""
     if not app.undo_stack:
         return
     app.forget_newest_step()
@@ -1175,18 +1150,18 @@ def undo_edit(app):
 
 # ------------------------------------------------------------------ saved in the project
 
-GONE ={"kind": "_gone"}  # (a group's shape not found in the project when read back: that change can't be taken back)
+GONE ={"kind": "_gone"}  # a group's shape not found on read: that change can't be taken back
 
 
 def _key(sh):
-    """A shape's kind + first point: checks a saved place still holds it (a damaged shape left out shifts them)."""
+    """kind + first point: checks a saved place still holds that shape (damaged shapes shift places)."""
     p = (sh.get("pts") or [[None, None]])[0]
     return [sh.get("kind"), None if p[0] is None else round(p[0], 4), None if p[1] is None else round(p[1], 4)]
 
 
 def saved(app):
-    """app.rebar as the project file keeps it (None: nothing). A group's made shapes ARE the project's: saved as
-    their places (+ a check), and its base only when it isn't its one shape before (a paste: saved once, not 3x)."""
+    """app.rebar as saved in the project (None: no changes). Made shapes as places; base only if it differs from
+    before."""
     rb = of(app)
     if not rb.changes:
         return None
@@ -1204,7 +1179,7 @@ def saved(app):
         if g["base"] is not None:
             out["base"] = "before" if g.get("base_same") else plain(g["base"])
         groups.append(out)
-    got = getattr(app, "_rebar_saved", None)  # (the changes never change in place: copied once per new tuple)
+    got = getattr(app, "_rebar_saved", None)  # changes are never edited in place: copied once per new tuple
     if got is None or got[0] is not rb.changes:
         got = (rb.changes, [plain(c) for c in rb.changes])
         app._rebar_saved = got
@@ -1212,15 +1187,15 @@ def saved(app):
 
 
 def loaded(data, shapes=()):
-    """A project's "rebar" read back -> Rebar (anything damaged: none of it, the changes stay as they are). shapes:
-    the project's, read just before (the groups' made shapes are places in it)."""
+    """Saved "rebar" -> Rebar; anything damaged -> EMPTY. shapes: the project's, read just before (made shapes are
+    places in it)."""
     from notes.engine import clean_shape
     try:
         if not isinstance(data, dict):
             return EMPTY
         chs = []
         for c in data.get("changes") or []:
-            plan_of(c["pl"])  # (damaged: refused)
+            plan_of(c["pl"])  # raises if damaged
             assert isinstance(c["id"], int) and len(c["sig"]) == 2
             assert all(k in c["tempo"] for k in LISTS)
             chs.append(dict(c))
@@ -1247,7 +1222,7 @@ def loaded(data, shapes=()):
                 made.append(shapes[i] if ok else GONE)
             groups.append(_group([int(r) for r in g["recs"]], before, base, whole, made))
         return Rebar((tuple(chs), tuple(groups)))
-    except Exception as e:  # (opening says it; the log keeps why: a damaged file, or a bug)
+    except Exception as e:  # the log keeps why: a damaged file or a bug.
         from files import errors
         errors.write_log(type(e), e, e.__traceback__, "(reading a project's editable time signature changes)")
         return EMPTY

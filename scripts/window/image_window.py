@@ -17,48 +17,48 @@ from files import speed
 from files.lang import tr, trn
 from files.speed import Photo
 from notes import picture as P
-from window.widgets import enter_presses  # (THE CONTROL SCHEME)
-from window.widgets import bind_double  # (THE CONTROL SCHEME: double-clicks pair up)
+from window.widgets import enter_presses
+from window.widgets import bind_double
 from window import look
 from window.default_pin import DefaultPin
 from window.widgets import Tooltip, fit_screen, name_list, placed, set_least, set_names, unit_word, wrap_to_room
 
-PREVIEW_W, PREVIEW_H = 900, 520  # the preview's size to start with (it grows with the window)
-KB = 36  # the keyboard drawn beside the preview, in pixels
-WAIT_MS = 150  # a slider moved: the picture is made again once it rests this long
+PREVIEW_W, PREVIEW_H = 900, 520  # starting size; grows with the window
+KB = 36  # keyboard beside the preview, in pixels
+WAIT_MS = 150  # ms: after a slider stops, the picture is made again
 SWATCH = 20
 BOXES = {"keys": (2, 256), "step": (1, 99999), "outline": (0, 8), "player_w": (100, 20000), "player_h": (100, 20000),
-         "player_keys": (1, 256)}  # the number boxes: lowest, highest (keys: the piano roll's keys at most)
-LOOK_ONLY = ("look", "outline", "shade", "join", "player_w", "player_h", "player_keys")  # (only the preview changes)
-THREAD_CELLS = 100_000  # a grid with more cells is made in the background (progress bar + Cancel); ~0.4 s
-BIG_CELLS = 1_000_000  # ... and with more than this asked first (user's soft limit: ~4 s, up to that many notes)
+         "player_keys": (1, 256)}  # lowest, highest (keys: at most the piano roll's keys)
+LOOK_ONLY = ("look", "outline", "shade", "join", "player_w", "player_h", "player_keys")
+THREAD_CELLS = 100_000  # more cells: made in the background with a progress bar (~0.4 s)
+BIG_CELLS = 1_000_000  # asked first above this (user's soft limit: ~4 s of work)
 POLL_MS = 50
 
 
 def _photo(master, rgb):
-    """rows x cols x 3 floats 0..1 (sRGB) -> a speed.Photo (keep it while its .photo is shown)."""
+    """sRGB floats, rows x cols x 3 -> a speed.Photo (keep it while it is shown)."""
     a = (np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)
     pic = Photo(master, a.shape[1], a.shape[0])
     pic.put(a)
     return pic
 
 
-PICTURE_ENDS = (".png", ".gif", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")  # (dropped files taken: a kind
-# this Spiderweb can't read still says why when it's let go)
+PICTURE_ENDS = (".png", ".gif", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")  # dropped files of these kinds are
+# taken; an unreadable one still gets a message
 
 
 def dropped_pictures(paths):
-    """The dragged files the Image window takes: picture files only, the first one (runs inside the drop: no Tk)."""
+    """Picture files from a drop: the first one only. Runs inside the drop, so no Tk calls."""
     return [p for p in paths if p.lower().endswith(PICTURE_ENDS)][:1]
 
 
 def _kinds():
-    """The picture kinds this Spiderweb reads, in words."""
+    """Picture kinds read, as text: all with Pillow, else the basic ones."""
     return tr("image.kinds_all") if speed.pillow() else tr("image.kinds_basic")
 
 
 def _edges(n, size):
-    """Pixel i -> (cell, pixels since the cell's first pixel, pixels to its last) for `size` pixels over n cells."""
+    """Per pixel: (cell, pixels since its cell starts, pixels until it ends)."""
     cell = np.minimum(np.arange(size) * n // size, n - 1)
     first = np.searchsorted(cell, np.arange(n))
     last = np.append(first[1:], size) - 1
@@ -66,10 +66,7 @@ def _edges(n, size):
 
 
 def look_picture(grid, pal_srgb, view, width, height, look="flat", outline=1, shade=True, join=True):
-    """The notes as a player would draw them: width x height x 3 sRGB. Falling notes: keys are the columns, a note
-    runs up a column; piano roll: keys are the rows, a note runs along a row. "outlined": a dark edge round every
-    note (and between touching notes when they aren't joined) + shading across the key (bright to dark). outline =
-    its width in this picture's pixels (any fraction: the last pixel only partly dark)."""
+    """Grid -> width x height x 3 sRGB picture as a player sees it; outline = edge width in pixels."""
     rows, cols = grid.shape
     ry, dy0, dy1 = _edges(rows, height)
     cx, dx0, dx1 = _edges(cols, width)
@@ -81,10 +78,10 @@ def look_picture(grid, pal_srgb, view, width, height, look="flat", outline=1, sh
         return out
     fall = view == "fall"
 
-    def dark(d):  # how much of the pixel d pixels in from an edge the outline covers
+    def dark(d):  # share of a pixel d in from the edge that the outline covers (0..1)
         return np.clip(outline - d, 0, 1)
 
-    # across the key: the key's own edges always; along time: where the note starts / ends
+    # across: the key's edges; along: where a note starts / ends
     if fall:
         across = np.maximum(dark(dx0), dark(dx1))[None, :]
         top = np.ones(grid.shape, bool)
@@ -109,9 +106,8 @@ def look_picture(grid, pal_srgb, view, width, height, look="flat", outline=1, sh
 
 
 class Making:
-    """One picture being made: cells -> colours -> grid, from what it was given (in the background when it's big:
-    it touches no window). cells / pal: already made ones to reuse, or None. Cancel: cancel = True (the next tick
-    stops it)."""
+    """One picture made (cells -> colours -> grid) in a background thread; it touches no window. cells / pal: made ones
+    to reuse, or None. cancel = True stops it at the next tick."""
 
     def __init__(self, pic, s, size, cells_key, pal_key, cells, pal, others, locked, start, editing):
         self.pic, self.s, self.size, self.cells_key, self.pal_key = pic, s, size, cells_key, pal_key
@@ -142,15 +138,15 @@ class Making:
             self.seconds = time.perf_counter() - started
         except P.Cancelled:
             self.cancel = True
-        except Exception as e:  # (shown / raised by the window: ImageWindow.finished)
+        except Exception as e:  # shown by ImageWindow.finished
             self.error = e
         finally:
             self.done = True
 
 
 def mine_of(v):
-    """Image settings as a "use as default" holds them: every slider / choice, never the colours picked for a picture
-    (pal / locked) or its share (None: nothing usable)."""
+    """Settings a "use as default" keeps: sliders and choices, never picked colours or the share; None if nothing
+    usable."""
     if not isinstance(v, dict):
         return None
     s = P.clean_settings(v)
@@ -160,12 +156,11 @@ def mine_of(v):
 
 class ImageWindow(DefaultPin, tk.Toplevel):
     """One per Spiderweb (app.image_window)."""
-    KEY = "picture"  # (its section in shape-defaults.ini)
+    KEY = "picture"  # section in shape-defaults.ini
     ATTR = "image_window"
 
     # ---- the user's own default ("use as default" pin, window/default_pin.py): what the window starts with when
-    # nothing was opened in it yet this session (after that: the last picture's settings, as before); "Back to
-    # suggested" = the program's suggestion, as before
+    # Start point until a picture is opened this session; "Back to suggested" = the program's suggestion.
 
     @classmethod
     def clean_saved(cls, v):
@@ -219,15 +214,15 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             self.s = P.clean_settings(last[1])
         self.locked = {}  # slot -> linear colour picked by the user
         self.cl = self.al = self.pal = self.grid = None
-        self.made_for = (None, None)  # what the cells / palette were made for (only redo what changed)
+        self.made_for = (None, None)  # only what changed is made again
         self.late, self.photo, self.held, self.view_size = None, None, False, (PREVIEW_W, PREVIEW_H)
         self.drag_mark = None
-        self.sliding = None  # (slider key, its value at the press) while the mouse holds a slider
-        self._other_cells = {}  # the other placed pictures' cells (others_cells)
-        self.made = None  # (picture, settings, editing) the shown grid / colours were made from
-        self.making = None  # the Making in the background, if any
-        self.after_made = None  # what to do once the picture being made is done (not when it's cancelled)
-        self.big_yes = None  # (picture fingerprint, rows, cols) said Yes to (big_ok)
+        self.sliding = None  # (slider key, value at the press) while a slider is held
+        self._other_cells = {}  # cells of the other placed pictures
+        self.made = None  # (picture, settings, editing) the shown grid was made from
+        self.making = None
+        self.after_made = None  # run once made; not after a cancel
+        self.big_yes = None  # (picture fingerprint, rows, cols) the user said Yes to
         self.build()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Configure>", self.on_configure, add="+")
@@ -236,10 +231,10 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.bind("<F1>", lambda e: (app.open_help("picture"), "break")[1])
         self.bind("<Escape>", lambda e: self.cancel_making() if self.making else self.close())
         enter_presses(self, lambda: next((b for b in (self.apply_btn, self.place_btn, getattr(self, "ok_btn", None))
-                                          if b is not None and b.winfo_ismapped()), None))  # (THE CONTROL SCHEME:
-        # Enter = the main button SHOWN: Apply, Place, or OK in the default editor; hunt 2026-11-23)
+                                          if b is not None and b.winfo_ismapped()), None))  # Enter presses the main
+        # shown button: Apply, Place or OK
         self.show_settings()
-        # a picture file dropped onto the window opens like Open… (QoL J, user 2026-11-23; Windows only)
+        # a dropped picture file opens like Open… (user 2026-11-23; Windows only)
         from files.dropfiles import accept_drops
         self.drops = accept_drops(self, dropped_pictures, lambda paths: self.load(paths[0]))
         if last and os.path.isfile(last[0]):
@@ -271,11 +266,12 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.cv.bind("<ButtonPress-1>", lambda e: self.hold(True))
         self.cv.bind("<ButtonRelease-1>", lambda e: self.hold(False))
         info = self.info_row = ttk.Frame(left)
-        info.pack(side="bottom", fill="x", pady=(8, 0), before=self.cv)  # (a short window shrinks the preview)
-        self.info = wrap_to_room(ttk.Label(info, text="", foreground=look.INFO, justify="left"))  # (packed after
-        # the buttons beside it: they get their room first)
-        self.prog = ttk.Frame(left, padding=8, borderwidth=1, relief="solid")  # (on the preview while a big picture is made:
-        self.prog_text = ttk.Label(self.prog, text="")             # show_bar; nothing moves, user)
+        info.pack(side="bottom", fill="x", pady=(8, 0), before=self.cv)  # a short window shrinks the preview
+        self.info = wrap_to_room(ttk.Label(info, text="", foreground=look.INFO, justify="left"))  # packed after the
+        # buttons beside it: they get their room first
+        self.prog = ttk.Frame(left, padding=8, borderwidth=1, relief="solid")  # on the preview while a big picture is
+        # made
+        self.prog_text = ttk.Label(self.prog, text="")  # show_bar; nothing moves (user)
         self.prog_text.pack(anchor="w")
         self.cancel_btn = ttk.Button(self.prog, text=tr("image.cancel"), command=self.cancel_making)
         self.cancel_btn.pack(side="right", pady=(6, 0))
@@ -293,14 +289,14 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         right.pack(side="right")
         self.pin_row(right)
         self.info.pack(side="left", fill="x", expand=True)
-        self.apply_btn = ttk.Button(info, text=tr("image.apply"), command=self.apply)  # (packed while editing)
-        for ev in ("<Map>", "<Unmap>"):  # (the window's least width counts it: fit_side)
+        self.apply_btn = ttk.Button(info, text=tr("image.apply"), command=self.apply)  # packed only while editing
+        for ev in ("<Map>", "<Unmap>"):  # its width counts toward the window's least width (fit_side)
             self.apply_btn.bind(ev, lambda e: self.after_idle(self.fit_side), add="+")
-        self.editing = None  # the placed picture this window changes: (its shape, number, picture id), or None
+        self.editing = None  # the placed picture this window changes: (shape, number, picture id), or None
 
-        # the settings: scroll (scrollbar, mouse wheel) when the window is too short for them (user)
+        # settings scroll when the window is too short (user)
         box = ttk.Frame(body, padding=(10, 0, 0, 0))
-        box.pack(side="right", fill="y", before=left)  # (first: a narrow window shrinks the preview, not these)
+        box.pack(side="right", fill="y", before=left)  # packed first: a narrow window shrinks the preview, not these
         c = self.side_canvas = tk.Canvas(box, highlightthickness=0, bd=0, width=1, height=1,
                                          bg=ttk.Style().lookup("TFrame", "background") or "SystemButtonFace")
         self.side_bar = ttk.Scrollbar(box, orient="vertical", command=c.yview)
@@ -344,7 +340,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.slider(f, "steps", 1, 8, lambda v: "%d×" % round(v), whole=True)
         r = ttk.Frame(f)
         r.pack(fill="x", pady=1)
-        ttk.Label(r, text=tr("image.step"), width=15).pack(side="left")  # (one grid step's length)
+        ttk.Label(r, text=tr("image.step"), width=15).pack(side="left")  # one grid step's length
         self.number_box(r, "step")
         unit_word(ttk.Label(r), self.vars["step"], "unit.ticks", "unit.tick").pack(side="left", padx=3)
 
@@ -353,13 +349,13 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.vars["use10"] = tk.BooleanVar(value=self.s["use10"])
         use10 = self.use10_tick = ttk.Checkbutton(f, text=tr("image.use10"), variable=self.vars["use10"],
                                                   command=lambda: self.set_use10(self.vars["use10"].get()))
-        use10.pack(anchor="w", pady=(2, 0))  # (user: here, not Player look)
+        use10.pack(anchor="w", pady=(2, 0))  # user: kept here, not in Player look
         self.use10_tip = Tooltip(use10, tr("image.use10_tip"))
         self.swatches = ttk.Frame(f)
         self.swatches.pack(anchor="w", pady=3)
         Tooltip(self.swatches, tr("image.swatch_tip"))
         self.slider(f, "focus", 0, 1, None, ends=(tr("image.whole"), tr("image.details")))
-        self.slider(f, "share", 0.25, 4, lambda v: "%.1f×" % v)  # (only matters with other pictures placed)
+        self.slider(f, "share", 0.25, 4, lambda v: "%.1f×" % v)  # only matters with other pictures placed
         self.share_note = ttk.Label(f, text="", foreground=look.HINT, wraplength=330, justify="left")
         self.share_note.pack(anchor="w")
 
@@ -393,7 +389,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         ttk.Label(r, text=tr("image.outline"), width=15).pack(side="left")
         self.number_box(r, "outline")
         ttk.Label(r, text=tr("image.px")).pack(side="left", padx=3)
-        # the player's window: an outline of so many px looks thinner in a smaller preview (user)
+        # outline px look thinner in a smaller preview (user)
         r = ttk.Frame(f)
         r.pack(fill="x", pady=1)
         Tooltip(ttk.Label(r, text=tr("image.player_window"), width=15), tr("image.player_tip")).widget.pack(
@@ -438,13 +434,12 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         ttk.Label(f, text=tr("image.copy_gives"), foreground=look.INFO).pack(anchor="w", pady=(4, 0))
         self.gives = tk.Text(f, width=40, height=7, font=look.mono(9), background=look.FIELD_SOFT, wrap="none")
         self.gives.pack(fill="x")
-        self.gives.bind("<ButtonPress-1>", lambda e: self.gives.focus_set(), add="+")  # (so Ctrl+C copies its text)
+        self.gives.bind("<ButtonPress-1>", lambda e: self.gives.focus_set(), add="+")  # so Ctrl+C copies its text
         self.gives.tag_config("bad", foreground=look.BAD_MARK_TEXT, background=look.BAD_MARK)
-        self.start = {}  # pasted colours that are only a starting point: slot -> linear colour
+        self.start = {}  # pasted colours, only a starting point: slot -> linear colour
 
     def fit_side(self):
-        """Like the main window's side panel (App.fit_side): as wide as the settings, as tall as the window; the
-        scrollbar only while they don't fit."""
+        """Sizes the window to the settings; scrollbar only when they don't fit (like App.fit_side)."""
         if not self.winfo_exists():
             return
         c, side = self.side_canvas, self.side
@@ -459,8 +454,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         elif self.side_bar.winfo_ismapped():
             self.side_bar.pack_forget()
             c.yview_moveto(0)
-        # never narrower than the settings + the preview's rows of buttons (their texts cut off otherwise; the
-        # hint lines beside them wrap instead)
+        # never narrower than the settings and button rows (else texts cut off; hints wrap)
         def row(f, skip):
             total = 0
             for w in f.pack_slaves():
@@ -469,20 +463,20 @@ class ImageWindow(DefaultPin, tk.Toplevel):
                     total += w.winfo_reqwidth() + sum(int(v) for v in (p if isinstance(p, tuple) else str(p).split()))
             return total
         hint = self.top_row.pack_slaves()[-1]
-        s = self.app.scale  # (the info line beside the buttons keeps room for a few words a line)
+        s = self.app.scale  # the info line keeps room for a few words
         least = (side.winfo_reqwidth() + self.side_bar.winfo_reqwidth() + int(60 * s)
                  + max(row(self.top_row, hint), row(self.info_row, self.info)) + int(220 * s))
         least = max(least, side.winfo_reqwidth() + self.what.winfo_reqwidth() + int(60 * s))
-        set_least(self, least, int(360 * s))  # (a small screen: never past its edge, the lines wrap more)
+        set_least(self, least, int(360 * s))  # small screen: never past its edge; lines wrap more
 
     def side_wheel(self, e):
-        """The mouse wheel over the settings scrolls them (boxes and lists that scroll themselves keep it)."""
+        """Wheel over the settings scrolls them; boxes and lists keep their own wheel."""
         if (str(e.widget).startswith(str(self.side_canvas)) and self.side_bar.winfo_ismapped()
-                and not isinstance(e.widget, (tk.Listbox, tk.Text))):  # (a clicked box takes the wheel itself)
+                and not isinstance(e.widget, (tk.Listbox, tk.Text))):  # a clicked box takes the wheel itself
             self.side_canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
 
     def number_box(self, parent, key):
-        """A box for a whole number (BOXES: its limits), taken on Enter / the arrows / leaving it."""
+        """Whole-number box, limits from BOXES; takes its value on Enter, arrows or leaving."""
         lo, hi = BOXES[key]
         self.vars[key] = tk.StringVar(value=str(self.step_ticks() if key == "step" else self.s[key]))
         sb = ttk.Spinbox(parent, from_=lo, to=hi, width=6, textvariable=self.vars[key],
@@ -511,7 +505,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             if label is not None:
                 label.config(text=shown(v))
             if v != self.s[key]:
-                if self.sliding:  # (held by the mouse: made again when let go, user found it laggy)
+                if self.sliding:  # held by the mouse: made again on release (user found it laggy)
                     self.s[key] = v
                 else:
                     self.put(key, v, later=True)
@@ -520,7 +514,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             self.sliding = (key, self.s[key])
             if "slider" in str(scale.identify(e.x, e.y)):
                 return None
-            # beside the knob: it jumps to the mouse and follows it from there (not a step at a time)
+            # beside the knob: jumps to the mouse and follows it, no step at a time
             var.set(scale.get(e.x, e.y))
             moved(var.get())
             try:
@@ -537,7 +531,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
                 if self.s[key] != was:
                     self.put(key, self.s[key])
 
-        def reset(e):  # (double-click: back to its suggested value, user)
+        def reset(e):  # double-click: back to its suggested value (user)
             self.sliding = None
             var.set(P.SUGGESTED.get(key, 1.0))
             moved(var.get())
@@ -548,7 +542,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         scale.bind("<ButtonPress-1>", press)
         scale.bind("<ButtonRelease-1>", release, add="+")
         bind_double(scale, reset, press)
-        scale.bind("<ButtonPress-2>", reset)  # (THE CONTROL SCHEME: middle-click = back to its default too)
+        scale.bind("<ButtonPress-2>", reset)  # middle-click: back to its default too
         scale.bind("<B2-Motion>", lambda e: "break")
         scale.bind("<ButtonRelease-2>", lambda e: "break")
         self.scales[key] = scale
@@ -562,12 +556,12 @@ class ImageWindow(DefaultPin, tk.Toplevel):
     def show_settings(self):
         """Every control shows self.s."""
         s = self.s
-        if not self.uses10() and s["colours"] > 15:  # (the project's "Use channel 10" turned off / another opened)
+        if not self.uses10() and s["colours"] > 15:  # 15 colours unless channel 10 is used
             self.put("colours", 15)
-        if s["keys"] > self.app.keys:  # (the project's Keys turned down / another opened: inside its key range)
+        if s["keys"] > self.app.keys:  # keys stay inside the project's key range
             self.put("keys", self.app.keys)
         w = getattr(self, "paste_win", None)
-        if w and w.winfo_exists():  # (Paste colours follows Colour by / Use channel 10)
+        if w and w.winfo_exists():  # refreshes the Paste colours window (it follows Colour by and channel 10)
             w.read()
         for k, v in self.vars.items():
             if k.endswith("_label"):
@@ -587,7 +581,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         set_names(self.fmt_box, [f["name"] for f in CL.built_in()], [f["name"] for f in reversed(CL.load_formats())])
         self.fmt_box.set(self.format()["name"])
         self.scales["colours"].config(to=16 if self.uses10() else 15)
-        project = self.app.all16()  # (the project's "Use channel 10" covers it: ticked and greyed)
+        project = self.app.all16()  # project's channel 10 setting: ticked and greyed
         self.vars["use10"].set(self.uses10())
         self.use10_tick.state(["disabled" if project else "!disabled"])
         self.use10_tip.text = tr("image.use10_project" if project else "image.use10_tip")
@@ -599,13 +593,13 @@ class ImageWindow(DefaultPin, tk.Toplevel):
     # ------------------------------------------------------------ other placed pictures (they share the colours)
 
     def others(self):
-        """The other placed pictures' shape numbers (one set of colours for all of them, user)."""
+        """Shape numbers of the other placed pictures: they share one colour set (user)"""
         skip = self.edited()
         return [i for i, sh in enumerate(self.app.shapes) if "picture" in sh and i != skip]
 
     def others_cells(self):
-        """[(cells, alpha, share, focus)] of the other placed pictures whose files are there, and a key that changes
-        when any of them does."""
+        """[(cells, alpha, share, focus)] of the other placed pictures with files, and a key that changes when any of
+        them does"""
         out, key = [], []
         for i in self.others():
             p = self.app.shapes[i]["picture"]
@@ -627,7 +621,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         return out, tuple(key)
 
     def project_locks(self):
-        """The colours picked by hand for the placed pictures (they share them): slot -> linear colour."""
+        """Colours picked by hand for the placed pictures: slot -> linear colour"""
         for i in self.others():
             s = self.app.shapes[i]["picture"]["set"]
             pal = s.get("pal") or []
@@ -639,7 +633,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         return CL.built_in() + CL.load_formats()
 
     def format(self):
-        """The format picked (the first built-in one if it isn't there any more)."""
+        """The format picked; the first built-in one if it's gone"""
         from files import colour_list as CL
         all_ = self.formats()
         return CL.find(all_, self.s.get("fmt")) or all_[0]
@@ -648,7 +642,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         return [P.hex_of(c) for c in self.pal] if self.pal is not None else []
 
     def set_fmt(self, name):
-        """The format with this name picked (saved by key_of: a built-in one by its id)."""
+        """The format with this name; saved by key_of (a built-in one by its id)"""
         from files import colour_list as CL
         f = next((f for f in self.formats() if f["name"] == name), None)
         if f:
@@ -662,12 +656,12 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.show_gives()
 
     def remember(self):
-        """The window opens with these settings next time (Format / Colour by: kept at once, hunt)."""
-        path = self.pic.path if self.pic else (self.app.image_last or ("",))[0]  # ("" = no picture to open)
+        """The window opens with these settings next time. Format / Colour by: kept at once"""
+        path = self.pic.path if self.pic else (self.app.image_last or ("",))[0]  # "" = no picture to open
         self.set_last(path)
 
     def set_last(self, path):
-        """The session's last picture + settings (the "your default" window keeps none: hunt)."""
+        """The session's last picture and settings. The "your default" window keeps none"""
         self.app.image_last = (path, dict(self.s))
 
     def show_gives(self):
@@ -681,7 +675,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         t.config(state="disabled")
 
     def uses10(self):
-        """Channel 10 used: this image's own tick or the project's "Use channel 10"."""
+        """Channel 10 used: this image's tick or the project's setting"""
         return self.s["use10"] or self.app.all16()
 
     def set_use10(self, on):
@@ -713,13 +707,13 @@ class ImageWindow(DefaultPin, tk.Toplevel):
     def paste_colours(self):
         from window.paste_window import PasteWindow
         w = getattr(self, "paste_win", None)
-        if w and w.winfo_exists():  # (one at a time: it follows this window's settings)
+        if w and w.winfo_exists():  # one at a time: it follows this window's settings
             w.lift()
             return w.focus_set()
         self.paste_win = PasteWindow(self, lambda: self.s["by"], self.uses10, lambda: self.s["colours"], self.pasted)
 
     def pasted(self, slots, lock, alpha):
-        """Paste colours' "Use these colours": the picture takes them (locked, or as a starting point)."""
+        """Paste colours' "Use these colours": the picture takes them, locked or as a start"""
         n = max(2, min(16 if self.uses10() else 15, max(slots) + 1))
         self.s["colours"] = n
         cols = {k: P.lin_of(h) for k, h in slots.items() if k < n}
@@ -738,7 +732,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
     def typed(self, key):
         try:
             n = int(float(self.vars[key].get()))
-        except (ValueError, OverflowError):  # (OverflowError: "inf" typed)
+        except (ValueError, OverflowError):  # OverflowError: "inf" typed
             self.show_settings()
             return
         lo, hi = BOXES[key]
@@ -751,13 +745,13 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.show_settings()
 
     def take_typed(self):
-        """Before placing / applying: numbers typed in the Keys / One step / Outline boxes without Enter are taken,
-        and a picture still waiting to be made again (a slider just moved) is made now."""
+        """Before placing / applying: takes numbers typed in the Keys / One step / Outline boxes, and makes a waiting
+        picture now"""
         try:
             box = self.focus_get()
-        except (KeyError, tk.TclError):  # (the keyboard in a pop-up menu / another program)
+        except (KeyError, tk.TclError):  # keyboard in a pop-up menu or another program
             box = None
-        if isinstance(box, ttk.Spinbox):  # (a box takes its number when it loses the keyboard: only this one can wait)
+        if isinstance(box, ttk.Spinbox):  # a box takes its number on losing focus; only this one can wait
             key = next((k for k in BOXES if str(box.cget("textvariable")) == str(self.vars[k])), None)
             shown = key and (str(self.step_ticks()) if key == "step" else str(self.s[key]))
             if key and self.vars[key].get().strip() != shown:
@@ -767,7 +761,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             self.remake()
 
     def put(self, key, value, later=False):
-        """A setting changed: the picture is made again (a slider: once it rests); a look setting: drawn again."""
+        """A setting changed: the picture is made again (a slider: once it rests); a look setting: only redrawn"""
         self.s[key] = value
         if key in LOOK_ONLY:
             self.remember()
@@ -778,8 +772,8 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.late = self.after(WAIT_MS if later else 1, self.remake)
 
     def suggested(self):
-        keep = {k: self.s[k] for k in ("view", "step", "fmt", "by") + LOOK_ONLY if k in self.s}  # (the colour
-        # list's Format and Colour by stay as picked, like back_to_made)
+        keep = {k: self.s[k] for k in ("view", "step", "fmt", "by") + LOOK_ONLY if k in self.s}  # Format and Colour by
+        # stay as picked
         self.s = dict(P.SUGGESTED, share=1.0, **keep)
         self.locked, self.start = {}, {}
         self.show_settings()
@@ -794,7 +788,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             self.load(path)
 
     def load(self, path, quiet=False, then=None):
-        """Opens a picture file and makes it (then: done once it's made). False if it couldn't be read."""
+        """Opens a picture file and makes it; then runs once made. False if unreadable"""
         try:
             pic = P.load(path, self)
         except (tk.TclError, OSError, ValueError) as e:
@@ -803,23 +797,23 @@ class ImageWindow(DefaultPin, tk.Toplevel):
                                      parent=self)
             return False
         self.pic = pic
-        if not self.locked and self.editing is None:  # (colours pasted / picked before are kept)
+        if not self.locked and self.editing is None:  # keeps colours pasted or picked before
             self.locked = self.project_locks()
         self.made_for = (None, None)
         self.name.config(text=os.path.basename(path), foreground=look.FILE_OK)
-        self.remake()  # (app.image_last: once it's made)
-        self.after_made = then  # (set after remake: it drops one left from before)
-        if then and not self.making and self.made and self.made[0] is pic:  # (made right away)
+        self.remake()  # app.image_last: set once it's made
+        self.after_made = then  # set after remake, which drops any left over
+        if then and not self.making and self.made and self.made[0] is pic:
             self.after_made = None
             then()
         return True
 
     def remake(self):
-        """Cells -> colours -> grid, each only when something it depends on changed. A big one is made in the
-        background with a progress bar and Cancel (user); past BIG_CELLS cells it's asked first."""
+        """Cells -> colours -> grid, each only when its inputs changed. Big ones: background with progress bar and
+        Cancel (user); past BIG_CELLS, asked first"""
         self.late = None
         self.stop_making()
-        self.after_made = None  # (meant for the picture being made before)
+        self.after_made = None  # drops a callback left from before
         if not self.pic:
             self.redraw()
             return
@@ -838,7 +832,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
                      self.pal if self.made_for[1] == pal_key else None, others,
                      [(k, v) for k, v in self.locked.items() if k < s["colours"]],
                      [(k, v) for k, v in self.start.items() if k < s["colours"]], self.editing)
-        if rows * cols <= THREAD_CELLS:  # (quick: made right here)
+        if rows * cols <= THREAD_CELLS:  # quick: made here
             self.info.config(text=tr("image.working"))
             self.update_idletasks()
             job.run()
@@ -850,7 +844,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.after(POLL_MS, self.poll, job)
 
     def big_ok(self, rows, cols):
-        """More than BIG_CELLS cells: may it be made? (asked once for this picture and size; user's soft limit)"""
+        """More than BIG_CELLS cells: asked once per picture and size (user's soft limit)"""
         key = (self.pic.sig, rows, cols)
         if key == self.big_yes or "image" in self.app.big_skip:
             return True
@@ -865,7 +859,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         return go
 
     def poll(self, job):
-        """The picture made in the background: its progress shown, then the picture when it's done."""
+        """Shows the background picture's progress, then the picture when done"""
         if job is not self.making or not self.winfo_exists():
             return
         if not job.done:
@@ -878,7 +872,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.finished(job)
 
     def finished(self, job):
-        """A picture made: shown (an error: back to what was shown before)."""
+        """Shows a made picture; after an error, back to the one shown before"""
         if job.cancel:
             return
         if job.error is not None:
@@ -891,7 +885,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.pal, self.grid = job.pal, job.grid
         self.made_for = (job.cells_key, job.pal_key)
         self.made = (job.pic, job.s, job.editing)
-        if job.size[0] * job.size[1] > THREAD_CELLS:  # (how long a cell takes on this PC, for the question)
+        if job.size[0] * job.size[1] > THREAD_CELLS:  # seconds per cell on this PC, for the big-picture question
             self.app.image_rate = job.seconds / (job.size[0] * job.size[1])
         self.set_last(job.pic.path)
         self.show_swatches()
@@ -902,7 +896,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             then()
 
     def busy(self):
-        """Still making the picture: says so (nothing can be placed / applied until it's done)."""
+        """Still making the picture: says so; nothing can be placed or applied yet"""
         if self.making:
             self.app.status.config(text=tr("image.still_making"))
         return bool(self.making)
@@ -914,15 +908,15 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             self.show_bar(False)
 
     def cancel_making(self):
-        """Cancel: the picture being made is dropped; the settings / picture go back to what's shown."""
+        """Cancel: drops the picture being made; settings and picture go back to what's shown"""
         if self.making:
             self.stop_making()
             self.back_to_made()
             self.app.status.config(text=tr("image.cancelled"))
 
     def back_to_made(self):
-        """The picture and settings back to the ones the preview was made from (a big one turned down, cancelled
-        or out of memory); look settings stay as they are."""
+        """Picture and settings back to the preview's (after a big one is refused, cancelled or out of memory); look
+        settings stay"""
         self.after_made = None
         if self.made is None:
             self.pic, self.grid = None, None
@@ -932,15 +926,14 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             self.pic = pic
             self.s = dict(s, **{k: self.s[k] for k in LOOK_ONLY + ("fmt", "by")})
             self.name.config(text=os.path.basename(pic.path), foreground=look.FILE_OK)
-            if (editing or (0, 0, None))[2] != (self.editing or (0, 0, None))[2]:  # (another one was opened)
+            if (editing or (0, 0, None))[2] != (self.editing or (0, 0, None))[2]:  # another one was opened
                 self.editing = None
                 self.apply_btn.pack_forget()
         self.show_settings()
         self.redraw()
 
     def show_bar(self, on):
-        """The progress bar + Cancel in the middle of the preview (the picture dimmed behind it) while a picture is
-        made in the background."""
+        """Progress bar + Cancel over the dimmed preview while a picture is made"""
         if on and not self.prog.winfo_manager():
             self.bar.config(value=0)
             self.prog_text.config(text=tr("image.making", pct=0))
@@ -959,7 +952,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             cv = tk.Canvas(self.swatches, width=SWATCH, height=SWATCH, highlightthickness=1,
                            highlightbackground=look.OUTLINE_SOFT, background="#" + P.hex_of(c))
             cv.pack(side="left", padx=1)
-            if k in self.locked:  # (picked by hand: a small corner mark)
+            if k in self.locked:  # picked by hand: corner mark
                 cv.create_polygon(0, 0, 8, 0, 0, 8, fill=look.IMG_MARK, outline=look.IMG_MARK_EDGE)
             cv.bind("<ButtonRelease-1>", lambda e, k=k: self.pick_colour(k))
             cv.bind("<ButtonRelease-3>", lambda e, k=k: self.free_colour(k))
@@ -982,13 +975,13 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             self.redraw()
 
     def hold(self, on):
-        """Mouse held on the preview / Space held: the original in its place."""
+        """Mouse or Space held: shows the original"""
         if on != self.held:
             self.held = on
             self.redraw()
 
     def fit(self, pic=None, view=None):
-        """Where the picture goes in the canvas: (x, y, width, height), keyboard space left out."""
+        """Picture's (x, y, width, height) in the canvas, minus the keyboard strip"""
         cw, ch = self.view_size
         fall = (view or self.s["view"]) == "fall"
         aw, ah = (cw - 8, ch - KB - 8) if fall else (cw - KB - 8, ch - 8)
@@ -1005,13 +998,13 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         cv = self.cv
         cv.delete("all")
         if not self.pic or self.grid is None or self.made is None:
-            if not self.making:  # (making: the progress box says so)
+            if not self.making:  # while making, the progress box says so
                 cv.create_text(self.view_size[0] // 2, self.view_size[1] // 2, fill=look.FAINTER_TEXT,
                                text=tr("image.no_picture", kinds=_kinds()), justify="center",
-                               width=max(40, self.view_size[0] - 40))  # (wraps in a narrow preview)
+                               width=max(40, self.view_size[0] - 40))  # text wraps in a narrow preview
                 self.info.config(text="")
             return
-        pic, made, _ = self.made  # (what the shown grid was made from; the look settings: the window's own)
+        pic, made, _ = self.made  # look settings: the window's own
         view = made["view"]
         x, y, w, h = self.fit(pic, view)
         s = self.s
@@ -1022,7 +1015,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             rgb = look_picture(self.grid, P.to_srgb(self.pal), view, w, h, s["look"], self.outline_px(w, h, view),
                                s["shade"], s["join"])
             self.what.config(text=tr("image.preview_title"))
-        if self.making:  # (dimmed behind the progress box)
+        if self.making:
             rgb = rgb * 0.35
         self.photo = _photo(self, rgb)
         cv.create_image(x, y, image=self.photo.photo, anchor="nw")
@@ -1034,8 +1027,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
                                  colours=trn("n.colours", len(self.pal), n=len(self.pal))))
 
     def outline_px(self, w, h, view=None):
-        """The outline's width in the preview (w x h px): as wide next to a key as in the player's window (its
-        outline px; its keys shown across its width / up its height), the preview's keys being wider / narrower."""
+        """Outline width in preview px: same width per key as in the player's window"""
         s = self.s
         fall = (view or s["view"]) == "fall"
         keys = self.grid.shape[1 if fall else 0]
@@ -1043,7 +1035,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         return s["outline"] * ((w if fall else h) / keys) / player_key
 
     def draw_keys(self, x, y, w, h, view):
-        """A keyboard under (falling) / left of (piano roll) the picture, one key per grid key."""
+        """A keyboard under (falling) or left of (piano roll) the picture, one key per grid key"""
         fall = view == "fall"
         cv, keys = self.cv, self.grid.shape[1 if fall else 0]
         if fall:
@@ -1064,12 +1056,10 @@ class ImageWindow(DefaultPin, tk.Toplevel):
     # ------------------------------------------------------------ placing
 
     def placed_shape(self, b0, k0):
-        """The picture as a new shape from beat b0 and key k0 (its lowest) up, or None (no picture / nothing
-        coloured)."""
+        """The picture as a new shape from beat b0 and key k0 up; None if nothing coloured"""
         if not self.pic or self.grid is None:
             return None
-        # (16 colours from the project's "Use channel 10": its own tick on too, so the 16th keeps channel 10 when
-        # the project's goes off)
+        # 16 colours: own channel 10 tick on too, so the 16th keeps channel 10
         s = dict(self.s, step=self.step_beats(), use10=self.s["use10"] or self.s["colours"] > 15)
         info = {"file": self.pic.path, "sig": self.pic.sig, "size": list(self.pic.size), "id": os.urandom(6).hex(),
                 "set": dict(P.clean_settings(s), pal=[P.hex_of(c) for c in self.pal], locked=sorted(self.locked))}
@@ -1077,13 +1067,12 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         return P.picture_shape(self.grid, info, b0, k0, s["step"], vel)
 
     def step_beats(self):
-        """One grid step in beats, never shorter than a tick (a shorter one lost notes at a low PPQ)."""
+        """One grid step in beats, at least one tick (shorter lost notes at low PPQ)"""
         return max(self.s["step"], 1 / self.app.ppq)
 
     def box_at(self, beat, key, snap=True):
-        """The picture held by its middle at (beat, key) -> (start beat, lowest key, length in beats, keys): its
-        start on the grid (snap), not before beat 0, every key inside the piano roll's key range (user: a picture
-        placed half off the keys lost its bottom key)."""
+        """Picture held by its middle at (beat, key) -> (start beat, lowest key, length in beats, keys); start snapped,
+        never before beat 0, keys inside the piano roll's range (user: half-off placement lost its bottom key)"""
         _, steps, keys = P.grid_notes(self.grid, self.s["view"])
         length = steps * self.step_beats()
         b0 = beat - length / 2
@@ -1094,7 +1083,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         return max(0.0, b0), k0, length, keys
 
     def place(self, beat, key, snap=False):
-        """The picture placed held by its middle at (beat, key) (box_at)."""
+        """Places the picture, held by its middle at (beat, key) (box_at)"""
         if self.busy():
             return False
         sh = self.placed_shape(*self.box_at(beat, key, snap)[:2]) if self.grid is not None else None
@@ -1120,8 +1109,7 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         self.take_typed()
 
     def roll_spot(self, e):
-        """Where on the main piano roll the mouse is (beat, key, snap: Shift = off the grid), or None when it's not
-        over it (nor over this window, which covers the piano roll there)."""
+        """Mouse spot on the piano roll (beat, key, snapped unless Shift), or None off the roll / over this window."""
         from roll.roll_shared import SHIFT
         roll = self.app.roll
         x, y = e.x_root - roll.winfo_rootx(), e.y_root - roll.winfo_rooty()
@@ -1151,18 +1139,18 @@ class ImageWindow(DefaultPin, tk.Toplevel):
     # ------------------------------------------------------------ a placed picture
 
     def edit(self, i, ask=True):
-        """The placed picture i: its picture and settings here, "Apply to the placed picture" puts changes on it.
-        ask: a missing / changed picture file asks what to do (not when another file is picked next anyway)."""
+        """Shows placed picture i here; ask=False skips the missing / changed file questions."""
         sh = self.app.shapes[i]
         p = sh["picture"]
-        p.setdefault("id", os.urandom(6).hex())  # (older pictures: found again by it, edited)
+        p.setdefault("id", os.urandom(6).hex())  # older pictures have no id yet
         self.editing = (sh, i, p["id"])
         self.s = P.clean_settings(p["set"])
         pal = p["set"].get("pal") or []
         self.locked = {k: P.lin_of(pal[k]) for k in p["set"].get("locked", []) if k < len(pal)}
         self.show_settings()
         if not self.apply_btn.winfo_manager():
-            self.apply_btn.pack(side="right", padx=(0, 8), before=self.info)  # (before: its room first)
+            self.apply_btn.pack(side="right", padx=(0, 8), before=self.info)  # packed before the info line so it keeps
+            # its room
         state = self.app.picture_state(p)
         if state == "ok":
             self.pic = self.app.picture_for(p)
@@ -1172,33 +1160,33 @@ class ImageWindow(DefaultPin, tk.Toplevel):
             return
         self.pic, self.grid = None, None
         self.redraw()
-        if state == "missing":  # (user: warn + a file picker)
+        if state == "missing":  # user: warn, then a file picker
             self.name.config(text=tr("image.missing", name=os.path.basename(p["file"])), foreground=look.FILE_WARN)
             if ask and messagebox.askyesno(tr("image.window_title"), tr("image.missing_ask", path=p["file"]),
                                            parent=self):
                 self.ask_file()
             return
-        if state == "unreadable":  # (e.g. a JPG placed where Pillow was installed: not "changed")
+        if state == "unreadable":  # e.g. a JPG placed while Pillow was installed: not "changed"
             self.name.config(text=tr("image.needs_pillow", name=os.path.basename(p["file"])), foreground=look.FILE_WARN)
             if ask:
                 command = f'"{sys.executable.replace("pythonw", "python")}" -m pip install pillow'
                 messagebox.showinfo(tr("image.window_title"),
                                     tr("image.needs_pillow_info", path=p["file"], command=command), parent=self)
             return
-        # changed since it was placed (user: "Use the new version / Keep the current one")
+        # user: "Use the new version" / "Keep the current one"
         self.name.config(text=tr("image.changed", name=os.path.basename(p["file"])), foreground=look.FILE_WARN)
         if ask and messagebox.askyesno(tr("image.window_title"), tr("image.changed_ask", path=p["file"]), parent=self):
             self.app._pictures = {k: v for k, v in self.app._pictures.items() if k[0] != p["file"]}
             self.load(p["file"], then=self.apply)
 
     def edited(self):
-        """The placed picture being changed, if it's still there (shape number), else None."""
+        """Shape number of the picture being edited, or None once it's gone."""
         if not self.editing:
             return None
         sh, i, pid = self.editing
         shapes = self.app.shapes
         found = next((j for j, t in enumerate(shapes) if t is sh), None)
-        if found is None:  # (undo / redo / Open made the shapes anew: the one with its id, the same place first)
+        if found is None:  # undo / redo / Open make new shape dicts: match by id, same place first
             same = [j for j, t in enumerate(shapes) if t.get("picture", {}).get("id") == pid]
             found = i if i in same else (same[0] if same else None)
         if found is None:
@@ -1209,8 +1197,8 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         return found
 
     def apply(self):
-        """The window's picture and settings put on the placed picture, one undo step. Same picture shape and size
-        settings: it keeps its box (turned, stretched...); else its box's middle stays."""
+        """Puts the window's picture and settings on the placed picture (one undo step); keeps its box when shape and
+        settings match."""
         self.take_typed()
         i = self.edited()
         if i is None or self.grid is None or self.busy():
@@ -1227,14 +1215,14 @@ class ImageWindow(DefaultPin, tk.Toplevel):
         s0 = old["picture"]["set"]
         keep = all(s0.get(k) == self.s[k] for k in ("keys", "steps", "view")) and abs(
             s0.get("step", 0) - new["picture"]["set"]["step"]) < 1e-9
-        if abs(w0 / h0 - w1 / h1) > 0.01 * (w0 / h0):  # another shape of picture (user: ask only then)
+        if abs(w0 / h0 - w1 / h1) > 0.01 * (w0 / h0):  # user: ask only when the picture shape differs
             keep = not messagebox.askyesno(tr("image.window_title"), tr("image.shape_ask"), parent=self)
         app.push_undo(name=tr("image.apply_step"))
         new["vel0"], new["vel1"] = old.get("vel0", new["vel0"]), old.get("vel1", new["vel1"])
         if old.get("vel_env"):
             new["vel_env"] = old["vel_env"]
         new["picture"]["id"] = old["picture"].get("id", new["picture"]["id"])
-        if keep:  # (its placed box: remake_pictures makes its notes for it, turned_notes when it's turned)
+        if keep:  # its box is kept; remake_pictures makes its notes, turned_notes when turned
             new["pts"] = [list(pt) for pt in old["pts"]]
         app.shapes[i] = new
         self.editing = (new, i, new["picture"]["id"])
@@ -1251,24 +1239,22 @@ class ImageWindow(DefaultPin, tk.Toplevel):
 
     def close(self):
         from window.format_window import FormatWindow
-        for w in self.winfo_children():  # (the colour format editor goes with it: its "Save the changes?" first)
+        for w in self.winfo_children():  # the colour format editor closes first (its Save prompt)
             if isinstance(w, FormatWindow):
                 w.close()
-                if w.winfo_exists():  # (Cancel: both stay open)
+                if w.winfo_exists():  # Cancel leaves both open
                     return
         if self.late:
             self.after_cancel(self.late)
         self.stop_making()
         setattr(self.app, self.ATTR, None)
-        self.app.roll.delete("picdrag")  # (closed while the handle was dragged)
+        self.app.roll.delete("picdrag")  # closed mid-drag: clear the drag outline
         self.destroy()
         self.app.roll.focus_set()
 
 
 def image_editor(cls):
-    """Image to notes changing the user's DEFAULT only (Settings → User set defaults; like
-    default_pin.default_editor): the window with no picture (none opened, the last one not reopened); dragging /
-    placing hidden; the session's last picture + settings left as they were; OK saves, X / Esc change nothing."""
+    """Editor for Settings' default picture settings: no picture, OK saves, X / Esc change nothing."""
     class Editor(cls):
         ATTR = cls.ATTR + "_defaults"
         editing_default = True
@@ -1284,13 +1270,13 @@ def image_editor(cls):
                                                                                        before=self.pin_place)
 
         def pin_row(self, row):
-            """(no pin here: OK is what saves)"""
+            """no pin row in defaults: OK saves"""
 
         def load(self, path, quiet=False, then=None):
-            return False  # (no picture here)
+            return False  # (no picture here: always returns False)
 
         def set_last(self, path):
-            """(the session's last picture + settings never touched)"""
+            """Does nothing: the session's last picture and settings stay as they are."""
 
         def ok(self):
             self.save_default()

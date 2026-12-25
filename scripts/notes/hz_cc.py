@@ -37,16 +37,16 @@ from notes.hzbass import (BOOST_FX, CC_DB, CC_FX, CC_NUMBER, CC_START, CC_TARGET
                           sound_span, tails, tempo_at, timed_line, without_cc)
 
 STEPS = 96  # values a beat at most
-LEAD = 0.05  # seconds the first values come before the first note
-RING = 3.0  # seconds the lines run on past the end of the sound while Auto has measured nothing (no soundfont)
-auto_ring = RING  # Auto's run-on: how long the soundfont's sound rings after a note (set_auto_ring)
-CONTROL, BEND = 0xB0, 0xE0  # (MIDI status bytes, channel 0)
-DEFAULT_BEND_RANGE = 2  # keys: the bend range players start with (put back at the end)
-MOST_VOICES = 240  # voices at once: 15 channels a port x 16 ports (a 17th port is the 1st again)
+LEAD = 0.05  # seconds before the first note
+RING = 3.0  # seconds past the sound while Auto has no measure (no soundfont)
+auto_ring = RING  # Auto's run-on in seconds (set_auto_ring)
+CONTROL, BEND = 0xB0, 0xE0  # MIDI status bytes, channel 0
+DEFAULT_BEND_RANGE = 2  # keys: the bend range players start with
+MOST_VOICES = 240  # voices at once (15 channels x 16 ports)
 
 
 def typed_ring(hz):
-    """The run-on typed in the Hz bass settings (hz["ring"], seconds), None = Auto."""
+    """hz -> typed run-on in seconds, None = Auto"""
     r = hz.get("ring") if isinstance(hz, dict) else None
     if isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r):
         return None
@@ -54,13 +54,13 @@ def typed_ring(hz):
 
 
 def ring_of(hz):
-    """Seconds the CC lines run on past the end of the sound: the typed run-on, else Auto's."""
+    """hz -> seconds the CC lines run on past the sound (typed, else Auto)"""
     r = typed_ring(hz)
     return auto_ring if r is None else r
 
 
 def set_auto_ring(seconds):
-    """Auto's run-on measured (None: not known, RING). True when it changed (the notes may change: voices)."""
+    """seconds (None = RING) -> True when it changed (the notes may change: voices)"""
     global auto_ring
     new = RING if seconds is None else max(0.0, min(RING_MOST, float(seconds)))
     if new == auto_ring:
@@ -70,8 +70,7 @@ def set_auto_ring(seconds):
 
 
 def cc_fall(hz):
-    """Beats the heard layers' CC lines go on after a note at most (the falls of those with a sustain point): how much
-    longer than its notes a voice's lines may sound (voices)."""
+    """hz -> beats the CC lines go on after a note at most"""
     fall = 0.0
     for l in heard_layers(hz):
         loop, off = l.get("loop") or {}, l.get("off") or ()
@@ -81,18 +80,13 @@ def cc_fall(hz):
 
 
 def per_second(hz, beat, bpm=None):
-    """Beats a second at a beat from the Hz bass's left edge: the tempo it was made for there (its tempo line, D,
-    else its one BPM: the run-on's seconds at the tempo it plays at, as App.cc_busy counts them; hunt 2026-10-23),
-    else bpm (the caller's)."""
+    """hz, beat -> beats a second there (tempo line, else BPM, else bpm)"""
     return (tempo_at(hz, beat) if hz.get("tempo") or hz.get("bpm") or bpm is None else bpm) / 60.0
 
 
 def voices(hz, left):
-    """Own channel per note: (each heard layer as played (live: the Arpeggio's notes) without its CC lines, [(layer
-    number, voice, tones of one note and what joins it)] in time order). Voices count from 0; each is one track.
-    The same answer for the notes (engine.made_from: hz without its CC lines, hz["cc_own"] = {"fall": cc_fall})
-    and the CC messages (the whole hz): a voice is busy until its notes AND its lines have ended. An Arpeggio's
-    steps play on the channel of the note held (like an MPE synth: 3 notes held = 3 voices)."""
+    """hz, left -> (played layers, [(layer, voice, tones)] in time order). Voices count from 0. Notes use this same
+    answer (engine.made_from). Busy until notes and lines end. Arpeggio steps: held note's voice."""
     own = hz.get("cc_own")
     fall = own["fall"] if isinstance(own, dict) else cc_fall(hz)
     ring = own.get("ring", auto_ring) if isinstance(own, dict) else ring_of(hz)
@@ -126,7 +120,7 @@ def voices(hz, left):
             end = max(sound_span(g_hz), max(n["t"] + n["len"] for n in g) + fall + rack_tail(g_hz))
             groups.append((start, end + ring * per_second(hz, end) + 1.0 / STEPS, li, g))
     groups.sort(key=lambda g: g[0])
-    busy, out = [], []  # (each voice: the beat it's free again)
+    busy, out = [], []  # beat each voice is free again
     for start, end, li, g in groups:
         v = next((v for v, b in enumerate(busy) if b <= start + 1e-9), None)
         if v is None and len(busy) < MOST_VOICES:
@@ -140,31 +134,28 @@ def voices(hz, left):
 
 
 def voice_hz(played, li, tones):
-    """One voice's tones of layer li as a Hz bass of their own (voices)."""
+    """played, layer, tones -> one voice's tones as a Hz bass of its own"""
     out = {k: v for k, v in played[li].items() if k not in ("cc_own", "layers", "layer", "_memo")}
     out["tones"] = sorted(tones, key=lambda n: n["t"])
     return out
 
 
 def bend_range(keys):
-    """The messages setting the pitch bend range to `keys` whole keys (RPN 0, then the RPN closed again so a later
-    Data entry changes nothing): [(status, number, value)]."""
+    """keys -> (status, number, value) messages; RPN 0, then closed so later Data entry changes nothing"""
     return [(CONTROL, 101, 0), (CONTROL, 100, 0), (CONTROL, 6, keys), (CONTROL, 38, 0), (CONTROL, 101, 127),
             (CONTROL, 100, 127)]
 
 
 def message(name, value):
-    """(status, data 1, data 2) of a CC line's MIDI value."""
+    """CC line name, value -> (status, data 1, data 2)"""
     if name == "cc_wheel":
         return BEND, value & 0x7F, value >> 7
     return CONTROL, CC_NUMBER[name], value
 
 
 def cc_events(sh, ppq, bpm, layers=None):
-    """A Hz bass shape's CC lines as [(tick, status, data 1, data 2)] in time order (status without the channel),
-    [] when it has none (or no notes). Messages on one tick stay in their order (the bend range before its value).
-    layers = one voice's (each heard layer as played with only the voice's tones: own channel per note): its lines
-    follow the voice's own notes, whichever layer they're in."""
+    """sh, ppq, bpm -> [(tick, status, data 1, data 2)] in time order, [] without CC lines layers: one voice's layers
+    (own channel per note) Same-tick messages keep their order (bend range first)."""
     hz = sh.get("hz")
     if sh.get("kind") is None or not isinstance(hz, dict) or not has_cc(hz):
         return []
@@ -175,15 +166,15 @@ def cc_events(sh, ppq, bpm, layers=None):
     tones = [n for l in layers for n in l.get("tones") or ()]
     if not tones and voice:
         return []
-    own = layers  # (each layer with its own notes: the CC boost goes by them; none placed = no boost)
-    if not tones:  # (no notes placed: the shape plays across its box, so the lines run over it, as one note)
+    own = layers  # own notes for the CC boost (none placed = no boost)
+    if not tones:  # no notes: the shape's box is one note
         tones = [whole_tone(sh)]
         layers = [dict(l, tones=tones) for l in layers]
     if voice:
         tones.sort(key=lambda n: n["t"])
         layers = [dict(l, tones=tones) if l.get("fx") else l for l in layers if l.get("tones") or l.get("fx")]
     lo, hi = min(n["t"] for n in tones), max(sound_span(l) for l in layers)
-    first = left + lo - LEAD * per_second(hz, lo, bpm)  # (song beats)
+    first = left + lo - LEAD * per_second(hz, lo, bpm)  # song beats
     end = left + hi + ring_of(hz) * per_second(hz, hi, bpm)
     step = max(1, ppq // STEPS)
     t0 = max(0, math.floor(first * ppq))
@@ -200,32 +191,27 @@ def cc_events(sh, ppq, bpm, layers=None):
         if name == "cc_wheel":
             out += [(t0, *m) for m in bend_range(WHEEL_KEYS)]
         v = fx_at(src, name, beats) if src is not None else np.ones(len(beats))
-        if name == "cc_expression" and boost:  # (louder / quieter by the boost: dB added, like two faders)
+        if name == "cc_expression" and boost:  # boost in dB, added like two faders
             v = np.where(v > 0, v + boost_db(hz, own, beats, bpm) / CC_DB, 0.0)
         vals = cc_midi(name, v)
         keep = np.ones(len(vals), bool)
         keep[1:] = vals[1:] != vals[:-1]
         out += [(t, *message(name, v)) for t, v in zip(ticks[keep].tolist(), vals[keep].tolist())]
-    last = int(ticks[-1]) + step  # back to where players start, once the lines have ended
+    last = int(ticks[-1]) + step  # put back to start values after the lines end
     for name in used:
         if name == "cc_wheel":
             out += [(last, *message(name, CC_START[name]))] + [(last, *m) for m in bend_range(DEFAULT_BEND_RANGE)]
         else:
             out.append((last, *message(name, CC_START[name])))
-    out.sort(key=lambda e: e[0])  # (stable: a tick's messages keep their order)
+    out.sort(key=lambda e: e[0])  # stable sort keeps same-tick order
     return out
 
 
 def boost_db(hz, layers, beats, bpm=None):
-    """The CC boost (each layer's hz["boost"], user 2026-10-23) at beats (an array from the left edge) in dB, for
-    `layers` = the heard layers as played, each with its own notes (one voice's with Own channel per note), each
-    effect times its boost:
-    - Tremolo: the first layer boosting it, read from its newest note as its notes have it (one channel: like the
-      lines); it waves on after the notes, through the run-on;
-    - Volume: the LOUDEST note sounding (its own envelope, its fall after the note included; a layer not boosting
-      its Volume counts as full while its notes sound), so no note is turned down by another's envelope (hunt
-      2026-10-23). Where nothing sounds it fades from where the sound stopped by CC_DB over the run-on (ring_of),
-      so a note's ring isn't cut dead (user: "notes just dead stop")."""
+    """hz, layers, beats -> CC boost in dB at each beat (from the left edge) layers: heard layers as played, with their
+    own notes - Tremolo: first layer boosting it, from its newest note; waves on through the run-on - Volume: loudest
+    sounding note; its fall counts after a note; then fades by CC_DB over the run-on (user 2026-10-23: rings aren't cut
+    dead)"""
     beats = np.asarray(beats, float)
     db = np.zeros(len(beats))
     layers = [l for l in layers if l.get("tones")]
@@ -234,14 +220,15 @@ def boost_db(hz, layers, beats, bpm=None):
     src = next((l for l in layers if "tremolo" in boosted(l)), None)
     if src is not None:
         lfo = src.get("lfo") or {}
-        rate = fx_at(src, "tremolo", beats) * TREMOLO  # (times a beat; turns counted from the newest note's start)
+        rate = fx_at(src, "tremolo", beats) * TREMOLO  # turns, from the newest note's start
         turns = np.concatenate([[0.0], np.cumsum(0.5 * (rate[1:] + rate[:-1]) * np.diff(beats))])
         s0 = np.asarray(note_span(src, beats)[0], float)
         turns = turns - np.interp(s0, beats, turns)
         depth = setting_at(src, "tremolo_depth", lfo.get("tremolo_depth", TREMOLO_DEPTH), beats)
         tones = src["tones"]
-        if timed_line(src, "tremolo_in", beats[:1], tones[0]) is not None:  # (Delay / Rise moved by the MOD tab:
-            come = np.zeros(len(beats))  # each note as the notes have it, timed_line)
+        if timed_line(src, "tremolo_in", beats[:1], tones[0]) is not None:  # Delay / Rise moved by the MOD tab: timed
+        # per note
+            come = np.zeros(len(beats))
             heads = {}
             for n in tones:
                 heads.setdefault(float(note_span(src, 0.0, n)[0]), n)
@@ -255,7 +242,7 @@ def boost_db(hz, layers, beats, bpm=None):
         f = 1.0 - depth * come * (1.0 - np.cos(2.0 * np.pi * turns)) / 2.0
         db += src["boost"]["tremolo"] * 20.0 * np.log10(np.maximum(f, 1e-6))
     if any("volume" in boosted(l) for l in layers):
-        held = np.full(len(beats), -np.inf)  # (the loudest note held; ... the loudest fall after a note)
+        held = np.full(len(beats), -np.inf)  # loudest note held; loudest fall after it
         fall = np.full(len(beats), -np.inf)
         for l in layers:
             amount = l["boost"]["volume"] if "volume" in boosted(l) else 0.0
@@ -277,8 +264,8 @@ def boost_db(hz, layers, beats, bpm=None):
             before = last < 0
             last = np.where(before, first, last)
             ring = ring_of(hz)
-            # (after a note: its fall (Release), but never faster than CC_DB over the run-on; no fall = kept where it
-            # was let go, so the soundfont's own ring dies away by itself; the end of a fall is kept too)
+            # after a note: its fall, at most CC_DB over the run-on; no fall = held where let go (the soundfont's ring
+            # dies away itself)
             if ring > 0:
                 sec = np.concatenate([[0.0], np.cumsum(np.diff(beats) / per_second(hz, beats[1:], bpm))])
                 fading = held[last] - CC_DB / ring * np.maximum(0.0, sec - sec[last])
@@ -286,15 +273,14 @@ def boost_db(hz, layers, beats, bpm=None):
                 fading = np.full(len(beats), -np.inf)
             level = np.where(on, np.maximum(held, fall), np.where(np.isfinite(fall), np.maximum(fall, fading), np.nan))
             level[before] = held[first]
-            got = ~np.isnan(level)  # (outside a note and its fall: the value it got to, kept)
+            got = ~np.isnan(level)  # outside notes and falls: last value kept
             level = level[np.maximum.accumulate(np.where(got, np.arange(len(beats)), 0))]
             db += np.maximum(level, -CC_DB * 2)
     return db
 
 
 def whole_tone(sh):
-    """A Hz bass with no notes placed (the side panel's tick, a funnel) as the one note it plays: across its box (a
-    funnel: its lines and wall), from its left edge."""
+    """sh -> the one note a Hz bass with no notes plays: its box, from the left edge"""
     if sh["kind"] == "funnel":
         b0, b1, _, _ = funnel_box(sh)
     else:
@@ -305,8 +291,7 @@ def whole_tone(sh):
 
 
 def cc_key(hz):
-    """A short text that changes when what the CC lines send may change while the notes stay the same (the lines,
-    their repeats / sustain / bypass, MOD links to them, the Voice box's Legato): for the preview's "anything new?"."""
+    """hz -> short text that changes when the CC lines' output may change (for the preview's "anything new?")"""
     if not isinstance(hz, dict) or not has_cc(hz):
         return ""
     parts = []
@@ -317,7 +302,7 @@ def cc_key(hz):
                      + [src.get("mod") if any(l.get("to") in CC_TARGETS for l in (src.get("mod") or {}).get("links", ()))
                         else None, src.get("voice"), (src.get("solo"), src.get("mute")), src.get("filter"),
                         (src.get("bypass") or {}).get("boxes")])
-        if src.get("boost"):  # (the CC boost: what its effects do changes what it sends)
+        if src.get("boost"):  # its boost effects change what is sent
             parts.append([src["boost"], src.get("lfo"), src.get("mod")]
                          + [{k: v for k, v in (src.get(key) or {}).items() if k in BOOST_FX}
                             if isinstance(src.get(key), dict) else [k for k in src.get(key) or () if k in BOOST_FX]
@@ -327,10 +312,10 @@ def cc_key(hz):
 
 
 def voice_events(sh, ppq, bpm):
-    """Own channel per note: {voice: its CC messages} (cc_events of each voice's own notes)."""
+    """sh, ppq, bpm -> {voice: its CC messages}"""
     left = left_edge(sh)
     played, got = voices(sh["hz"], left)
-    played = [live(l, left) for l in heard_layers(sh["hz"])]  # (with their CC lines: voices' are without)
+    played = [live(l, left) for l in heard_layers(sh["hz"])]  # with CC lines (voices() strips them)
     mine = {}
     for li, v, tones in got:
         mine.setdefault(v, [[] for _ in played])[li].extend(tones)
@@ -338,9 +323,8 @@ def voice_events(sh, ppq, bpm):
 
 
 def note_cc(sh, ppq, bpm, starts, tracks=None):
-    """What each note's channel holds where it starts (ticks; tracks = the voices with own channel per note), for
-    the live keys' quick sound: (rows of (Cutoff, Pan, pitch bend) MIDI values, gains from Channel volume x
-    Expression along the General MIDI curve, 1 at the players' start values), or (None, None) without CC lines."""
+    """starts (ticks), tracks -> rows of (Cutoff, Pan, bend) values and gains (Channel volume x Expression along the
+    General MIDI curve), 1 at start values; (None, None) without CC lines. For the live keys' quick sound."""
     hz = sh.get("hz")
     if not isinstance(hz, dict) or not has_cc(hz):
         return None, None
@@ -364,15 +348,13 @@ def note_cc(sh, ppq, bpm, starts, tracks=None):
 
 
 def cc_apart(rendered, per_shape, use10, ports=0):
-    """PLAYBACK ONLY (user 2026-10-21: other shapes on the piano roll heard a Hz bass's CC lines; files keep their
-    channels): each Hz bass's CC slot that other shapes' notes are on too goes to a slot of its own whose channel
-    (and port, ports = the player's) nothing else plays on; none free = left shared. per_shape = {shape's number:
-    slot_events of it alone}. Returns (rendered with the moved notes (a copy, only when some move), {slot:
-    messages})."""
-    from notes.engine import auto_count, channel_round, channels_of, ports_of  # (engine.py imports this file)
-    per = channel_round(use10)  # (slots a round of channels: engine.CHANNELS without channel 10)
+    """rendered, per_shape, use10, ports -> (rendered with moved notes, {slot: messages}) per_shape = {shape: its
+    slot_events}; ports = the player's Playback only (user 2026-10-21: other shapes heard a Hz bass's CC lines; files
+    keep their channels): a shared slot moves to a free channel and port; none free = stays shared."""
+    from notes.engine import auto_count, channel_round, channels_of, ports_of  # engine imports this file: import here
+    per = channel_round(use10)  # slots per round of channels (no channel 10)
 
-    def place(slot):  # (a track added by hand: its own channel, port A)
+    def place(slot):  # hand-added track: own channel, port A
         return int(ports_of(slot, use10, ports)) if ports else 0, int(channels_of(slot, use10))
     rendered = np.asarray(rendered).reshape(-1, 6)
     slots, owners = rendered[:, 4], rendered[:, 5]
@@ -380,11 +362,11 @@ def cc_apart(rendered, per_shape, use10, ports=0):
     nxt = auto_count(slots)
     out, moves = {}, []
     wanted = [s for messages in per_shape.values() for s in messages]
-    rows = np.flatnonzero(np.isin(slots, wanted))  # (one pass over the song, not one per slot)
+    rows = np.flatnonzero(np.isin(slots, wanted))  # one pass over the song, not one per slot
     for i, messages in per_shape.items():
         for s, events in messages.items():
             on = rows[slots[rows] == s]
-            if moves:  # (notes moved off it already: no longer there)
+            if moves:  # notes already moved off are gone
                 on = on[~np.isin(on, np.concatenate([m for m, _ in moves]))]
             mine = on[owners[on] == i]
             if len(mine) < len(on):
@@ -405,19 +387,19 @@ def cc_apart(rendered, per_shape, use10, ports=0):
 
 
 def sharers(rendered, i, messages, use10, ports=0):
-    """The other shapes (their numbers) with notes on a channel shape i's CC messages ({slot: messages}) go on, while
-    they're sent: what its CC lines change too (the Hz window's warning). ports = how many ports tell slots apart
-    (engine.PORTS when the file writes them, a player's; 0 = one port: slots 15 apart share a channel)."""
-    from notes.engine import channels_of, ports_of  # (engine.py imports this file)
+    """rendered, i, messages, use10, ports -> other shapes' numbers on these messages' channels (the Hz window's
+    warning). ports: engine.PORTS for a file, the player's when playing; 0 = one port (slots 15 apart share a
+    channel)"""
+    from notes.engine import channels_of, ports_of  # engine imports this file: import here
     messages = {s: events for s, events in messages.items() if events}
     if not messages:
         return set()
     rendered = np.asarray(rendered).reshape(-1, 6)
     first, last = min(e[0][0] for e in messages.values()), max(e[-1][0] for e in messages.values())
-    # (the notes sounding while any of its lines are sent, first: a big song took ~1 s per edit)
+    # notes sounding while the lines are sent (filter first: a big song took ~1 s)
     rendered = rendered[(rendered[:, 0] < last) & (rendered[:, 1] > first) & (rendered[:, 5] != i)]
     slots = rendered[:, 4]
-    chs = channels_of(slots, use10)  # (a track added by hand: its own channel, port A)
+    chs = channels_of(slots, use10)
     out = set()
     for s, events in messages.items():
         on = chs == int(channels_of(s, use10))
@@ -428,31 +410,27 @@ def sharers(rendered, i, messages, use10, ports=0):
     return out
 
 
-KEPT_MOST = 64  # shapes' CC messages remembered (remembered)
+KEPT_MOST = 64
 _kept = {}
 
 
 def remembered(make, sh, ppq, bpm):
-    """make(sh, ppq, bpm) (cc_events / voice_events), remembered for the same shape, PPQ and BPM: playback asks again
-    at every edit while playing, and a long Arpeggio's took over a second (the window froze). Don't change what it
-    gives back."""
+    """make(sh, ppq, bpm) result, kept per shape, PPQ and BPM; don't change what it returns"""
     hz = sh["hz"]
     key = (make.__name__, ppq, bpm, auto_ring, json.dumps(dict(sh, hz={k: v for k, v in hz.items() if k != "_memo"}),
                                               sort_keys=True, default=repr))
     got = _kept.pop(key, None)
     if got is None:
         got = make(sh, ppq, bpm)
-    _kept[key] = got  # (last = used most recently)
+    _kept[key] = got  # last = used most recently
     while len(_kept) > KEPT_MOST:
         del _kept[next(iter(_kept))]
     return got
 
 
 def cc_spans(sh, ppq, bpm):
-    """{track: (first tick, last tick)} a Hz bass's CC messages are sent over, the run-on and the values put back
-    included (None = every track: one channel; Own channel per note: each voice's), {} without CC lines. Multi
-    channel split by time counts it as sounding then, so no other shape takes its channel while its lines change it
-    (engine.assign_slots extra; user 2026-10-21)."""
+    """sh, ppq, bpm -> {track: (first tick, last tick)} with run-on and reset (None = one channel); {} without CC lines
+    (user 2026-10-21: no other shape takes that channel meanwhile)"""
     hz = sh.get("hz")
     if not isinstance(hz, dict) or not has_cc(hz):
         return {}
@@ -463,11 +441,8 @@ def cc_spans(sh, ppq, bpm):
 
 
 def slot_events(shapes, rendered, ppq, bpm, only=None, voice_slots=None):
-    """{slot: [(tick, status, data 1, data 2)]}: every Hz bass's CC messages on each slot (= channel, track) its
-    notes are on in rendered ((start, end, pitch, velocity, slot, owner) rows, owner = the shape's number). only =
-    the shapes' numbers to take (None: all). Several shapes on one slot: their messages merged in time order.
-    voice_slots = {shape's number: {voice: slot}} (render's, Multi channel): a Hz bass with its own channel per note
-    sends each voice's lines on that voice's slot only; without one (Single channel) as one channel."""
+    """shapes, rendered, ppq, bpm, only, voice_slots -> {slot: [(tick, status, d1, d2)]} of CC messages rows: (start,
+    end, pitch, vel, slot, owner); only = shape numbers; voice_slots = {shape: {voice: slot}}"""
     out = {}
     if not len(rendered):
         return out

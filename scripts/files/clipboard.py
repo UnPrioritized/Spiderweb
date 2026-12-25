@@ -14,10 +14,10 @@ import time
 from files.lang import tr
 from files.system import MAC, WINDOWS, wintypes
 
-TEXT = 13  # CF_UNICODETEXT
-X11 = not (WINDOWS or MAC)  # (Linux / BSD: Tk on X; untested on a real desktop)
-RAW = WINDOWS or X11  # raw bytes in any format (put / get / registered) work
-_own = [0]  # (X11: Spiderweb's copies so far: the copy count while Spiderweb still holds the clipboard)
+TEXT = 13  # Windows' Unicode text format (CF_UNICODETEXT)
+X11 = not (WINDOWS or MAC)  # Linux / BSD (Tk on X; untested on a real desktop)
+RAW = WINDOWS or X11  # raw bytes in any format: Windows and X11 only
+_own = [0]  # X11: Spiderweb's copy count, kept while it holds the clipboard
 
 
 def _api():
@@ -40,9 +40,9 @@ def _api():
 
 
 def count():
-    """A number Windows raises every time anything is put on the clipboard, by any program. Elsewhere: one made
-    from the text held (so the same text copied again doesn't count)."""
-    if X11:  # (Spiderweb holds it: its own count; else what's held, by its formats + text)
+    """Changes each time the clipboard is set: Windows' sequence number; elsewhere a hash of the text (the same text
+    copied again gives the same value)."""
+    if X11:  # own count while Spiderweb holds it; else a hash of the formats and text
         return ("own", _own[0]) if _x_owned() else hash((tuple(_x_targets()), get_text()))
     if not WINDOWS:
         return hash(get_text())
@@ -50,19 +50,19 @@ def count():
 
 
 def copy_count():
-    """count(), looked up when called (tests put a pretend one in its place, like put / get)."""
+    """count(), looked up at call time so tests can swap it."""
     return count()
 
 
 def registered(name):
-    """The number of a clipboard format known by its name (made the first time it's asked for). X11: the name."""
+    """Number of a clipboard format from its name (X11: the name itself)."""
     if X11:
         return name
     return _api()[0].RegisterClipboardFormatW(name)
 
 
 def has(fmt):
-    """True if the clipboard holds format fmt (asked without opening it or reading the bytes)."""
+    """True if the clipboard holds format fmt (no bytes read)."""
     if X11:
         return fmt in _x_targets()
     user32 = _api()[0]
@@ -70,7 +70,7 @@ def has(fmt):
 
 
 def _open(user32, kernel32):
-    for _ in range(10):  # another program may have it open for a moment
+    for _ in range(10):  # another program may hold it briefly
         if user32.OpenClipboard(None):
             return True
         kernel32.Sleep(20)
@@ -78,28 +78,24 @@ def _open(user32, kernel32):
 
 
 def put(fmt, raw):
-    """raw bytes -> the clipboard as format fmt (replaces what's there). Returns False if the clipboard was busy."""
+    """Raw bytes -> clipboard as format fmt; False if busy."""
     return fmt in put_many([(fmt, raw)])
 
 
-# Windows: the program that owned the clipboard before may not answer (a hung spreadsheet, Remote Desktop, a VM):
-# EmptyClipboard then waits ~5 s and a delayed-render read (GetClipboardData) waits for as long as it hangs, with the
-# clipboard held open. So both run on a helper thread the window waits for only a moment. Never two at once: while
-# one is still stuck inside Windows, the next call gives up at once (nothing new is opened beside it).
+# Calls run on a helper thread: a hung program holding the clipboard would freeze the window. Only one at a time.
 GET_LIMIT_S = 0.7
 PUT_LIMIT_S = 0.7
-_job = [None]  # (the helper thread of the last call: alive = still stuck)
+_job = [None]  # helper thread of the last call; alive = still stuck
 _stuck = [False]
 
 
 def stuck():
-    """True when the last read / copy gave up because the program holding the clipboard isn't answering."""
+    """True when the last read or copy gave up (the clipboard owner isn't answering)."""
     return _stuck[0]
 
 
 def _helper(fn, limit):
-    """fn() on a helper thread, waited for `limit` s: (True, its result), or (False, None) when it didn't finish
-    (or an earlier call is still stuck). An error in fn is raised here."""
+    """fn() on a helper thread for up to limit s: (True, result) or (False, None); fn's errors are raised."""
     last = _job[0]
     if last is not None and last.is_alive():
         _stuck[0] = True
@@ -109,7 +105,7 @@ def _helper(fn, limit):
     def run():
         try:
             box.append(fn())
-        except BaseException as e:  # (raised again on the caller's side)
+        except BaseException as e:
             box.append(e)
 
     t = threading.Thread(target=run, daemon=True)
@@ -126,12 +122,11 @@ def _helper(fn, limit):
 
 
 def put_many(items):
-    """[(format, raw bytes)] -> the clipboard, all at once (replaces what's there; a program pasting picks the format
-    it knows). Returns the formats that went on ([] if the clipboard was busy or not answering: stuck()). MemoryError
-    when one doesn't fit (nothing put)."""
+    """[(format, raw bytes)] -> clipboard at once; returns the formats put ([] if busy or not answering; see stuck()).
+    MemoryError if one doesn't fit (nothing put)."""
     if X11:
         return _x_put(items)[1]
-    if _job[0] is not None and _job[0].is_alive():  # (an earlier call is still stuck: nothing allocated)
+    if _job[0] is not None and _job[0].is_alive():  # an earlier call still stuck: nothing allocated
         _stuck[0] = True
         return []
     user32, kernel32 = _api()
@@ -147,7 +142,7 @@ def put_many(items):
         held.append((fmt, h))
     given_up = threading.Event()
 
-    def put_now():  # (owns `held` from here: frees what isn't put)
+    def put_now():  # owns held from here: frees what isn't put
         if not _open(user32, kernel32):
             for _, h in held:
                 kernel32.GlobalFree(h)
@@ -155,7 +150,7 @@ def put_many(items):
         put_on = []
         try:
             user32.EmptyClipboard()
-            for fmt, h in held:  # (given up while waiting: nothing lands late)
+            for fmt, h in held:  # given up while waiting: nothing lands late
                 if not given_up.is_set() and user32.SetClipboardData(fmt, h):  # on success the clipboard owns h
                     put_on.append(fmt)
                 else:
@@ -172,11 +167,10 @@ def put_many(items):
 
 
 def get(fmt):
-    """The clipboard's bytes in format fmt, b"" if it has none, or None if the clipboard was busy or isn't answering
-    (stuck(); the answer is given up after GET_LIMIT_S)."""
+    """Bytes in format fmt (b"" if none); None if busy or not answering (stuck())."""
     if X11:
         return _x_get(fmt)
-    if not has(fmt):  # (asked without opening the clipboard: never waits)
+    if not has(fmt):  # checked without opening: never waits
         return b""
     done, got = _helper(lambda: _get_now(fmt), GET_LIMIT_S)
     return got if done else None
@@ -202,19 +196,19 @@ def _get_now(fmt):
 
 
 def _tk():
-    """The Tk window whose clipboard is used when not on Windows (None before there is one)."""
+    """Tk's default window, whose clipboard is used off Windows (None before it exists)."""
     import tkinter
     return tkinter._default_root
 
 
 def put_text(text):
-    """Text -> the clipboard. False if the clipboard was busy."""
+    """Text -> clipboard; False if busy."""
     return put_text_and(text)[0]
 
 
 def put_text_and(text, also=()):
-    """Text -> the clipboard, also: [(format, raw bytes)] put beside it (Windows only; extras, so no room for them =
-    the text alone). Returns (text went on, the extras went on); the text didn't = the clipboard was busy."""
+    """Text plus extra [(format, raw bytes)] beside it (Windows; extras dropped if no room). Returns (text put, all
+    extras put)."""
     if X11:
         try:
             went, put_on = _x_put(also, text)
@@ -241,7 +235,7 @@ def put_text_and(text, also=()):
 
 
 def get_text():
-    """The clipboard's text ("" if it holds none), or None if the clipboard was busy."""
+    """The clipboard's text ("" if none); None if busy."""
     if not WINDOWS:
         import tkinter
         root = _tk()
@@ -252,11 +246,11 @@ def get_text():
         t = time.monotonic()
         try:
             return root.clipboard_get()
-        except tkinter.TclError:  # (empty, or no text in it)
+        except tkinter.TclError:  # clipboard empty or not text
             return ""
         finally:
             _x_timed(t)
-    raw = get(TEXT)  # (None: busy, or not answering: stuck())
+    raw = get(TEXT)  # None: busy or not answering (stuck())
     if raw is None:
         return None
     text = raw.decode("utf-16-le", errors="ignore")
@@ -266,12 +260,12 @@ def get_text():
 
 # ---------------------------------------------------------------- X11 (Linux; untested on a real desktop)
 
-_x_owner = [None]  # (the X window holding the clipboard after Spiderweb's last copy: Tk's hidden clipboard window)
-_x_conn = []  # (one X connection kept for asking who holds the clipboard: [display, CLIPBOARD atom] or [None])
+_x_owner = [None]  # X window holding the clipboard after Spiderweb's last copy (Tk's hidden window)
+_x_conn = []  # kept X connection: [display, CLIPBOARD atom], or [None]
 
 
 def _x_clip_owner():
-    """The X window holding the clipboard now (0 = nobody), None when X can't be asked."""
+    """X window holding the clipboard (0 = nobody); None if X can't be asked."""
     if not _x_conn:
         x = _x_lib()
         dpy = x.XOpenDisplay(None) if x else None
@@ -281,20 +275,19 @@ def _x_clip_owner():
 
 
 def _x_owned():
-    """True while Spiderweb's own Tk holds the clipboard (what it copied last is still there). (Tk's `selection own`
-    can't tell: its clipboard is held by a hidden window it doesn't name; measured in WSL.)"""
+    """True while Spiderweb's own Tk still holds the clipboard. (`selection own` doesn't show it: the holder is a hidden
+    window; measured in WSL.)"""
     if _x_owner[0] is None:
         return False
     return _x_clip_owner() == _x_owner[0]
 
 
 _x_slow_until = [0.0]
-X_SLOW_S, X_QUIET_S = 1.0, 10.0  # (a Tk clipboard question that took this long: not asked again for this long)
+X_SLOW_S, X_QUIET_S = 1.0, 10.0  # a Tk question slower than X_SLOW_S pauses asking for X_QUIET_S s
 
 
 def _x_quiet():
-    """True for a few seconds after the owner took too long to answer: asking again would wait again (each Tk question
-    waits ~5 s), so the answer is "nothing new" meanwhile."""
+    """True after a slow owner answer: asking again would wait again, so answer "nothing new" meanwhile."""
     return time.monotonic() < _x_slow_until[0]
 
 
@@ -305,7 +298,7 @@ def _x_timed(started):
 
 
 def _x_targets():
-    """The formats the clipboard offers now, by name ([] if none / can't tell)."""
+    """Formats the clipboard offers now, by name ([] if none or unknown)."""
     root = _tk()
     if root is None or _x_quiet():
         return []
@@ -316,16 +309,15 @@ def _x_targets():
         return []
     finally:
         _x_timed(t)
-    try:  # (a Tcl list: "Spiderweb Notes" comes braced, one name)
+    try:  # Tcl list: names with spaces come braced, one name each
         return [str(t) for t in root.tk.splitlist(got)]
     except Exception:
         return got.split() if isinstance(got, str) else [str(t) for t in got]
 
 
 def _x_put(items, text=None):
-    """Text (None: none) and [(name, raw bytes)] -> the clipboard through Tk, replacing what's there: (put, the
-    names put). Each format's bytes ride as a Latin-1 string with format STRING, which Tk hands out byte for byte
-    (zeros too; big ones in pieces). MemoryError when they don't fit."""
+    """Text (or None) and [(name, raw bytes)] -> clipboard through Tk: (put, names put). Bytes go as Latin-1 strings,
+    which Tk hands out unchanged. MemoryError if they don't fit."""
     root = _tk()
     if root is None:
         return False, []
@@ -341,7 +333,7 @@ def _x_put(items, text=None):
     except tkinter.TclError:
         return False, []
     _own[0] += 1
-    root.update_idletasks()  # (Tk takes the clipboard over at once; asked who holds it now)
+    root.update_idletasks()  # Tk takes the clipboard at once; record who holds it now
     _x_owner[0] = _x_clip_owner() or None
     return True, names
 
@@ -350,20 +342,20 @@ _HEX = re.compile(r"\s*0x[0-9a-fA-F]{1,2}(\s+0x[0-9a-fA-F]{1,2})*\s*")
 
 
 def _x_get(name):
-    """The clipboard's bytes in format `name`, b"" if it has none, None if it can't be read."""
+    """Bytes in format name (b"" if none; None if unreadable)."""
     root = _tk()
     if root is None:
         return None
     import tkinter
-    if not _x_owned():  # (another program's: read straight from X, any size)
+    if not _x_owned():  # another program's copy: read from X directly (any size)
         got = _x_read(name)
         if got is not None:
             return got
-    try:  # (Spiderweb's own copy, or X itself couldn't be asked: through Tk)
+    try:  # own copy, or X couldn't be asked: read through Tk
         s = root.selection_get(selection="CLIPBOARD", type=name)
     except tkinter.TclError:
         return b""
-    if _HEX.fullmatch(s[:4096]) and _HEX.fullmatch(s):  # (another program's bytes as Tk lists them: "0x1 0x2 ...")
+    if _HEX.fullmatch(s[:4096]) and _HEX.fullmatch(s):  # bytes come as Tk's "0x1 0x2" text: convert back
         return bytes(int(t, 16) for t in s.split())
     try:
         return s.encode("latin-1")
@@ -375,7 +367,7 @@ _xlib = []
 
 
 def _x_lib():
-    """libX11 through ctypes (None when it can't be loaded)."""
+    """libX11 via ctypes; None if it won't load."""
     if not _xlib:
         try:
             x = ctypes.CDLL("libX11.so.6")
@@ -404,14 +396,13 @@ def _x_lib():
     return _xlib[0]
 
 
-X_WAIT_S = 5.0  # (each piece of a big copy)
-X_ASK_S, X_ASKS = 1.0, 4  # (the other program's first answer: asked again after this long, this many times)
+X_WAIT_S = 5.0  # per piece of a big copy
+X_ASK_S, X_ASKS = 1.0, 4  # per answer wait; asked again up to X_ASKS times
 
 
 def _x_read(name):
-    """Another program's copy in format `name` straight from X (Tk refuses ones over ~400 KB sent in one piece, and
-    lists bytes as "0x.." text): a window of our own asks for it (XConvertSelection), then the property is read
-    whole, or piece by piece for an INCR transfer. bytes; b"" = not offered; None = X couldn't be asked."""
+    """Another program's copy in format name, read from X (Tk refuses ones over ~400 KB). bytes; b"" = not offered; None
+    = X couldn't be asked."""
     import select
     import time
     x = _x_lib()
@@ -424,15 +415,15 @@ def _x_read(name):
         x.XSelectInput(dpy, win, 1 << 22)  # PropertyChangeMask
         atom = lambda s: x.XInternAtom(dpy, s.encode(), 0)
         clip, prop, incr = atom("CLIPBOARD"), atom("SPIDERWEB_CLIP"), atom("INCR")
-        ev = (ctypes.c_long * 24)()  # (XEvent; every field used here sits on a long's place, 32 and 64 bit)
+        ev = (ctypes.c_long * 24)()  # XEvent buffer; the fields used sit where a long is, on 32 and 64 bit
         fd = x.XConnectionNumber(dpy)
 
-        def wait(kind, fits, wait_s=X_WAIT_S):  # (woken the moment X sends something: a big copy = thousands of pieces)
+        def wait(kind, fits, wait_s=X_WAIT_S):  # wakes as soon as X sends something
             end = time.monotonic() + wait_s
             while True:
                 while x.XPending(dpy):
                     x.XNextEvent(dpy, ev)
-                    # (the type is an int on a long's place: its other half is whatever was there, measured)
+                    # type is read as the low 32 bits of a long
                     if (ev[0] & 0xFFFFFFFF) == kind and fits():
                         return True
                 left = end - time.monotonic()
@@ -440,17 +431,17 @@ def _x_read(name):
                     return False
                 select.select([fd], [], [], left)
 
-        for _ in range(X_ASKS):  # (asked again when no answer comes: an owner may miss one)
+        for _ in range(X_ASKS):
             x.XConvertSelection(dpy, clip, atom(name), prop, win, 0)
             x.XFlush(dpy)
             if wait(31, lambda: True, X_ASK_S):  # SelectionNotify
                 break
         else:
             return None
-        if ev[7] == 0:  # (property None: the format isn't offered)
+        if ev[7] == 0:  # property None: format not offered
             return b""
 
-        def take():  # -> (type, bytes) of the property, deleted; None = not 8-bit data
+        def take():  # property -> (type, bytes), deleted; None = not 8-bit
             t, f, n, after, data = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), \
                 ctypes.c_void_p()
             if x.XGetWindowProperty(dpy, win, prop, 0, 0x1FFFFFFF, 1, 0, ctypes.byref(t), ctypes.byref(f),
@@ -471,7 +462,7 @@ def _x_read(name):
             return None
         if got[0] != incr:
             return got[1]
-        parts = []  # (INCR: each new piece put on the property, an empty one ends it)
+        parts = []  # INCR: each piece arrives on the property; an empty one ends it
         while True:
             if not wait(28, lambda: ev[5] == prop and (ev[7] & 0xFFFFFFFF) == 0):  # PropertyNotify, NewValue
                 return None

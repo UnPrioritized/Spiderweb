@@ -19,23 +19,15 @@ End of Track is not copied (the caller ends the track)."""
 import numpy as np
 
 FAR = 1 << 62
-QS = 16 * 256  # channel x key (cnt's places)
+QS = 16 * 256  # places: channel x 256 + key
 
 
 def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, newch, last, out, t_on, opn,
                 port, base_t, bars, bar_ch, ev_key, ev_sig, nev):
-    """b = a track's bytes from a checkpoint at byte place base in the track (tick, running status there). Returns
-    (bytes written to out, the tick of the last event written (last when none), bad = 1 when the track's bytes end
-    or break before t_end). out must hold len(b) + 4 x hidden events + 16 bytes.
-    Past t_on (the piece's end) only the note-offs of notes still open are copied, and the walk stops once none is
-    (PLAN B2: the wall's 0.3 s past each part was ~90 % of what Merlin got; Merlin only needs those offs, measured
-    -115..-130 dB vs copying everything). opn = QS scratch counts (the open notes per place).
-    COUNTED (PLAN D2, Merlin pieces; len(ev_key) > 0): the copied notes go to ev_key / ev_sig at nev[0] instead
-    (key = (tick - base_t) << 16 | port << 12 | channel << 8 | key << 1 | on, sig = velocity, 0 = off; ev_key holds
-    len(b) // 3 more; `on` sorts a tick's offs before its ons where bar_ch has bit 2 clear: see order_ok), except on
-    a port + channel with a controller at that tick (bars: sorted tick << 8 | port << 4 | channel, bar_ch[port << 4
-    | channel] bit 1 = has any): there the order between tracks matters, they stay. nev[1] = 1 when a SysEx is
-    copied (can't be ordered against: the caller makes the piece uncounted)."""
+    """a track's bytes from a checkpoint (base place, tick, running status) -> (bytes written to out, last tick written,
+    1 when the bytes break before t_end). out must hold len(b) + 4 x hidden events + 16 bytes. Counted mode (ev_key
+    set): notes go to ev_key / ev_sig instead; a SysEx copied there sets nev[1] and the caller makes the piece
+    uncounted."""
     n = len(b)
     p = 0
     w = 0
@@ -45,7 +37,7 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
     nb = len(bars)
     copying = False
     nopen = 0
-    wrote = -1  # (the status byte the copy's running status is, -1 = none: the next channel event writes one)
+    wrote = -1  # last status byte written (-1 = none: the next channel event writes one)
     while p < n:
         pos = base + p
         while si < nsk and sk[si] < pos:
@@ -67,7 +59,7 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
         if not copying and t >= t_pre:
             copying = True
             nopen = 0
-            for i in range(len(cnt)):  # (the notes sounding at t_pre are open)
+            for i in range(len(cnt)):  # opn starts as the notes sounding here
                 opn[i] = cnt[i]
                 nopen += cnt[i]
         if copying and t > t_on and nopen <= 0:
@@ -89,7 +81,7 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
             skip = hid or (muted >> ch) & 1 == 1
             if (hi == 0x9 or hi == 0x8 or hi == 0xA) and np.int64(b[q]) > 127:
                 skip = True
-            if copying and not skip:  # (open notes counted; past t_on only their offs kept)
+            if copying and not skip:  # past t_on only the offs of open notes are kept
                 is_on = hi == 0x9 and np.int64(b[q + 1]) > 0
                 if is_on or hi == 0x8 or hi == 0x9:
                     k = ch * 256 + np.int64(b[q])
@@ -103,7 +95,8 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
                         nopen -= 1
                 elif t > t_on:
                     skip = True
-                if counted and not skip and (hi == 0x9 or hi == 0x8):  # (to the counted notes, PLAN D2)
+                if counted and not skip and (hi == 0x9 or hi == 0x8):  # counted mode: notes go to ev_key / ev_sig, not
+                # out (not where a controller sits at that tick: track order matters)
                     och = newch if newch >= 0 else ch
                     pc = port * 16 + och
                     stay = False
@@ -138,10 +131,9 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
             elif not skip:
                 if newch >= 0:
                     s = (s & 0xF0) | newch
-                # the wait from the last event written
                 dd = t - last
                 m = 0
-                dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
+                dd = max(dd, 0)  # a backward wait counts as 0, else the loop never ends
                 tmp = dd
                 while True:
                     m += 1
@@ -185,7 +177,7 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
                     nev[1] = 1
                 dd = t - last
                 m = 0
-                dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
+                dd = max(dd, 0)  # a backward wait counts as 0, else the loop never ends
                 tmp = dd
                 while True:
                     m += 1
@@ -200,9 +192,9 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
                 for i in range(start, q + ln):
                     out[w] = b[i]
                     w += 1
-                if mt == 0x51 or mt == 0x21:  # (tempo / port: plain text of the same length)
+                if mt == 0x51 or mt == 0x21:  # tempo (FF 51) and port (FF 21) become text (FF 01) of the same length
                     out[w - (q + ln - start)] = 0x01
-                wrote = -1  # (after a meta / SysEx the next channel event writes its status: any reader agrees)
+                wrote = -1  # after a meta / SysEx the next channel event writes its status byte
                 last = t
             q += ln
         else:
@@ -213,10 +205,8 @@ def piece_track(b, base, tick, run, t_pre, t_end, sk, cnt, vel, ontk, muted, new
 
 
 def held_ons(b, base, tick, run, t_stop, sk, muted, need, off, tk, vl, pos):
-    """(PLAN B1) b = a track's bytes from a checkpoint (as piece_track). Every note-on before t_stop that would be
-    copied (not hidden / muted / a key past 127) on a place with need[k] > 0 goes into that place's ring: tick + velocity
-    at tk / vl[off[k] + pos[k] % need[k]], pos[k] counting them all. So afterwards each place holds its NEWEST need[k]
-    note-ons (= the copies still sounding there: notes pair first in, first out). Returns 1 when the bytes break."""
+    """Each copied note-on before t_stop goes into its place's ring of the newest need[k] (tick, velocity); returns 1
+    when the bytes break."""
     n = len(b)
     p = 0
     si = 0
@@ -290,9 +280,8 @@ def held_ons(b, base, tick, run, t_stop, sk, muted, need, off, tk, vl, pos):
 
 
 def note_ons(b, base, tick, run, t_stop, sk, muted, want, out_t, out_q, out_v):
-    """(PLAN B3) b = a track's bytes from a checkpoint (as piece_track): every note-on before t_stop that would be
-    copied (not hidden / muted / a key past 127) on a place with want[k] != 0 -> out_t / out_q / out_v (tick, place,
-    velocity), in order. Returns how many (out holds len(b) // 3 + 1: an event takes 3 bytes at least)."""
+    """Note-ons before t_stop that the piece copies on places with want[k] != 0 -> out_t / out_q / out_v (tick, place,
+    velocity); returns how many."""
     n = len(b)
     p = 0
     si = 0
@@ -363,13 +352,13 @@ def note_ons(b, base, tick, run, t_stop, sk, muted, want, out_t, out_q, out_v):
 
 
 def held_head(tk, qs, vl, newch, last, out):
-    """(PLAN B1) The held copies as note-on events, each where it began: tk (ticks, in order), qs (channel x 256 +
-    key), vl (velocities); waits from `last`. Returns (bytes written, the last tick). out holds 13 bytes a copy."""
+    """Held copies as note-ons at their tick (waits from last); returns (bytes written, last tick). out needs 13 bytes a
+    copy."""
     w = 0
     for i in range(len(tk)):
         dd = tk[i] - last
         m = 0
-        dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
+        dd = max(dd, 0)  # a backward wait counts as 0, else the loop never ends
         tmp = dd
         while True:
             m += 1
@@ -389,9 +378,8 @@ def held_head(tk, qs, vl, newch, last, out):
 
 
 def runs_sort_fold(key, sig, cnt, n, tk, ts, tc, bits):
-    """(PLAN D2) Counted notes key / sig / cnt[:n] sorted by key (stable: same key keeps its order = the tracks'
-    order, as a synth merges them), then each run of the same key + sig back to back folded into one (counts added).
-    tk / ts / tc = scratch as long. bits = the keys' highest bit + 1. Returns how many are left (in key / sig / cnt)."""
+    """Sort counted notes (key, sig, cnt[:n]) by key, stable, then fold equal key + sig runs into one; bits = the key's
+    top bit + 1; returns the count left."""
     shift = 0
     in_main = True
     hist = np.zeros(16385, np.int64)
@@ -432,8 +420,8 @@ def runs_sort_fold(key, sig, cnt, n, tk, ts, tc, bits):
 
 
 def runs_merge(ak, asg, ac, na, bk, bsg, bc, nb, ok, osg, oc):
-    """(PLAN D2) Two sorted, folded run lists (runs_sort_fold) into ok / osg / oc: by key, a key's runs from a
-    (earlier tracks) before b's, folded where they meet. Returns how many."""
+    """Merge two sorted run lists into ok / osg / oc, folding equal runs; a's runs (earlier tracks) come first on a tie.
+    Returns the count."""
     i = 0
     j = 0
     m = 0
@@ -459,10 +447,8 @@ def runs_merge(ak, asg, ac, na, bk, bsg, bc, nb, ok, osg, oc):
 
 
 def order_ok(key, sig, cnt, n, bar_ch):
-    """(PLAN D2) Sorting put a tick's note-offs before its note-ons on each place (key's low bit, piece_track): the
-    same pairing as the tracks' order (first in, first out) when every off there ends a note begun BEFORE that tick,
-    i.e. a tick's offs <= the notes sounding just before it. Places on channels with a pedal / all-notes-off
-    (bar_ch bit 2) weren't moved. Returns False where that fails anywhere (the caller keeps the tracks' order)."""
+    """Sorting puts a tick's offs before its ons; True when each off still ends a note begun before its tick (bar_ch bit
+    2 places are not checked)."""
     sounding = np.zeros(1 << 15, np.int64)
     for i in range(n):
         k = key[i]
@@ -477,13 +463,10 @@ def order_ok(key, sig, cnt, n, bar_ch):
 
 
 def open_at(key, sig, cnt, n, lim, wlim, take):
-    """(Rendered ahead, carried notes) The counted notes key / sig / cnt[:n] (sorted: the order the piece's synth
-    pairs them in) before key lim (a tick << 16), paired as a synth pairs them (an off ends its place's OLDEST copy,
-    first in first out): take[:n] = the copies of each note-on still sounding at lim or ended from wlim on, and every
-    note-off from wlim on (whole). The same pairing again from just these: those ended from wlim on are the oldest
-    ones present when their offs come. Returns the rows taken."""
+    """key / sig / cnt[:n] sorted and paired first in, first out -> take[:n] = copies still sounding at lim, or ended
+    from wlim on, and offs from wlim on; returns rows taken."""
     opn = np.zeros(1 << 15, np.int64)
-    gone = np.zeros(1 << 15, np.int64)  # (copies ended before wlim: each place's oldest, left out)
+    gone = np.zeros(1 << 15, np.int64)  # copies ended before wlim: each place's oldest, not taken
     m = 0
     while m < n and key[m] < lim:
         m += 1
@@ -512,10 +495,9 @@ def open_at(key, sig, cnt, n, lim, wlim, take):
 
 
 def counted_track(key, sig, cnt, n, port, rel, out):
-    """(PLAN D2) The counted notes of one port (key / sig / cnt[:n], sorted: runs_sort_fold) as a track's events
-    from tick 0 = the piece's origin (a note's tick = (key >> 16) + rel): a run of 5 or more = the repeat mark
-    FF 7F 08 "SWn" key count, then the note once (our Merlin reads it as that many: kestrel-midi REPEAT_MARK);
-    fewer = written out. out holds n * 32 + 16. Returns (bytes written, the last tick written)."""
+    """One port's counted notes (key / sig / cnt[:n], sorted) from tick 0 (tick = key >> 16 + rel). A run of 5+ = repeat
+    mark FF 7F 08 'SWn' key count (Merlin's count), then the note once. out holds n * 32 + 16. Returns (bytes, last
+    tick)."""
     w = 0
     last = 0
     for i in range(n):
@@ -532,7 +514,7 @@ def counted_track(key, sig, cnt, n, port, rel, out):
         if c >= 5:
             times = 1
             m = 0
-            dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
+            dd = max(dd, 0)  # a backward wait counts as 0, else the loop never ends
             tmp = dd
             while True:
                 m += 1
@@ -545,9 +527,9 @@ def counted_track(key, sig, cnt, n, port, rel, out):
             out[w] = 0xFF
             out[w + 1] = 0x7F
             out[w + 2] = 8
-            out[w + 3] = 83  # S
-            out[w + 4] = 87  # W
-            out[w + 5] = 110  # n
+            out[w + 3] = 83
+            out[w + 4] = 87
+            out[w + 5] = 110
             out[w + 6] = note
             out[w + 7] = (c >> 24) & 255
             out[w + 8] = (c >> 16) & 255
@@ -557,7 +539,7 @@ def counted_track(key, sig, cnt, n, port, rel, out):
             dd = 0
         for r in range(times):
             m = 0
-            dd = max(dd, 0)  # (a wait going back = 0: else the loop below never ends)
+            dd = max(dd, 0)  # a backward wait counts as 0, else the loop never ends
             tmp = dd
             while True:
                 m += 1

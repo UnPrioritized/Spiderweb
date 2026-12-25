@@ -16,39 +16,35 @@ import numpy as np
 
 from files import midi_play, speed
 
-DENSE_MBS = 100  # MB of the file a song second past which a part is read ahead (2026-10-28: the live feeder falls
-# behind from ~100: Shinki's spam before its wall, 120-200, reached Kestrel in late lumps; was 200)
-PART_MB = 600  # MB of the file a part holds at most (cut there: the spam and the wall joined went past PART_MOST)
-DENSE_SHARE = 0.25  # of the free memory when it starts, the read-ahead keeps at most this (user 2026-10-28: "capped";
-# the densest parts first, the rest read live as before)
-JOIN_BEATS = 1.0  # dense stretches closer than this are one part
-EARLY_BEATS = 0.25  # each part starts this much before its first dense stretch
-PART_MOST = 1 << 26  # events a part may keep after collapsing (~1.2 GB): more = that part read live as before
-GROUP_TRACKS = 64  # one tick holding more than a reading window: its tracks read this many at a time
-SLICE = 1 << 22  # events collapsed at a time (room kept for this many more)
-PART_TICKS = 1 << 30  # ticks a part spans at most (its times are 32-bit from its start, Part.ts: huge-tick MIDIs,
-# 60 M BPM at PPQ 32767 = 2^31 ticks in 0.065 s)
-PLAN_BUCKETS = 1 << 22  # a song of more 1/16 beats: plan works by runs (_runs_plan), not one entry per 1/16 beat
-EXACT_RUN = 1 << 16  # (_runs_plan: a run of at most this many 1/16 beats is added up one at a time, as plan's way)
-SAVED_VER = 3  # (a saved read-ahead: how parts are read / collapsed changed = a new number, old ones read again)
-SAVED_END = ".dense.npz"  # (beside the saved index: <index name>.dense.npz)
-DECLINED_END = ".dense.no"  # (beside it: the user said No to keeping it)
-PART_ARRAYS = ("ts", "ms", "tr", "cp", "s0_q", "s0_n")  # (each part's, saved as <name><part number>)
-EVENT_BYTES = 9  # (ts int32 + ms uint32 + tr uint8 an event in memory, + cp's 2 or 4)
-BYTE_ROWS = ("ms", "cp")  # (saved as midi_saved.byte_rows, the head says so: older kept ones open as they are)
+DENSE_MBS = 100  # MB of file per song second above which a part is read ahead (2026-10-28: was 200; the live feeder
+# fell behind from ~100)
+PART_MB = 600  # MB of file a part holds at most; cut there
+DENSE_SHARE = 0.25  # share of free memory at start the read-ahead may keep (user 2026-10-28: capped; densest parts
+# first, the rest read live)
+JOIN_BEATS = 1.0  # dense stretches this close (beats) join into one part
+EARLY_BEATS = 0.25  # each part starts this many beats before its first dense stretch
+PART_MOST = 1 << 26  # events a part keeps after collapsing (~1.2 GB at most); more = read live
+GROUP_TRACKS = 64  # one tick holding more than a window: its tracks read this many at a time
+SLICE = 1 << 22  # events collapsed at a time
+PART_TICKS = 1 << 30  # ticks a part spans at most (its times are 32-bit from its start)
+PLAN_BUCKETS = 1 << 22  # 1/16 beats above which plan works by runs (_runs_plan): one entry per 1/16 beat would use too
+# much memory.
+EXACT_RUN = 1 << 16  # a run of at most this many 1/16 beats is added up one at a time, as plan does
+SAVED_VER = 3  # saved read-ahead format: a new number when parts are read or collapsed differently
+SAVED_END = ".dense.npz"  # file kept beside the saved index (<index name>.dense.npz)
+DECLINED_END = ".dense.no"  # marker beside the saved index: the user said No to keeping it
+PART_ARRAYS = ("ts", "ms", "tr", "cp", "s0_q", "s0_n")  # each part's arrays, saved as <name><part number>
+EVENT_BYTES = 9  # bytes per event in memory: ts + ms + tr, plus cp's 2 or 4
+BYTE_ROWS = ("ms", "cp")  # saved as byte rows; older kept files open as they are
 
 
 def stretches(lm, tmap):
-    """[(t0, t1)] ticks of the parts to read ahead (plan's)."""
+    """Ticks (t0, t1) of the parts to read ahead, as plan() gives them."""
     return plan(lm, tmap)[0]
 
 
 def plan(lm, tmap):
-    """([(t0, t1)] ticks of the parts to read ahead, [MB of file a song second each]): bytes of each track between
-    its checkpoints (64 KB apart) spread evenly over their ticks, summed per 1/16 beat, over DENSE_MBS a song
-    second; stretches closer than JOIN_BEATS joined, then cut so none holds more than PART_MB (nor PART_TICKS).
-    A song of more than PLAN_BUCKETS 1/16 beats (huge-tick MIDIs: 60 M BPM at PPQ 32767 = 2 billion in 2 minutes)
-    is worked out by RUNS of 1/16 beats where nothing changes (_runs_plan), never one entry per 1/16 beat."""
+    """lm, tmap -> ([(t0, t1)] ticks of the parts to read ahead, [MB of file a song second each])"""
     G = max(1, lm.ppq // 16)
     nb = lm.last_tick // G + 2
     pos, add = [], []
@@ -86,7 +82,7 @@ def plan(lm, tmap):
         start, used = a, 0.0
         for j in range(k1 - k0):
             if (cum[j] - used > PART_MB * 1e6 or (k0 + j + 1) * G - start > PART_TICKS) and (k0 + j) * G > start:
-                cut = (k0 + j) * G  # (cut before this 1/16 beat)
+                cut = (k0 + j) * G
                 parts.append((start, cut))
                 start, used = cut, cum[j - 1] if j else 0.0
         parts.append((start, b))
@@ -97,17 +93,13 @@ def plan(lm, tmap):
 
 
 def _runs_plan(lm, tmap, G, nb, pos, add):
-    """plan for a song of very many 1/16 beats: the bytes a 1/16 beat change only where a track's checkpoint stretch
-    starts / ends, and a 1/16 beat's length only where the tempo changes, so the song is cut into RUNS where both
-    stay the same (each run's value = the per-1/16-beat sum plan's way gives there, added in the same order); a run
-    is dense or not as a whole, and parts are cut inside runs by arithmetic. Same parts as plan's 1/16-beat way
-    (dev/tests/dense_plan_runs: tiny float differences at the exact limit aside)."""
+    """plan() for songs of very many 1/16 beats: same parts, worked out by runs where nothing changes"""
     tc = np.asarray(tmap.ticks, np.int64) // G
     u = np.unique(np.concatenate(pos + [np.array([0, nb], np.int64), np.clip(tc, 0, nb), np.clip(tc + 1, 0, nb)]))
     at = np.zeros(len(u), np.float64)
     for p, v in zip(pos, add):
         np.add.at(at, np.searchsorted(u, p), v)
-    val = np.cumsum(at)[:-1]  # (run r = 1/16 beats u[r] .. u[r + 1] - 1, each holding val[r] bytes)
+    val = np.cumsum(at)[:-1]  # run r spans 1/16 beats u[r] .. u[r + 1] - 1
     lo, hi = u[:-1], u[1:]
     dur = np.array([tmap.sec((int(k) + 1) * G) - tmap.sec(int(k) * G) for k in lo.tolist()])
     over = val / np.maximum(dur, 1e-9) > DENSE_MBS * 1e6
@@ -122,7 +114,7 @@ def _runs_plan(lm, tmap, G, nb, pos, add):
     most = PART_MB * 1e6
 
     def runs_in(k0, k1):
-        """(first, end, value) of each run's piece inside 1/16 beats k0 .. k1 - 1."""
+        """Pieces (first, end, value) of the runs inside 1/16 beats k0 .. k1 - 1."""
         r = int(np.searchsorted(u, k0, "right")) - 1
         while r < len(lo) and lo[r] < k1:
             yield max(k0, int(lo[r])), min(k1, int(hi[r])), float(val[r])
@@ -131,9 +123,9 @@ def _runs_plan(lm, tmap, G, nb, pos, add):
     for a, b in out:
         a = max(0, a - early)
         k0, k1 = a // G, max(a // G + 1, b // G)
-        start, used, cum = a, 0.0, 0.0  # (cum = bytes before the run piece being looked at, from k0)
+        start, used, cum = a, 0.0, 0.0  # cum: bytes before the run piece being looked at, from k0
         for s, e, v in runs_in(k0, k1):
-            if e - s <= EXACT_RUN:  # (added up one 1/16 beat at a time as plan's way does: the same cuts)
+            if e - s <= EXACT_RUN:  # short runs: one 1/16 beat at a time, as plan does (same cuts)
                 c = np.cumsum(np.concatenate([[cum], np.full(e - s, v)]))[1:]
                 ks = np.arange(s, e, dtype=np.int64)
                 while True:
@@ -146,8 +138,8 @@ def _runs_plan(lm, tmap, G, nb, pos, add):
                 cum = float(c[-1])
                 continue
             while True:
-                jt = (start + PART_TICKS) // G  # (first 1/16 beat ending past PART_TICKS from start)
-                jb = s + int((most + used - cum) // v) if v > 0 else e  # (first one taking the bytes past PART_MB)
+                jt = (start + PART_TICKS) // G  # first 1/16 beat ending past PART_TICKS from start
+                jb = s + int((most + used - cum) // v) if v > 0 else e  # first 1/16 beat taking the bytes past PART_MB
                 j = max(min(jt, jb), start // G + 1, s)
                 if j >= e:
                     break
@@ -164,16 +156,14 @@ def _runs_plan(lm, tmap, G, nb, pos, add):
 
 
 def key_of(lm):
-    """What a read-ahead depends on besides the file."""
+    """lm -> what a read-ahead depends on besides the file."""
     return (lm.hide_ver, lm.gone, None if lm.rechannel is None else tuple(lm.rechannel),
             None if lm.port_moved is None else tuple(lm.port_moved))
 
 
 class Part:
-    """One part read ahead: ticks t0..t1; ts (int32, from t0), ms (message, port in the top byte), tr (the note
-    budget's channel + port % 16, uint8), cp (copies, uint16 when all fit else uint32: narrow_cp) as condense made
-    them, every note-off kept (the feeder's line leaves out
-    the ones of notes it left out); s0_q / s0_n = the file's notes sounding at t0 (their offs are in it)."""
+    """One part read ahead, ticks t0..t1: its events (ts from t0, ms, tr, cp copy counts), all note-offs kept, and the
+    notes sounding at t0 (s0_q, s0_n)."""
 
     def __init__(self, t0, t1, ts, ms, tr, cp, s0=None, s0_q=None, s0_n=None):
         self.t0, self.t1 = t0, t1
@@ -182,13 +172,12 @@ class Part:
         self.s0_n = s0[self.s0_q] if s0 is not None else s0_n
 
     def unheard(self, tick):
-        """Notes sounding at tick inside the part (SKIP places): the file's from before t0 still on, then its own
-        (copies counted). Playing starts at tick: these offs are left out (hunt 2026-10-27: counting only its own,
-        the earlier notes' offs came through and ended other notes early)."""
+        """Notes sounding at tick: the file's from before t0 and the part's own; their offs are left out when play
+        starts there (else the earlier notes' offs end other notes early)."""
         from files.play_loaded import SKIP
         skip = np.zeros(SKIP, np.int64)
         skip[self.s0_q] = self.s0_n
-        line = midi_play.Line(midi_play.OPEN + 1)  # (dry: every note left out, a key's runs one node)
+        line = midi_play.Line(midi_play.OPEN + 1)  # dry run: every note left out
         line.add(skip)
         i = int(np.searchsorted(self.ts, tick - self.t0, "left"))
         if i:
@@ -200,13 +189,12 @@ class Part:
 
 
 def narrow_tr(tr):
-    """A part's voice groups (channel + port % 16 < 256) in 1 byte (2026-11-25: Shinki's read-ahead 431 -> 216 MB)."""
+    """A part's voice groups (channel + port % 16 < 256) as 1 byte each."""
     return tr.astype(np.uint8)
 
 
 def narrow_cp(cp):
-    """A part's copy counts in 2 bytes when every one fits (Shinki's most: 36,806), else 4 as made: nothing is split,
-    so stamp_pre sends the very same events (2026-11-25: 863 -> 431 MB)."""
+    """A part's copy counts as 2 bytes when all fit, else 4: nothing split, so the same events reach stamp_pre."""
     return cp.astype(np.uint16) if not len(cp) or int(cp.max()) <= 0xFFFF else cp.astype(np.uint32)
 
 
@@ -221,19 +209,18 @@ def _condense():
 
 
 class Dense:
-    """The read-ahead of one loaded MIDI's dense parts, on its own thread; `parts` grows in song order as each is
-    done (read by the player's reader: whole parts only, never one half made)."""
+    """A loaded MIDI's read-ahead, on its own thread; `parts` grows in song order, whole parts only."""
 
     def __init__(self, lm, tmap):
         self.lm, self.key = lm, key_of(lm)
         self.todo, self.rates = plan(lm, tmap)
         self.parts = []
-        self.failed = 0  # (parts left to be read live: too many events kept, reading failed, or over the memory cap)
-        self.capped = 0  # (... of them over the memory cap)
+        self.failed = 0  # parts left to read live: too many events, a failed read, or over the memory cap
+        self.capped = 0  # of those, the ones over the memory cap
         self.error = None
-        self.unsaved = False  # (all read, not kept on disk yet, may be offered: the user is asked first)
-        self.took = 0.0  # (seconds the reading took)
-        self.stale = False  # (read here, not from a kept one: a kept file beside the index is out of date)
+        self.unsaved = False  # all read, not yet kept on disk; the user is asked first
+        self.took = 0.0
+        self.stale = False  # read here, not kept: a kept file beside the index is out of date
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True, name="kestrel-dense")
         self.thread.start()
@@ -245,14 +232,14 @@ class Dense:
         self._stop.set()
 
     def part_at(self, tick):
-        """The part read ahead holding tick, else None."""
+        """Part read ahead holding tick, else None."""
         for p in tuple(self.parts):
             if p.t0 <= tick < p.t1:
                 return p
         return None
 
     def start_in(self, t0, t1):
-        """The first part read ahead starting after t0, before t1 (a reading window stops there), else None."""
+        """Start of the first part read ahead between t0 and t1 (a reading window stops there), else None."""
         for p in tuple(self.parts):
             if t0 < p.t0 < t1:
                 return p.t0
@@ -264,11 +251,11 @@ class Dense:
         lm = self.lm
         began = time.perf_counter()
         saved = _load(lm, self.todo)
-        if saved is not None:  # (read ahead on an earlier day, kept beside the MIDI's saved index)
+        if saved is not None:  # kept from an earlier session, beside the saved index
             self.failed = saved[1]
             self.parts = saved[0]
             return
-        self.stale = True  # (one kept beside it, if any, can't be used: may_keep offers it again)
+        self.stale = True  # a kept file beside it can't be used: may_keep offers it again
         rd = LoadedPlayer(lm, None, None, None, "kestrel")
         path = lm.path if lm.mode != "memory" else None
         try:
@@ -279,9 +266,9 @@ class Dense:
             rd._table()
             from files.system import free_memory
             free = free_memory()
-            cap = DENSE_SHARE * free if free else float("inf")  # (not known: no cap, as before)
+            cap = DENSE_SHARE * free if free else float("inf")  # free memory unknown: no cap
             used = 0
-            # the densest first (the wall before the spam leading to it): the memory cap leaves the lighter ones live
+            # densest first, so the memory cap leaves the lighter parts live
             for k in sorted(range(len(self.todo)), key=lambda k: -self.rates[k]):
                 t0, t1 = self.todo[k]
                 if self._stop.is_set():
@@ -295,12 +282,12 @@ class Dense:
                     self.failed += 1
                 else:
                     used += sum(a.nbytes for a in (part.ts, part.ms, part.tr, part.cp))
-                    # (in song order; a whole new list: the player's reader never sees one half made)
+                    # song order; a whole new list, so the reader never sees a half-made one
                     self.parts = sorted(self.parts + [part], key=lambda p: p.t0)
-            # (kept on disk only when the user says so: App.ask_keep_ahead; it wrote 3 GB unasked, user 2026-10-28)
+            # kept on disk only if the user says so (App.ask_keep_ahead; user 2026-10-28: it wrote 3 GB unasked)
             self.took = time.perf_counter() - began
             self.unsaved = not self._stop.is_set() and may_keep(self)
-        except Exception as e:  # (a file gone / changed: the parts not done are read live as before)
+        except Exception as e:  # file gone or changed: the parts not done are read live
             self.error = e
             from files.errors import write_log
             import sys
@@ -312,10 +299,10 @@ class Dense:
                 sc.close()
 
     def _part(self, rd, t0, t1, most):
-        """One part read and collapsed (None: stopped, or too much kept)."""
+        """One part read and collapsed; None if stopped or too much kept."""
         from files.play_loaded import SKIP
         condense = _condense()
-        s0, _ = rd._place(t0)  # (the notes sounding at t0: only for a play starting inside the part, unheard)
+        s0, _ = rd._place(t0)  # notes sounding at t0 (for a play starting inside the part)
         last_on = np.full(SKIP, -1, np.int64)
         counts = np.array([0, 0, 0, -1], np.int64)
         tab = (np.zeros(midi_play.COPY_TABLE, np.uint32), np.zeros(midi_play.COPY_TABLE, np.int64),
@@ -337,7 +324,7 @@ class Dense:
             return True
 
         def take(ts, ms, ks):
-            """Events collapsed into out, a slice at a time (a wall's read is far bigger than what it leaves)."""
+            """Collapse events into out, a slice at a time (a read can be far bigger than what it keeps)."""
             nonlocal n
             for s in range(0, len(ts), SLICE):
                 z = min(SLICE, len(ts) - s)
@@ -357,8 +344,8 @@ class Dense:
                 if w1 - w0 > 1:
                     span = max(1, (w1 - w0) // 4)
                     continue
-                # one tick holding more than a window: its tracks a group at a time, each group's events in track
-                # order, all collapsed into the same table (counts[3] keeps the tick)
+                # one tick bigger than a window: its tracks a group at a time, all into the same table (counts[3] keeps
+                # the tick)
                 for lo in range(0, len(todo), GROUP_TRACKS):
                     if self._stop.is_set():
                         return None
@@ -370,7 +357,7 @@ class Dense:
             ts, ms, ks, arrays = rd._sorted(got, w0, w1)
             if not take(ts, ms, ks):
                 return None
-            rd._pool[:] = [arrays]  # (the next window sorts into the same arrays)
+            rd._pool[:] = [arrays]  # the next window sorts into the same arrays
             span = w1 - w0
             if len(ts) > 2 * 4_000_000:
                 span = max(1, span // 2)
@@ -382,19 +369,18 @@ class Dense:
 
 
 def saved_file(index):
-    """The saved read-ahead kept beside a MIDI's saved index file (user 2026-10-27: read once per MIDI, not once
-    each time it's loaded; Shinki ~57 s, ~290 MB compressed)."""
+    """The saved read-ahead beside a MIDI's saved index (user 2026-10-27: read once per MIDI, not on each load)."""
     return index[:-4] + SAVED_END
 
 
 def declined_file(index):
-    """Beside a saved index: the user said No to keeping its read-ahead (never asked again for it)."""
+    """Marker beside a saved index: the user said No to keeping its read-ahead; not asked again."""
     return index[:-4] + DECLINED_END
 
 
 def keepable(d):
-    """d is all read, holds parts, none left out for the memory cap (kept, those would never be read ahead again
-    while it's used: hunt 2026-11-25) and lm is still as loaded."""
+    """True when d is all read with parts, none left out for the memory cap (else those would never be read ahead again
+    while kept), and lm as loaded."""
     try:
         return (d is not None and d.done() and d.error is None and bool(d.parts) and not getattr(d, "capped", 0)
                 and _as_loaded(d.lm) and d.key == key_of(d.lm))
@@ -403,14 +389,14 @@ def keepable(d):
 
 
 def may_keep(d):
-    """d (all read) may be offered for keeping: lm as loaded with a saved index, none kept yet, not declined."""
+    """True when d (all read) may be offered for keeping: lm as loaded, a saved index, none kept yet, not declined."""
     lm = d.lm
     try:
         from files import midi_saved
         if not keepable(d) or not midi_saved.has_index(lm.mf):
             return False
         index = midi_saved.index_file(lm.mf.path, lm.mf.size)
-        # (one kept that couldn't be used, an older format: offered again, kept over it, hunt 2026-10-28)
+        # a kept file that couldn't be used (older format) is offered again and kept over
         kept = os.path.exists(saved_file(index)) and not getattr(d, "stale", False)
         return not kept and not os.path.exists(declined_file(index))
     except Exception:
@@ -418,7 +404,7 @@ def may_keep(d):
 
 
 def decline(d):
-    """No to keeping d's read-ahead: not asked again for this MIDI's saved index."""
+    """Records No to keeping d's read-ahead for this MIDI's saved index: not asked again."""
     d.unsaved = False
     try:
         from files import midi_saved
@@ -429,9 +415,8 @@ def decline(d):
 
 
 def _as_loaded(lm):
-    """Nothing hidden, removed or put on other channels / ports since loading (only then is a read-ahead saved /
-    used). Every key_of part past the first two = None as loaded (2026-11-25: port_moved joined key_of, this still
-    wanted 3 parts, so no read-ahead was kept or used since 10-30)."""
+    """True when lm is as loaded: nothing hidden, removed or moved to other channels / ports (only then is a read-ahead
+    saved or used)."""
     k = key_of(lm)
     return lm.mode == "file" and k[0] == 0 and not k[1] and all(x is None for x in k[2:])
 
@@ -444,10 +429,8 @@ def _saved_head(lm):
 
 
 def kept_bytes(lm):
-    """About the bytes Save Index also writes for lm's read-ahead (all read, as loaded), compressed, else 0 (hunt
-    2026-10-28: the question showed the index alone; Shinki's ~3 GB is ~290 MB compressed, user 2026-11-25: "about"
-    that, guessed from a sample, worked out once per set of parts). 0 = Save Index writes none: not keepable, or
-    the user said not to keep this MIDI's (hunt 2026-11-25: Save Index wrote it anyway)."""
+    """Compressed bytes Save Index writes for lm's read-ahead, guessed from a sample (user 2026-11-25: shown as
+    "about"); 0 when none is written (not keepable, or declined)."""
     d = getattr(lm, "dense", None)
     if not keepable(d):
         return 0
@@ -467,8 +450,8 @@ def kept_bytes(lm):
 
 
 def leftovers(folder):
-    """Half-written read-aheads (Spiderweb closed while keeping one, up to 3 GB, hidden from Settings' list) deleted,
-    not ones being written now (hunt 2026-10-28)."""
+    """Deletes half-written read-aheads in folder, left by a close during saving (hidden from Settings), not ones being
+    written now."""
     try:
         names = [n for n in os.listdir(folder) if n.endswith(SAVED_END + ".tmp")]
     except OSError:
@@ -482,12 +465,11 @@ def leftovers(folder):
                 pass
 
 
-SAVING = set()  # (temp files being written now: never deleted as leftovers)
+SAVING = set()  # temp files being written now; never deleted as leftovers
 
 
 def save(d):
-    """Keeps d (all read) beside lm's saved index, when it has one and lm is as loaded. The bytes written when kept,
-    else False; quiet when it can't (errors.log)."""
+    """Keeps d beside lm's saved index; returns the bytes written, else False (errors go to errors.log)."""
     lm = d.lm
     try:
         from files import midi_saved
@@ -496,27 +478,26 @@ def save(d):
         ps = d.parts
         head = dict(_saved_head(lm), todo=[list(map(int, t)) for t in d.todo], failed=d.failed,
                     parts=[[int(p.t0), int(p.t1), len(p.ts), len(p.s0_q)] for p in ps],
-                    rows={k: [str(getattr(p, k).dtype) for p in ps] for k in BYTE_ROWS})  # (each part's own: cp
-        # 2 or 4 bytes, narrow_cp)
+                    rows={k: [str(getattr(p, k).dtype) for p in ps] for k in BYTE_ROWS})  # each part's own dtypes (cp 2
+        # or 4 bytes)
         arrays = [("head", lambda: np.frombuffer(json.dumps(head).encode("utf-8"), np.uint8))]
-        for i, p in enumerate(ps):  # (each part's own arrays: never all of them joined into one more copy; byte
-            # rows made one array at a time while writing: all at once = 1.7 GB more for Shinki)
+        for i, p in enumerate(ps):  # each part's arrays and byte rows one at a time; all at once would need another
+            # copy of the read-ahead
             for k in PART_ARRAYS:
                 arrays.append((f"{k}{i}", (lambda a=getattr(p, k): midi_saved.byte_rows(a)) if k in BYTE_ROWS
                                else (lambda a=getattr(p, k): a)))
-        # straight into a file beside it, then put in place (safefile's way): built in memory first, a 3 GB
-        # read-ahead took two more copies and the PC ran out of memory (2026-10-28)
+        # straight to a temp file beside it, then put in place (safefile's way); in memory it ran the PC out of memory
         index = midi_saved.index_file(lm.mf.path, lm.mf.size)
         path = saved_file(index)
         tmp = path + ".tmp"
         SAVING.add(tmp)
         try:
-            with open(tmp, "wb") as f:  # (compressed on half the cores, user 2026-11-25: Shinki 3 GB -> ~180 MB)
+            with open(tmp, "wb") as f:  # compressed on half the cores (user 2026-11-25)
                 midi_saved.write_npz(f, arrays)
                 f.flush()
                 os.fsync(f.fileno())
                 size = f.tell()
-            if not os.path.exists(index):  # (its index deleted meanwhile: kept, it was a hidden 3 GB, hunt 10-28)
+            if not os.path.exists(index):  # index deleted meanwhile: not kept (it would be a hidden 3 GB file)
                 os.remove(tmp)
                 return False
             os.replace(tmp, path)
@@ -529,7 +510,7 @@ def save(d):
         finally:
             SAVING.discard(tmp)
         return size
-    except Exception:  # (disk full, the folder gone: read again next time)
+    except Exception:  # disk full or folder gone: read again next time
         import sys
         from files.errors import write_log
         write_log(*sys.exc_info(), "(Kestrel: saving a read-ahead)")
@@ -537,7 +518,7 @@ def save(d):
 
 
 def _load(lm, todo):
-    """(parts, failed) saved for lm as it is now (its parts `todo`), else None."""
+    """(parts, failed) of the saved read-ahead for lm and todo, else None."""
     if not _as_loaded(lm):
         return None
     from files import midi_saved
@@ -547,11 +528,10 @@ def _load(lm, todo):
             if {k: head.get(k) for k in ("ver", "size", "mtime", "layout", "rules")} != \
                     json.loads(json.dumps(_saved_head(lm))) or head.get("todo") != [list(map(int, t)) for t in todo]:
                 return None
-            # (byte rows since 2026-11-25, one type for all parts at first, then each part's own; older kept ones =
-            # plain arrays)
+            # row types: one dtype for all parts (old files) or one per part
             rows = {k: v if isinstance(v, list) else [v] * len(head["parts"]) for k, v in head.get("rows", {}).items()}
             from files.system import free_memory
-            free = free_memory()  # (the same cap as reading it: over it = read again, densest first, hunt 11-25)
+            free = free_memory()  # same cap as reading: over it, read again, densest first
             cps = [np.dtype(t).itemsize for t in rows["cp"]] if "cp" in rows else [4] * len(head["parts"])
             if free and sum(int(p[2]) * (EVENT_BYTES + c) for p, c in zip(head["parts"], cps)) > DENSE_SHARE * free:
                 return None
@@ -561,18 +541,16 @@ def _load(lm, todo):
                      z[f"{key}{i}"] for key in PART_ARRAYS}
                 if any(len(a[key]) != n for key in ("ts", "ms", "tr", "cp")) or len(a["s0_q"]) != k:
                     return None
-                tr = a["tr"] if a["tr"].dtype == np.uint8 else narrow_tr(a["tr"])  # (kept before 2026-11-25)
+                tr = a["tr"] if a["tr"].dtype == np.uint8 else narrow_tr(a["tr"])  # older kept files: narrow them now
                 cp = a["cp"] if a["cp"].dtype == np.uint16 else narrow_cp(a["cp"])
                 parts.append(Part(t0, t1, a["ts"], a["ms"], tr, cp, s0_q=a["s0_q"], s0_n=a["s0_n"]))
-    except Exception:  # (none, or damaged: read again)
+    except Exception:  # none or damaged: read again
         return None
     return parts, head["failed"]
 
 
 def ensure(lm):
-    """lm's read-ahead (started now if it has none, or its hidden notes / tracks / channels changed since; taken
-    from beside its saved index when kept there). The parts are found by the file's own tempo (Conductor changes
-    move them a little: still the densest bytes)."""
+    """lm's read-ahead: the kept one, or a new one started when missing or stale."""
     d = lm.dense
     if d is not None and d.key == key_of(lm) and (d.error is None or not d.done()):
         return d

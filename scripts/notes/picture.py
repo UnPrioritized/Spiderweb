@@ -16,27 +16,27 @@ import numpy as np
 
 from files import speed
 
-MOST_SAMPLES = 20_000_000  # a turned picture's key rows x time steps at most (coarser steps past it)
-MAX_SIDE = 2400  # bigger pictures are averaged down first (memory; detail past the note grid is lost anyway)
+MOST_SAMPLES = 20_000_000  # cap on key rows x steps; past it the steps get coarser
+MAX_SIDE = 2400  # bigger pictures are averaged down first (memory)
 
-SUGGESTED = {  # the "Back to suggested" values (user: only a suggestion; every one is a slider)
-    "keys": 128, "steps": 8,  # (steps: the most detail, user)
+SUGGESTED = {  # Back to suggested: every value is a slider (user)
+    "keys": 128, "steps": 8,  # steps: the most detail (user)
     "view": "fall", "colours": 15, "focus": 1.0, "blend": "spread", "strength": 1.0,
     "keep": 0.6, "sharpen": 0.0, "brightness": 0.0, "contrast": 0.0, "saturation": 0.0,
-    "empty": True,  # see-through parts make no notes (False: they keep the colour under them)
+    "empty": True,  # see-through parts make no notes (False: keep the colour under them)
     "step": 1 / 48,  # one grid step, in beats
-    "look": "flat", "outline": 1, "shade": True, "join": True,  # how a player draws it (join also makes the notes)
-    # the player's window and how many keys it shows: its outline px look thicker / thinner in the preview (user)
+    "look": "flat", "outline": 1, "shade": True, "join": True,  # join also makes the notes
+    # player window size and keys shown; outline px look thicker / thinner in the preview (user)
     "player_w": 1920, "player_h": 1080, "player_keys": 128,
-    "by": "channel", "fmt": "",  # the colour list: {n} = channel number / order; the format's name ("" = first)
-    "use10": False,  # colour 10 on channel 10 (16 colours; pictures only, shapes never use it; user)
+    "by": "channel", "fmt": "",  # {n} = channel number or order; the format's name (empty = first)
+    "use10": False,  # colour 10 on channel 10; pictures only (user)
 }
 
 
 # ------------------------------------------------------------------ reading a picture
 
 def fingerprint(path):
-    """A short code from the file's bytes (changes if any pixel changes; copying the file keeps it)."""
+    """File path -> SHA-1 hex digest of its bytes (same for a copy)."""
     h = hashlib.sha1()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
@@ -45,24 +45,22 @@ def fingerprint(path):
 
 
 class Picture:
-    """lin: rows x cols x 3 float32 linear-light colours; alpha: rows x cols float32 0..1 (None = no see-through
-    parts); size: the file's own (width, height); path, sig: file and fingerprint."""
+    """Picture: lin (linear colours), alpha (0..1, None = none), size (the file's width, height), path, sig."""
 
     def __init__(self, lin, alpha, size, path=None, sig=None):
         self.lin, self.alpha, self.size, self.path, self.sig = lin, alpha, size, path, sig
 
     @property
     def aspect(self):
-        """width / height of the picture as made."""
         return self.size[0] / self.size[1]
 
 
 def _ppm_pixels(data):
-    """Raw P6 bytes (Tk 9) or base64 text of them (Tk 8.6) -> rows x cols x 3 uint8."""
+    """Tk's P6 image bytes (or base64 text, Tk 8.6) -> rows x cols x 3 uint8."""
     if isinstance(data, str):
         data = base64.b64decode(data)
     parts, pos = [], 0
-    while len(parts) < 4:  # magic, width, height, maxval (comments not written by Tk)
+    while len(parts) < 4:  # magic, width, height, maxval; Tk writes no # comments
         while data[pos:pos + 1].isspace():
             pos += 1
         end = pos
@@ -76,8 +74,7 @@ def _ppm_pixels(data):
 
 
 def readable(path):
-    """Can load() read this kind of picture file here? Without Pillow only PNG and GIF (a file that can't be opened
-    at all counts as readable: load() tells why)."""
+    """Can load() read this file here? Without Pillow only PNG / GIF; unopenable files count as readable."""
     if speed.pillow():
         return True
     try:
@@ -89,7 +86,7 @@ def readable(path):
 
 
 def _has_alpha(path):
-    """PNG with an alpha channel or a tRNS chunk, or a GIF (may have a see-through colour)."""
+    """file has see-through pixels: PNG with alpha or tRNS, or a GIF"""
     try:
         with open(path, "rb") as f:
             head = f.read(1 << 16)
@@ -101,19 +98,17 @@ def _has_alpha(path):
 
 
 def file_patterns():
-    """The picture files load() reads, for a file picker: Pillow's kinds when it's there, else Tk's own."""
+    """file-picker patterns for what load() reads (Pillow's kinds, else Tk's)"""
     if speed.pillow():
         return "*.png *.jpg *.jpeg *.gif *.webp *.bmp *.tif *.tiff"
     return "*.png *.gif"
 
 
 def load(path, tk_root):
-    """Reads the picture file -> Picture. With Pillow: PNG, JPG, GIF, WebP, BMP, TIFF... (photos turned the way
-    they're shown); without: PNG / GIF through Tk. Raises tk.TclError / OSError / ValueError if it can't be read."""
+    """Picture file path -> Picture; raises tk.TclError / OSError / ValueError if unreadable."""
     rgb, alpha = pixels(path, tk_root)
     h, w = rgb.shape[:2]
-    # a side longer than MAX_SIDE: blocks of k x k pixels averaged, a side thinner than k not more than it has (a
-    # 1-pixel-wide strip stays 1 wide); the picture keeps its own shape through its size
+    # k x k blocks; a thin side stays as it is (a 1-pixel strip stays 1 wide)
     k = max(1, -(-max(w, h) // MAX_SIDE))
     ky, kx = min(k, h), min(k, w)
     lin = _shrink(rgb, ky, kx, to_lin(np.arange(256) / 255).astype(np.float32))
@@ -123,8 +118,7 @@ def load(path, tk_root):
 
 
 def pixels(path, tk_root):
-    """(rows x cols x 3 uint8, alpha 0..1 or None) of a picture file: read by Pillow when it's there, else by Tk
-    (PNG / GIF only). Raises tk.TclError / OSError / ValueError if it can't be read."""
+    """Picture file -> (rows x cols x 3 uint8, alpha 0..1 or None); raises on unreadable files."""
     if speed.pillow():
         return _pillow_pixels(path)
     import tkinter as tk
@@ -138,8 +132,7 @@ def pixels(path, tk_root):
 
 
 def _box_weights(n, m):
-    """m x n matrix averaging n pixels into m (each new pixel = the old ones under it, parts of pixels counted by
-    how much of them it covers)."""
+    """m x n averaging matrix; partly covered pixels count by their share"""
     edges = np.arange(m + 1) * (n / m)
     lo, hi = edges[:-1, None], edges[1:, None]
     i = np.arange(n)[None, :]
@@ -148,8 +141,8 @@ def _box_weights(n, m):
 
 
 def resized(rgb, alpha, w, h, under):
-    """The picture made w x h (smaller: averaged in linear light, so thin lines stay even), see-through parts laid
-    on the colour under (r, g, b 0..255) -> rows x cols x 3 uint8."""
+    """rgb + alpha (arrays) -> h x w x 3 uint8, averaged in linear light; see-through parts show the colour under (r, g,
+    b 0..255)."""
     lin = to_lin(rgb.astype(np.float32) / 255)
     if alpha is not None:
         a = alpha[..., None].astype(np.float32)
@@ -160,11 +153,10 @@ def resized(rgb, alpha, w, h, under):
 
 
 def _shrink(a, ky, kx, lut=None):
-    """rows x cols (x 3) -> float32 averages of ky x kx blocks (edge rows / columns that don't fill a block are
-    cut), a strip at a time (a big photo turned into floats all at once took GBs). lut: uint8 -> linear light first."""
+    """ky x kx block averages (edge leftovers cut); a strip at a time (memory); lut: uint8 -> linear light first"""
     h, w = a.shape[0] // ky * ky, a.shape[1] // kx * kx
     out = np.empty((h // ky, w // kx) + a.shape[2:], np.float32)
-    band = max(1, (1 << 22) // (w * ky))  # (rows made at once: about 4 M values)
+    band = max(1, (1 << 22) // (w * ky))  # rows made at once: about 4 M values
     for r in range(0, h // ky, band):
         part = a[r * ky:(r + band) * ky, :w]
         part = lut[part] if lut is not None else part.astype(np.float32)
@@ -173,34 +165,33 @@ def _shrink(a, ky, kx, lut=None):
 
 
 def _pillow_pixels(path):
-    """(rows x cols x 3 uint8, alpha 0..1 or None) of the picture's first frame, read by Pillow. 16-bit greys
-    keep their top 8 bits (as Tk does)."""
+    """First frame -> (rows x cols x 3 uint8, alpha 0..1 or None); 16-bit greys keep their top 8 bits."""
     from PIL import Image, ImageOps
     try:
         with Image.open(path) as im:
             kind = im.format
-            im = ImageOps.exif_transpose(im)  # (a photo taken sideways: turned the way it's shown)
-            if im.mode.startswith("I") or im.mode == "F":  # (16-bit / 32-bit greys)
+            im = ImageOps.exif_transpose(im)  # turn photos the way they're shown
+            if im.mode.startswith("I") or im.mode == "F":
                 raw = np.asarray(im)
                 g = raw.astype(np.float64)
                 g = np.clip(g // 256 if g.max() > 255 else g, 0, 255).astype(np.uint8)
                 alpha, see = None, im.info.get("transparency")
-                if isinstance(see, int) and (raw == see).any():  # (one grey that's see-through)
+                if isinstance(see, int) and (raw == see).any():  # the transparency is one grey value
                     alpha = (raw != see).astype(np.float32)
                 return np.repeat(g[..., None], 3, axis=2), alpha
             if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
                 a = np.array(im.convert("RGBA"))
                 alpha = a[..., 3].astype(np.float32) / 255
-                if kind == "GIF":  # (a GIF's see-through colour: black under it, as Tk gave)
+                if kind == "GIF":  # GIF see-through colour becomes black (as Tk gave)
                     a[a[..., 3] == 0, :3] = 0
                 return np.ascontiguousarray(a[..., :3]), (alpha if alpha.min() < 1 else None)
             return np.asarray(im.convert("RGB")), None
-    except Image.DecompressionBombError as e:  # (far too big: Pillow refuses it)
+    except Image.DecompressionBombError as e:  # too big for Pillow: an OSError
         raise OSError(str(e))
 
 
 def _alpha(img, tk_root, w, h):
-    """How see-through each pixel is, 0..1 (Tk 9: one call; Tk 8.6: pixel by pixel on a smaller copy)."""
+    """Per-pixel see-through 0..1 (Tk 8.6: on a smaller copy, pixel by pixel)."""
     import tkinter as tk
     try:
         rows = tk_root.tk.call(img, "data", "-format", "default -colorformat argb")
@@ -247,7 +238,7 @@ _M2 = np.array([[0.2104542553, 0.7936177850, -0.0040720468], [1.9779984951, -2.4
 
 
 def oklab(lin):
-    """linear light -> OKLab (distances there are close to how different two colours look)."""
+    """linear light -> OKLab (distances match how different colours look)."""
     return np.cbrt(np.clip(lin, 0, None) @ _M1.T) @ _M2.T
 
 
@@ -273,8 +264,7 @@ def blur(a, r):
 # ------------------------------------------------------------------ the note grid
 
 def grid_size(pic, keys, steps, view):
-    """(rows, cols) of the grid: keys across a falling picture's width / up a piano roll picture's height, and
-    `steps` grid steps per key the other way (keeping the picture's shape)."""
+    """(rows, cols) for keys and steps; keeps the picture's shape."""
     if view == "roll":
         return keys, max(1, round(keys * pic.aspect)) * steps
     return max(1, round(keys / pic.aspect)) * steps, keys
@@ -285,8 +275,7 @@ def _edges(n, m):
 
 
 def cells(pic, rows, cols):
-    """Box-average the picture down to rows x cols -> (linear colours, alpha or None). A grid finer than the
-    picture repeats its pixels."""
+    """Picture -> rows x cols (linear colours, alpha or None); a finer grid repeats pixels."""
     a = pic.lin
     if rows > a.shape[0] or cols > a.shape[1]:
         ys = np.minimum((np.arange(rows) + 0.5) * a.shape[0] / rows, a.shape[0] - 1).astype(int)
@@ -303,8 +292,7 @@ def cells(pic, rows, cols):
 
 
 def adjust(cl, brightness=0.0, contrast=0.0, saturation=0.0, sharpen=0.0):
-    """Picture adjustments before colours are picked (all 0 = unchanged). brightness / contrast / saturation
-    -1..1 (done in sRGB, like image editors), sharpen 0..1."""
+    """Brightness / contrast / saturation -1..1 (in sRGB, like image editors), sharpen 0..1; all 0 = unchanged."""
     if not (brightness or contrast or saturation or sharpen):
         return cl
     c = to_srgb(cl)
@@ -322,8 +310,8 @@ def adjust(cl, brightness=0.0, contrast=0.0, saturation=0.0, sharpen=0.0):
 
 
 def detail(cl, L=None):
-    """How much each cell differs from its neighbours (OKLab; L = oklab(cl) if already worked out), relative to the
-    picture's average, capped at 3 (a rain streak must not take colours away from faces)."""
+    """How far each cell differs from its neighbours, relative to the average, capped at 3 (so one streak can't take
+    colours from faces)."""
     L = oklab(cl) if L is None else L
     g = np.zeros(cl.shape[:2])
     g[1:] += np.sqrt(((L[1:] - L[:-1]) ** 2).sum(-1))
@@ -334,13 +322,9 @@ def detail(cl, L=None):
 
 def fit_palette(pictures, k, locked=(), tries=4, seed=1, samples=12000, init="spread", pick="look", start=(),
                 tick=None):
-    """pictures: [(cells, alpha or None, share, focus)] -> k linear colours fitted to all of them together.
-    share = how much this picture counts (1 = normal); focus 0..1 = how much details (faces, eyes) count more
-    than big flat areas. locked: [(slot, linear colour)] kept as they are (the others fit around them).
-    Several starts spread from dark to light; kept: the one whose picture LOOKS closest (pick "look"; the
-    smallest group error, "error", picked worse colours: dev/scratch/picture_diff.py). Each colour = the plain
-    average of every cell it stands for (weighted by detail it drifted to outline tones). tick(0..1): told how far
-    it is now and then (it may raise Cancelled)."""
+    """pictures: [(cells, alpha, share, focus)] -> k linear colours; tick may raise Cancelled. share 1 = normal; focus
+    0..1 = how much details count. locked: [(slot, colour)] kept. Pick "look" (how it looks), not "error" (picked worse
+    colours)."""
     tick = tick or (lambda f: None)
     labs, lins, wts, whole = [], [], [], []
     for cl, al, share, focus in pictures:
@@ -366,7 +350,7 @@ def fit_palette(pictures, k, locked=(), tries=4, seed=1, samples=12000, init="sp
     lab, lin, wt = np.concatenate(labs), np.concatenate(lins), np.concatenate(wts)
     rng = np.random.default_rng(seed)
     look = None
-    if pick == "look":  # judge each try by how close the picture looks (blurred a little), not the group error
+    if pick == "look":  # judge tries by how the picture looks (blurred), not the group error
         look = [(L, oklab(blur(c, 2)), a) for L, (c, a, _, _) in zip(whole, pictures)]
     lab_all, lin_all = lab, lin
     if len(lab) > samples:
@@ -375,7 +359,7 @@ def fit_palette(pictures, k, locked=(), tries=4, seed=1, samples=12000, init="sp
     fixed = {s: oklab(c[None])[0] for s, c in locked}
     free = [s for s in range(k) if s not in fixed]
     p = wt / wt.sum()
-    first = {s: oklab(np.asarray(c, float)[None])[0] for s, c in start if s in free}  # (pasted "starting point")
+    first = {s: oklab(np.asarray(c, float)[None])[0] for s, c in start if s in free}  # pasted starting point
     best, best_err = None, None
     for t in range(max(1, tries)):
         tick(0.1 + 0.7 * t / max(1, tries))
@@ -386,8 +370,8 @@ def fit_palette(pictures, k, locked=(), tries=4, seed=1, samples=12000, init="sp
             for s, c in first.items():
                 cen[s] = c
         have = list(fixed.values()) + (list(first.values()) if t == 0 else [])
-        near = _dist2(lab, np.array(have)).min(1) if have else None  # (each cell to its nearest one taken)
-        for s in free:  # first guesses far from the ones already taken
+        near = _dist2(lab, np.array(have)).min(1) if have else None
+        for s in free:  # first guesses far from the ones taken
             if t == 0 and s in first:
                 continue
             if near is not None and init == "spread":
@@ -425,7 +409,7 @@ def fit_palette(pictures, k, locked=(), tries=4, seed=1, samples=12000, init="sp
     cen = best[0]
     grp = _nearest(lab_all, cen, lambda f: tick(0.8 + 0.2 * f))
     pal = np.zeros((k, 3))
-    for s in range(k):  # each free colour = the plain average (in light) of every cell it stands for
+    for s in range(k):  # each free colour = the average (in linear light) of its cells
         if s in fixed:
             pal[s] = dict(locked)[s]
         elif (grp == s).any():
@@ -436,7 +420,7 @@ def fit_palette(pictures, k, locked=(), tries=4, seed=1, samples=12000, init="sp
 
 
 def _dist2(lab, cen):
-    """n x 3 colours, k x 3 centres -> n x k squared distances (channel by channel: no n x k x 3 array)."""
+    """n x 3 colours, k x 3 centres -> n x k squared distances (no n x k x 3 array: memory)."""
     d = (lab[:, 0, None] - cen[None, :, 0]) ** 2
     for c in (1, 2):
         d += (lab[:, c, None] - cen[None, :, c]) ** 2
@@ -444,15 +428,15 @@ def _dist2(lab, cen):
 
 
 def _argnearest(lab, cen):
-    """n x 3 colours -> each one's nearest of the k x 3 centres (the first of equal ones)."""
+    """n x 3 colours -> index of each one's nearest centre (first of equal ones)."""
     fast = speed.loops()
-    if fast:  # (the compiled loop: the same numbers)
+    if fast:  # compiled loop: same numbers
         return fast.nearest(np.ascontiguousarray(lab, float), np.ascontiguousarray(cen, float))
     return _dist2(lab, cen).argmin(1)
 
 
 def _nearest(lab, pal_lab, tick=None):
-    """Each colour's nearest palette colour, a piece at a time (a huge grid all at once took GBs)."""
+    """Nearest palette colour for each colour, in pieces (memory)."""
     flat = lab.reshape(-1, 3)
     out = np.empty(len(flat), np.int64)
     for i in range(0, len(flat), 65536):
@@ -463,17 +447,16 @@ def _nearest(lab, pal_lab, tick=None):
 
 
 class Cancelled(Exception):
-    """Making a picture was cancelled (a tick saw it)."""
+    """Raised by a tick when making a picture is cancelled."""
 
 
 _BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + 0.5) / 16 - 0.5
 
 
 def quantise(cl, pal, blend="spread", strength=1.0, keep=0.6, alpha=None, empty=True, tick=None):
-    """Every cell -> a palette slot. blend: "spread" (error passed on, Floyd-Steinberg weights, many cells at
-    once along slanted lines), "pattern" (a fixed 4x4 pattern) or "none". strength 0..1; keep 0..1 = how
-    readily small details keep their own colour (no error in or out). alpha + empty: cells at least half
-    see-through -> -1. tick(0..1): told how far it is now and then (it may raise Cancelled)."""
+    """Every cell -> a palette slot index (-1 = see-through). blend: spread (error spread, Floyd-Steinberg), pattern
+    (4x4), or none. strength 0..1. keep 0..1: how readily small details keep their own colour. tick(0..1) may raise
+    Cancelled."""
     rows, cols = cl.shape[:2]
     pal_lab = oklab(pal)
     if blend == "pattern" and strength > 0:
@@ -498,18 +481,18 @@ def quantise(cl, pal, blend="spread", strength=1.0, keep=0.6, alpha=None, empty=
 
 
 def _spread(cl, pal, pal_lab, strength, free, tick=None):
-    """Error spreading, left to right, top to bottom. A cell needs its left neighbour and the three above it
-    done, so every cell on one slanted line (x + 2y the same) can go at once."""
+    """Error spreading; cells on one slanted line (x + 2y the same) go together. A cell needs its left neighbour and the
+    three above it done, so spread targets must stay on later lines."""
     rows, cols = cl.shape[:2]
     fast = speed.loops()
     lines = cols + 2 * (rows - 1)
-    if fast:  # (the compiled loop, the same lines: the same sums and picks, each line's OKLab still NumPy's)
+    if fast:  # compiled loop: same lines, sums and picks; OKLab stays NumPy's
         a0, free = np.ascontiguousarray(cl, float), np.ascontiguousarray(free, float)
         pal, pal_lab = np.ascontiguousarray(pal, float), np.ascontiguousarray(pal_lab, float)
         idx, err = np.zeros((rows, cols), np.int64), np.zeros((rows, cols, 3))
         vals, clipped = np.zeros((min(rows, cols // 2 + 1), 3)), np.zeros((min(rows, cols // 2 + 1), 3))
         lab = np.zeros((0, 3))
-        for line in range(lines + 1):  # (one more: the last line finished)
+        for line in range(lines + 1):  # one more line to finish the last one
             if tick and not line % 64:
                 tick(line / lines)
             n = fast.spread_line(a0, free, pal, pal_lab, float(strength), idx, err, line, lab, vals, clipped)
@@ -520,7 +503,8 @@ def _spread(cl, pal, pal_lab, strength, free, tick=None):
     for line in range(lines):
         if tick and not line % 64:
             tick(line / lines)
-        ys = np.arange(max(0, (line - cols + 2) // 2), min(rows - 1, line // 2) + 1)  # (0 <= line - 2y < cols)
+        ys = np.arange(max(0, (line - cols + 2) // 2), min(rows - 1, line // 2) + 1)  # x = line - 2y must stay inside
+        # the grid
         if not len(ys):
             continue
         xs = line - 2 * ys
@@ -537,9 +521,8 @@ def _spread(cl, pal, pal_lab, strength, free, tick=None):
 
 
 # ------------------------------------------------------------------ the placed picture (a custom shape)
-# A placed picture is a custom shape holding notes like pasted notes do (custom.py "notes": packed rows of
-# (start, end, key row, velocity, track) in grid steps; track = colour slot), plus sh["picture"]: where it came
-# from and how it was made, so it always opens and plays even if the file is gone, and can be made again.
+# custom shape: notes as in custom.py (track = colour slot) + sh["picture"]: source and settings, so it opens without
+# the file.
 
 _RANGES = {"keys": (1, 256), "steps": (1, 8), "colours": (2, 16), "focus": (0, 1), "strength": (0, 1),
            "keep": (0, 1), "sharpen": (0, 1), "brightness": (-1, 1), "contrast": (-1, 1), "saturation": (-1, 1),
@@ -551,8 +534,7 @@ _FLAGS = ("empty", "shade", "join", "use10")
 
 
 def clean_settings(s):
-    """Settings from a file -> every one of SUGGESTED's (+ share, and the colours "pal" / "locked" when there),
-    a broken one = its suggested value."""
+    """Saved settings -> all SUGGESTED keys; a broken value falls back to its suggested one."""
     out = dict(SUGGESTED, share=1.0)
     s = s if isinstance(s, dict) else {}
     for k, v in s.items():
@@ -576,9 +558,8 @@ def clean_settings(s):
 
 
 def clean_picture(p):
-    """sh["picture"] from a file -> valid, or None. file = the picture's path (relative to the project when near
-    it), sig = its fingerprint, size = its own width / height, grid = [steps, keys] of the notes, set = settings,
-    id = a name of its own (copies share it)."""
+    """sh["picture"] from a file -> cleaned copy, or None if invalid. file: path, relative when near the project; sig:
+    fingerprint; size: width, height; grid: [steps, keys]; set: settings; id: name (copies share it)"""
     if not isinstance(p, dict) or not isinstance(p.get("file"), str) or not p["file"] or len(p["file"]) > 4096:
         return None
     try:
@@ -590,15 +571,14 @@ def clean_picture(p):
         return None
     sig = p.get("sig") if isinstance(p.get("sig"), str) and len(p.get("sig")) <= 64 else ""
     out = {"file": p["file"], "sig": sig, "size": [w, h], "grid": [steps, keys], "set": clean_settings(p.get("set"))}
-    if isinstance(p.get("id"), str) and 0 < len(p["id"]) <= 32:  # (which placed picture the image window changes)
+    if isinstance(p.get("id"), str) and 0 < len(p["id"]) <= 32:  # which placed picture the image window changes
         out["id"] = p["id"]
     return out
 
 
 def paths_for_file(shapes, folder, relative):
-    """The shapes with their pictures' file paths made relative to `folder` (relative=True: only pictures in it or
-    in a folder inside it, so a project and its pictures can move together), or relative ones made whole again
-    from it (False). The shapes given are left as they are (changed ones are copies)."""
+    """Shapes with picture paths made relative to folder (True: only pictures inside it, so a project moves with them)
+    or whole again (False). Changed shapes are copies."""
     out = []
     for sh in shapes:
         p = sh.get("picture") if isinstance(sh, dict) else None
@@ -620,11 +600,9 @@ def paths_for_file(shapes, folder, relative):
 
 
 def grid_notes(grid, view, join=True):
-    """A colour grid -> (rows, steps, keys): rows = (start, end, key row, velocity, slot) notes in grid steps, one
-    per run of the same colour on a key (join=False: one per cell). Falling: keys across the picture, its bottom
-    row first; piano roll: keys up the picture (bottom row = lowest key), its left column first. Empty cells (-1)
-    make no note."""
-    a = grid[::-1].T if view == "fall" else grid[::-1]  # keys x steps
+    """Colour grid -> (rows, steps, keys). rows: (start, end, key row, velocity, slot) in grid steps, one per colour run
+    on a key (join=False: one per cell); empty = -1, no note. Falling: steps bottom row first; piano roll: keys up."""
+    a = grid[::-1].T if view == "fall" else grid[::-1]
     keys, steps = a.shape
     change = np.ones(a.shape, bool)
     if join:
@@ -640,8 +618,8 @@ def grid_notes(grid, view, join=True):
 
 
 def picture_shape(grid, info, b0, k0, step_beats, vel=127):
-    """A new placed picture: its box from beat b0 and key k0 (lowest key) up, one grid step = step_beats beats.
-    info = sh["picture"] without "grid" (file, sig, size, set). None if the grid has no colour at all."""
+    """New placed picture from a colour grid: box from beat b0 and lowest key k0 up (step_beats: beats per grid step);
+    info: sh["picture"] without grid. None if the grid has no colour."""
     from notes.custom import BOX_STROKE, box_frame, pack_notes
     rows, steps, keys = grid_notes(grid, info["set"]["view"], info["set"]["join"])
     if not len(rows):
@@ -653,7 +631,7 @@ def picture_shape(grid, info, b0, k0, step_beats, vel=127):
 
 
 def stored_grid(sh):
-    """A placed picture's colour grid back from its notes: keys x steps (key row 0 = lowest), -1 = empty."""
+    """Colour grid back from the notes: keys x steps (key 0 = lowest), -1 = empty."""
     from notes.custom import unpack_notes
     steps, keys = sh["picture"]["grid"]
     rows = unpack_notes(sh["notes"])
@@ -669,9 +647,8 @@ def stored_grid(sh):
 
 
 def turned_notes(sh, ppq):
-    """A turned / skewed placed picture's notes: (start, end, pitch, velocity, slot) rows. Every key row crossing
-    its box is sampled across the picture one grid step (the picture's own step length) at a time, so the notes
-    stay flat rows the picture shows through (tilting its notes would make staircases)."""
+    """Notes of a turned / skewed picture: (start, end, pitch, velocity, slot) rows, kept flat (tilted notes would
+    staircase). Key rows are sampled across the box one grid step at a time."""
     grid = stored_grid(sh)
     keys, steps = grid.shape
     (b0, p0), (b1, p1), (b2, p2) = sh["pts"]
@@ -685,7 +662,7 @@ def turned_notes(sh, ppq):
     t0, n = min(cb), int(np.ceil((max(cb) - min(cb)) / step))
     if hi_k < lo_k or n < 1:
         return np.zeros((0, 5), np.int64)
-    if (hi_k - lo_k + 1) * n > MOST_SAMPLES:  # (coarser steps then, like a merged shape; it lost every note, audit)
+    if (hi_k - lo_k + 1) * n > MOST_SAMPLES:  # coarser steps, so no notes get lost
         n = max(1, MOST_SAMPLES // (hi_k - lo_k + 1))
         step = (max(cb) - min(cb)) / n
     kk = np.arange(lo_k, hi_k + 1, dtype=float)[:, None]
@@ -695,7 +672,7 @@ def turned_notes(sh, ppq):
     inside = (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
     col = np.clip((u * steps).astype(np.int64), 0, steps - 1)
     row = np.clip((v * keys).astype(np.int64), 0, keys - 1)
-    a = np.where(inside, grid[row, col], -1)  # key rows x time steps
+    a = np.where(inside, grid[row, col], -1)
     change = np.ones(a.shape, bool)
     change[:, 1:] = a[:, 1:] != a[:, :-1]
     ks, ts = np.nonzero(change)
@@ -710,8 +687,8 @@ def turned_notes(sh, ppq):
 
 
 def make(pic, s, pal=None):
-    """The whole way for one picture with settings s (SUGGESTED's keys) -> (grid, palette, cells). pal: the
-    project's shared colours (None = fit them to this picture alone)."""
+    """One picture with settings s (SUGGESTED's keys) -> (grid, palette, cells). pal: the project's shared colours (None
+    = fit to this picture alone)."""
     rows, cols = grid_size(pic, s["keys"], s["steps"], s["view"])
     cl, al = cells(pic, rows, cols)
     cl = adjust(cl, s["brightness"], s["contrast"], s["saturation"], s["sharpen"])

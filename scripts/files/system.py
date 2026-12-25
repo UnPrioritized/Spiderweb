@@ -11,41 +11,37 @@ import sys
 
 WINDOWS = sys.platform == "win32"
 MAC = sys.platform == "darwin"
-ALT = 0x20000 if WINDOWS else 0x10 if MAC else 0x8  # Alt held, in a Tk event's state (Linux: Mod1; Mac: Option)
+ALT = 0x20000 if WINDOWS else 0x10 if MAC else 0x8  # Alt bit in a Tk event's state (the bit differs per system)
 
 
 def _wine_version():
-    """The Wine version ("9.0") when this Windows is really Wine (it adds wine_get_version to ntdll), else None.
-    Only this file asks: everything else reads WINE."""
+    """Wine's version string (e.g. "9.0"), or None outside Wine."""
     if not WINDOWS:
         return None
     try:
         ask = ctypes.windll.ntdll.wine_get_version
         ask.restype = ctypes.c_char_p
         found = ask()
-    except (AttributeError, OSError):  # (real Windows: no such function)
+    except (AttributeError, OSError):  # real Windows has no such function
         return None
     return found.decode("ascii", "replace") if found else "?"
 
 
-WINE = _wine_version()  # (untested under Wine: the program never names it, only the logs do)
-# Real Windows, not a Windows-compatible layer: Draw on Domino exists only here (user 2026-11-12: Linux users running
-# Domino + Spiderweb through such a layer found it broken; hidden everywhere else, not greyed)
+WINE = _wine_version()  # untested under Wine
+# Draw on Domino only here: user 2026-11-12, Domino through such a layer broke; hidden elsewhere, not greyed.
 REAL_WINDOWS = WINDOWS and not WINE
 
 try:
-    from ctypes import wintypes  # Windows' C types (import it from here, never from ctypes)
-except (ImportError, ValueError):  # (Linux on an older Python can't load it: files describing Windows calls still
-    class _PlainTypes:             # have to load, so every name is a plain int there; Windows calls never run)
+    from ctypes import wintypes  # import wintypes from here, never from ctypes (older Linux Python can't load it)
+except (ImportError, ValueError):
+    class _PlainTypes:  # names are plain ints here; Windows calls never run
         def __getattr__(self, name):
             return ctypes.c_int
     wintypes = _PlainTypes()
 
 
 def ime_composing():
-    """The letters a typing helper (Korean / Chinese / Japanese input) holds unfinished in the focused window,
-    e.g. a half-typed Korean syllable ("" = none). Tk only passes the finished letters on. Windows only (asks the
-    input helper itself); elsewhere None = can't tell (untested there, the text tool shows finished letters only)."""
+    """Letters typed but not yet finished in the focused window ("" = none); None off Windows (untested there)."""
     if not WINDOWS:
         return None
     try:
@@ -63,7 +59,7 @@ def ime_composing():
         if not himc:
             return ""
         try:
-            size = imm.ImmGetCompositionStringW(himc, 0x0008, None, 0)  # (GCS_COMPSTR: bytes of the unfinished part)
+            size = imm.ImmGetCompositionStringW(himc, 0x0008, None, 0)  # GCS_COMPSTR: the unfinished part, in bytes
             if size <= 0:
                 return ""
             buf = ctypes.create_unicode_buffer(size // 2 + 1)
@@ -81,9 +77,7 @@ class _CandidateForm(ctypes.Structure):
 
 
 def ime_choices_beside(widget, x, y, box):
-    """Where a typing helper's list of choices (Japanese kanji, Korean Hanja) opens: near (x, y) but never over
-    box (x0, y0, x1, y1), all in widget's pixels (the text being typed: the list covered it). Windows only;
-    elsewhere nothing (the helper places it itself)."""
+    """Opens the choice list near (x, y), never over box (x0, y0, x1, y1), in widget pixels. Windows only."""
     if not WINDOWS:
         return
     try:
@@ -99,7 +93,7 @@ def ime_choices_beside(widget, x, y, box):
             return
         rx, ry = widget.winfo_rootx(), widget.winfo_rooty()
 
-        def client(px, py):  # (the helper counts from the focused window's corner, not the widget's)
+        def client(px, py):  # the helper counts from the focused window's corner
             pt = wintypes.POINT(int(round(rx + px)), int(round(ry + py)))
             user32.ScreenToClient(hwnd, ctypes.byref(pt))
             return pt
@@ -108,7 +102,7 @@ def ime_choices_beside(widget, x, y, box):
             return
         try:
             at, (a, b) = client(x, y), (client(box[0], box[1]), client(box[2], box[3]))
-            form = _CandidateForm(0, 0x0080, at, wintypes.RECT(a.x, a.y, b.x, b.y))  # (CFS_EXCLUDE: not over rcArea)
+            form = _CandidateForm(0, 0x0080, at, wintypes.RECT(a.x, a.y, b.x, b.y))  # CFS_EXCLUDE: keep off the box
             imm.ImmSetCandidateWindow(himc, ctypes.byref(form))
         finally:
             imm.ImmReleaseContext(hwnd, himc)
@@ -117,7 +111,7 @@ def ime_choices_beside(widget, x, y, box):
 
 
 def ime_cancel():
-    """Throws away what ime_composing shows (the caret left the text: the typing helper must not finish it later)."""
+    """Drops the unfinished letters ime_composing shows, so the helper can't finish them later."""
     if not WINDOWS:
         return
     try:
@@ -130,14 +124,14 @@ def ime_cancel():
         hwnd = user32.GetFocus()
         himc = imm.ImmGetContext(hwnd) if hwnd else None
         if himc:
-            imm.ImmNotifyIME(himc, 0x0015, 0x0004, 0)  # (NI_COMPOSITIONSTR, CPS_CANCEL)
+            imm.ImmNotifyIME(himc, 0x0015, 0x0004, 0)  # NI_COMPOSITIONSTR + CPS_CANCEL
             imm.ImmReleaseContext(hwnd, himc)
     except (AttributeError, OSError):
         pass
 
 
 def double_click_ms():
-    """How quick a second click has to be to make a double click (the system's setting; 500 ms when unknown)."""
+    """Double-click time in ms (500 when unknown)."""
     if WINDOWS:
         try:
             return int(ctypes.windll.user32.GetDoubleClickTime())
@@ -147,9 +141,7 @@ def double_click_ms():
 
 
 def program_in_front():
-    """True when the window in front (the one taking the keyboard) is one of this program's own, False when another
-    program's is (Alt+Tab, a click elsewhere), None when it can't be told (Linux / Mac: their Tk closes open lists
-    by itself)."""
+    """True if our window is in front, False if another program's is, None if it can't tell (Linux / Mac)."""
     if not WINDOWS:
         return None
     try:
@@ -158,7 +150,7 @@ def program_in_front():
         user32.GetForegroundWindow.restype = wintypes.HWND
         user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         hwnd = user32.GetForegroundWindow()
-        if not hwnd:  # (nothing in front, e.g. while Windows switches windows: can't tell yet)
+        if not hwnd:  # nothing in front while Windows switches windows
             return None
         pid = wintypes.DWORD(0)
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
@@ -173,13 +165,12 @@ class _MonitorInfo(ctypes.Structure):
 
 
 def work_area(widget, x, y):
-    """(left, top, right, bottom) in screen pixels of the room windows have on the screen nearest the point (x, y):
-    Windows = that monitor less its taskbar; elsewhere the whole screen Tk knows."""
+    """(left, top, right, bottom) of the usable screen near (x, y): the monitor less the taskbar on Windows."""
     if WINDOWS:
         try:
             user32 = ctypes.windll.user32
             find = ctypes.WINFUNCTYPE(ctypes.c_void_p, wintypes.POINT, wintypes.DWORD)(("MonitorFromPoint", user32))
-            monitor = find(wintypes.POINT(int(x), int(y)), 2)  # (2: the nearest monitor)
+            monitor = find(wintypes.POINT(int(x), int(y)), 2)  # 2 = nearest monitor
             info = _MonitorInfo()
             info.cbSize = ctypes.sizeof(info)
             ask = ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.c_void_p, ctypes.c_void_p)(("GetMonitorInfoW", user32))
@@ -200,7 +191,7 @@ class _MemoryStatus(ctypes.Structure):
 
 
 def free_memory():
-    """Bytes of memory free on this PC right now, or None if the system won't say."""
+    """Free memory in bytes now, or None."""
     if WINDOWS:
         st = _MemoryStatus()
         st.dwLength = ctypes.sizeof(st)
@@ -208,7 +199,7 @@ def free_memory():
             return st.ullAvailPhys if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
         except (AttributeError, OSError):
             return None
-    if MAC:  # (untested) vm_stat's free + inactive + speculative pages, the page size on its first line
+    if MAC:  # untested; free + inactive + speculative pages from vm_stat
         try:
             text = _ask(["vm_stat"])
             page = int(text.split("page size of")[1].split()[0])
@@ -217,7 +208,7 @@ def free_memory():
             return page * sum(int(pages.get(k, 0)) for k in ("Pages free", "Pages inactive", "Pages speculative"))
         except (OSError, ValueError, IndexError):
             return None
-    try:  # Linux: MemAvailable = what can be used without swapping (in kB)
+    try:  # Linux: MemAvailable (kB), usable without swapping
         with open("/proc/meminfo", encoding="ascii") as f:
             for line in f:
                 if line.startswith("MemAvailable:"):
@@ -228,7 +219,7 @@ def free_memory():
 
 
 def total_memory():
-    """Bytes of memory this PC has, or None if the system won't say."""
+    """Installed memory in bytes, or None."""
     if WINDOWS:
         st = _MemoryStatus()
         st.dwLength = ctypes.sizeof(st)
@@ -236,7 +227,7 @@ def total_memory():
             return st.ullTotalPhys if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
         except (AttributeError, OSError):
             return None
-    if MAC:  # (untested)
+    if MAC:  # untested
         try:
             return int(_ask(["sysctl", "-n", "hw.memsize"]))
         except (OSError, ValueError):
@@ -252,7 +243,7 @@ def total_memory():
 
 
 def cpu_name():
-    """The processor's name (e.g. "AMD Ryzen 7 5800X 8-Core Processor"), or "" if the system won't say."""
+    """Processor name, or "" if unknown."""
     if WINDOWS:
         try:
             import winreg
@@ -260,7 +251,7 @@ def cpu_name():
                 return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
         except OSError:
             return ""
-    if MAC:  # (untested)
+    if MAC:  # untested
         try:
             return _ask(["sysctl", "-n", "machdep.cpu.brand_string"]).strip()
         except OSError:
@@ -276,8 +267,7 @@ def cpu_name():
 
 
 def file_version(path):
-    """(Windows) A program file's own version as "1.2.3" (the 4th number left out when 0), or None: not Windows,
-    no version in it, can't read."""
+    """Windows: program file's version as "1.2.3" (4th number dropped when 0); None if unknown."""
     if not WINDOWS:
         return None
     try:
@@ -291,7 +281,7 @@ def file_version(path):
         info, n = ctypes.c_void_p(), wintypes.UINT()
         if not ver.VerQueryValueW(buf, "\\", ctypes.byref(info), ctypes.byref(n)) or n.value < 52:
             return None
-        ms, ls = ctypes.cast(info, ctypes.POINTER(wintypes.DWORD * 13)).contents[4:6]  # (VS_FIXEDFILEINFO)
+        ms, ls = ctypes.cast(info, ctypes.POINTER(wintypes.DWORD * 13)).contents[4:6]  # VS_FIXEDFILEINFO layout
         parts = [ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF]
         if parts[3] == 0:
             parts.pop()
@@ -301,7 +291,7 @@ def file_version(path):
 
 
 def _ask(command):
-    """(Mac) What a small system program prints. OSError when it can't run or fails."""
+    """Output of a small system command; OSError if it fails."""
     import subprocess
     try:
         return subprocess.run(command, capture_output=True, text=True, timeout=5, check=True).stdout
@@ -310,8 +300,7 @@ def _ask(command):
 
 
 def dark_system():
-    """True when the system's apps are set to dark (Windows: Settings → Colours; Mac: Appearance); False when light
-    or unknown (Linux for now)."""
+    """True when system apps are dark; False when light, unknown, or on Linux."""
     if WINDOWS:
         try:
             import winreg
@@ -320,7 +309,7 @@ def dark_system():
                 return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
         except OSError:
             pass
-    elif MAC:  # (untested: "Dark" only while dark; light = the setting is missing and the program fails)
+    elif MAC:  # untested; the missing setting means light
         try:
             return _ask(["defaults", "read", "-g", "AppleInterfaceStyle"]).strip() == "Dark"
         except OSError:
@@ -329,21 +318,20 @@ def dark_system():
 
 
 def open_path(path, text=False):
-    """Open a folder, or a file in its usual program (text: a plain text file without a known ending, Notepad on
-    Windows). False if it couldn't be opened."""
+    """Opens a folder or file in its program (text: Notepad / TextEdit). False if it fails."""
     import os
     import subprocess
     try:
         if WINDOWS:
             if text:
                 subprocess.Popen(["notepad.exe", path])
-            elif os.path.isdir(path):  # (with "\" at the end: a bare "...\Spiderweb" ran a Spiderweb.exe beside the
-                os.startfile(os.path.join(path, ""))  # folder (Windows looks for a program of that name first)
+            elif os.path.isdir(path):  # trailing slash: a bare name ran a same-named program
+                os.startfile(os.path.join(path, ""))
             else:
                 os.startfile(path)
-        elif MAC:  # (untested; -t = TextEdit)
+        elif MAC:  # untested; -t = TextEdit
             subprocess.Popen(["open", "-t", path] if text else ["open", path])
-        else:  # (Linux: the desktop's own opener)
+        else:  # Linux: the desktop's opener
             subprocess.Popen(["xdg-open", path])
         return True
     except (OSError, AttributeError):
@@ -351,7 +339,7 @@ def open_path(path, text=False):
 
 
 def downloads_folder():
-    """The user's real Downloads folder (moved / renamed ones too), else the home folder."""
+    """The real Downloads folder (even if moved), else the home folder."""
     import os
     home = os.path.expanduser("~")
     found = None
@@ -363,7 +351,7 @@ def downloads_folder():
             gid = GUID(0x374DE290, 0x123F, 0x4565, (ctypes.c_ubyte * 8)(0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B))
             out = ctypes.c_wchar_p()
             sh = ctypes.windll.shell32
-            if sh.SHGetKnownFolderPath(ctypes.byref(gid), 0, None, ctypes.byref(out)) == 0:  # (FOLDERID_Downloads)
+            if sh.SHGetKnownFolderPath(ctypes.byref(gid), 0, None, ctypes.byref(out)) == 0:  # FOLDERID_Downloads
                 found = out.value
             ctypes.windll.ole32.CoTaskMemFree(out)
         except (AttributeError, OSError):
@@ -371,7 +359,7 @@ def downloads_folder():
     elif not MAC:
         try:
             found = _ask(["xdg-user-dir", "DOWNLOAD"]).strip()
-            if os.path.normpath(found) == os.path.normpath(home):  # (none set: it answers the home folder)
+            if os.path.normpath(found) == os.path.normpath(home):  # none set: it gives the home folder
                 found = None
         except OSError:
             pass
@@ -381,7 +369,7 @@ def downloads_folder():
 
 
 def show_file(path):
-    """Open the file's folder with the file picked (Windows; elsewhere just the folder). False if it couldn't."""
+    """Opens the folder with the file selected (elsewhere: just the folder). False on failure."""
     import os
     import subprocess
     if WINDOWS:
@@ -397,7 +385,7 @@ _long_paths = []
 
 
 def long_paths():
-    """Paths past 260 letters work here: not Windows, or Windows' LongPathsEnabled is on (read once)."""
+    """True if paths past 260 letters work: not Windows, or LongPathsEnabled set (read once)."""
     if not WINDOWS:
         return True
     if not _long_paths:
@@ -411,16 +399,14 @@ def long_paths():
 
 
 class BinError(OSError):
-    """to_trash: the Recycle Bin is there but the move failed (the file / folder is in use, no rights...): nothing
-    may be deleted for good then (hunt 2026-11-24: an in-use file got "no Recycle Bin here, delete for good?")."""
+    """Move to the bin failed (in use, no rights): never delete for good then."""
 
 
-BIN_RETRY_S = 0.3  # (to_trash: a failed move tried once more after this: another program may let go meanwhile)
+BIN_RETRY_S = 0.3  # to_trash retries a failed move once after this: another program may let go
 
 
 def owner_hwnd(widget=None):
-    """The real top-level window handle of widget (a Tk widget) to own a Windows box; without one, the window in
-    front when it is ours. None when unknown (the box then has no owner)."""
+    """Top-level window handle to own a Windows box (widget's, else ours in front); None if unknown."""
     if not WINDOWS:
         return None
     try:
@@ -437,10 +423,8 @@ def owner_hwnd(widget=None):
 
 
 def to_trash(path, owner=None):
-    """A file / folder moved to the Recycle Bin (Windows; Mac: the Trash; Linux: the desktop's trash folder).
-    True = gone; False = no trash for it here (nothing done); None = Windows' own "delete for good?" question (a
-    drive without a Recycle Bin) was cancelled. Raises BinError when the move failed (in use...). Mac / Linux
-    untested."""
+    """Moves path to the bin. True = gone; False = no bin here (nothing done); None = the "delete for good?" prompt was
+    cancelled. Raises BinError if the move fails. Mac / Linux untested."""
     import os
     import time
     path = os.path.abspath(path)
@@ -452,8 +436,7 @@ def to_trash(path, owner=None):
                     _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
                                 ("pTo", wintypes.LPCWSTR), ("fFlags", wintypes.WORD), ("aborted", wintypes.BOOL),
                                 ("maps", ctypes.c_void_p), ("title", wintypes.LPCWSTR)]
-                # FO_DELETE; ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI | WANTNUKEWARNING (asks before
-                # deleting for good where there is no Recycle Bin)
+                # FO_DELETE: to the bin; silent; asks before deleting for good
                 op = OP(owner_hwnd(owner), 3, path + "\0", None, 0x40 | 0x10 | 0x4 | 0x400 | 0x4000, False, None, None)
                 failed = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
             except (AttributeError, OSError):
@@ -466,7 +449,7 @@ def to_trash(path, owner=None):
                 time.sleep(BIN_RETRY_S)
         raise BinError(failed, "in use", path)
     import shutil
-    if MAC:  # (untested)
+    if MAC:  # untested
         trash = os.path.expanduser("~/.Trash")
         if not os.path.isdir(trash):
             return False
@@ -479,7 +462,7 @@ def to_trash(path, owner=None):
         except OSError as e:
             raise BinError(e.errno, "in use", path) from e
         return True
-    # Linux: the freedesktop trash (files/ + info/<name>.trashinfo), home drive only
+    # Linux: freedesktop trash (files/ + info/), home drive only
     import time
     from urllib.parse import quote
     home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
@@ -495,7 +478,7 @@ def to_trash(path, owner=None):
         with open(info, "x", encoding="utf-8") as f:
             f.write(f"[Trash Info]\nPath={quote(path)}\nDeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
         try:
-            os.rename(path, os.path.join(trash, "files", name))  # (another drive: fails, no trash for it)
+            os.rename(path, os.path.join(trash, "files", name))  # another drive: no trash for it
         except OSError as e:
             os.remove(info)
             import errno
@@ -510,9 +493,8 @@ def to_trash(path, owner=None):
 
 
 def bin_or_delete(path, ask_for_good, owner=None):
-    """The user's own file deleted (user 2026-11-24: everything goes to the Recycle Bin): to_trash; no bin here =
-    ask_for_good() (the window asks "delete for good?") and only then removed. True = gone, False = kept (cancelled).
-    Raises OSError."""
+    """Deletes to the bin. user 2026-11-24: everything goes there. No bin: ask_for_good() first. True = gone, False =
+    kept. Raises OSError."""
     import os
     got = to_trash(path, owner)
     if got is False and ask_for_good():
@@ -521,13 +503,12 @@ def bin_or_delete(path, ask_for_good, owner=None):
     return bool(got)
 
 
-_small_icon = []  # (the title bars' icon, loaded once: kept for as long as the program runs)
+_small_icon = []  # title bar icons; kept alive for the run
 
 
 def small_title_icon(window, path, big_path):
-    """The window's title bar icon from path (.ico) at the size Windows draws it there (Tk would shrink the big
-    taskbar one: user 2026-10-29, three rings crowded), and its big one (taskbar, Alt+Tab) from big_path at its own
-    size: with only a small one set, Windows stretched it for the taskbar (blurry). Nothing elsewhere."""
+    """Title bar icon from path (.ico), big taskbar one from big_path. Windows only. user 2026-10-29: Tk shrank the big
+    one, three rings crowded."""
     if not WINDOWS:
         return
     try:
@@ -537,28 +518,27 @@ def small_title_icon(window, path, big_path):
 
 
 def _put_icons(hwnd, path, big_path):
-    """WM_SETICON small + big on the window hwnd, loaded once from the two .ico files (small_title_icon)."""
+    """Sends WM_SETICON small + big to hwnd; icons loaded once."""
     u = ctypes.windll.user32
     if not _small_icon:
         u.LoadImageW.restype = ctypes.c_void_p
         u.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int,
                                  ctypes.c_uint]
-        for p, metric in ((path, 49), (big_path, 11)):  # SM_CXSMICON / SM_CXICON (scaled: we scale ourselves)
+        for p, metric in ((path, 49), (big_path, 11)):  # SM_CXSMICON / SM_CXICON sizes (we scale them ourselves)
             size = u.GetSystemMetrics(metric)
-            _small_icon.append(u.LoadImageW(None, p, 1, size, size, 0x10))  # IMAGE_ICON, LR_LOADFROMFILE
+            _small_icon.append(u.LoadImageW(None, p, 1, size, size, 0x10))  # IMAGE_ICON, load from file
     u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
-    for kind, icon in enumerate(_small_icon):  # (WM_SETICON: 0 = small, 1 = big)
+    for kind, icon in enumerate(_small_icon):  # WM_SETICON: 0 = small, 1 = big
         if icon:
             u.SendMessageW(hwnd, 0x80, kind, icon)
 
 
 def message_box(text, title, kind):
-    """Windows' own message box (MessageBoxW, no parent) with Spiderweb's icon on its title bar / taskbar button
-    (a plain one gets the system's: user 2026-11-29): a hook on this thread sets it as the box opens. Returns
-    MessageBoxW's answer; 0 when it couldn't show."""
+    """Windows' message box with Spiderweb's icon (user 2026-11-29: a plain one got the system's). Returns MessageBoxW's
+    answer; 0 if it couldn't show."""
     import os
     from files.about import ICONS
-    u = ctypes.WinDLL("user32")  # (own copy: its argtypes leave the shared windll's alone)
+    u = ctypes.WinDLL("user32")  # own copy: argtypes stay off the shared windll
     hook_proc = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t)
     u.SetWindowsHookExW.restype = ctypes.c_void_p
     u.SetWindowsHookExW.argtypes = [ctypes.c_int, hook_proc, ctypes.c_void_p, ctypes.c_uint32]
@@ -568,7 +548,7 @@ def message_box(text, title, kind):
     u.MessageBoxW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
 
     def opened(code, w, l):
-        if code == 5:  # (HCBT_ACTIVATE: w = the box)
+        if code == 5:  # HCBT_ACTIVATE: w is the window being activated
             try:
                 _put_icons(ctypes.c_void_p(w), os.path.join(ICONS, "icon-small.ico"), os.path.join(ICONS, "icon.ico"))
             except (AttributeError, OSError, ValueError):
@@ -577,7 +557,8 @@ def message_box(text, title, kind):
     proc = hook_proc(opened)
     hook = None
     try:
-        hook = u.SetWindowsHookExW(5, proc, None, ctypes.windll.kernel32.GetCurrentThreadId())  # (WH_CBT)
+        hook = u.SetWindowsHookExW(5, proc, None, ctypes.windll.kernel32.GetCurrentThreadId())  # WH_CBT hook, this
+        # thread's windows only
     except (AttributeError, OSError):
         pass
     try:
@@ -590,7 +571,7 @@ def message_box(text, title, kind):
 
 
 def process_age_s():
-    """Seconds since this process started (Windows; 0.0 elsewhere or when it can't tell)."""
+    """Seconds since this process started; 0.0 off Windows or when unknown."""
     if sys.platform != "win32":
         return 0.0
     try:
@@ -602,16 +583,16 @@ def process_age_s():
         if not k.GetProcessTimes(k.GetCurrentProcess(), made, a, b, c):
             return 0.0
         k.GetSystemTimeAsFileTime(now)
-        return (now.value - made.value) / 1e7  # (100 ns steps)
+        return (now.value - made.value) / 1e7  # 100 ns steps
     except (AttributeError, OSError, ValueError):
         return 0.0
 
 
-FILE_KIND = "Spiderweb.Project"  # (the name Windows files .spwb under)
+FILE_KIND = "Spiderweb.Project"  # the name Windows files .spwb under
 
 
 def file_link_command(here):
-    """-> (command, icon) Windows runs for a double-clicked file: the exe, or pythonw + spiderweb.py from source."""
+    """Folder -> (command, icon) Windows runs for a double-clicked file."""
     import os
     from files.about import FROZEN
     if FROZEN:
@@ -625,9 +606,8 @@ def file_link_command(here):
 
 
 def file_link(ext, here):
-    """What a double-clicked file of ext opens now: "here" (this Spiderweb), "other" (another one / program),
-    "picked" (the user's own "Always use this app" in Windows names another program: it wins, and only the user can
-    change it), "none", or None where it can't be asked (not Windows)."""
+    """Ext, folder -> what a double-clicked ext file opens now; None off Windows. here = this Spiderweb; other = another
+    program; picked = the user's own "Always use this app" (only they can change it); none = nothing set."""
     if not WINDOWS:
         return None
     try:
@@ -651,8 +631,8 @@ def file_link(ext, here):
 
 
 def link_files(ext, here, name):
-    """Tells Windows that double-clicking an ext file opens this Spiderweb (the user's own part of the registry, no
-    installer; its icon = Spiderweb's). True when done."""
+    """Ext, folder, name -> True once Windows is told ext files open this Spiderweb (user's registry only, no
+    installer)."""
     if not WINDOWS:
         return False
     command, icon = file_link_command(here)
@@ -669,22 +649,18 @@ def link_files(ext, here, name):
             winreg.SetValueEx(key, "", 0, winreg.REG_SZ, icon)
         with winreg.CreateKey(root, rf"Software\Classes\{FILE_KIND}\shell\open\command") as key:
             winreg.SetValueEx(key, "", 0, winreg.REG_SZ, command)
-        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # (SHCNE_ASSOCCHANGED: icons redrawn)
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # SHCNE_ASSOCCHANGED: Windows redraws icons
         return True
     except (OSError, AttributeError):
         return False
 
 
-UNPACKED_OURS = (("lang", "en", "main.json"), ("icons", "grab.cur"))  # (inside our exe's unpacked folder only)
-UNPACKED_REST_S = 600  # (a folder newer than this may be another copy still unpacking: left)
+UNPACKED_OURS = (("lang", "en", "main.json"), ("icons", "grab.cur"))  # files that must all be there to count as ours
+UNPACKED_REST_S = 600  # seconds; newer folders may still be unpacking, so left alone
 
 
 def clean_old_unpacked():
-    """(Wine-like systems, the exe only; untested on a phone) The old one-file exe (1.7.x) unpacked itself into a
-    "_MEI…" folder in Temp at each start and removed it at a normal end; a session ended hard (the whole Wine app
-    closed with Spiderweb open) left ~125 MB behind each time. The folder version unpacks nothing; it still clears
-    those leftovers: OURS (UNPACKED_OURS inside), older than UNPACKED_REST_S and not in use by a running copy (its
-    program files can't be opened for writing). How many."""
+    """Deletes old _MEI unpacked folders of ours in Temp (Wine, exe only; untested on a phone); returns how many."""
     import os
     import shutil
     import tempfile
@@ -692,7 +668,7 @@ def clean_old_unpacked():
     from files.about import FROZEN
     if not WINE or not FROZEN:
         return 0
-    own = ""  # (nothing of this run is in Temp)
+    own = ""  # this run keeps nothing in Temp
     temp = tempfile.gettempdir()
     gone = 0
     try:
@@ -716,8 +692,7 @@ def clean_old_unpacked():
 
 
 def unpacked_in_use(folder):
-    """True when a running program holds a program file (.dll / .pyd) in folder: opening one for writing with no
-    sharing fails. Unsure (can't ask) = True."""
+    """True when a running program holds a .dll / .pyd in folder (a write open without sharing fails); unsure = True."""
     import os
     try:
         k = ctypes.windll.kernel32
@@ -730,7 +705,8 @@ def unpacked_in_use(folder):
         if not files:
             return False
         for n in files:
-            h = k.CreateFileW(os.path.join(folder, n), 0x40000000 | 0x00010000, 0, None, 3, 0, None)  # (write+delete, open)
+            h = k.CreateFileW(os.path.join(folder, n), 0x40000000 | 0x00010000, 0, None, 3, 0, None)  # write + delete
+            # access, open existing
             if not h or h == bad:
                 return True
             k.CloseHandle(h)
@@ -740,11 +716,11 @@ def unpacked_in_use(folder):
 
 
 def error_box(title, msg):
-    """An error message that works without a Spiderweb window (e.g. it couldn't start). Nothing if it can't show."""
+    """An error message without a Spiderweb window; silent if it can't show."""
     if WINDOWS:
         message_box(msg, title, 0x10)
         return
-    try:  # elsewhere: a Tk window of its own, hidden behind the message
+    try:  # non-Windows: a hidden Tk window owns the message
         import tkinter as tk
         from tkinter import messagebox
         root = tk.Tk()

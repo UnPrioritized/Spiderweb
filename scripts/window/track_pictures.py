@@ -14,42 +14,38 @@ from window import look
 from window.widgets import Scrub, Tooltip, good, remember_place
 from window.widgets_tips import greyed_why
 
-TILE = 512  # px: a loaded MIDI's rows are read in blocks this wide along the song, kept while the zoom stays, and
-# the next ones read ahead in the background (user 2026-10-24, Shinki: each new picture read every row again,
-# ~100 ms stops while scrolling)
-SQUARE = 256  # px: the rows, All tracks and Conductor rows are painted in squares this wide (paint, tiled)
+TILE = 512  # px: block width a loaded MIDI's rows are read in; kept while the zoom stays
+# the next blocks are read ahead in the background (user 2026-10-24: each new picture re-read every row, ~100 ms stops)
+SQUARE = 256  # px: painting square size (rows, All tracks, Conductor)
 
 
 def row_mask(lm, r, ax, bx, W, ch=None, chain=None):
-    """A loaded track's notes exactly: its keys klo..khi x W pixels, the colour group (COLOURS_16) of the channel
-    sounding there, -1 none (False: unreadable). ch: that channel alone (a folder's sub-row). chain: the file's ticks
-    moved by Change visual time signature (loaded_view.chain_of; ax / bx are in shown ticks)."""
+    """Track r's exact note colour groups (keys x W px; -1 none, False if unreadable). ch: one channel; chain: moved
+    ticks."""
     t = lm.tracks[r]
     try:
         tab, _ = RL.exact_tab(lm, ax, bx, W, t.klo, t.khi - t.klo + 1, tracks=(r,),
-                              only=None if ch is None else {r: ch}, chain=chain)  # (ch: a channel or a part's set)
-    except Exception:  # (a file that changed / went: the small picture stays)
+                              only=None if ch is None else {r: ch}, chain=chain)
+    except Exception:  # a changed or gone file: keep the small picture
         RL.write_log_now()
         return False
     return False if tab is None else np.where(tab >= 0, tab // 32, -1).astype(np.int8)
 
 
 def squares(o, n):
-    """The squares (SQUARE px) showing pixels o .. o + n - 1, and those with one more on each side (painted ahead
-    so scrolling finds them ready)."""
+    """Square indexes showing pixels o..o+n-1, plus one more on each side (ready for scrolling)."""
     a, b = max(0, o) // SQUARE, max(0, o + n - 1) // SQUARE + 1
     return range(a, b), range(max(0, a - 1), b + 1)
 
 
 def small_mask(lm, t, cx, aw, sx, chain=None):
-    """The same from the loading pass's small picture (keys klo.. x up to PIC_COLS columns), or None. chain (the
-    file's ticks moved, loaded_view): each pixel column reads the picture columns of the file ticks it shows."""
+    """row_mask from the small picture (or None). chain: moved ticks."""
     if not t.pic_cols:
         return None
-    tpp = lm.ppq / sx  # (ticks a pixel)
+    tpp = lm.ppq / sx  # ticks per pixel
     ta = (np.arange(aw) + cx) * tpp
     step = lm.G * t.pic_pf
-    if chain:  # (the column edges, shown ticks -> where they begin in the file)
+    if chain:  # shown ticks -> where each column starts in the file
         from notes import loaded_view as LV
         edge = LV.file_edges(chain, np.concatenate([ta, [ta[-1] + tpp]]))
         ta, tb = edge[:-1], edge[1:]
@@ -64,8 +60,7 @@ def small_mask(lm, t, cx, aw, sx, chain=None):
         return None
     a = np.clip(c0[on], 0, t.pic_cols - 1)
     end = int(np.clip(c1[on[-1]], 1, t.pic_cols)) if joined else int(a[-1]) + 1
-    # (only the columns shown unpacked: the whole track's every redraw was most of the All tracks row's time at
-    # 2788 tracks, Shinki 2026-10-28)
+    # unpack only the shown columns: whole tracks took most of the All tracks time at 2788 tracks (2026-10-28)
     a0 = int(a[0])
     b0 = a0 >> 3
     bits = np.unpackbits(t.pic[:, b0:(end + 7) >> 3], axis=1)[:, a0 - (b0 << 3):end - (b0 << 3)].astype(bool)
@@ -77,14 +72,14 @@ def small_mask(lm, t, cx, aw, sx, chain=None):
 
 
 class RowJob:
-    """A loaded MIDI's rows' blocks [(track, block, channel or None)] read exactly on a background thread, in order
-    (stop = give up); shown = the ones on screen blocky."""
+    """Blocks [(track, block, channel or None)] read in order on a background thread; stop gives up. shown = the blocks
+    on screen."""
 
     def __init__(self, lm, place, todo, ax, shown, chain=None):
         self.lm, self.place, self.todo, self.ax, self.shown = lm, place, todo, ax, shown
-        self.chain = chain  # (the file's ticks moved, loaded_view)
+        self.chain = chain  # moved ticks (loaded_view)
         self.stop = self.done = False
-        self.out = deque()  # ((track, block, channel), mask) as read (TrackList.take_rows)
+        self.out = deque()  # ((track, block, channel), mask) pairs, read by TrackList.take_rows
 
     def run(self):
         for r, j, c in self.todo:
@@ -94,16 +89,15 @@ class RowJob:
         self.done = True
 
 
-MUTED_CODE = 1 << 12  # all_codes: a muted track's note (faint in the read: under the others, like the piano roll's)
+MUTED_CODE = 1 << 12  # all_codes: a muted track's note (drawn faint, under the others)
 
 
 def all_codes(lm, ax, bx, W, nk, order, faint, chain=None):
-    """The All tracks row's exact picture of a loaded MIDI: keys 0..nk-1 x W pixels, the colour group (COLOURS_16) of
-    the note on top, MUTED_CODE for a muted (faint) track's, -1 none; None = stopped / unreadable. order = the tracks
+    """Exact All tracks picture (keys 0..nk-1 x W px; MUTED_CODE for muted, -1 none, None if unreadable). order: tracks,
     top first."""
     try:
         tab, _ = RL.exact_tab(lm, ax, bx, W, 0, nk, tracks=order, faint=faint, chain=chain)
-    except Exception:  # (a file that changed / went: the small pictures stay)
+    except Exception:  # a changed or gone file: keep the small pictures
         RL.write_log_now()
         return None
     if tab is None:
@@ -113,7 +107,7 @@ def all_codes(lm, ax, bx, W, nk, order, faint, chain=None):
 
 
 class AllJob:
-    """all_codes of blocks j0..j1 (SQUARE px each) read in one go on a background thread."""
+    """all_codes for blocks j0..j1 (SQUARE px each), read on a background thread."""
 
     def __init__(self, lm, place, ax, j0, j1, nk, order, faint, chain=None):
         self.lm, self.place, self.ax, self.j0, self.j1, self.nk = lm, place, ax, j0, j1, nk
@@ -127,20 +121,18 @@ class AllJob:
 
 
 def shape_ids(shapes, owners):
-    """id() of the shapes numbered in owners (the shapes themselves: their numbers shift on deleting)."""
+    """id() of the shapes numbered in owners (numbers shift on delete)."""
     return {id(shapes[i]) for i in np.unique(owners).tolist() if 0 <= i < len(shapes)}
 
 
 def moved_to(shapes, owners, slots, ids, slot):
-    """The track (slot) now holding most notes of the shapes with these ids (shape_ids): slot itself while it holds
-    any of them (user 2026-10-26: a 15-colour shape's highlighted track holding fewer than its others made the
-    highlight jump at every edit), None when none of them has notes. owners / slots: each note's shape / track."""
+    """Track to highlight: slot while it holds any of the shapes' notes, else the one with most, None if none (user
+    2026-10-26: the highlight jumped at every edit)."""
     return moved_on(notes_on(shapes, owners, slots, ids), slot)
 
 
 def notes_on(shapes, owners, slots, ids):
-    """(tracks, how many notes on each, sorted) of the shapes with these ids: moved_to's work done once, so many
-    tracks asking about the same shapes don't each go through every note."""
+    """(tracks, note counts) of these shapes, done once for all tracks asking."""
     known = [i for i, sh in enumerate(shapes) if id(sh) in ids]
     on = slots[np.isin(owners, known)] if known else slots[:0]
     return np.unique(on, return_counts=True)
@@ -157,18 +149,18 @@ def moved_on(got, slot):
 
 
 def old_owners(old, muted, behind):
-    """{track: the shapes' numbers holding notes on it} in the notes before (old: rows, track in column 4, shape in 5)
-    for every automatic track muted or picked (behind): one pass for all of them, not one per track."""
+    """{track: shape numbers with notes on it}, for muted or picked automatic tracks. old: rows, track in column 4,
+    shape in 5."""
     want = {m[0] if isinstance(m, tuple) else m for m in muted}
     for k, v in behind.items():
         want |= set(v) | ({k} if k is not None else set())
-    want = sorted(s for s in want if 0 <= s < (1 << 32))  # (automatic tracks only: the ones handed out again)
+    want = sorted(s for s in want if 0 <= s < (1 << 32))  # automatic tracks only (ids handed out again)
     if not want or not len(old):
         return {}
     sub = old[np.isin(old[:, 4], want)]
     if not len(sub):
         return {}
-    key = np.unique(sub[:, 4].astype(np.int64) * (1 << 31) + sub[:, 5])  # (shape numbers stay far below 2^31)
+    key = np.unique(sub[:, 4].astype(np.int64) * (1 << 31) + sub[:, 5])  # shape numbers stay below 2^31
     out = {}
     for s, i in zip((key >> 31).tolist(), (key & ((1 << 31) - 1)).tolist()):
         out.setdefault(s, []).append(i)
@@ -176,18 +168,17 @@ def old_owners(old, muted, behind):
 
 
 def build_onion(app, parent):
-    """The main toolbar's Multiple tracks toggle + its ▾ list (user 2026-10-23, like Domino's button: on = the
-    picked tracks show faintly behind the highlighted one, off = that track alone). Greyed while no track is
-    highlighted (sync_onion)."""
+    """Toolbar Multiple tracks toggle + ▾ list (user 2026-10-23: on = picked tracks show faintly behind the highlighted
+    one, off = that track alone). Greyed with no highlighted track."""
     b = ttk.Checkbutton(parent, text=tr("tracks.onion"), variable=app.onion, style="Toolbutton")
     Tooltip(b, tr("tracks.onion_tip"))
-    from window.tool_picker import arrow_picture  # (the drawing tools' drawn arrow: the "▾" letter sat left / low)
+    from window.tool_picker import arrow_picture  # drawn arrow (the ▾ letter sat left and low)
     pics = arrow_picture(app.scale), arrow_picture(app.scale, look.ICON_OFF)
     more = ttk.Menubutton(parent, image=(pics[0], "disabled", pics[1]), style="Toolbutton")
-    more.pics = pics  # (kept, or Tk forgets the pictures)
+    more.pics = pics  # keep the pictures, or Tk drops them
     menu = tk.Menu(more, tearoff=False)
     tl = lambda: app.track_list  # noqa: E731  (made after the toolbar)
-    # (All tracks first: the list's All tracks row, which does the same, is at its top too; user 2026-10-26)
+    # All tracks first (user 2026-10-26: the list's All tracks row does the same)
     menu.add_command(label=tr("tracks.onion_all"), command=lambda: tl().show_all())
     menu.add_separator()
     menu.add_command(label=tr("tracks.onion_previous"), command=lambda: tl().behind_near(-1))
@@ -201,18 +192,17 @@ def build_onion(app, parent):
 
 def sync_onion(app):
     on = getattr(app, "track_list", None) is not None and app.track_list.current is not None
-    # (the strip's Show multiple tracks… too: picks belong to a track, hunt 2026-10-26)
+    # also the strip's Show multiple tracks (picks belong to a track, 2026-10-26)
     for w in tuple(getattr(app, "onion_parts", ())) + tuple(getattr(app, "strip_parts", ())):
         w.state(["!disabled"] if on else ["disabled"])
-        greyed_why(w, tr("tracks.why_onion"))  # (QoL H: greyed controls say why)
+        greyed_why(w, tr("tracks.why_onion"))  # greyed controls say why
     tl = getattr(app, "track_list", None)
     if tl is not None and tl.picker:
         tl.picker.fill()
 
 
 def build_strip(app, parent, tl):
-    """The strip above the track list: Show multiple tracks… + Faint [n] % (its snap is the toolbar's, user
-    2026-10-23: SnapPicker.use)."""
+    """Strip above the track list: Show multiple tracks + Faint [n] % (snap is the toolbar's, user 2026-10-23)."""
     strip = ttk.Frame(parent, padding=(2, 2))
     b = ttk.Button(strip, text=tr("tracks.show_multiple"), command=tl.open_picker)
     b.pack(side="left")
@@ -236,8 +226,8 @@ def build_strip(app, parent, tl):
 
 
 class BehindWindow(tk.Toplevel):
-    """Show multiple tracks: which tracks the piano roll shows faintly behind the current one. Not modal: changes
-    show at once."""
+    """Show multiple tracks picker: which tracks show faintly behind the current one. Not modal: changes apply at
+    once."""
 
     def __init__(self, tl):
         app = tl.app
@@ -261,7 +251,7 @@ class BehindWindow(tk.Toplevel):
         self.list.bind("<ButtonPress-1>", self.press)
         self.list.bind("<B1-Motion>", self.drag)
         self.list.bind("<ButtonRelease-1>", lambda e: (setattr(self, "_drag", None), "break")[1])
-        self.list.bind("<Double-Button-1>", self.press)  # (a quick second click toggles again, not a double-click)
+        self.list.bind("<Double-Button-1>", self.press)  # a quick second click toggles again
         btns = ttk.Frame(box)
         btns.pack(fill="x", pady=(8, 0))
         ttk.Button(btns, text=tr("tracks.picker_all"), command=lambda: self.set_all(True)).pack(side="left")
@@ -269,8 +259,8 @@ class BehindWindow(tk.Toplevel):
                                                                                                  padx=(4, 0))
         ttk.Button(btns, text=tr("tracks.picker_close"), command=self.close).pack(side="right")
         self.bind("<Escape>", lambda e: self.close())
-        # Ctrl+A = All (user 2026-10-31: Tk's own list key only highlighted the rows, the piano roll took nothing
-        # until the next click); Ctrl+/ too (Tk's), Ctrl+\ = None. "break": not the main window's Select all
+        # Ctrl+A = All, Ctrl+/ too, Ctrl+\ = None (user 2026-10-31: Tk's own key only highlighted rows). "break": not
+        # the main window's Select all.
         for keys, on in (("<Control-a> <Control-A> <Control-slash>", True), ("<Control-backslash>", False)):
             for k in keys.split():
                 self.bind(k, lambda e, on=on: (self.set_all(on), "break")[1])
@@ -281,7 +271,7 @@ class BehindWindow(tk.Toplevel):
         remember_place(self, "tracks_picker")
 
     def fill(self):
-        """The rows again (the tracks / the current one changed), the picked ones selected."""
+        """Refill the rows, keeping the picks selected."""
         tl, lb = self.tl, self.list
         slots = [int(s) for s in tl.tracks()]
         top = lb.yview()[0]
@@ -296,11 +286,10 @@ class BehindWindow(tk.Toplevel):
                 lb.selection_set(row)
         self.slots = slots
         lb.yview_moveto(top)
-        lb.config(state="normal" if tl.current is not None else "disabled")  # (All tracks: nothing to pick for)
+        lb.config(state="normal" if tl.current is not None else "disabled")  # All tracks has nothing to pick for
 
     def press(self, e):
-        """A click toggles its row; dragging on gives every row the mouse crosses the same (user 2026-10-23:
-        clicking each one was tedious)."""
+        """A click toggles a row; dragging sets every row crossed (user 2026-10-23: one by one was tedious)."""
         lb = self.list
         lb.focus_set()
         i = lb.nearest(e.y)
@@ -317,7 +306,7 @@ class BehindWindow(tk.Toplevel):
             return "break"
         on, last = self._drag
         lb = self.list
-        if e.y < 0:  # (past the top / bottom: the list scrolls along)
+        if e.y < 0:  # past the top / bottom: scroll
             lb.yview_scroll(-1, "units")
         elif e.y > lb.winfo_height():
             lb.yview_scroll(1, "units")
@@ -341,13 +330,12 @@ class BehindWindow(tk.Toplevel):
 
 
 def cut_text(text, room, measure):
-    """text, or as much of it as fits in room pixels followed by "…"."""
+    """Text cut to fit room px, followed by "…"."""
     if measure(text) <= room:
         return text
     def fits(k):
         return measure(text[:k] + "…") <= room
-    # (a letter at a time asked Tk ~50 times for a long name, half of a fast scroll's time: the cut guessed from
-    # the letters' own widths (each measured once, kept by measure), then checked exactly; halving if it's off)
+    # guess the cut from letter widths (each measured once), then check exactly, halving if off
     w, k = measure("…"), 0
     for c in text[:-1]:
         w += measure(c)
@@ -356,7 +344,7 @@ def cut_text(text, room, measure):
         k += 1
     if fits(k) and (k + 1 >= len(text) or not fits(k + 1)):
         return text[:k] + "…"
-    lo, hi = 0, len(text) - 1  # (the longest fitting cut is lo..hi letters)
+    lo, hi = 0, len(text) - 1
     while lo < hi:
         mid = (lo + hi + 1) // 2
         if measure(text[:mid] + "…") <= room:

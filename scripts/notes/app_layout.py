@@ -25,38 +25,36 @@ from roll.roll_draw import track_ranks
 
 
 class Stopped(Exception):
-    """Notes being made in the background (App.notes_rested) aren't wanted any more."""
+    """Background notes no longer wanted (App.notes_rested)."""
 
 
 def can_go_in(sh):
-    """True if the shape can be drawn into a track added by hand (Draw into a track group B: pictures, masks, Hz
-    basses and Channel per strip shapes keep their own channels for now; pasted notes with CC events go in, their
-    events on each colour's track, user 2026-10-29: "you copy from Domino is what you'll get")."""
+    """True if the shape can go into a track you added (not pictures, masks, Hz basses or strip shapes).
+      Pasted notes with CC events go in too (user 2026-10-29: what you copy is what you get)."""
     return not (picture_like(sh) or is_mask(sh) or "hz" in sh or has_strips(sh))
 
 
 def recolour_alone(sh):
-    """sh as its notes are made outside Multi channel: Recolour left out (in one channel it would only change
-    overlaps), except on a Domino paste (its tracks kept in every mode: hunt 2026-11-01)."""
+    """sh for notes made outside Multi channel: Recolour left out, except a Domino paste (its tracks kept in every
+    mode)."""
     if "recolour" not in sh:
         return sh
     if pasted_notes(sh):
         return with_most(sh, False)
-    from notes.shape_bend import shape_only, shape_places  # (Stir tabs bending the shape itself: in every mode)
+    from notes.shape_bend import shape_only, shape_places  # Stir tabs that bend the shape itself stay in every mode.
     from notes.steps import COLOURS
     keep = shape_only(sh["recolour"])
     out = without_recolour(sh)
     if keep:
         out["recolour"] = keep
-    if sh.get("off"):  # (Properties' off switches follow: a Shape tab's renumbered among the Shape tabs kept, the
-        # other colour steps' gone with them, hunt 2026-11-17)
+    if sh.get("off"):  # Off switches follow the kept Shape tabs (renumbered); other colour steps' go with them.
         places = shape_places(sh["recolour"]) if keep else []
         off = []
         for e in sh["off"]:
             if isinstance(e, list) and len(e) == 2 and e[0] in COLOURS:
                 if e[0] == "stir" and e[1] in places:
                     off.append(["stir", places.index(e[1])])
-                elif e[0] in ("warp", "liquify") and keep and e[0] in keep:  # (set to Shape, stages F / G)
+                elif e[0] in ("warp", "liquify") and keep and e[0] in keep:  # warp / liquify set to Shape: kept.
                     off.append(list(e))
             else:
                 off.append(e)
@@ -68,17 +66,14 @@ def recolour_alone(sh):
 
 
 def colours_apart(sh, mode):
-    """Does a laid shape keep each colour on its own track in this channels mode? Multi channel: always. Single
-    channel / As drawn: only a shape keeping its own channels (an Extract, a picture) or a Domino paste (user
-    2026-10-29 / 11-01: what you copied is what you get); other shapes play every colour on their first track."""
+    """True if each colour keeps its own track here: Multi channel always; else Extracts, pictures and Domino pastes
+    (user 2026-10-29 / 2026-11-01: what you copy is what you get)."""
     return mode == "auto" or bool(pinned_slots(sh, mode)) or pasted_notes(sh)
 
 
 def placed_on(sh, own):
-    """The tracks the shape was laid on (Draw into a track; own: {id: channel} of the tracks added by hand): its
-    into_ids up to the first track added by hand that's gone (from there on: laid again, App.fit_into). Each a
-    track added by hand's id (>= 0) or -1 - an automatic track's slot (pinned there, B11). [] = an automatic shape
-    (also when its first one is gone, or it can't go in: can_go_in)."""
+    """Tracks the shape is laid on: its into_ids up to the first track of yours that's gone; [] = automatic.
+      Each entry: your track's id (>= 0), or -1 - n for an automatic track's slot."""
     out = []
     if not can_go_in(sh):
         return out
@@ -90,8 +85,7 @@ def placed_on(sh, own):
 
 
 class Known:
-    """placed_on's own for App.fit_into: a track id there = one of yours (by_id: {id: track}, grows as tracks are
-    added) or a loaded MIDI's track it knows (files: App.file_tracks)."""
+    """Track ids placed_on can see: yours (by_id: {id: track}) and a loaded MIDI's (files)."""
 
     def __init__(self, by_id, files):
         self.by_id, self.files = by_id, files
@@ -104,19 +98,15 @@ class Known:
 
 
 def entry_slot(v, own, rule, use10):
-    """A placed_on entry's slot now: a track added by hand = engine.own_slot; an automatic track = its slot, as the
-    project's channel rule has it now (rule = the shape's "slots10" when laid: mask.as_used)."""
+    """A placed_on entry's slot now: own_slot for yours, the project's channel rule for automatic tracks."""
     if v >= 0:
         return own_slot(v, own[v])
     return int(as_used(np.array([-1 - v], np.int64), rule, use10)[0])
 
 
 def laid_slots_of(sh, ids, own, use10):
-    """Each placed_on entry's slot now (entry_slot), in order; a colour keeps its own channel (sh["into_ch"], -1 =
-    none: the track's) while it's on the track it was given it on (sh["into_home"]) and that track has no channel
-    of its own from Track Properties (own.fixed): an Extract's colours in a loaded MIDI's track (group D), a channel
-    dragged into a track of yours or a loaded one (a folder, PLAN #11); else the track's channel (hunt 2026-10-26:
-    an Extract laid elsewhere held two channels in one track)."""
+    """Each placed_on entry's slot now, in order. A colour keeps its own channel (into_ch) while it stays on its home
+    track and that track has no channel set in Track Properties; else the track's channel."""
     rule = sh.get("slots10") if isinstance(sh.get("slots10"), bool) else None
     chs = sh.get("into_ch") if isinstance(sh.get("into_ch"), list) else []
     home = sh.get("into_home") if isinstance(sh.get("into_home"), list) else None
@@ -129,8 +119,7 @@ def laid_slots_of(sh, ids, own, use10):
 
 
 def own_chs(sh):
-    """(channels, homes) one per "into" entry (aligned_ch; -1 = the track's channel; no home given = the track it's
-    on: its channel holds there), for fit_into to carry with its colours."""
+    """(channels, homes), one per "into" entry; -1 = the track's channel."""
     into = into_ids(sh)
     got = aligned_ch(dict(sh, into=into)) if "into_ch" in sh else {}
     chs = got.get("into_ch", [-1] * len(into))
@@ -138,7 +127,7 @@ def own_chs(sh):
 
 
 def put_rest_ch(sh, chs, homes):
-    """The colours gone for now's channels (engine.rest_ch) kept on the shape, or dropped when none has one."""
+    """Keep the resting colours' channels on the shape; drop them when none has one."""
     if any(c >= 0 for c in chs):
         sh["into_rest_ch"], sh["into_rest_home"] = list(chs), list(homes)
     else:
@@ -147,24 +136,19 @@ def put_rest_ch(sh, chs, homes):
 
 
 def keep_home(sh):
-    """Before an Extract's colours are laid on other tracks: the tracks they came from kept (into_home; made before
-    it was kept = the tracks it's on now)."""
+    """Keep the tracks an Extract's colours came from (into_home) before they are laid elsewhere."""
     if isinstance(sh.get("into_ch"), list) and not isinstance(sh.get("into_home"), list):
         sh["into_home"] = [v for v in into_ids(sh)]
 
 
 class Channels(dict):
-    """App.own_channels' {id: channel}, + fixed = the loaded tracks (FILE0 + n) given a channel in Track
-    Properties (laid_slots_of: every colour in them on it)."""
+    """{id: channel} of your tracks; fixed = loaded tracks given a channel in Track Properties."""
     fixed = frozenset()
 
 
 def wrap_landing(n, keys):
-    """THE wrap rule ("Wrap them around", user 2026-11-08), for kept notes past the keys / before beat 0 (rows
-    start, end, key, ...): (the ones that land, put where they land, ok = which rows of n those are). Start cut at
-    beat 0 (nothing before it, a note across it starts on it), key mod the project's keys (one over the top = key 0,
-    one under key 0 = the top key). Export (wrapped_in) and the piano roll's landing spots (App.wrapped_rows) both
-    use this, so what's shown is what's written."""
+    """Wrap rule (user 2026-11-08: Wrap them around): (notes that land, ok = which rows of n land).
+      Start cut at beat 0; key mod the project's keys. Export and the piano roll use it too."""
     n = np.array(n, copy=True)
     n[:, 0] = np.maximum(n[:, 0], 0)
     ok = n[:, 1] > n[:, 0]
@@ -174,10 +158,7 @@ def wrap_landing(n, keys):
 
 
 def landing_clashes(rows, real):
-    """(start, end, key) for each landing note (rows) that sits on a real note (real) on its key: from the first
-    real note's start it meets (or its own start, when one already sounds there) to the last real end it meets
-    (or its own end). One row per clashing landing note; none when nothing meets. Same key, time overlapping (the
-    overlap the export sees: Single channel cuts it, Multi moves a colour to another channel)."""
+    """(start, end, key) of each landing note that overlaps a real note on its key; none when nothing meets."""
     empty = np.zeros((0, 3), np.int64)
     if not len(rows) or not len(real):
         return empty
@@ -186,19 +167,19 @@ def landing_clashes(rows, real):
     order = np.lexsort((s, k))
     k, s, e = k[order], s[order], e[order]
     far = int(max(np.abs(s).max(), np.abs(e).max(), np.abs(rows[:, :2]).max())) + 2
-    lift = np.int64(2 * far + 1)  # (each key its own stretch of numbers: searches / running ends never cross keys)
+    lift = np.int64(2 * far + 1)  # Keys kept apart in one number line: searches never cross keys.
     base = k * lift + far
     place = base + s
-    ends = np.maximum.accumulate(base + e)  # (latest end so far, per key: base keeps keys apart)
+    ends = np.maximum.accumulate(base + e)
     rk, rs, re = rows[:, 2].astype(np.int64), rows[:, 0].astype(np.int64), rows[:, 1].astype(np.int64)
     rb = rk * lift + far
-    # (latest end of the real notes on this key starting before this one ends; another key's = far below rs)
+    # Latest end of real notes on this key that start before this one ends.
     upto = np.searchsorted(place, rb + re, "left")
     late = np.where(upto > 0, ends[np.maximum(upto - 1, 0)] - rb, rs - 1)
     hit = late > rs
     if not hit.any():
         return empty
-    # (one on this key already sounding at its start = from its start; else from the first one starting after it)
+    # Clash starts at its own start if one already sounds there, else at the next real start.
     at = np.searchsorted(place, rb + rs, "left")
     before = np.where(at > 0, ends[np.maximum(at - 1, 0)] - rb, rs - 1)
     first = s[np.minimum(at, len(s) - 1)]
@@ -208,11 +189,8 @@ def landing_clashes(rows, real):
 
 
 def wrapped_in(sh, notes, tracks, ppq, keys, notes_tracks):
-    """sh's (notes, tracks) with its notes past the keys added back inside ("Keep notes made there" + "Wrap them
-    around", user 2026-11-08): key mod the project's keys (one over the top = key 0, one under key 0 = the top key),
-    cut at beat 0 like cut_back (nothing before it, a note across it starts on it). Made from the same remembered
-    lifted notes as edge_made / App.offrange_tracks (engine.off_part); added before the channels / overlaps are
-    worked out, so they're fixed like any other note in that mode."""
+    """(notes, tracks) with the notes past the keys wrapped back inside (user 2026-11-08: Wrap them around).
+      Added before channels and overlaps are worked out, so they're fixed like any note."""
     out = past_edges(sh, keys, ppq)
     if out is None:
         return notes, tracks
@@ -237,9 +215,7 @@ def wrapped_in(sh, notes, tracks, ppq, keys, notes_tracks):
 
 
 def whole_tracks(sh, tracks, ppq, keys, notes_tracks):
-    """A laid shape's colours (sorted tracks) counting its notes kept past the keys too ("Keep notes made there"):
-    tracks = its real notes' (or None); its kept notes' from the same remembered lifted notes as wrapped_in. None
-    when it has none past the keys."""
+    """Sorted tracks of a laid shape's colours, counting its kept notes past the keys; None when it has none there."""
     out = past_edges(sh, keys, ppq)
     if out is None:
         return None
@@ -256,10 +232,8 @@ def whole_tracks(sh, tracks, ppq, keys, notes_tracks):
 
 
 def with_kept(sh, notes, tracks, ppq, keys, make):
-    """sh's (notes, tracks) with its notes past the keys / before beat 0 added where they really are (keys under 0 or
-    over the top, ticks under 0), from the same remembered lifted notes as the cut ones (engine.edge_made /
-    off_part): the shape's notes as if the keys and the song went on. A note across beat 0 WHOLE (its cut piece
-    from beat 0 taken out of notes: two pieces met other shapes' notes starting on beat 0 unlike one note)."""
+    """(notes, tracks) with the notes past the keys / before beat 0 added where they really are.
+      A note across beat 0 stays whole (two pieces clashed with notes starting on beat 0)."""
     out = past_edges(sh, keys, ppq)
     if out is None:
         return notes, tracks
@@ -277,7 +251,7 @@ def with_kept(sh, notes, tracks, ppq, keys, make):
     a = np.asarray(notes, np.int64).reshape(-1, 4)[:, :4] if len(notes) else np.zeros((0, 4), np.int64)
     ta = np.zeros(len(a), np.int64) if tracks is None else np.asarray(tracks, np.int64).ravel()
     t = None if t is None else np.asarray(t, np.int64).ravel()
-    if across.any() and len(a):  # (their pieces from beat 0: start 0, same key / end / velocity / track)
+    if across.any() and len(a):  # The pieces from beat 0 start at 0; the rest stays the same.
         want = {}
         for r, tr_ in zip(n[across].tolist(), (t[across] if t is not None else np.zeros(int(across.sum()),
                                                                                          np.int64)).tolist()):
@@ -303,21 +277,18 @@ def with_kept(sh, notes, tracks, ppq, keys, make):
 
 
 def tall_world(shapes, ppq, keys, notes_tracks):
-    """"Keep notes made there" (PLAN 2026-11-18, user: "behave as if it's inside the valid key range"): the notes
-    past the keys / before beat 0 laid out WITH every other note, as if the piano roll were taller and the song began
-    earlier: (maker = notes_tracks giving each shape's notes with its kept ones, all moved up by `up` keys and
-    `later` ticks so none is under 0, up, later, keys that holds them all). None: no shape reaches past an edge (made
-    as always). Only moved, never spread: a shape far away costs nothing more (user: lay out only what holds notes)."""
+    """Keep notes made there (user 2026-11-18): all notes laid out as if the roll were taller and the song began earlier.
+      Returns (maker, up, later, room), or None when no shape reaches past an edge. Only moved, never spread."""
     lifts = [g for g in (past_edges(sh, keys, ppq) for sh in shapes) if g is not None]
     if not lifts:
         return None
     up = max(g[1] for g in lifts)
-    up = -(-up // 12) * 12  # (whole octaves)
+    up = -(-up // 12) * 12
     later = max(round(g[3] * ppq) for g in lifts)
     room = up + max([keys] + [g[2] - g[1] for g in lifts])
 
     def make(s, *more):
-        if more:  # (asked on other keys: as asked)
+        if more:
             return notes_tracks(s, *more)
         n, t = notes_tracks(s)
         n, t = with_kept(s, n, t, ppq, keys, notes_tracks)
@@ -330,10 +301,8 @@ def tall_world(shapes, ppq, keys, notes_tracks):
 
 
 def tall_back(made, shapes, own, up, later, keys, stash, strips=True):
-    """all_notes' answer from the tall world (tall_world) put back where the notes are: (the answer with only the
-    notes inside the keys from beat 0 = what is heard / exported, the rest -> stash["off"]: app.off_all, the kept
-    notes with the channels they really got). strips: Channel per strip's times moved back too. Automatic tracks
-    holding only a laid shape's kept notes count as having notes (like lay_inside's only_kept did)."""
+    """all_notes' answer from the tall world, put back: notes inside the keys from beat 0 kept, the rest go to stash["off"].
+      Automatic tracks with only kept notes count as having notes."""
     rows = made[2]
     if up or later:
         rows = rows.copy()
@@ -341,7 +310,7 @@ def tall_back(made, shapes, own, up, later, keys, stash, strips=True):
         rows[:, :2] -= later
     inkeys = (rows[:, 2] >= 0) & (rows[:, 2] < keys)
     out = ~inkeys | (rows[:, 0] < 0)
-    across = inkeys & (rows[:, 0] < 0) & (rows[:, 1] > 0)  # (a fix stretched one over beat 0: its part from it heard)
+    across = inkeys & (rows[:, 0] < 0) & (rows[:, 1] > 0)  # A note across beat 0 keeps its part from beat 0.
     off = rows[out].copy()
     off[inkeys[out] & (off[:, 1] > 0), 1] = 0
     keep = ~out | across
@@ -362,8 +331,7 @@ def tall_back(made, shapes, own, up, later, keys, stash, strips=True):
             emptied = emptied | frozenset(int(s) for s in np.setdiff1d(there, rendered[:, 4]).tolist())
     if stash is not None:
         stash["off"] = off
-    # (the slot count from the heard notes + the tracks counted as holding notes, as the track list and the export
-    # count them: channels only kept notes use aren't tracks; hunt 2026-11-18, the status line said 4 for 2)
+    # Slots from the heard notes plus automatic tracks holding notes, as the track list counts them.
     auto = [s for s in emptied if 0 <= s < OWN0]
     slots = min(made[3], max(auto_count(rendered[:, 4]), max(auto, default=-1) + 1))
     return made[0], made[1], rendered, slots, vs, made[5], emptied
@@ -371,30 +339,19 @@ def tall_back(made, shapes, own, up, later, keys, stash, strips=True):
 
 def all_notes(shapes, ppq, keys, mode, split, all16, notes_tracks, quiet=False, rounds=False, order=False,
               keep=False, busy=None, own=None, stash=None, overlaps=None, wrap=False, kept=False):
-    """Every shape's notes together, overlaps / channels worked out: (colours each shape asks for, channel 10 used
-    (slot k = channel k, slot_track_channel), rendered, slot count, {Hz bass's number: {voice: slot}} for those with
-    their own channel per note (render voice_slots)). all16: the project's "Use channel 10" (every
-    shape may use it, not only pictures). Touches no Tk: also made in a background thread (App.notes_rested).
-    quiet: every mask's own notes left out (what the masks show: App.pattern). rounds: the project's "New channels
-    each Colours round" (App.rounds_apart). order: its "Channels 1-16 in order" (App.in_order). keep: Project panel
-    "Overlaps keep their colours" (render keep). busy: per shape the times its CC lines are
-    sent (App.cc_busy: render busy). own: {id: channel} of the tracks added by hand. A shape laid on tracks
-    (placed_on: drawn / pasted with a track highlighted) has its notes on them (colour k on the k-th, colours in
-    its tracks' order; more colours than tracks: the last one's) in every mode, its own overlaps fixed as if alone
-    (Single channel; As drawn: kept), other shapes' never (Domino lets two notes share a key in a track); the other
-    shapes never step round them (nor take tracks added by hand). Also returns {shape's number: how many colours
-    it has} for those (App.fit_into). stash: a dict given = what lay_again needs kept in it. overlaps: how overlaps
-    are fixed (App.overlap_rule: Single's split around, Multi's Remove overlaps; render overlaps). kept: "Keep notes
-    made there" on: the notes past the keys / before beat 0 laid out WITH the others (tall_world: they take part
-    like any note, then stash["off"] holds them with their channels); with wrap, a laid shape's colours counted
-    with them too (whole_tracks)."""
+    """All shapes' notes together, overlaps / channels worked out. Touches no Tk. Returns (wanted, use10, rendered,
+    slots, voice slots, need, emptied). Params: all16 = channel 10 for all; quiet = masks' own notes left out; rounds =
+    new channels each Colours round; order = channels 1-16 in order; keep = overlaps keep colours; busy = CC send times;
+    own = your tracks; stash = for lay_again; overlaps = Single split / Multi Remove; wrap / kept = notes past the keys
+    put back inside / laid with others. Laid shapes: others never step round them; their overlaps aren't fixed (Domino
+    pastes)."""
     if stash is not None:
         stash.pop("off", None)
         stash.pop("tall", None)
     world = tall_world(shapes, ppq, keys, notes_tracks) if kept and not wrap else None
     if world is not None:
         make, up, later, room = world
-        if busy is not None and later:  # (the times CC lines keep a channel: moved later with the notes)
+        if busy is not None and later:  # CC times move later with the notes.
             busy = [None if b is None else {t: (s + later, e + later) for t, (s, e) in b.items()} for b in busy]
         made = all_notes(shapes, ppq, room, mode, split, all16, make, quiet, rounds, order, keep, busy, own, stash,
                          overlaps)
@@ -402,28 +359,26 @@ def all_notes(shapes, ppq, keys, mode, split, all16, notes_tracks, quiet=False, 
             stash["tall"] = (up, later, keys)
         return tall_back(made, shapes, own, up, later, keys, stash)
     team_laps = []
-    across = bool(overlaps and overlaps.get("across")) and mode == "auto"  # (Multi channel's Remove overlaps)
+    across = bool(overlaps and overlaps.get("across")) and mode == "auto"  # Multi channel's Remove overlaps.
     teams = between_turns(shapes, team_laps)
-    # (each Colours shape's notes made with their rounds, then taken off the tracks: render's rounds; a merged shape's
-    # parts' rounds too, merge.part_rows; an Add between step = one channel, its round = its group's: in_rounds)
+    # Colours shapes' notes made with their rounds, then taken off the tracks (render's rounds).
     rounds = rounds and mode == "auto"
     took = [rounds and has_colours(sh) and team is None for sh, team in zip(shapes, teams)]
-    wide = all16 and mode == "auto"  # (a Nested / Tiles / Ripples fill with Colours: its pairs go round 16 colours)
+    wide = all16 and mode == "auto"  # Nested / Tiles / Ripples fills with Colours: their pairs go round 16 colours.
     shapes_as = [dict(sh, _most=ALL_COLOURS) if wide and has_pattern(sh) and sh.get("cycle") else sh for sh in shapes]
     asked = [dict(sh, _rounds=True) if r else sh for sh, r in zip(shapes_as, took)]
     got = [notes_tracks(s) for s in asked]
-    if wrap:  # ("Wrap them around": the notes past the keys put back inside, App.outgoing)
+    if wrap:  # Wrap them around: notes past the keys put back inside (App.outgoing).
         got = [wrapped_in(s, n, t, ppq, keys, notes_tracks) for s, (n, t) in zip(asked, got)]
     laps = [np.asarray(t, np.int64) // ROUND if r and t is not None else None for (_, t), r in zip(got, took)]
     got = [(n, t % ROUND) if lap is not None else (n, t) for (n, t), lap in zip(got, laps)]
     if rounds:
         laps = [np.full(len(n), tl, np.int64) if tl is not None else lap
                 for (n, _), lap, tl in zip(got, laps, team_laps)]
-    # (Channel per strip: each strip of a pasted track a round of its own, the first keeping its channels; strips.py)
+    # Channel per strip: each strip of a pasted track gets its own round (strips.py).
     strips = [mode == "auto" and has_strips(sh) and t is not None for sh, (_, t) in zip(shapes, got)]
     laps = [strip_laps(n, t, gap_of(sh)) if s else lap for sh, (n, t), lap, s in zip(shapes, got, laps, strips)]
-    # (pieces sliced from one paste with the same setting: their strips worked out together and given their
-    # channels as one, so a strip cut in two stays one channel, hunt 2026-10-23)
+    # Pieces sliced from one paste with one setting are worked out together (one channel per strip).
     together = [(sh["paste"], gap_of(sh)) if s and isinstance(sh.get("paste"), str) else None
                 for sh, s in zip(shapes, strips)]
     for key in {k for k in together if k is not None}:
@@ -434,90 +389,81 @@ def all_notes(shapes, ppq, keys, mode, split, all16, notes_tracks, quiet=False, 
             at = np.cumsum([0] + [len(got[i][0]) for i in mine])
             for k, i in enumerate(mine):
                 laps[i] = joined[at[k]:at[k + 1]]
-    # (a mask whose own notes don't sound: none, mask.py)
+    # Masks whose own notes don't sound get none (mask.py).
     off = [silent(sh) or quiet and is_mask(sh) for sh in shapes]
     got = [(n[:0], None if t is None else t[:0]) if o else (n, t) for o, (n, t) in zip(off, got)]
     laps = [lap[:0] if o and lap is not None else lap for o, lap in zip(off, laps)]
-    # (shapes laid on tracks: taken out of the channel work, put on their tracks below)
     into = [placed_on(sh, own) for sh in shapes]
-    # ("New channels each Colours round": each round's colours are colours of their own on the tracks too, laid
-    # after the round before; user 2026-10-26: a copy pasted into a track went round the same ones)
+    # New channels each Colours round: each round's colours get their own tracks (user 2026-10-26).
     inside = {i: (got[i][0], np.asarray(got[i][1], np.int64) + laps[i] * ROUND) if rounds and laps[i] is not None
               and got[i][1] is not None else got[i] for i, p in enumerate(into) if p}
     got = [(n[:0], None if t is None else t[:0]) if i in inside else (n, t) for i, (n, t) in enumerate(got)]
     laps = [lap[:0] if i in inside and lap is not None else lap for i, lap in enumerate(laps)]
-    # ("Keep notes made there": a laid shape's colours counted over its notes past the keys too, so it gets a track
-    # for each and a colour keeps its track wherever its notes are; user 2026-11-14, hunt: wholly past the keys it
-    # showed one colour, and partly past them its colours slid onto the first tracks)
+    # Keep notes made there: a laid shape's colours counted over its notes past the keys too (user 2026-11-14).
     whole = {i: whole_tracks(asked[i], inside[i][1], ppq, keys, notes_tracks) for i in inside} if kept else None
-    # a shape never has more than 15 colours (user: a MIDI player shows no more either): the extra ones are
-    # merged into the last (pasted notes keep their tracks)
-    # (a Hz bass layer's notes clashing with another's: another channel, not another colour asked for)
-    # (a Hz bass with its own channel per note: one channel a voice, not a colour asked for)
+    # At most 15 colours (user: a MIDI player shows no more either); extras merge into the last.
+    # Hz bass layers clashing with another's: another channel, not a colour.
+    # Hz bass with its own channel per note: one channel per voice, not a colour.
     wanted = [0 if t is None or "notes" in sh or own_channels(sh.get("hz")) else len(np.unique(np.asarray(t) % CLASH))
               for sh, (_, t) in zip(shapes, got)]
     most = most_colours(all16)
     got = [(n, capped_colours(t % CLASH, most) + t // CLASH * CLASH if w > most else t) for (n, t), w in zip(got, wanted)]
-    # (pictures using channel 10 too: one setting for the project, kept with every picture; an Apply mask copy made
-    # while channel 10 was used keeps it in use, hunt)
-    # (Turn into plain notes / a path's Turn into plain shapes: "solid", other shapes step round its channels)
+    # Pictures using channel 10: one project setting, kept with each picture; Apply mask copies too.
+    # Turn into plain notes / plain shapes: "solid", other shapes step round its channels.
     pins = [pinned_slots(sh, mode) and ("solid" if sh.get("made") in ("plain", "path", "leftovers") else True)
             for sh in shapes]
     rules = [slot_rule(sh) if pin else None for sh, pin in zip(shapes, pins)]
     use10 = any(r is True for r in rules) or any(shapes[i].get("slots10") is True for i in inside)
-    # (pinned tracks made with channel 10 skipped stay on their channels while it's used: mask.as_used)
+    # Pinned tracks made with channel 10 skipped stay on their channels while it's used.
     got = [(n, as_used(t, r, use10 or all16)) for (n, t), r in zip(got, rules)]
-    # (with all16 the shapes use channel 10 too, but only as their 16th: render's "all"; in order: "order")
-    # (merged shapes and Nested / Tiles / Ripples fills take channels by colour number, not by which colour starts
-    # first: a flipped or moved copy keeps its colours, user; pasted notes by track: a pasted song's channels stay
-    # in their order, user 2026-10-22)
-    # (pasted notes' passengers: each track's on its slot; a Domino paste's in every mode, hunt 2026-11-01)
+    # With all16, shapes use channel 10 too, but only as their 16th (render's "all" / "order").
+    # Merged shapes and Nested / Tiles / Ripples fills take channels by colour number, not by start (a flipped or moved
+    # copy keeps its colours, user). Pasted notes go by track: channel order kept (user 2026-10-22).
+    # Pasted notes' passengers: each track's on its slot; a Domino paste's in every mode.
     voice_slots = {i: None for i, sh in enumerate(shapes) if own_channels(sh.get("hz")) or "cc" in sh} \
         if mode == "auto" else {i: None for i, sh in enumerate(shapes) if "cc" in sh and pasted_notes(sh)}
     note_slots = {i: None for i, (sh, s) in enumerate(zip(shapes, strips)) if s and "cc" in sh}
-    # (a sliced piece with Colours: by colour number too, so it keeps the whole's colours, user 2026-11-02: a
-    # piece starting on the 3rd colour began again from the 1st)
-    # (Wrapped slices: slice 1 = the shape's own colour, the next ones in order, user 2026-11-23)
+    # A sliced piece with Colours: by colour number too, so it keeps the whole's colours (user 2026-11-02: a piece
+    # starting on the 3rd colour began again from the 1st).
+    # Wrapped slices: slice 1 = the shape's own colour, the next ones in order (user 2026-11-23).
     ordered = [bool(sh.get("merge")) or has_pattern(sh) or "notes" in sh or wrap_sliced(sh)
                or bool(sh.get("cut") or sh.get("cut_of")) and has_colours(sh, turns=True) for sh in shapes]
-    # (a recoloured shape's colours: each counted as starting where it did before, so they keep their channels)
+    # A recoloured shape's colours each count as starting where they did before (keep channels).
     backs = [recolour_back(s, notes_tracks, dict(s_as, _rounds=True) if r else s_as, n, t)
              if mode == "auto" and not o and t is not None and is_recoloured(s) else colours_back(s)
              for s, s_as, r, o, (n, t) in zip(shapes, shapes_as, took, ordered, got)]
-    # (a one-colour piece as one track too, so its whole's pieces share it: a tiny Lasso piece's note on its
-    # neighbour's pushed the pieces onto another row with keep colours, partial sweep 11-02)
+    # A one-colour piece gets one track too, so its whole's pieces share it.
     rendered, slots = render([n for n, _ in got], mode, split,
                              [np.zeros(len(n), np.int64) if t is None and mode == "auto" and len(n) and cut_group(sh)
                               else t for (n, t), sh in zip(got, shapes)],
-                             [tracks_apart(sh) or is_recoloured(sh) for sh in shapes],  # (Split: from one colour)
+                             [tracks_apart(sh) or is_recoloured(sh) for sh in shapes],  # Split: from one colour.
                              pins, ("order" if order else "all") if all16 else use10, teams,
-                             # (a cut shape's pieces like a paste's: one channel per colour across them, so a piece
-                             # without the first colours keeps the whole's channels, partial sweep 11-02)
+                             # A cut shape's pieces like a paste's: one channel per colour across them.
                              [sh.get("paste") if "notes" in sh else ("cut", cut_group(sh)) if cut_group(sh) else None
                               for sh in shapes],
-                             # (a Domino paste keeps its own overlaps outside Single channel: user 2026-10-30; not
-                             # with Remove overlaps ticked, user 2026-11-06)
+                             # A Domino paste keeps its own overlaps outside Single channel (user 2026-10-30), not with
+                             # Remove overlaps ticked (user 2026-11-06).
                              [sustain_on(sh) or sh.get("held") is True or mode == "auto" and keeps_laps(sh)
                               and not across for sh in shapes],
                              backs, ordered, laps, keep,
                              [s or r and not has_colours(sh, turns=True) for sh, r, s in zip(shapes, took, strips)],
                              voice_slots,
                              busy, together, note_slots, [pasted_notes(sh) for sh in shapes],
-                             # (keep colours: a cut shape's pieces move as one shape, partial sweep 11-02)
+                             # Keep colours: a cut shape's pieces move as one shape.
                              groups=[cut_group(sh) for sh in shapes] if keep else None,
                              overlaps=overlaps and {"way": overlaps.get("way", "stretch")})
     way = (overlaps or {}).get("way", "stretch")
-    if stash is not None:  # (App.fit_into's laying again: lay_again)
+    if stash is not None:  # What App.fit_into's lay_again needs, kept in the stash.
         stash.update(inside=inside, rendered=rendered, slots=slots, base10=any(r is True for r in rules),
                      all16=all16, mode=mode, overlaps=overlaps if across else None, way=way, whole=whole)
     rendered, slots, need, laid, only_kept = lay_inside(rendered, slots, inside, shapes, own, use10 or all16, mode,
                                                         way, whole)
     emptied = frozenset()
-    if across and len(rendered):  # (Remove overlaps: after the laid shapes are in, so your tracks take part too)
+    if across and len(rendered):  # Remove overlaps: after the laid shapes are in, so your tracks take part too.
         rendered, emptied = cut_across(rendered, shapes, overlaps)
-    emptied = emptied | only_kept  # (tracks with only notes past the keys: listed + written like emptied ones)
+    emptied = emptied | only_kept  # Tracks with only notes past the keys: listed and written like emptied ones.
     voice_slots.update(laid)
-    for i, s in note_slots.items():  # (Channel per strip with CCs: each strip's slot + time, App.cc_messages)
+    for i, s in note_slots.items():  # Channel per strip with CCs: each strip's slot + time (App.cc_messages).
         if s is not None and len(s):
             voice_slots[("strips", i)] = strip_spans(got[i][0], got[i][1], s)
     if stash is not None:
@@ -527,11 +473,9 @@ def all_notes(shapes, ppq, keys, mode, split, all16, notes_tracks, quiet=False, 
 
 
 def cut_across(rendered, shapes, overlaps):
-    """all_notes' Remove overlaps step (engine.remove_across) -> (notes, the automatic tracks it left without notes).
-    The order: the track list's as it is BEFORE the cut (user 2026-11-06, hunt: an emptied track no longer counted for
-    your tracks' places, so yours moved down and the list no longer showed who won); those emptied tracks keep
-    counting as tracks with notes everywhere (App.cut_emptied: list, exports), so nothing moves. The loaded MIDI's
-    tracks first, in their listed order (overlaps "files")."""
+    """all_notes' Remove overlaps step (engine.remove_across): returns (notes, automatic tracks left without notes).
+      Track order is the list's as it was before the cut (user 2026-11-06), so nothing moves.
+      Emptied tracks still count as having notes (App.cut_emptied). Loaded MIDI tracks come first, in list order."""
     held = np.flatnonzero([sustain_on(sh) or sh.get("held") is True for sh in shapes])
     before = np.unique(rendered[:, 4])
     files = overlaps.get("files") or ()
@@ -542,10 +486,9 @@ def cut_across(rendered, shapes, overlaps):
 
 
 def lay_inside(rendered, slots, inside, shapes, own, use10, mode, way="stretch", whole=None):
-    """all_notes' last part: the shapes laid on tracks ({number: (notes, colours)}) put on them, after the other
-    shapes' rendered notes: (rendered, slot count, {number: how many colours it has}, {number: {pasted track: slot}}
-    for laid pasted notes with CC events: render's voice_slots, Multi channel only, App.cc_messages). whole: {number:
-    its colours (sorted tracks) counting its notes past the keys too} (whole_tracks), or None."""
+    """Puts the shapes laid on tracks on them, after the other notes. Returns (rendered, slots, need, laid, only_kept).
+    need: colours per shape; laid: {pasted track: slot} for CC events (Multi only); whole: whole_tracks' colours, or
+    None."""
     need, laid, past = {}, {}, set()
     if not inside:
         return rendered, slots, need, laid, frozenset()
@@ -553,40 +496,41 @@ def lay_inside(rendered, slots, inside, shapes, own, use10, mode, way="stretch",
     for i, (n, t) in inside.items():
         sh = shapes[i]
         every = None if whole is None else whole.get(i)
-        if every is not None and len(every) and t is not None:  # (colour = place among ALL its colours)
+        if every is not None and len(every) and t is not None:
             colour = np.searchsorted(every, np.asarray(t, np.int64)).astype(np.int64)
             need[i] = len(every)
         else:
             colour = (np.unique(np.asarray(t, np.int64), return_inverse=True)[1].ravel() if t is not None and len(n)
                       else np.zeros(len(n), np.int64))
             need[i] = int(colour.max()) + 1 if len(n) else 0
-            if every is not None and len(every):  # (all its notes on the keys one colour, more past them)
+            if every is not None and len(every):  # All its notes on the keys make one colour; more past them.
                 need[i] = max(need[i], len(every))
         ids = placed_on(sh, own)
         if not ids:
             continue
         on = np.array(laid_slots_of(sh, ids, own, use10), np.int64)
-        # (Single channel / As drawn: every colour on its first track, hunt 2026-10-26; an Extract keeps its channels,
-        # pasted notes their tracks: user 2026-10-29, "you copy from Domino is what you'll get")
+        # Single channel / As drawn: every colour on its first track. An Extract keeps its channels, pasted notes their
+        # tracks (user 2026-10-29: what you copy is what you get).
         kept = colours_apart(sh, mode)
         if not kept:
             colour = np.zeros_like(colour)
-        if every is not None and len(every):  # (the automatic tracks its colours past the keys go on)
+        if every is not None and len(every):
             past.update(int(on[min(k, len(ids) - 1) if kept else 0]) for k in range(len(every)))
-        if kept and "cc" in sh and t is not None and len(n):  # (each pasted track's events: its colour's)
+        if kept and "cc" in sh and t is not None and len(n):  # Each pasted track's CC events go with its colour.
             tracks = np.unique(np.asarray(t, np.int64))
             laid[i] = {int(u): int(on[min(k, len(ids) - 1)]) for k, u in enumerate(tracks.tolist())}
-        # (a Domino paste keeps its own overlaps in Multi channel too, as copied: user 2026-10-30, round trip)
+        # A Domino paste keeps its own overlaps in Multi channel too, as copied (user 2026-10-30).
         fix = mode != "raw" and not sustain_on(sh) and sh.get("held") is not True and not (
             mode == "auto" and keeps_laps(sh))
-        if mode == "single" and fix:  # (Single channel: no overlaps between the shapes on a track either, user
-            together.append(in_track(n, on[np.minimum(colour, len(ids) - 1)], i, False))  # 2026-10-26)
+        if mode == "single" and fix:  # Single channel: no overlaps between shapes on one track either (user
+        # 2026-10-26).
+            together.append(in_track(n, on[np.minimum(colour, len(ids) - 1)], i, False))
         else:
             parts.append(in_track(n, on[np.minimum(colour, len(ids) - 1)], i, fix, way))
-    if together:  # (pinned on one of Spiderweb's tracks: with the notes already there)
+    if together:  # Pinned on one of Spiderweb's tracks: with the notes already there.
         together = np.concatenate(together)
         there = np.isin(rendered[:, 4], np.unique(together[together[:, 4] < OWN0, 4]))
-        if there.any():  # (sustained / held shapes and pictures keep their overlaps, as in render: hunt 10-26)
+        if there.any():  # Sustained / held shapes and pictures keep their overlaps, as in render.
             keeps = np.array([sustain_on(s) or s.get("held") is True or picture_like(s) for s in shapes] + [True])
             there &= ~keeps[np.minimum(rendered[:, 5], len(shapes))]
         if there.any():
@@ -594,17 +538,15 @@ def lay_inside(rendered, slots, inside, shapes, own, use10, mode, way="stretch",
             together = np.concatenate([rendered[there], together])
         parts.append(fix_rows(together, way))
     rendered = np.concatenate(parts)
-    # (automatic tracks holding only a laid shape's notes past the keys: counted as having notes, like the ones
-    # Remove overlaps empties, so the list and exports keep them and the shape keeps its tracks; user 2026-11-14)
+    # Automatic tracks holding only a laid shape's notes past the keys count as having notes, like emptied ones (user
+    # 2026-11-14).
     only_kept = frozenset(s for s in past if 0 <= s < OWN0) - set(np.unique(rendered[:, 4]).tolist())
-    return rendered, max(slots, auto_count(rendered[:, 4])), need, laid, only_kept  # (automatic tracks shapes were
-    # pinned on, B11)
+    return rendered, max(slots, auto_count(rendered[:, 4])), need, laid, only_kept  # Automatic tracks the shapes were
+    # pinned on.
 
 
 def lay_again(made, stash, shapes, own):
-    """all_notes' answer again after App.fit_into changed only where laid shapes go (stash: what all_notes kept),
-    without making every shape's notes again (hunt 2026-10-26: a paste into a track made the whole song twice); None
-    when that isn't enough (a laid shape left / joined the others, or channel 10's use changed: all_notes again)."""
+    """all_notes' answer again when only laid shapes moved; None = run all_notes again."""
     inside = stash.get("inside")
     if inside is None or {i for i, sh in enumerate(shapes) if placed_on(sh, own)} != set(inside):
         return None
@@ -615,91 +557,84 @@ def lay_again(made, stash, shapes, own):
                                                         made[1], stash["mode"], stash.get("way", "stretch"),
                                                         stash.get("whole"))
     emptied = frozenset()
-    if stash.get("overlaps") and len(rendered):  # (Remove overlaps after laying again too: hunt 2026-11-06, the
-        rendered, emptied = cut_across(rendered, shapes, stash["overlaps"])  # overlaps stayed till the next edit)
+    if stash.get("overlaps") and len(rendered):  # overlaps are cut again after laying out
+        rendered, emptied = cut_across(rendered, shapes, stash["overlaps"])
     emptied = emptied | only_kept
     got = made[0], made[1], rendered, slots, {**made[4], **laid}, need, emptied
-    if stash.get("tall"):  # (laid out tall: put back the same way, the kept notes too; made[4] is back already)
+    if stash.get("tall"):  # tall layouts are put back the same way (strips=False: made[4] is back already)
         up, later, keys = stash["tall"]
         return tall_back(got, shapes, own, up, later, keys, stash, strips=False)
     return got
 
 
 def in_track(notes, slots, owner, fix, way="stretch"):
-    """A shape's notes on tracks added by hand (slots: each note's): rendered rows (fix: its own overlaps on each
-    track fixed, fix_rows)."""
+    """A shape's notes on hand-added tracks as rendered rows; fix = resolve their overlaps per track."""
     rows = np.zeros((len(notes), 6), np.int64)
     rows[:, :4], rows[:, 5], rows[:, 4] = notes, owner, slots
     return fix_rows(rows, way) if fix else rows
 
 
 def as_heard(sh, mode, rule, kept=False):
-    """sh as its notes are made in this Channels mode: a notes shape whose own overlaps the mode fixes carries the
-    way ("_heard", engine.heard_way / heard_notes), so it's made, kept and looked up apart from the other modes.
-    kept: "Keep notes made there" on (a cut line piece's notes before beat 0 then take part in what's heard)."""
+    """sh as made in this Channels mode, under its own _heard key so each mode's notes are kept apart; kept: cut line
+    notes before beat 0 count too."""
     way = heard_way(sh, mode, rule)
     if way:
         return dict(sh, _heard=way)
     if (mode != "raw" and isinstance(sh.get("cut"), dict) and sh.get("kind") in LINE_KINDS and not sustain_on(sh)
             and sh.get("held") is not True):
-        # (a cut LINE piece where the mode fixes the line's own overlaps: a cut half reads the velocity heard there,
-        # sliced.cut_through heard= / cut_share; LINES' OWN OVERLAPS, user 2026-11-19)
-        out = dict(sh, _cut_heard=(rule or {}).get("way") or "stretch")  # (its way: stretch / split)
+        # cut line piece with its overlaps fixed: its cut half reads the velocity heard in this mode (user 2026-11-19:
+        # lines' own overlaps)
+        out = dict(sh, _cut_heard=(rule or {}).get("way") or "stretch")  # stretch or split
         if kept:
             out["_cut_kept"] = True
-        if mode == "auto":  # (Multi: each piece on its own channels, a cut half hears only its own piece's notes,
-            out["_cut_own"] = True  # user 2026-11-20, case 111186177)
+        if mode == "auto":  # Multi: a cut half hears only its own piece's notes
+            out["_cut_own"] = True  # user 2026-11-20, case 111186177
         return out
     return sh
 
 
 def fix_rows(rows, way="stretch"):
-    """Rendered rows with their overlaps on each track fixed: cut + stretch (resolve_overlaps), or split around
-    (way "split": Single's tick / Multi's Remove overlaps, hunt 2026-11-06: laid shapes were always stretched)."""
+    """Rendered rows with overlaps fixed per track: stretch (default) or split (way "split")."""
     if not len(rows):
         return rows
     rows = rows.copy()
-    ids, rows[:, 4] = np.unique(rows[:, 4], return_inverse=True)  # (small numbers while fixing: OWN0's are huge)
+    ids, rows[:, 4] = np.unique(rows[:, 4], return_inverse=True)  # small ids while fixing: owner numbers are huge
     rows = split_overlaps(rows) if way == "split" else resolve_overlaps(rows)
     rows[:, 4] = ids[rows[:, 4]]
     return rows
 
 
 def recolour_back(sh, notes_tracks, made_as, notes, tracks):
-    """render's back for a recoloured shape: each note's start counted as its colour's first start before Recolour
-    (unflipped when gate flipped), so Amount 0 gives the channels Off does (recolour.py)."""
+    """render's back for a recoloured shape (Amount 0 = Off's channels)."""
     bn, bt = notes_tracks(without_recolour(made_as))
     if bt is None or not len(bn):
         return colours_back(sh)
-    back = colours_back(sh)  # (new colours, Split's too: counted by where they start unflipped)
+    back = colours_back(sh)  # counted by unflipped start
     return counted_starts(notes, tracks, first_starts(bn, bt, unflipped_starts(bn) if back else None),
                           unflipped_starts(notes) if back else None)
 
 
 def sends_cc(sh):
-    """A Hz bass shape sending CC lines."""
+    """Hz bass shape -> True when it sends CC lines."""
     return sh.get("kind") is not None and has_cc(sh.get("hz") or {})
 
 
 def cc_busy(shapes, ppq, mode):
-    """all_notes' busy: per shape None, or {track: (start, end)} the times its CC lines are sent (hz_cc.cc_spans at the
-    Hz bass's own BPM, as its notes): Multi channel keeps its channel for them, on every key, so no other shape
-    takes it while its lines (run-on too) change it (user 2026-10-21: either split). None otherwise."""
-    if mode != "auto":  # (a Domino paste's tracks: as in Multi channel in every mode, hunt 2026-11-01)
+    """Per shape: {track: (start, end)} of the CC lines holding its channel, else None (user 2026-10-21: either
+    split)."""
+    if mode != "auto":  # Domino paste's tracks: Multi channel rules in every mode
         if not any("cc" in sh and pasted_notes(sh) for sh in shapes):
             return None
         return [passenger_spans(sh, ppq) or None if "cc" in sh and pasted_notes(sh) else None for sh in shapes]
     if not any(sends_cc(sh) or "cc" in sh for sh in shapes):
         return None
-    # (pasted notes' CCs too: each track's channel held from its first event to its last, hunt 2026-10-22: a volume
-    # change after a track's last note changed the shape that took its channel next)
+    # pasted notes' CCs too: channel held from first to last event
     return [cc_spans(sh, ppq, float(sh["hz"]["bpm"])) or None if sends_cc(sh) else
             passenger_spans(sh, ppq) or None if "cc" in sh else None for sh in shapes]
 
 
 def cc_texts(shapes, mode):
-    """What cc_busy comes from, for App.notes_key (cheap: the times are worked out in the background): Auto's run-on
-    and each CC Hz bass's whole text (shape_key leaves its lines out), None when cc_busy gives None."""
+    """Cache key for cc_busy: run-on ring and each CC Hz bass's text (_memo left out)."""
     if mode != "auto" or not any(sends_cc(sh) for sh in shapes):
         return None
     return (hz_cc.auto_ring, tuple(json.dumps(dict(sh, hz={k: v for k, v in sh["hz"].items() if k != "_memo"}),

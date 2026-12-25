@@ -37,17 +37,17 @@ from notes.shrink import band_all_rows, field, inner_rows, proportion
 WAYS = ("scale", "band", "blend")
 NESTED_DEFAULTS = {"way": "scale", "steps": 8, "last": 0.0, "spacing": 0, "turn": 0.0, "colours": 4, "skip": False,
                    "mix": 1.0, "angle": 0.0, "morph": False, "shortest": 0}
-MOST_STEPS = 480  # (user 2026-11-16: was 60; more than 480 = too much)
-MOST_SHORTEST = 10 ** 9  # (ticks)
-MORPH_POINTS = 200  # points spread round every piece of an outline while morphing (at least)
-MOST_POINTS = 2000  # (more than that: spread evenly, corners may round off a little)
-RECOLOUR = ("colours", "skip")  # (settings that only change the steps' colours, not their shapes)
-MOST_COLOURS = 16  # (16 with "Use channel 10": the panel allows areas.most_colours)
-_spans = {}  # nested_spans, remembered
+MOST_STEPS = 480  # most copies (user 2026-11-16: was 60)
+MOST_SHORTEST = 10 ** 9  # ticks
+MORPH_POINTS = 200  # points spread round each outline piece while morphing, at least
+MOST_POINTS = 2000  # more than that: spread evenly, corners may round off a little
+RECOLOUR = ("colours", "skip")  # settings that only change colours, not shapes
+MOST_COLOURS = 16  # 16 with "Use channel 10" (the panel's limit: areas.most_colours)
+_spans = {}
 
 
 def clean_nested(c):
-    """A saved sh["nested"] -> a valid one, or None (off)."""
+    """Saved sh["nested"] -> a valid copy with defaults filled in, or None."""
     if not isinstance(c, dict):
         return None
     out = dict(NESTED_DEFAULTS)
@@ -72,62 +72,62 @@ def clean_nested(c):
         out["last"] = 0.0
     out["skip"] = c.get("skip") is True
     out["morph"] = c.get("morph") is True
-    clean_of_at(c, out)  # (Copies of another library shape: Scaling)
+    clean_of_at(c, out)  # Nested / Tiles settings "of" (another drawing) and "at" (centre point).
     return out
 
 
 def centre_key(sh):
-    """Which setting holds the shape's centre point: "nested", "tiles" (tiles.py: where one tile sits), or None."""
+    """Which setting holds the centre point: "nested", "tiles", or None."""
     if has_nested(sh):
         return "nested"
     return "tiles" if has_tiles(sh) else None
 
 
 def uses_centre(sh):
-    """The shape's fill uses the centre point (its handle shows): Nested but not Even band, and Tiles."""
+    """Whether the fill uses the centre point (its handle shows): Nested except Even band, and Tiles."""
     key = centre_key(sh)
-    if key == "nested" and even_nested(sh):  # (Even steps: bands by depth, no centre)
+    if key == "nested" and even_nested(sh):  # Even steps: depth bands, no centre.
         return False
     return key == "tiles" or key == "nested" and sh["nested"].get("way") != "band"
 
 
 def even_nested(sh):
-    """Nested steps made by depth for Even steps (even_steps.nested_even): Spam, Scaling / Even band, the
-    shape's own drawing (not Blend, not Copies of another drawing, not a Range by keys)."""
+    """Nested steps made by depth for Even steps: Spam, Scaling / Even band on the shape's own drawing, not Blend,
+    Copies or a Range."""
     cfg = sh.get("nested") or {}
     return (even_on(sh) and sh.get("fill") == "spam" and cfg.get("way") != "blend" and not cfg.get("of")
             and not sh.get("range"))
 
 
 def set_centre(sh, u, v):
-    """The centre point moved to (u, v) in the shape's box."""
+    """Moves the centre point to (u, v) in the shape's box."""
     key = centre_key(sh)
     if key:
         sh[key] = dict(sh[key], at=[round(u, 6), round(v, 6)])
 
 
 def reset_centre(sh):
-    """The centre point back where it starts (the middle of the filled part)."""
+    """Centre point back to the middle of the filled part."""
     key = centre_key(sh)
     if key:
         sh[key] = {k: v for k, v in sh[key].items() if k != "at"}
 
 
 def step_shares(cfg):
-    """How far along each step is, Spacing taken in: 0 = the shape itself .. 1 = the last copy."""
+    """0 = the shape itself .. 1 = the last copy, Spacing applied."""
     n = cfg["steps"]
     g = 2.0 ** (-cfg["spacing"] / 50)
     return [(i / (n - 1) if n > 1 else 0.0) ** g for i in range(n)]
 
 
 def step_sizes(cfg):
-    """Each copy's (size, turn in radians), the shape itself first."""
+    """(size, turn in radians) per copy, the shape itself first."""
     last = cfg["last"]
     return [(1 + (last - 1) * t, math.radians(cfg["turn"] * i)) for i, t in enumerate(step_shares(cfg))]
 
 
 def centre_bp(sh, ppq):
-    """The centre point in beats / pitch: the one set (u, v in the box), else the middle of the filled part."""
+    """Centre point in (beats, pitch): the set one, else the middle of the filled part."""
     at = sh[centre_key(sh)].get("at")
     if at:
         return frame_to_bp(sh["pts"])(*at)
@@ -142,8 +142,7 @@ def centre_bp(sh, ppq):
 
 
 def handle_bp(sh, ppq):
-    """Where the centre handle shows: centre_bp, but a sliced piece's is its whole's (its notes are made from the
-    whole, sliced.source)."""
+    """Handle position; a sliced piece uses its whole's centre."""
     if sh.get("cut"):
         from notes.sliced import source
         got = source(sh)
@@ -153,7 +152,7 @@ def handle_bp(sh, ppq):
 
 
 def view_of(sh):
-    """The view the shape is measured in (shrink.py's (a, c)): as first drawn, else as wide as it's tall."""
+    """The view the shape is measured in: as first drawn, else as wide as tall."""
     got = drawn_view(sh)
     if got:
         return got
@@ -162,8 +161,7 @@ def view_of(sh):
 
 
 def moved_frame(pts, centre, size, turn, view):
-    """The box's frame points made `size` times as big and turned `turn` radians round centre (beats / pitch), as
-    seen in the view (a, c): (b, p) is at (b + a p, c p) there."""
+    """Box frame points scaled and turned round centre (beats, pitch), seen in view (a, c)."""
     a, c = view
     cb, cp = centre
     cx, cy = cb + a * cp, c * cp
@@ -178,13 +176,12 @@ def moved_frame(pts, centre, size, turn, view):
 
 
 def nested_spans(sh, ppq):
-    """(start, end, key, colour) ticks of every stretch filled, colour 0 = the shape's own (like custom.area_spans;
-    an empty step left out). Remembered."""
+    """(start, end, key, colour) ticks of each filled stretch; colour 0 = the shape's own. Remembered."""
     cfg = sh["nested"]
     shaped = {k: v for k, v in cfg.items() if k not in RECOLOUR}
     key = (json.dumps([sh["strokes"], sh["pts"], shaped, sh.get("round")]), bool(sh.get("union")), ppq,
            (sh.get("_even"), sh.get("_even_space"), sh["gate"], sh["fill"]) if sh.get("_even") is not None else None)
-    got = _spans.get(key)  # (the steps, before their colours: Colours / Every other one empty only recolour)
+    got = _spans.get(key)  # cached before colours, so colour changes only repaint
     if got is None:
         if len(_spans) > 60:
             _spans.clear()
@@ -200,12 +197,12 @@ def nested_spans(sh, ppq):
 
 
 def nested_steps(sh, ppq):
-    """Each step's (start, end, key) stretches, the shape itself first ([] when there's nothing to fill)."""
+    """Each step's (start, end, key) stretches, the shape itself first; [] when nothing fills."""
     cfg = sh["nested"]
     base = inside_rows(sh, ppq)
     if not len(base):
         return []
-    if sh.get("_even") is not None and even_nested(sh):  # (Even steps: bands of whole rows / gates)
+    if sh.get("_even") is not None and even_nested(sh):  # Even steps: depth bands.
         from notes.even_steps import nested_even
         return shortest_pieces(nested_even(sh, ppq, base, cfg), cfg.get("shortest", 0))
     centre, view = centre_bp(sh, ppq), view_of(sh)
@@ -221,18 +218,15 @@ def nested_steps(sh, ppq):
 
 
 def shortest_pieces(steps, least):
-    """The steps with every piece shorter than `least` ticks merged into its neighbours (user 2026-11-16, the
-    "Shortest piece" box): a piece = a run of one key where the same step is on top (the later step covers the ones
-    before, as painted); the shortest first, it takes its neighbours' step when both match, else the longer
-    neighbour's (one neighbour: that one's; none: kept). Step 0 (the inside) stays as it is; the others are rebuilt
-    as "every piece of this step or a later one"."""
+    """Steps with pieces shorter than `least` ticks merged into their neighbours (Shortest piece box, user 2026-11-16);
+    step 0 stays."""
     if least <= 0 or len(steps) < 2 or not len(steps[0]):
         return steps
     fast = speed.loops()
     got = fast.short_pieces(*short_inputs(steps), int(least)) if fast else None
     if got is None:
         return shortest_numpy(steps, least)
-    a, b, k, t = got  # (the same, as a compiled loop: files/fastloops.py; 480 steps took 5.7 s here, 11-16)
+    a, b, k, t = got  # same result as the compiled loop (files/fastloops.py)
     o = np.argsort(t, kind="stable")
     rows = np.column_stack([a[o], b[o], k[o]]).astype(np.int64).reshape(-1, 3)
     at = np.searchsorted(t[o], np.arange(1, len(steps) + 1)).tolist()
@@ -240,8 +234,8 @@ def shortest_pieces(steps, least):
 
 
 def short_inputs(steps):
-    """shortest_pieces' inside stretches and the later steps' (with their step), each sorted by key, then start:
-    (bs, be, bk, rs, re, rk, rd), contiguous int64."""
+    """shortest_pieces' inside and later stretches, each sorted by key then start: (bs, be, bk, rs, re, rk, rd),
+    contiguous int64."""
     base = np.asarray(steps[0], np.int64).reshape(-1, 3)
     base = base[np.lexsort((base[:, 0], base[:, 2]))]
     rest = [np.asarray(st, np.int64).reshape(-1, 3) for st in steps[1:]]
@@ -254,8 +248,8 @@ def short_inputs(steps):
 
 
 def shortest_numpy(steps, least):
-    """shortest_pieces without the compiled loop (no library / Numba): the same pieces, a key row at a time."""
-    by_key = []  # each step's stretches by key
+    """shortest_pieces without the compiled loop (no library / Numba): same pieces, one key at a time."""
+    by_key = []
     for st in steps:
         st = np.asarray(st, np.int64).reshape(-1, 3)
         st = st[np.lexsort((st[:, 0], st[:, 2]))]
@@ -264,7 +258,7 @@ def shortest_numpy(steps, least):
         by_key.append({int(k): st[a:b] for k, a, b in zip(keys.tolist(), first.tolist(), ends.tolist())})
     out = [[] for _ in steps]
     for key, inside in by_key[0].items():
-        for s0, e0, _ in inside.tolist():  # (each stretch of the inside on its own: across a gap is no neighbour)
+        for s0, e0, _ in inside.tolist():  # each inside stretch alone: across a gap is no neighbour
             cuts = [s0, e0]
             for d in range(1, len(steps)):
                 got = by_key[d].get(key)
@@ -296,7 +290,7 @@ def shortest_numpy(steps, least):
                 else:
                     take = left or right
                 pieces[i][2] = take[2]
-                merged = []  # (neighbours now on the same step join)
+                merged = []  # same-step neighbours join
                 for p in pieces:
                     if merged and merged[-1][2] == p[2]:
                         merged[-1][1] = p[1]
@@ -311,20 +305,19 @@ def shortest_numpy(steps, least):
 
 
 def band_steps(sh, ppq, base, view):
-    """Even band: step i = the inside shrunk inward by (1 - its size) of the deepest spot's distance to the outline
-    (shrink.inner_rows, exact like the outline gate, in the view it was first drawn in)."""
+    """Even band: step i = the inside shrunk inward by (1 - its size) of the deepest distance, in the drawn view."""
     loops, walled = edge_loops(sh)
     deepest = deepest_field(sh, view)[1]
     rs = [(1 - size) * deepest for size, _ in step_sizes(sh["nested"])[1:]]
-    flat = sum(r <= 0 for r in rs)  # (steps not shrunk at all: the inside itself)
+    flat = sum(r <= 0 for r in rs)  # steps with no shrink: the inside itself
     got = band_all_rows(loops, walled, sorted(set(base[:, 2].tolist())), rs[flat:], ppq, view) if rs else None
-    if got is not None:  # (every step at once, as a compiled loop: the same rows)
+    if got is not None:  # all steps at once in a compiled loop, same rows
         return [base] * (flat + 1) + got
     steps = [base]
-    memo = {}  # (shrink.inner_rows' work shared by the steps: each line's inside, what the step before kept)
+    memo = {}  # work shared between steps (shrink.inner_rows memo)
     for size, _ in step_sizes(sh["nested"])[1:]:
         r = (1 - size) * deepest
-        before = steps[-1]  # (a deeper step lies inside the one before: only its key rows are worked out)
+        before = steps[-1]  # a deeper step lies inside the one before: only its keys are worked out
         keys = sorted(set(before[:, 2].tolist())) if len(before) else []
         steps.append(inner_rows(loops, walled, keys, r, ppq, view, memo) if r > 0 and keys else
                      before if r <= 0 else np.zeros((0, 3), np.int64))
@@ -332,7 +325,7 @@ def band_steps(sh, ppq, base, view):
 
 
 def deepest_field(sh, view):
-    """shrink.field over the whole shape (every distance exact) and its deepest spot's distance to the outline."""
+    """shrink.field over the whole shape, and its deepest spot's distance to the outline."""
     loops, walled = edge_loops(sh)
     pts = np.concatenate([np.asarray(p, float).reshape(-1, 2) for p in loops if len(p)])
     reach = float(max(np.ptp(pts[:, 0]), np.ptp(pts[:, 1] * view[1]))) or 1.0
@@ -341,9 +334,8 @@ def deepest_field(sh, view):
 
 
 def blend_steps(sh, ppq, base, centre, view):
-    """Blend toward the centre point: each spot's smooth value (heat from the centre point, evened out) mixed with
-    its Even band depth by "mix" (0 = Even band, 1 = all smooth); step i = every spot at least (1 - its size) in.
-    Worked out exactly on the key rows (notes/blend_rows.py): every edge is where the value crosses its line."""
+    """Blend: smooth heat from the centre point mixed with Even band depth by mix (0 = Even band, 1 = all smooth); exact
+    on key rows (notes/blend_rows.py)."""
     from notes import blend_rows
     sizes = [sz for sz, _ in step_sizes(sh["nested"])]
     mix = sh["nested"].get("mix", 1.0)
@@ -353,23 +345,22 @@ def blend_steps(sh, ppq, base, centre, view):
 
 
 def blend_depth(sh, view):
-    """Blend's depth scale: the outline's segments in the view and Even band's deepest distance."""
+    """The outline's segments in view, and Even band's deepest distance."""
     from notes.shrink import segments, warp
     loops, _ = edge_loops(sh)
     return warp(segments(loops), view), deepest_field(sh, view)[1]
 
 
 def scaled_steps(sh, ppq, base, centre, view):
-    """Scaling: step i = the shape's box made smaller and turned round the centre point (exact, like its own); with
-    "of", the copies are another drawing filling the same box (the shape itself stays the first step), turned by
-    "angle" first. With "morph" (and "of"), each copy's drawing is the shape's outline part way into the other's."""
+    """Scaling: each copy = the box made smaller and turned round the centre point; "of" = another drawing in the box,
+    turned by "angle" first; "morph" = the steps change shape bit by bit."""
     cfg = sh["nested"]
     of = cfg.get("of")
     drawing = dict(sh, strokes=of["strokes"]) if of else sh
-    way = -1 if mirrored(sh) else 1  # (a flipped shape's copies turn the other way: its fill is a mirror image)
+    way = -1 if mirrored(sh) else 1  # flipped shape: copies turn the other way (its fill is a mirror image)
     angle = way * math.radians(cfg.get("angle", 0.0))
     plan = morph_plan(sh, drawing, centre, view, angle) if of and cfg.get("morph") else None
-    carried = False  # (carried_fill, once a copy needs it)
+    carried = False  # carried_fill, made once a copy needs it
     steps = []
     for i, ((size, turn), f) in enumerate(zip(step_sizes(cfg), step_shares(cfg))):
         turn *= way
@@ -379,34 +370,33 @@ def scaled_steps(sh, ppq, base, centre, view):
         if size < 1e-4:
             steps.append(np.zeros((0, 3), np.int64))
             continue
-        if plan:  # (the angle is in the plan's drawing already)
+        if plan:  # the plan's drawing already has the angle
             frame = moved_frame(sh["pts"], centre, size, turn, view)
             loops = morph_loops(plan, f)
-            if sh.get("union"):  # (Overlaps cancel out off: every area closed in, find_spans' own way)
+            if sh.get("union"):  # Overlaps: every area closed in, find_spans' own way
                 copy = dict(sh, strokes=[{"kind": "poly", "pts": l.tolist()} for l in loops], pts=frame)
                 found = find_spans(copy, ppq)
-            else:  # (plain even-odd loops: straight to their rows, no outline work for these one-off copies)
+            else:  # plain even-odd loops straight to rows: no outline work for one-off copies
                 to_bp = frame_to_bp(frame)
                 found = loop_spans([np.column_stack(to_bp(l[:, 0], l[:, 1])) for l in loops], ppq)
-        else:  # (the drawing's lines and areas worked out once, in the shape's box: each copy only moves them)
+        else:  # the drawing is worked out once in the box; each copy only moves it
             frame = moved_frame(sh["pts"], centre, size, turn + angle, view)
             if carried is False:
                 carried = carried_fill(dict(drawing, pts=sh["pts"]))
             found = frame_spans(carried, frame, ppq) if carried else find_spans(dict(drawing, pts=frame), ppq)
         sp = np.asarray(found, np.int64).reshape(-1, 3)[:, [1, 2, 0]]
-        steps.append(cut_out(sp, cut_out(sp, base)) if len(sp) else sp)  # (only where the shape is)
+        steps.append(cut_out(sp, cut_out(sp, base)) if len(sp) else sp)  # only where the shape is
     return steps
 
 
 def mirrored(sh):
-    """The shape's box is flipped compared with how it was drawn (u along time, v up the keys; box_frame)."""
+    """True when the box is flipped compared with how it was drawn."""
     (b0, p0), (b1, p1), (b2, p2) = sh["pts"]
     return (b1 - b0) * (p2 - p0) - (p1 - p0) * (b2 - b0) < 0
 
 
 def view_loops(sh, view):
-    """The closed loops a drawing's inside is made of (fill_plan), as points in the view (a, c), each going the same
-    way round, no point twice in a row."""
+    """The closed loops of a drawing's inside as points in view (a, c), each turned the same way, no repeated point."""
     a, c = view
     out = []
     for poly in fill_plan(sh)["polys"]:
@@ -421,8 +411,8 @@ def view_loops(sh, view):
 
 
 def spread(p, n):
-    """n points round the loop p: its own points (so its corners stay sharp) and the rest shared out along its sides
-    by their length; evenly spread when it has more than n points of its own."""
+    """n points round loop p: its own points (corners stay sharp) plus the rest shared out along its sides by length;
+    evenly spread when p has more than n points."""
     q = np.vstack([p, p[:1]])
     side = np.hypot(*np.diff(q, axis=0).T)
     total, m = float(side.sum()), len(p)
@@ -432,7 +422,7 @@ def spread(p, n):
         return np.column_stack([np.interp(d, along, q[:, 0]), np.interp(d, along, q[:, 1])])
     share = side / total * (n - m)
     k = np.floor(share).astype(np.int64)
-    k[np.argsort(k - share)[:n - m - int(k.sum())]] += 1  # (what's left: to the sides that lost the most)
+    k[np.argsort(k - share)[:n - m - int(k.sum())]] += 1  # leftovers go to the sides that lost most
     each = k + 1
     at = np.repeat(np.arange(m), each)
     t = (np.arange(n) - np.repeat(np.cumsum(each) - each, each)) / np.repeat(each, each)
@@ -446,22 +436,18 @@ def loop_area(p):
 
 
 def lined_up(p, q):
-    """q's points started at the one that makes them travel the shortest way from p's (same count, same way round):
-    the start that lines them up best (cross-correlation, worked out for every start at once)."""
+    """q's points rotated to start where they line up best with p's (cross-correlation)."""
     zp, zq = p[:, 0] + 1j * p[:, 1], q[:, 0] + 1j * q[:, 1]
     k = int(np.argmax(np.fft.ifft(np.conj(np.fft.fft(zp)) * np.fft.fft(zq)).real))
     return np.roll(q, -k, axis=0)
 
 
-_morphs = {}  # morph_plan, remembered (a centre move only remakes it with a Copy angle)
+_morphs = {}  # remembered morph_plan; a centre move only remakes it when an angle is set
 
 
 def morph_plan(sh, drawing, centre, view, angle):
-    """How the shape's outline turns into the drawing's (turned `angle` round the centre point first), or None when
-    either has nothing to fill: {"pairs": [(from, to)] point arrays in the view, "view", "to_uv"}. Each piece of the
-    shape goes with the nearest piece of the drawing (where it is + how big; the nearest pairs first); one with no
-    partner shrinks to its own middle, one of the drawing's grows from its own middle. Each pair has MORPH_POINTS
-    points round it, or more when either piece has more corners than that (up to MOST_POINTS)."""
+    """Outline-to-drawing morph plan: {"pairs": [(from, to)] point arrays, "view", "to_uv"}, or None if either side is
+    empty."""
     key = json.dumps([sh["strokes"], sh["pts"], drawing["strokes"], view, angle, angle and centre])
     got = _morphs.get(key)
     if got is not None or key in _morphs:
@@ -484,7 +470,7 @@ def morph_plan(sh, drawing, centre, view, angle):
     cost = np.hypot(*(ca[:, None] - cb[None]).transpose(2, 0, 1)) + np.abs(ra[:, None] - rb[None])
     used_a, used_b, pairs = set(), set(), []
     most = min(len(A), len(B))
-    for at in np.argsort(cost, axis=None, kind="stable"):  # (the nearest pairs first)
+    for at in np.argsort(cost, axis=None, kind="stable"):  # nearest pairs first
         i, j = divmod(int(at), len(B))
         if i in used_a or j in used_b:
             continue
@@ -506,8 +492,8 @@ def morph_plan(sh, drawing, centre, view, angle):
 
 
 def morph_loops(plan, f):
-    """The drawing f of the way (0 = the shape, 1 = the other drawing) as closed loops of (u, v) points in the
-    shape's box (the first point again at the end); pieces shrunk to a point left out."""
+    """Drawing f of the morph (0 = shape, 1 = other drawing) as closed (u, v) loops in the shape's box; pieces shrunk to
+    a point left out."""
     a, c = plan["view"]
     out = []
     for p, q in plan["pairs"]:
@@ -521,7 +507,7 @@ def morph_loops(plan, f):
 
 
 def loop_spans(polys, ppq):
-    """find_spans for closed loops in beats / pitch filled even-odd (the same rows and ticks), straight from them."""
+    """find_spans for closed loops in beats / pitch, filled even-odd, straight from them."""
     if not polys:
         return []
     ps = np.concatenate(polys)[:, 1]
@@ -530,12 +516,12 @@ def loop_spans(polys, ppq):
 
 
 def painted(steps, cfg, rounds=False):
-    """The steps' stretches, each later (smaller) one over the ones before, with their colours. rounds: + ROUND x
-    each time the colours start again ("New channels each Colours round", custom.ROUND)."""
+    """Each step's stretches, later (smaller) steps over earlier ones, with colours. rounds: "New channels each Colours
+    round" (custom.ROUND)."""
     none = np.zeros((0, 4), np.int64)
     out, covered = [], np.zeros((0, 3), np.int64)
     every = 2 if cfg["skip"] else 1
-    for i in range(len(steps) - 1, -1, -1):  # (the later, smaller copy on top)
+    for i in range(len(steps) - 1, -1, -1):  # later, smaller copy on top
         sp = steps[i]
         if not len(sp):
             continue

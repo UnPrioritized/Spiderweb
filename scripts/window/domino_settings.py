@@ -11,9 +11,9 @@ from files import settings
 from files.lang import tr
 from files import domino_link as dl
 
-GAP = 6  # px between the bar and the window the first time
+GAP = 6  # px between the bar and the window, first placement only
 KEY_TAG = "DominoSettingsKeys"
-TAG_AGAIN = 20  # overlay ticks between looks for controls made in the window since (they get KEY_TAG too)
+TAG_AGAIN = 20  # overlay ticks between re-tagging new controls' keys
 
 
 def _all_in(w):
@@ -24,7 +24,7 @@ def _all_in(w):
 
 class DominoSettings:
     def make_settings_toggle(self, row):
-        """The bar's "Settings" toggle (pressed while the window is open)."""
+        """Adds the bar's Settings toggle; it opens and closes the window."""
         from tkinter import ttk
         from window.widgets import Tooltip
         self.settings_on = tk.BooleanVar(value=False)
@@ -34,14 +34,13 @@ class DominoSettings:
         b.pack(side="left", padx=(2, 0))
         Tooltip(b, tr("companion.settings_tip"))
         self.settings_out = False
-        self._settings_moved = None  # (the window's spot as last placed / seen)
-        self._settings_bar = None    # (the bar's spot it was placed against)
+        self._settings_moved = None  # last placed / seen spot of the window
+        self._settings_bar = None  # the bar's spot it was placed against
         self._settings_next = None
 
     # --- lifting the box out and back ---
     def show_settings(self, on, save=True):
-        """on: the window opens (the box lifted out of the side panel); off: closed (the box stays out, hidden,
-        until stop puts it back: opening it again is then instant)."""
+        """Shows or hides the lifted box; off keeps it out but hidden, until stop puts it back."""
         app = self.app
         home = app.settings_home
         if on:
@@ -64,37 +63,34 @@ class DominoSettings:
             self.settings_on.set(bool(on))
         if save:
             settings.put("domino", "settings_open", "yes" if on else "no")
-        # (top-most first: the window ABOVE the bar. It belongs to the bar, so Windows keeps it above the bar
-        # anyway; listed under it, the restack pushed the bar under the mouse catcher and clicks on the bar were
-        # lost, user 2026-11-18 "closes immediately after toggling")
+        # Above the bar: Windows keeps it there anyway; listed under it, clicks on the bar were lost (user 2026-11-18).
         self.overlay.above = ([home] if on else []) + [self.bar]
 
     def lift_settings(self):
         app = self.app
         home = app.settings_home
-        # (where it goes back: the side panel row packed right after it, if any)
+        # row to pack it back before, if any
         rows = home.master.pack_slaves()
         self._settings_next = rows[rows.index(home) + 1] if home in rows and rows.index(home) + 1 < len(rows) else None
         app.tk.call("wm", "manage", home)
         app.tk.call("wm", "withdraw", home)
-        # (belongs to the bar: hides with it = Domino minimised. ONCE, while hidden: set again on an open window,
-        # Tk on Windows withdrew it after a Send, user 2026-11-18 "settings doesn't show anymore")
+        # Transient to the bar, so it hides with it; set only while hidden, Tk on Windows withdraws it after a Send
+        # (user 2026-11-18).
         app.tk.call("wm", "transient", home, self.bar)
         app.tk.call("wm", "title", home, tr("companion.settings_title"))
         app.tk.call("wm", "resizable", home, 0, 0)
         app.tk.call("wm", "protocol", home, "WM_DELETE_WINDOW", app.register(lambda: self.show_settings(False)))
-        # (keys: a bind tag of our own FIRST on every control in it, before Spiderweb's window-wide shortcuts, hunt
-        # 11-18. Not the window's own tag: controls with a tip have their tags fixed, the main window's in them)
+        # own bind tag first, before Spiderweb's window-wide keys; not the window's own tag (tooltip controls have fixed
+        # tags)
         app.bind_class(KEY_TAG, "<Escape>", self.settings_escape)
         app.bind_class(KEY_TAG, "<KeyPress>", self.settings_key)
         self.add_more_button()
         self.tag_keys(True)
         self.settings_out = True
-        app.build_points()  # (the Point / Tick / Pitch table left out while here)
+        app.build_points()  # rebuilds the Point / Tick / Pitch table: hidden while the box is out
 
     def add_more_button(self):
-        """Under the shape settings while lifted out (never in the side panel): Spiderweb's Settings on the Copying
-        page, where the Draw on Domino ticks are (user 2026-11-20)."""
+        """Adds Settings under the lifted box (never in the side panel), opening its Copying page (user 2026-11-20)."""
         from tkinter import ttk
         from window.widgets import Tooltip
         b = self._more_button = ttk.Button(self.app.settings_home, text=tr("companion.more_settings"),
@@ -103,7 +99,8 @@ class DominoSettings:
         Tooltip(b, tr("companion.more_settings_tip"))
 
     def open_more_settings(self):
-        """Settings opened on its Copying page, shown over Domino (it belongs to the hidden main window otherwise)."""
+        """Opens Settings on its Copying page, over Domino (transient to the bar: attached to the hidden main window, it
+        would not show)."""
         from window.settings_window import open_settings
         w = open_settings(self.app, "copying")
         try:
@@ -118,7 +115,7 @@ class DominoSettings:
             pass
 
     def tag_keys(self, on):
-        """KEY_TAG first on every control in the window (on), or taken off again (back in the side panel)."""
+        """Puts KEY_TAG first on every control in the window, or takes it off."""
         home = self.app.settings_home
         for w in [home, *_all_in(home)]:
             try:
@@ -131,8 +128,7 @@ class DominoSettings:
                 pass
 
     def window_look(self):
-        """The title bar like every other Spiderweb window's: dark in the dark look, the small two-ring icon (hunt
-        2026-11-18: those are put on Toplevel windows when shown; a lifted frame isn't one)."""
+        """Title bar like other Spiderweb windows: dark look, small icon."""
         import os
         from types import SimpleNamespace
         from files import system
@@ -146,7 +142,7 @@ class DominoSettings:
                                 os.path.join(ICONS, "icon-small.ico"), os.path.join(ICONS, "icon.ico"))
 
     def put_settings_back(self):
-        """Back into the side panel where it was (stop)."""
+        """Puts the box back in the side panel."""
         if not self.settings_out:
             return
         app = self.app
@@ -172,7 +168,7 @@ class DominoSettings:
 
     # --- where it sits ---
     def saved_settings_at(self):
-        """Where it was dragged to, against the bar's top left (settings.ini [domino] settings_at), or None."""
+        """Saved drag spot as (x, y) from the bar's top left, or None."""
         try:
             dx, dy = (int(v) for v in (settings.get("domino", "settings_at") or "").split(","))
             return dx, dy
@@ -180,8 +176,7 @@ class DominoSettings:
             return None
 
     def bar_room(self):
-        """How tall the bar is with ONE message line showing under its buttons, whether one shows now or not (hunt
-        2026-11-18, user's B: room kept, nothing jumps; a message hid under the window)."""
+        """Bar height with room for one message line, shown or not (user 2026-11-18: room kept, nothing jumps)."""
         from tkinter import font as tkfont
         from window import look
         bar = self.bar
@@ -195,8 +190,7 @@ class DominoSettings:
         return h + line
 
     def title_px(self):
-        """The window's title bar + top frame height (its inside starts this far under the spot it's put at):
-        measured while shown, else Windows' own sizes (hunt 2026-11-18: a fixed 30 px was 38 here)."""
+        """Title bar + top frame height: measured when shown, else Windows' sizes."""
         home = self.app.settings_home
         try:
             if home.winfo_viewable():
@@ -212,14 +206,11 @@ class DominoSettings:
         if system.WINDOWS:
             import ctypes
             m = ctypes.windll.user32.GetSystemMetrics
-            return m(4) + m(33) + m(92)  # SM_CYCAPTION + SM_CYSIZEFRAME + SM_CXPADDEDBORDER
+            return m(4) + m(33) + m(92)  # caption + sizing frame + padded border (Windows metric ids)
         return 30
 
     def place_settings(self):
-        """Under the bar's left edge the first time (one message line of room left), or above the bar when there's
-        no room under it; else where it was dragged to (against the bar, so it moves along with Domino). Always
-        whole on the screen, its size as now (hunt 2026-11-18: it covered the bar low on the screen, grew past
-        the bottom)."""
+        """Placed under the bar's left edge the first time, else where it was dragged; always on screen."""
         from files import system
         app, home, bar = self.app, self.app.settings_home, self.bar
         try:
@@ -228,13 +219,13 @@ class DominoSettings:
             at = self.saved_settings_at()
             bx, by = bar.winfo_rootx(), bar.winfo_rooty()
             w, h = home.winfo_reqwidth(), home.winfo_reqheight()
-            tall = h + self.title_px()  # (the whole window, title bar included)
+            tall = h + self.title_px()  # whole window height, title bar included
             left, top, right, bottom = system.work_area(bar, bx + w // 2, by + 20)
             if at:
                 x, y = bx + at[0], by + at[1]
             else:
                 x, y = bx, by + self.bar_room() + GAP
-                if y + tall > bottom and by - GAP - tall >= top:  # (no room under the bar: above it)
+                if y + tall > bottom and by - GAP - tall >= top:
                     y = by - GAP - tall
             x, y = min(max(x, left), right - w), max(min(y, bottom - tall), top)
             app.tk.call("wm", "geometry", home, f"+{x}+{y}")
@@ -246,12 +237,11 @@ class DominoSettings:
             pass
 
     def settings_tick(self):
-        """Overlay tick: a drag of the window remembered; the bar moved (Domino moved) or the window changed size
-        (other rows: another tool / shape) = placed again, whole on the screen."""
+        """Overlay tick: remembers a drag; places again when the bar moves or the window changes size."""
         if not self.settings_out or not self.settings_on.get():
             return
         self._tag_count = getattr(self, "_tag_count", 0) + 1
-        if self._tag_count % TAG_AGAIN == 0:  # (rows made since: their keys go through KEY_TAG too)
+        if self._tag_count % TAG_AGAIN == 0:
             self.tag_keys(True)
         self.settings_moved()
         try:
@@ -263,15 +253,14 @@ class DominoSettings:
             pass
 
     def settings_moved(self):
-        """The user dragged the window (it was placed by place_settings before): its spot remembered against the
-        bar's top left (overlay tick)."""
+        """Remembers where the user dragged the window, against the bar's top left (overlay tick)."""
         if not self.settings_out or self._settings_moved is None:
             return
         home, bar = self.app.settings_home, self.bar
         try:
             if not home.winfo_viewable() or not bar.winfo_viewable() or self._grip is not None:
                 return
-            # (the frame's top left, the same way place_settings asked for it)
+            # frame's top left, as place_settings asks for it
             m = re.search(r"([+-]-?\d+)([+-]-?\d+)$", str(self.app.tk.call("wm", "geometry", home)))
             fx, fy = int(m.group(1).replace("+", "")), int(m.group(2).replace("+", ""))
         except (tk.TclError, ValueError, AttributeError):
@@ -283,20 +272,17 @@ class DominoSettings:
 
     # --- keyboard ---
     def settings_escape(self, _e=None):
-        """Esc in the window: the keyboard back to where it was (the overlay while drawing, else Domino) (user
-        2026-11-18). A dropdown's open list takes Esc itself first."""
+        """Esc: keyboard goes back to the overlay or Domino (user 2026-11-18)."""
         self.give_keys_back()
         return "break"
 
-    # (Ctrl+A / C / V / X, word jumps / deletes in a box: its own text editing)
+    # Ctrl+A/C/V/X and word keys in a box: the box's own editing.
     BOX_KEYS = frozenset(("a", "c", "v", "x", "left", "right", "home", "end", "backspace", "delete"))
     BOXES = ("TEntry", "Entry", "TCombobox", "TSpinbox")
 
     def settings_key(self, e):
-        """A key in the window (its own bind tag, before Spiderweb's window-wide shortcuts): Ctrl / Alt keys are
-        Domino's, as on the overlay (hunt 2026-11-18: Ctrl+S saved Spiderweb's project with Domino's PPQ, Ctrl+E
-        exported the hidden shapes, Ctrl+N / O replaced the project). Spiderweb keeps typing, Esc (own binding),
-        Ctrl+Z / Y (user's pick: Spiderweb's undo) and Ctrl+A / C / V / X inside a box."""
+        """Ctrl / Alt keys go to Domino (else Ctrl+S / N / O hit Spiderweb's own project); typing, Esc, Ctrl+Z / Y
+        (user's pick) and Ctrl+A/C/V/X in a box stay with Spiderweb."""
         from window.domino_companion import ALONE_KEYS, ALT, CTRL
         ks = e.keysym
         if ks in ALONE_KEYS or not e.state & (CTRL | ALT):
@@ -310,7 +296,7 @@ class DominoSettings:
             box = False
         if box and e.state & CTRL and low in self.BOX_KEYS:
             return None
-        self.take_typed()  # (a number typed there counts: the shape may go in with this key)
+        self.take_typed()  # a number being typed counts for the shape going in
         self.key_to_domino(e)
         return "break"
 
@@ -318,17 +304,17 @@ class DominoSettings:
         try:
             f = self.app.focus_get()
         except (KeyError, tk.TclError):
-            return self.settings_out  # (a dropdown's list has it: one of ours here)
+            return self.settings_out  # a dropdown's open list counts as ours
         return f is not None and self.settings_out and str(f).startswith(str(self.app.settings_home))
 
     def take_typed(self):
-        """A number still being typed in the window (boxes taken on Enter / leaving) is taken now, before a shape
-        goes into Domino; the keyboard stays where it is (user 2026-11-18)."""
+        """A number still being typed in the window is committed before a shape goes into Domino; keyboard stays put
+        (user 2026-11-18)."""
         if self.settings_has_keys():
-            self.app.commit_typing()  # (the side panel's own way: widgets.leave_box boxes)
+            self.app.commit_typing()  # as the side panel does (widgets.leave_box)
 
     def give_keys_back(self):
-        """The keyboard leaves the window (a number being typed is taken on leaving it)."""
+        """Gives the keyboard back to the roll, or to Domino when not drawing."""
         if not self.settings_has_keys():
             return
         try:

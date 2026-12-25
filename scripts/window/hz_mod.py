@@ -26,37 +26,35 @@ from window.hz_macros import LINK_AMOUNT, REST_MS, inside
 from window.synth_look import ENTRY, GRID, HEAD_FONT, MID, PANEL, PIC, Box, dark_list, dark_menu, mix
 from window.widgets import Scrub, Tooltip, read_number
 
-# the knobs a source can move: knob -> the effect line it makes (hzbass.MOD_LINES; "wave" = the picked waveform's),
-# or itself: a knob that makes no line, read by the engine where it's used (hzbass.MOD_SETTINGS)
+# knob -> the line it moves (hzbass.MOD_LINES); a knob with no line moves itself (hzbass.MOD_SETTINGS)
 MOD_KNOBS = dict({"shape": "wave", "octave": "octave", "sustain": "volume", "amount": "pitch",
                   "vibrato_depth": "vibrato", "tremolo_rate": "tremolo", "sweep_start": "sweep", "sweep_end": "sweep",
                   "wah": "wah", "slant": "slant", "groups": "groups", "offpitch": "offpitch", "noisy": "noisy",
                   "height": "height", "height_rand": "height_rand", "cutoff": "cc_cutoff"},
                  **{key: key for key in MOD_SETTINGS if key in KNOBS}, **{key: key for key in LFO_RATES})
-# ... of them the MOD tab's own LFO Rate knobs (by (source, knob) in SynthMod.mod_dials): another source's box name
-# dragged onto one links it (never the LFO's own)
+# the MOD tab's LFO Rate knobs; never an LFO's own
 SOURCE_KNOBS = {key: (src, "rate") for key, src in LFO_RATES.items()}
 SOURCE_COLOURS = {"lfo3": "#60a5fa", "lfo4": "#34d399", "env2": "#fb923c", "env3": "#facc15", "velocity": "#a78bfa",
                   "note": "#f87171"}
 LFO_KNOBS = (("rate", "vib_rate"),)
 ENV_KNOBS = (("attack", "time"), ("decay", "time"), ("sustain", "percent"), ("release", "time"))
 PIC_SIZE = (230, 70)
-LIST_LEAST = 110  # the links list's least height (header + about 3 rows) before the MOD tab scrolls
+LIST_LEAST = 110  # least list height; the tab scrolls past it
 MATRIX_COLOUR = "#9aa3ae"
 
 
 def line_of(key, k):
-    """The value a knob's line has with the knob at k (its own 0..100, Pitch Amount -100..100); a knob that makes no
-    line: how far round it points (0..1 of its whole turn, the engine's setting_at counts the same)."""
+    """knob value k -> the line's value (0..1); a knob with no line: how far round it points (0..1 of its turn), the
+    engine's setting_at must count the same"""
     if key == "amount" or key in KNOBS and KNOBS[key][1] in UPDOWN:
         return 0.5 + k / 200
-    if key == "tremolo_rate":  # (the knob goes along a curve: line = rate / TREMOLO, knob = 100 x its square root)
+    if key == "tremolo_rate":  # square curve: see knob_of_line
         return (k / 100) ** 2
     return k / 100
 
 
 def knob_of_line(key, v):
-    """Where a knob points for its line's value v (0..1)."""
+    """line value v (0..1) -> knob position"""
     v = min(1.0, max(0.0, v))
     if key == "amount" or key in KNOBS and KNOBS[key][1] in UPDOWN:
         return (v - 0.5) * 200
@@ -66,7 +64,7 @@ def knob_of_line(key, v):
 
 
 def ring_knob(link):
-    """The knob a link's ring shows on: the one it was linked on (two knobs can make one line: Sweep Start / End)."""
+    """knob a link's ring shows on (Sweep Start and End make one line)"""
     key = link.get("knob")
     return key if MOD_KNOBS.get(key) == link["to"] else next((k for k, to in MOD_KNOBS.items() if to == link["to"]),
                                                              "shape")
@@ -77,13 +75,12 @@ def source_name(src):
 
 
 class SynthMod:
-    """The MOD tab of SynthWindow and its names in the macros' strip (needs SynthMacros, SynthKnobs: dials, extra,
-    set_extra, fx, commit_fx, turning, macro_held / macro_drop / knob_at / knob_label)."""
+    """the MOD tab; mixin for SynthWindow (needs SynthMacros and SynthKnobs)"""
 
     def build_mod(self, page):
         s = self.s
-        self.mod_pick = None  # the source whose rings show (None: the picked macro's)
-        self.mod_dials, self.mod_vars, self.mod_boxes, self.mod_text = {}, {}, {}, {}  # (by (source, knob))
+        self.mod_pick = None  # source whose rings show; None = the picked macro's
+        self.mod_dials, self.mod_vars, self.mod_boxes, self.mod_text = {}, {}, {}, {}  # keyed by (source, knob)
         self.mod_picks, self.mod_pics, self.mod_boxes_of, self.mod_pic_for = {}, {}, {}, {}
         rows = self.mod_lines = [ttk.Frame(page, style="Synth.TFrame") for _ in range(2)]
         for i, row in enumerate(rows):
@@ -92,7 +89,7 @@ class SynthMod:
             box = self.mod_boxes_of[src] = Box(rows[i // 2], s, source_name(src), SOURCE_COLOURS[src])
             box.pack(side="left", anchor="n", padx=(0, 10))
             Tooltip(box.lamp, tr("hz.synth_tip_mod_lamp"))
-            name = box.title  # (dragged onto the other LFO's Rate: linked, as the strip's names on the OSC tab)
+            name = box.title  # drag links it, as the strip's names
             name.config(cursor="fleur")
             name.bind("<ButtonPress-1>", lambda e, src=src: self.mod_press(src))
             name.bind("<B1-Motion>", self.mod_motion)
@@ -119,8 +116,7 @@ class SynthMod:
         self.build_mod_list(page)
 
     def build_mod_list(self, page):
-        """The list of links (the matrix): one row each (source, knob, amount, both ways, remove), + Add link;
-        scrolls when it's taller than the room left."""
+        """links list: one row per link; scrolls when taller than the room left"""
         s = self.s
         box = Box(page, s, tr("hz.synth_mod_list"), MATRIX_COLOUR)
         box.pack(fill="both", expand=True)
@@ -136,7 +132,7 @@ class SynthMod:
         holder = ttk.Frame(box.body, style="Synth.Box.TFrame")
         holder.pack(fill="both", expand=True, pady=(6, 0))
         c = self.mod_list_canvas = tk.Canvas(holder, highlightthickness=0, bd=0, background=PANEL,
-                                             height=round(LIST_LEAST * s))  # (least room; the tab scrolls past it)
+                                             height=round(LIST_LEAST * s))
         self.mod_list_bar = ttk.Scrollbar(holder, orient="vertical", command=c.yview, style="Synth.Vertical.TScrollbar")
         c.configure(yscrollcommand=self.mod_list_bar.set)
         c.pack(side="left", fill="both", expand=True)
@@ -144,8 +140,8 @@ class SynthMod:
         self.mod_rows_win = c.create_window(0, 0, window=self.mod_rows, anchor="nw")
         c.bind("<Configure>", lambda e: self.fit_mod_list())
         self.mod_rows.bind("<Configure>", lambda e: self.after_idle(self.fit_mod_list))
-        self.mod_rows_for = None  # (the links the rows were made for)
-        self.mod_amount_text = {}  # (each row's amount box: what it was last given to show)
+        self.mod_rows_for = None  # links the rows were made for
+        self.mod_amount_text = {}  # text each amount box last showed
 
     def fit_mod_list(self):
         c = self.mod_list_canvas
@@ -161,15 +157,15 @@ class SynthMod:
             c.yview_moveto(0)
 
     def make_mod_rows(self, links):
-        """The list's rows for these links: rows added or taken away at the end, each row's source, knob and
-        both-ways set in place (hunt: making them all again took seconds with many rows)."""
+        """rows for these links: added or dropped at the end, the rest set in place"""
         if not hasattr(self, "mod_row_parts"):
-            self.mod_row_parts = []  # (each row: its widgets, source / knob / both-ways variables)
+            self.mod_row_parts = []  # per row: widgets, source / knob / both-ways variables
             self.mod_amount_vars, self.mod_amount_boxes = [], []
             self.mod_knob_keys = list(MOD_KNOBS)
             self.mod_knob_names = [self.knob_label(k) for k in self.mod_knob_keys]
             self.mod_src_names = [source_name(src) for src in MOD_SOURCES]
-            self.mod_widths = (english_width(lambda: [source_name(src) for src in MOD_SOURCES]),  # (English size)
+            self.mod_widths = (english_width(lambda: [source_name(src) for src in MOD_SOURCES]),  # widths from the
+            # English names: columns don't move with the language
                                english_width(lambda: [self.knob_label(k) for k in self.mod_knob_keys]))
             heads = ("hz.synth_mod_col_source", "hz.synth_mod_col_knob", "hz.synth_mod_col_amount", "", "")
             for col, head in enumerate(heads):
@@ -188,10 +184,10 @@ class SynthMod:
             src_var.set(source_name(link["from"]))
             knob_var.set(self.knob_label(ring_knob(link)))
             both.set(bool(link.get("bipolar")))
-            self.mod_amount_text.pop(i, None)  # (its amount shown again below)
+            self.mod_amount_text.pop(i, None)
 
     def mod_row(self, i):
-        """Row i of the list (under the headings)."""
+        """make row i of the list"""
         r, src_names, knob_names = i + 1, self.mod_src_names, self.mod_knob_names
         src_var = tk.StringVar()
         a = ttk.Combobox(self.mod_rows, textvariable=src_var, values=src_names, state="readonly",
@@ -221,7 +217,7 @@ class SynthMod:
         e.bind("<FocusOut>", lambda ev: self.on_mod_amount(i))
         Scrub(self.app, [(e, var, lambda: self.on_mod_amount(i))], (1, 10, 0.1), -100.0, 100.0)
         Tooltip(e, tr("hz.synth_tip_mod_col_amount"))
-        e.bindtags((f"SynthLetters{id(self)}",) + e.bindtags())  # (a letter that plays a key: as in the other boxes)
+        e.bindtags((f"SynthLetters{id(self)}",) + e.bindtags())  # letters still play keys here, as in the other boxes
         both = tk.BooleanVar()
         c = ttk.Checkbutton(self.mod_rows, text=tr("hz.synth_mod_both"), variable=both, style="Synth.Box.TCheckbutton",
                             command=lambda: self.mod_row_set(i, "bipolar", both.get()))
@@ -235,8 +231,7 @@ class SynthMod:
         self.mod_amount_boxes.append(e)
 
     def mod_row_set(self, i, key, value):
-        """A row's source, knob or both-ways changed: one undo step (a source + line linked twice, an LFO on its own
-        Rate: a ding)."""
+        """row's source, knob or both-ways changed: one undo step; a double link is refused"""
         links = self.mod_links()
         if i >= len(links):
             return
@@ -249,15 +244,15 @@ class SynthMod:
                 link["bipolar"] = True
         else:
             link[key] = value
-        if link["to"] == f"{link['from']}_rate" or any(  # (an LFO on its own Rate: never, hzbass.clean_mod)
+        if link["to"] == f"{link['from']}_rate" or any(  # an LFO never moves its own Rate (hzbass.clean_mod)
                 j != i and (o["from"], o["to"]) == (link["from"], link["to"]) for j, o in enumerate(links)):
             self.bell()
-            self.mod_rows_for = None  # (the row shows the link as it is again)
+            self.mod_rows_for = None  # the row goes back to the saved link
             return self.show_mod()
         self.mod_step(lambda m: m["links"].__setitem__(i, link))
 
     def on_mod_amount(self, i):
-        """A row's amount typed (or stepped), in % (-100 to 100)."""
+        """row's amount typed or stepped, in % (-100..100)"""
         if i >= len(self.mod_amount_vars):
             return
         e, var = self.mod_amount_boxes[i], self.mod_amount_vars[i]
@@ -265,7 +260,7 @@ class SynthMod:
         if var.get() == self.mod_amount_text.get(i):
             return
         v = read_number(var.get(), -100, 100)
-        if v is None:  # (back to the last good value)
+        if v is None:
             var.set(self.mod_amount_text.get(i, "0"))
             return
         self.mod_amount_text[i] = var.get()
@@ -277,7 +272,7 @@ class SynthMod:
         self.mod_step(lambda m: m["links"].pop(i) if i < len(m["links"]) else None)
 
     def mod_add(self):
-        """+ Add link: LFO 3 (or the next source) on the first knob it doesn't move yet, at 50 %."""
+        """add a link on the first free source and knob pair, at 50 %"""
         links = self.mod_links()
         if self.mod_full():
             return
@@ -290,16 +285,16 @@ class SynthMod:
         self.bell()
 
     def mod_full(self):
-        """MOD_LINKS links already: a ding and a word in the status line (hunt: the next one was dropped silently)."""
+        """full (MOD_LINKS links): a ding and a status-line word; returns True"""
         if len(self.mod_links()) < MOD_LINKS:
             return False
         self.bell()
         self.status.config(text=tr("hz.synth_mod_full", n=MOD_LINKS))
-        self.status_until = time.monotonic() + 3.0  # (show_status leaves it that long)
+        self.status_until = time.monotonic() + 3.0
         return True
 
     def build_mod_names(self, strip, col):
-        """The sources' names in the macros' strip (column col): drag one onto a knob to link them."""
+        """source names in the macros' strip, at column col"""
         s = self.s
         cell = ttk.Frame(strip, style="Synth.Box.TFrame")
         cell.grid(row=0, column=col, sticky="w", padx=(round(14 * s), 0))
@@ -318,12 +313,13 @@ class SynthMod:
             Tooltip(name, tr(f"hz.synth_tip_mod_{src}") + "\n" + tr("hz.synth_tip_mod_name"))
 
     def mod_choice(self, box, col, src, what, ids):
-        """One of an LFO box's dropdowns (Shape, Plays, Timing)."""
+        """an LFO box's dropdown: Shape, Plays or Timing"""
         label = "hz.synth_timing" if what == "timing" else f"hz.synth_mod_{what}"
         def make():
             names = [tr(f"hz.synth_timing_{i}" if what == "timing" else f"hz.fx_shape_{i}" if what == "shape"
                         else f"hz.synth_mod_mode_{i}") for i in ids]
-            return [n.split(" (")[0] for n in names] if what == "shape" else names  # (short: the box stays small)
+            return [n.split(" (")[0] for n in names] if what == "shape" else names  # shape names without their bracket
+            # note: keeps the box small
         names = make()
         var, _ = self.choice_cell(box, col, tr(label), names, lambda i: self.on_mod_choice(src, what, ids[i]),
                                   tr("hz.synth_tip_timing" if what == "timing" else f"hz.synth_tip_mod_{what}"),
@@ -331,7 +327,7 @@ class SynthMod:
         self.mod_picks[(src, what)] = (var, names, ids)
 
     def mod_dial_cell(self, box, col, src, key, kind):
-        """A source's knob with its name over it and its value's box under it."""
+        """a source's knob, its name over it, its value box under it"""
         cell = ttk.Frame(box, style="Synth.Box.TFrame")
         cell.grid(row=0, column=col, padx=6)
         ttk.Label(cell, text=tr("hz.synth_mod_rate" if key == "rate" else f"hz.synth_{key}"),
@@ -355,7 +351,7 @@ class SynthMod:
         for w in (k, e):
             Tooltip(w, tip + "\n" + tr("hz.synth_tip_knob"))
         self.mod_dials[(src, key)], self.mod_vars[(src, key)], self.mod_boxes[(src, key)] = k, var, e
-        if (src, key) in SOURCE_KNOBS.values():  # (another source can move it: its ring dragged, as a synth knob's)
+        if (src, key) in SOURCE_KNOBS.values():  # another source can move it: ring drag as on synth knobs
             k.ring_drag = lambda dy, fine, done, to=f"{src}_{key}": self.ring_drag(to, dy, fine, done)
         if key == "rate":
             self.mod_rate_units = getattr(self, "mod_rate_units", {})
@@ -364,11 +360,11 @@ class SynthMod:
     # ------------------------------------------------------------ the sources' settings
 
     def mod(self):
-        """hz["mod"] as a copy to change (as it starts when there's none)."""
+        """copy of hz["mod"] to change; the start settings if there is none"""
         return copy.deepcopy(self.extra.get("mod") or mod_start())
 
     def source(self, m, src):
-        """A source's settings in m (an LFO's or an envelope's)."""
+        """a source's settings dict in m"""
         return m["lfo"][MOD_LFOS.index(src)] if src in MOD_LFOS else m["env"][MOD_ENVS.index(src)]
 
     def mod_set(self, src, key, v):
@@ -379,7 +375,7 @@ class SynthMod:
         self.show_mod()
 
     def mod_rate(self, src, v, step=0):
-        """An LFO's Rate at its Timing (as the Vibrato's: the nearest note length; step: at least one that way)."""
+        """LFO rate snapped to its Timing; step: moves at least one note length"""
         lfo = self.source(self.mod(), src)
         timing, now = lfo["timing"], lfo["rate"]
         hi = KINDS["vib_rate"][2]
@@ -393,7 +389,7 @@ class SynthMod:
         return got
 
     def on_mod_dial(self, src, key, kind, k, done):
-        """A source's knob turned (done: let go / one step = one undo step)."""
+        """source knob turned; done = let go, the undo step ends"""
         if self.turning is None:
             self.turning, self.turn_vals = self.fx.state(), dict(self.vals)
         v = value_of(kind, k)
@@ -406,14 +402,14 @@ class SynthMod:
                 self.commit_fx(before)
 
     def on_mod_box(self, src, key, kind, stepped=False):
-        """A source's value typed (or stepped) in the box under its knob."""
+        """source value typed or stepped in its box"""
         e, var = self.mod_boxes[(src, key)], self.mod_vars[(src, key)]
         e.config(style=ENTRY)
         if var.get() == self.mod_text.get((src, key)):
             return
         lo, hi = KINDS[kind][1:3]
         v = read_number(var.get(), lo, hi)
-        if v is None:  # (back to the last good value, as the other knobs' boxes)
+        if v is None:
             var.set(self.mod_text.get((src, key), ""))
             return
         self.mod_text[(src, key)] = var.get()
@@ -430,7 +426,7 @@ class SynthMod:
             self.show_mod(force=True)
 
     def on_mod_choice(self, src, what, value):
-        """An LFO's Shape, Plays or Timing picked: one undo step (a Timing snaps its Rate to a note length)."""
+        """LFO Shape, Plays or Timing picked: one undo step; a Timing snaps the Rate"""
         before = self.fx.state()
         m = self.mod()
         lfo = self.source(m, src)
@@ -446,22 +442,21 @@ class SynthMod:
     # ------------------------------------------------------------ linking
 
     def mod_links(self, src=None):
-        """The links (of one source, or all)."""
+        """links of one source, or all"""
         return [link for link in (self.extra.get("mod") or {}).get("links", ()) if src in (None, link["from"])]
 
     def mod_press(self, src):
         self.pick_mod(src)
-        self.macro_held = [("mod", src), None, False]  # (as a macro's name: Ctrl+Z / Esc calls it off)
+        self.macro_held = [("mod", src), None, False]  # as a macro's name: Ctrl+Z or Esc cancels
         self.macro_wait = None
 
     def mod_motion(self, e):
-        """A source's name dragged: a knob it can move that the mouse rests on for REST_MS is lit in its colour, and
-        only then a let-go links it (as the macros)."""
+        """name dragged: a knob rested on for REST_MS lights; a let-go there links it"""
         held = self.macro_held
         if not held:
             return
         key = self.knob_at(e.x_root, e.y_root) or self.source_knob_at(e.x_root, e.y_root)
-        key = key if key in MOD_KNOBS and key != f"{held[0][1]}_rate" else None  # (never an LFO's own Rate)
+        key = key if key in MOD_KNOBS and key != f"{held[0][1]}_rate" else None  # no LFO on its own Rate
         if key != held[1]:
             self.macro_hover(held[1], None)
             held[1], held[2] = key, False
@@ -470,7 +465,7 @@ class SynthMod:
             self.macro_wait = self.after(REST_MS, self.mod_arm) if key else None
 
     def source_knob_at(self, x, y):
-        """The MOD tab's LFO Rate knob (its SOURCE_KNOBS key) at the screen point x, y, if one is showing there."""
+        """SOURCE_KNOBS key of the MOD tab's Rate knob at screen x, y, or None"""
         for key, at in SOURCE_KNOBS.items():
             k = self.mod_dials[at]
             if k.winfo_viewable() and inside(k, x, y):
@@ -478,7 +473,7 @@ class SynthMod:
         return None
 
     def target_dial(self, key):
-        """The knob a link to key shows on: a synth knob, or the MOD tab's LFO Rate."""
+        """dial a link to key shows on: synth knob or MOD tab Rate"""
         return self.mod_dials[SOURCE_KNOBS[key]] if key in SOURCE_KNOBS else self.dials[key]
 
     def macro_hover(self, key, colour):
@@ -487,7 +482,7 @@ class SynthMod:
             self.target_dial(key).draw()
 
     def knob_label(self, key):
-        """As SynthMacros', the MOD tab's LFO Rate knobs too ("LFO 3: Rate")."""
+        """label as in SynthMacros, Rate knobs too ("LFO 3: Rate")"""
         if key in SOURCE_KNOBS:
             return tr("hz.synth_macro_knob", box=source_name(SOURCE_KNOBS[key][0]), knob=tr("hz.synth_mod_rate"))
         return super().knob_label(key)
@@ -500,8 +495,7 @@ class SynthMod:
             self.macro_hover(held[1], SOURCE_COLOURS[held[0][1]])
 
     def mod_release(self):
-        """A source's name let go on a knob it rested on: linked (LINK_AMOUNT of the line's height), one undo step;
-        already linked (that knob, or another making the same line): just picked."""
+        """name let go on a rested knob: links it at LINK_AMOUNT, one undo step; an existing link is just picked"""
         held = self.macro_held
         self.macro_drop()
         if not held or not held[1] or not held[2]:
@@ -515,7 +509,7 @@ class SynthMod:
                                                    "knob": key}))
 
     def mod_step(self, change):
-        """One change of the links (change(m) edits a copy of hz["mod"]): one undo step."""
+        """one change to the links (change edits a copy of hz["mod"]): one undo step"""
         before = self.fx.state()
         m = self.mod()
         change(m)
@@ -531,7 +525,7 @@ class SynthMod:
             self.show_macros()
 
     def pick_macro(self, i):
-        """A macro clicked: its rings show again (no source picked)."""
+        """macro clicked: its rings show; a picked source is cleared"""
         if self.mod_pick is not None:
             self.mod_pick = None
             self.macro_pick = i
@@ -539,8 +533,7 @@ class SynthMod:
         super().pick_macro(i)
 
     def ring_drag(self, key, dy, fine, done):
-        """A knob's ring dragged while a source is picked: how far it moves the knob (let go at 0 = unlinked), one
-        undo step; else the picked macro's (SynthMacros)."""
+        """ring dragged with a source picked: that link's amount (0 unlinks); else the macro's ring"""
         src = self.mod_pick
         if src is None:
             return super().ring_drag(key, dy, fine, done)
@@ -550,11 +543,11 @@ class SynthMod:
                                   0.0)
         m = self.mod()
         link = next((link for link in m["links"] if link["from"] == src and link["to"] == MOD_KNOBS.get(key)), None)
-        if link is None:  # (unlinked meanwhile, e.g. by Ctrl+Z)
+        if link is None:  # unlinked meanwhile (Ctrl+Z)
             return
-        if dy is not None:  # (as a macro's ring: the line's whole height = the knob's whole turn)
+        if dy is not None:  # line's full height = the knob's full turn, as macros
             link["amount"] = max(-1.0, min(1.0, self.ring_from + dy * (0.001 if fine else 0.005)))
-            if abs(link["amount"]) < 0.01:  # (sticks at 0 on the way past)
+            if abs(link["amount"]) < 0.01:  # 0 sticks: a drag passing it stops there
                 link["amount"] = 0.0
         elif link["amount"] == 0.0:
             m["links"].remove(link)
@@ -567,7 +560,7 @@ class SynthMod:
                 self.commit_fx(before)
 
     def mod_menu(self, src, e):
-        """A source's name right-clicked: its links, each to unlink, and Unlink all."""
+        """Menu on a source's name: each link to unlink, and Unlink all."""
         self.pick_mod(src)
         menu = tk.Menu(self, tearoff=0)
         dark_menu(menu)
@@ -584,7 +577,7 @@ class SynthMod:
         menu.tk_popup(e.x_root, e.y_root)
 
     def mod_target(self, link):
-        """The knob a link moves, as "Box: Knob"."""
+        """Link -> the knob it moves, as "Box: Knob"."""
         return self.knob_label(ring_knob(link))
 
     def mod_unlink(self, src, tos):
@@ -603,7 +596,7 @@ class SynthMod:
         self.show_mod()
 
     def show_macros(self):
-        """As SynthMacros', then (a source picked) its rings instead of the macros', its name lit."""
+        """Super's macros; a picked source's rings replace them and its name lights."""
         super().show_macros()
         if not hasattr(self, "mod_names"):
             return
@@ -615,7 +608,7 @@ class SynthMod:
         self.show_source_rings(src)
         if src is None:
             return
-        for i, name in enumerate(self.macro_names):  # (no macro picked meanwhile)
+        for i, name in enumerate(self.macro_names):
             if name.cget("background") != PANEL:
                 name.config(background=PANEL)
         mine = {ring_knob(link): link for link in self.mod_links(src)}
@@ -635,8 +628,8 @@ class SynthMod:
                 k.draw()
 
     def show_source_rings(self, src):
-        """The MOD tab's LFO Rate knobs: the picked source's ring on them (none while a macro is picked)."""
-        if not hasattr(self, "mod_dials"):  # (not built yet)
+        """Rings of the picked source on the LFO Rate knobs (none if no source)."""
+        if not hasattr(self, "mod_dials"):
             return
         mine = {link["to"]: link for link in self.mod_links(src)} if src else {}
         for key, at in SOURCE_KNOBS.items():
@@ -651,13 +644,12 @@ class SynthMod:
                 k.draw()
 
     def mod_base(self, key):
-        """The value a linked knob's line has before the sources move it, as the sound has it (the macros' part
-        added; no line: where it does nothing, as the engine starts it), or None while it does nothing at all (its
-        box switched off, Sweep unticked, no waveform)."""
+        """Knob's base line value before the sources move it, macros' part included; None while the knob does nothing
+        (box off, Sweep unticked, no waveform), except knobs with no line, which give the engine's start value."""
         to, box = MOD_KNOBS[key], KNOBS[key][0]
         if box in BYPASS and self.box_off(box):
             return None
-        if to in MOD_SETTINGS:  # (a knob that makes no line: where it points, while it does something)
+        if to in MOD_SETTINGS:  # Settings knobs make no line: use where the knob points.
             fx = {n: p for n, p in self.fxl.items() if n not in self.off and not n.endswith(AMOUNT)}
             heard = dict(self.extra, lfo=self.lfo, fx=fx, loop=self.loops, sustain=self.sustains, fit=self.fits,
                          amount={n[:-len(AMOUNT)]: p for n, p in self.fxl.items() if n.endswith(AMOUNT)},
@@ -671,9 +663,8 @@ class SynthMod:
         return line_of(key, knob_of(KNOBS[key][1], self.pv[key]))
 
     def draw_mod_dots(self):
-        """(Every tick of the live keys) each knob a source moves: a dot on its ring where the sound has it now (as
-        a synth's knobs show their modulation), the sources' values worked out for the key heard; when the sound
-        stops, the rings as they were."""
+        """Each live tick: a dot on every moved knob's ring at the sound's value now; rings restored when the sound
+        stops."""
         links = self.mod_links()
         pos = self.live.position() if links and self.live.active() and self.page.get() in ("knobs", "effects") else None
         if pos is None:
@@ -693,7 +684,7 @@ class SynthMod:
         for key_, k in self.dials.items():
             to = MOD_KNOBS.get(key_)
             base = self.mod_base(key_) if to in by else None
-            if base is None:  # (not moved, or doing nothing now: no dot)
+            if base is None:
                 if k.ring and k.ring[0] is None:
                     k.ring = None
                     k.draw()
@@ -706,9 +697,8 @@ class SynthMod:
                 k.draw()
 
     def show_mod(self, force=False):
-        """The MOD tab's knobs, boxes, dropdowns and pictures as hz["mod"] has them; each source's light lit while
-        it moves a knob."""
-        if not hasattr(self, "mod_dials"):  # (not built yet)
+        """Sets the MOD tab from hz["mod"]; source lights lit where the source moves a knob."""
+        if not hasattr(self, "mod_dials"):
             return
         m = self.mod()
         linked = {link["from"] for link in m["links"]}
@@ -739,8 +729,8 @@ class SynthMod:
         self.show_mod_list(m["links"])
 
     def show_mod_list(self, links):
-        """The list as the links are: rows made again when a source / knob / both-ways changed (a moment later: not
-        under a dropdown's own event), amounts set in place (not while typed there)."""
+        """Shows the links: rows rebuilt (a moment later, outside a dropdown's event) when source / knob / bipolar
+        changes; amounts set in place."""
         self.mod_list_box.lamp.light(bool(links))
         says = "" if links else tr("hz.synth_mod_list_none")
         if self.mod_list_empty.cget("text") != says:
@@ -769,8 +759,8 @@ class SynthMod:
         self.show_mod_list(links)
 
     def draw_mod_pics(self):
-        """Each source's picture: an LFO's shape over two waves (Once: one, then its last value), an envelope's
-        rise, fall, hold and release."""
+        """Each source's picture: LFO shape over two waves (Once: one, then holds its last value); envelope: attack,
+        decay, hold, release."""
         m = self.mod()
         for src, c in self.mod_pics.items():
             w, h = c.winfo_width(), c.winfo_height()
@@ -789,7 +779,7 @@ class SynthMod:
                 c.create_line(w / 2, pad, w / 2, h - pad, fill=GRID, dash=(2, 3))
             else:
                 pts, at, every = adsr_line(got["attack"], got["decay"], got["sustain"], got["release"])
-                held = at + max(0.5, at / 2)  # (held a while past the sustain point, then let go)
+                held = at + max(0.5, at / 2)
                 u = np.linspace(0.0, held + every - at, 400)
                 v = np.where(u <= held, line_at(pts, np.minimum(u, at)), line_at(pts, at + (u - held)))
                 x = pad + (w - 2 * pad) * held / u[-1]

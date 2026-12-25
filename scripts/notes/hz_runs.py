@@ -18,17 +18,16 @@ from notes.hz_arp import arpeggiated
 
 
 def live(hz, left=0.0):
-    """hz as it's heard: without the effects switched off (Bypass), its tones as the Arpeggio box plays them (left =
-    the shape's left edge: the Random pattern counts from the song's start)."""
-    if hz.get("arp") and hz.get("tones"):  # (taken out once played, so live of live is the same)
+    """hz as heard: Arpeggio played out, switched-off effects removed; left = the shape's left edge"""
+    if hz.get("arp") and hz.get("tones"):  # arp dropped, so a second live() does not play it again
         arp = hz["arp"]
-        hz = {k: v for k, v in hz.items() if k not in ("arp", "_memo")}  # (other tones: nothing cached holds)
+        hz = {k: v for k, v in hz.items() if k not in ("arp", "_memo")}  # _memo dropped too: it caches the old tones
         hz["tones"] = arpeggiated(hz["tones"], arp, left, hz)
     fx = hz.get("fx") or {}
     boxes_off = (hz.get("bypass") or {}).get("boxes", ())
     if ("volume" not in fx and "volume" not in boxes_off and any(
             link["to"] in ADSR_KNOBS for link in (hz.get("mod") or {}).get("links", ()))):
-        # (the Volume knobs' times moved with no Volume line: as the knobs have it, full all along)
+        # no Volume line but the ADSR knobs are linked: a full, flat Volume line
         pts, at, every = adsr_line(0.0, 0.0, 1.0, 0.0)
         hz = {k: v for k, v in hz.items() if k != "_memo"}
         hz.update(fx=dict(fx, volume=pts), loop=dict(hz.get("loop") or {}, volume=every),
@@ -36,12 +35,12 @@ def live(hz, left=0.0):
         fx = hz["fx"]
     if ("cc_cutoff" not in fx and "filter" not in boxes_off and any(
             link["to"] in FILTER_KNOBS for link in (hz.get("mod") or {}).get("links", ()))):
-        # (the Filter knobs moved with no Cutoff line: as the box has it, flat in the middle)
+        # no Cutoff line but the Filter knobs are linked: a flat line in the middle
         hz = {k: v for k, v in hz.items() if k not in ("_memo", "filter")}
         hz["fx"] = fx = dict(fx, cc_cutoff=filter_line(**FILTER_START)[0])
     missing =[link["to"] for link in (hz.get("mod") or {}).get("links", ()) if link["to"] in MOD_BOXES
                and link["to"] not in fx and link["to"] not in MOD_NEED_LINE and MOD_BOXES[link["to"]] not in boxes_off]
-    if missing:  # (the MOD tab moves them from where they do nothing)
+    if missing:  # missing lines start at neutral, where the MOD tab's links do nothing
         hz = dict(hz, fx=dict(fx, **{name: [[0.0, NEUTRAL.get(name, 0.0)]] for name in missing}))
         hz.pop("_memo", None)
     off = hz.get("off")
@@ -60,10 +59,8 @@ def live(hz, left=0.0):
 
 
 def tails(hz):
-    """{tone id: beats its sound goes on after its end}: with sustain points (hz["sustain"], effects switched off
-    don't count) the falls play after a note ends, so the tones a chain of slides ends with sound on for the
-    longest fall, also under the notes after them (like a synth's voices), cut only where a tone of the same pitch
-    starts (both there would make their repeats twice as many: a higher tone)."""
+    """{tone id: beats its sound goes on past its end}: falls after a slide chain's end, cut where the same pitch starts
+    again (else both tones repeat: twice as many)"""
     hz = live(hz)
     fall = longest_fall(hz)
     tones = hz.get("tones") or ()
@@ -80,7 +77,7 @@ def tails(hz):
     out = {}
     for n in tones:
         end = n["t"] + n["len"]
-        if n["id"] in leaving or end < got[n["id"]][1] - 1e-9:  # (not where its chain ends)
+        if n["id"] in leaving or end < got[n["id"]][1] - 1e-9:  # only the last tone of a chain gets a tail
             continue
         same = starts[pitch(n)]
         k = bisect.bisect_left(same, end - 1e-9)
@@ -91,24 +88,21 @@ def tails(hz):
 
 
 def sound_span(hz):
-    """How long the tones sound together, in beats (tones_span and the falls after them, tails; the Effects tab's
-    echo and reverb after that, rack_tail)."""
-    hz = live(hz)  # (as played: the Arpeggio box's tones)
+    """beats until the tones, their falls and the effects' tail (rack_tail) are all over"""
+    hz = live(hz)
     got, tones = tails(hz), hz.get("tones") or ()
     end = max((n["t"] + n["len"] + got.get(n["id"], 0.0) for n in tones), default=0.0)
     return end + rack_tail(hz) if tones else end
 
 
 def glides(hz):
-    """{tone id: [pitch it glides in from, ...]} (glide_tones)."""
+    """{tone id: [pitch it glides in from, ...]}, from glide_tones"""
     return {k: [pitch(a) for a in v] for k, v in glide_tones(hz).items()}
 
 
 def glide_tones(hz):
-    """{tone id: [tone it glides in from, ...]} with Glide on (hz["voice"]): a note glides in from the note(s)
-    that ended last before it starts ("touching": only when they end right where it starts), like the slides made
-    by hand: one to a chord, several to one, chord to chord none. Not into a note a slide reaches, nor from the same
-    pitch."""
+    """{tone id: [tones it glides in from]}: the notes that ended last before it starts; chord to chord none, not into a
+    slid-to note, not from the same pitch"""
     voice = hz.get("voice") or {}
     tones = hz.get("tones") or ()
     if not (voice.get("glide") or glide_moved(hz)) or len(tones) < 2:
@@ -141,14 +135,13 @@ def glide_tones(hz):
 
 
 def glide_moved(hz):
-    """The MOD tab moves the Voice box's Glide (and its box is on): notes may glide even with Glide at 0."""
+    """True when the MOD tab moves Glide and its box is on: notes may glide at Glide 0"""
     return (any(link["to"] == "glide" for link in (hz.get("mod") or {}).get("links", ()))
             and plain_base(hz, "glide") is not None)
 
 
 def glide_of(hz, n, key):
-    """Note n's Glide time / Curve (key "glide" / "curve"): as set, or moved by the MOD tab as at its start (a glide
-    is over quickly: read once, as it starts)."""
+    """note n's glide time or curve (key): as set, or as the MOD tab moves it at the note's start"""
     base = plain_base(hz, key)
     if base is None:
         return 0.0 if key == "glide" else GLIDE_CURVE
@@ -156,16 +149,13 @@ def glide_of(hz, n, key):
 
 
 def slide_knob(hz, a):
-    """The Glide curve an untouched slide leaving tone a follows (hz_glide.slide_part): the Voice box's Curve while
-    Glide is on for a, else None (straight)."""
+    """curve an untouched slide out of tone a follows (hz_glide.slide_part); None = straight, when Glide is off for a"""
     return glide_of(hz, a, "curve") if glide_of(hz, a, "glide") > 0 else None
 
 
 def wave(hz, ppq, key, limit=None, whole=None, bpm=None):
-    """The gate, in ticks, of one wave of key's tone (hz = the shape's settings: cents, bpm, fixed). limit = Auto
-    gates' threshold in cents for a tone held still: whole ticks when that's at most this far off. whole = True /
-    False: whole ticks or not, whatever the rest says (a tone's own gates, own_gate). bpm: the tempo there (its
-    tempo line's, tempo_at), else hz["bpm"]."""
+    """gate in ticks of one wave of key's tone limit: Auto's threshold in cents; a tone held still within it gets whole
+    ticks whole: True / False forces whole ticks or not bpm: tempo there, else hz["bpm"]"""
     gate = ppq * (hz["bpm"] if bpm is None else bpm) / 60.0 / hz_of(key, hz["cents"])
     if whole is None:
         whole = hz.get("fixed") or (limit is not None and off_cents(gate) <= limit + 1e-9)
@@ -173,19 +163,18 @@ def wave(hz, ppq, key, limit=None, whole=None, bpm=None):
 
 
 def off_cents(gate):
-    """How far, in cents, a gate rounded to a whole tick is off the tone of the exact gate (in ticks)."""
+    """cents a whole-tick gate is off the exact gate (in ticks)"""
     whole = max(1.0, math.floor(gate + 0.5))
     return abs(1200.0 * math.log2(gate / whole))
 
 
 def own_gate(n):
-    """A placed tone's own gates while held (n["gate"], set in the Hz bass window): True = fixed, False = mixed,
-    None = the Hz bass's."""
+    """tone's own gate: True = fixed, False = mixed, None = the Hz bass's"""
     return {"fixed": True, "mixed": False}.get((n or {}).get("gate"))
 
 
 def held_fixed(hz, ppq, n):
-    """True when tone n held still gets fixed gates (its own, the Hz bass's Fixed, or Auto's pick)."""
+    """True when held tone n gets fixed gates"""
     own = own_gate(n)
     if own is not None:
         return own
@@ -194,29 +183,28 @@ def held_fixed(hz, ppq, n):
 
 
 def threshold(hz, n=None):
-    """Auto gates' threshold in cents for tone n (its own, or the Hz bass's), or None when the gates aren't Auto."""
+    """Auto threshold in cents for tone n, or None when the gates aren't Auto"""
     if hz.get("auto") is None:
         return None
     return (n or {}).get("auto", hz["auto"])
 
 
 def auto_state(hz, ppq, n):
-    """For tone n held still with Auto gates or gates of its own: (how far fixed gates would be off, in cents; the
-    threshold, None for its own gates; True when it gets fixed gates). None when neither."""
+    """held tone n with Auto or own gates: (off cents, threshold, gets fixed gates); None when neither"""
     limit, own = threshold(hz, n), own_gate(n)
     if own is not None:
         limit = None
     elif limit is None:
         return None
     off = off_cents(ppq * tempo_at(hz, n["t"]) / 60.0 / hz_of(pitch(n), hz["cents"]))
-    if own is None and tempo_changes(hz, n["t"], n["t"] + n["len"]):  # (the tempo moves under it: mixed, user B)
+    if own is None and tempo_changes(hz, n["t"], n["t"] + n["len"]):  # the tempo moves under it: mixed (user)
         return off, limit, False
     return off, limit, own if own is not None else off <= limit + 1e-9
 
 
 def auto_picks(hz, ppq):
-    """Which tones get fixed gates with Auto gates (True / False each; one for a Hz bass without placed tones), or
-    None when the gates aren't Auto. A threshold change that leaves these the same leaves the notes the same."""
+    """True / False per tone for fixed gates under Auto (one for a Hz bass with no tones); None without Auto; the same
+    picks give the same notes"""
     if hz.get("auto") is None:
         return None
     if not hz.get("tones"):
@@ -224,61 +212,52 @@ def auto_picks(hz, ppq):
     return tuple(auto_state(hz, ppq, n)[2] for n in hz["tones"])
 
 
-# shortcut: an Arpeggio with a fall reads the lines per note (~1.5 s at 4,096 run notes, grows evenly), read them once
-#   per run if long arpeggios get used
+# shortcut: Arpeggio with a fall reads lines per note (~1.5 s at 4,096 notes); read once per run if long arpeggios get
+# used
 def tone_runs(hz, left, ppq, keys=None):
-    """The repeats of the placed tones as unbroken stretches of tone: [(start ticks, the ticks their waves are over
-    = the next one's start, whose: (tone, None) or (tone slid from, tone slid to))], not rounded. A tone held is
-    one stretch, from where the first slide into it arrives to where the last slide out of it leaves; every slide
-    is one more (two when there's a gap between its tones: nothing sounds there), its waves in step with the tone
-    it leaves. A tone a chain ends with goes on for its fall (tails). Glide (glide_tones): a tone's start is one more
-    stretch from each tone it glides in from, fast first, then the tone held (whose: (tone, None) for both).
-    No cut wave where one goes on from another (like a synth's oscillator running on): a tone a slide, a glide or
-    Legato reaches is held from the last wave of what reached it, a glide starts on the next wave's end of the
-    tone it leaves, and with no held part left the slide out of a tone starts where the one into it ended. Worked
-    out in time order, each stretch bent by the Pitch line as it's made, so these hold with it too. keys = one more
-    bend (keys up at beats for a tone: OSC B's tune moved, KeyGrid.osc2_keys), made the same way. A note's own bend
-    line (tone["bend"]) bends its held part and the glides into it the same way; a slide goes from the bent pitch
-    where it leaves to the bent pitch where it arrives."""
+    """Tone stretches as [(start ticks, next wave's start, whose)], whose = (tone, None) or (slid from, slid to);
+    unrounded. A wave runs on across a join like a synth's oscillator (no cut there). Worked out in time order, each
+    bent by the Pitch line as made; keys = an extra bend (OSC B's tune)"""
     tones = hz["tones"]
     ls = links(tones)
     tail = tails(hz)
     gl = glide_tones(hz)
     legato = {}
     for p, n in legato_links(hz.get("voice"), tones):
-        legato.setdefault(n["id"], p)  # (several to one: the first)
+        legato.setdefault(n["id"], p)  # several to one: the first wins
     ins, outs = {}, {}
     for i, (a, b, s) in enumerate(ls):
         ins.setdefault(b["id"], []).append(min(s["in"], b["len"]))
         outs.setdefault(a["id"], []).append(i)
     pitched = "pitch" in (hz.get("fx") or {})
-    most = NOTE_BEND_MOST  # (a note's own bend: no Range knob, hz_settings)
-    moving = bool(hz.get("tempo"))  # (made under a changing tempo: each wave at the tempo where it starts)
+    most = NOTE_BEND_MOST  # a note's own bend has no Range knob
+    moving = bool(hz.get("tempo"))  # under a tempo line: each wave at the tempo where it starts
     bend = pitched or keys is not None or any(bends(n) for n in tones) or moving
 
-    def bpm(t):  # (the tempo at tick t; None = hz["bpm"], as without a tempo line)
+    def bpm(t):  # tempo at tick t; None = hz["bpm"]
         return tempo_at(hz, t / ppq - left) if moving else None
     own, made = {}, {}
 
-    def own_bend(n, beat):  # (keys tone n's own bend line moves it at beat, a number)
+    def own_bend(n, beat):  # tone n's own bend line at beat, in keys
         got = note_bend(n, np.array([beat]), most)
         return 0.0 if got is None else float(got[0])
-    held = {}  # (tone id: its held part's waves, start, gate, end)
-    carry = {}  # (tone id with no held part left: (where what reached it ended, where it reached it as placed))
-    reach = {}  # (tone id: (where the first slide reaching it where its held part starts ends, that as placed))
+    held = {}  # tone id -> held part (waves, start, gate, end)
+    carry = {}  # tone id with no held part -> (where what reached it ended, where placed)
+    reach = {}  # tone id -> (end of the first slide into it, end as placed)
 
     def run(starts, nexts, whose):
         starts, nexts = np.asarray(starts, float), np.asarray(nexts, float)
         if pitched:
             starts, nexts = bent(hz, left, ppq, starts, nexts, whose[0])
-        mine = whose[0] if whose[1] is None and bends(whose[0]) else None  # (a slide's: in its own pitches)
+        mine = whose[0] if whose[1] is None and bends(whose[0]) else None  # a note's own bend: its held part and glides
+        # in
         if keys is not None or mine is not None:
             starts, nexts = bent(hz, left, ppq, starts, nexts, keys=lambda b: (
                 (keys(b, whose[0]) if keys is not None else 0.0)
                 + (note_bend(mine, b, most) if mine is not None else 0.0)))
         return starts, nexts, whose
 
-    def next_wave(p, at):  # (where tone p's sound next ends a wave at or after tick at; None when it isn't there)
+    def next_wave(p, at):  # tick where tone p's sound next ends a wave at or after `at`; None if not sounding
         h = held.get(p["id"])
         if h is None:
             c = carry.get(p["id"])
@@ -295,7 +274,7 @@ def tone_runs(hz, left, ppq, keys=None):
         me = n["id"]
         a = n["t"] + min(ins.get(me, ()), default=0.0)
         took = glide_of(hz, n, "glide") if me in gl else 0.0
-        lead = None  # (where the glide / Legato into it ends, on its last wave: the tone held goes on from there)
+        lead = None  # where the glide / Legato into it ends; the held part goes on from there
         at = (left + n["t"]) * ppq
         if took > 0:
             s, e = at, (left + n["t"] + min(took, n["len"])) * ppq
@@ -305,7 +284,7 @@ def tone_runs(hz, left, ppq, keys=None):
             a = max(a, n["t"] + min(took, n["len"]))
             curve = glide_of(hz, n, "curve")
             for p in gl[me]:
-                # (from p's pitch bent as it ended; run adds this note's own bend, so that much less here)
+                # from p's bent pitch; run adds n's own bend, so subtract it here
                 k0 = pitch(p) + own_bend(p, n["t"]) - own_bend(n, n["t"])
                 t = next_wave(p, at)
                 part, after, t = [], [], s if t is None else t
@@ -328,14 +307,14 @@ def tone_runs(hz, left, ppq, keys=None):
         s = r[0] if r is not None and abs(r[1] - placed) < 1e-6 else placed if lead is None else lead
         if b > a and s < e:
             cuts = tempo_changes(hz, s / ppq - left, e / ppq - left) if moving else []
-            if cuts:  # (the tempo moves under it: Auto = mixed gates, Fixed / its own fixed = whole ticks each)
+            if cuts:  # tempo changes: Auto gives mixed gates; Fixed or own fixed gives whole ticks
                 whole = own_gate(n) if own_gate(n) is not None else bool(hz.get("fixed"))
                 gate = wave(hz, ppq, pitch(n), whole=whole, bpm=bpm(s))
             else:
                 gate = wave(hz, ppq, pitch(n), threshold(hz, n), own_gate(n), bpm=bpm(s))
-            if gate == math.floor(gate) and s != placed:  # (whole-tick waves: on the next whole tick)
+            if gate == math.floor(gate) and s != placed:  # whole-tick waves start on a whole tick
                 s = math.ceil(s - 1e-9)
-            if cuts:  # (each stretch of one tempo its own gate; the wave playing at a change finishes first)
+            if cuts:  # each tempo stretch gets its own gate; a wave playing at a change finishes first
                 parts, t = [], s
                 for lo, hi in zip([s] + [(left + c) * ppq for c in cuts], [(left + c) * ppq for c in cuts] + [e]):
                     g = wave(hz, ppq, pitch(n), whole=whole, bpm=bpm(lo))
@@ -345,20 +324,20 @@ def tone_runs(hz, left, ppq, keys=None):
                 starts = np.concatenate([p for p, _ in parts])
                 nexts = np.concatenate([p + g for p, g in parts])
             else:
-                # (- 1e-9 as above: a tone exactly N waves long came out N + a hair and got a wave at its own end)
+                # - 1e-9: an exact N-wave tone must not get an extra wave at its end
                 starts = s + gate * np.arange(max(1, int(math.ceil((e - s) / gate - 1e-9))))
                 nexts = starts + gate
             got = run(starts, nexts, (n, None))
             own.setdefault(id(n), []).append(got)
             held[me] = (got[0], got[1], s, gate, e)
-        elif s != placed:  # (what reached it goes past its end: no held part)
+        elif s != placed:  # what reached it runs past its end: no held part
             carry[me] = (s, placed)
-        for i in outs.get(me, ()):  # (its slides, in step with it; the tone each reaches is worked out later)
+        for i in outs.get(me, ()):  # slides out of it, in step with it
             _, c, link = ls[i]
             x0, x1, k0, k1 = glide(n, c, link)
             if x1 - x0 < 1e-12:
                 continue
-            k0, k1 = k0 + own_bend(n, x0), k1 + own_bend(c, x1)  # (from / to the notes' bent pitches)
+            k0, k1 = k0 + own_bend(n, x0), k1 + own_bend(c, x1)  # from / to the bent pitches
             knob = slide_knob(hz, n)
             s0, e0 = (left + x0) * ppq, (left + n["t"] + n["len"]) * ppq
             s1, e1 = (left + c["t"]) * ppq, (left + x1) * ppq
@@ -389,10 +368,8 @@ def tone_runs(hz, left, ppq, keys=None):
 
 
 def follows(hz, items):
-    """For each stretch of tone (items: (start tick, tick its last wave ends, tone, tone slid to or None), as
-    tone_runs makes them): (the one its sound goes on from, or -1; True when both are in one chain of slides /
-    Legato, so the effects counted from each note go on too). It goes on from one ending where it starts (a
-    whole-tick held part: up to a tick later) in its own chain, or from the tone it glides in from."""
+    """Per stretch: (index of the stretch its sound goes on from or -1, chained?); chained = same chain of slides /
+    Legato"""
     tones = hz.get("tones") or ()
     span = cached(hz, "chains", lambda: chains(tones, legato_links(hz.get("voice"), tones)))
     gl = {k: {p["id"] for p in v} for k, v in glide_tones(hz).items()}
@@ -416,33 +393,29 @@ def follows(hz, items):
 
 
 def bent(hz, left, ppq, starts, nexts, tone=None, keys=None):
-    """A stretch of tone's repeats (start ticks, next ones' starts) moved by the "pitch" effect: the tone goes up or
-    down by the line (the Range's keys at 1 and 0), its waves shorter or longer. The repeats are spaced by adding up the
-    tone over time, so a big bend keeps its timing (a repeat is where the waves so far come to a whole number).
-    tone = the tone the stretch belongs to (a slide: the one it leaves), for a line counted from each note. keys =
-    another bend instead of the line's: keys up at beats (OSC B's tune moved, KeyGrid.osc2_keys)."""
+    """moves a stretch's repeats by the pitch line (or keys) -> (starts, nexts) in ticks; spaced by adding up the tone
+    over time, so a big bend keeps its timing. tone: for a per-note line; keys: another bend, beats -> keys (OSC B's
+    tune)"""
     t = np.append(starts, nexts[-1])
     up = ((fx_at(hz, "pitch", t / ppq - left, tone) - 0.5) * 2.0 * bend_range(hz) if keys is None
           else keys(t / ppq - left))
-    f = 2.0 ** (up / 12.0)  # (how many times the tone)
-    phase = np.concatenate([[0.0], np.cumsum((f[:-1] + f[1:]) / 2.0)])  # (one wave as placed = 1 at f = 1)
+    f = 2.0 ** (up / 12.0)
+    phase = np.concatenate([[0.0], np.cumsum((f[:-1] + f[1:]) / 2.0)])  # waves in placed-wave units (1 at f = 1)
     n = max(1, int(math.ceil(phase[-1] - 1e-9)))
     at = np.interp(np.arange(n + 1, dtype=float), phase, t)
-    past = np.arange(n + 1) > phase[-1]  # (the last one's end, past what was placed: its wave carries on)
+    past = np.arange(n + 1) > phase[-1]  # past the last placed end, the wave carries on at the last rate
     at[past] = t[-1] + (np.arange(n + 1)[past] - phase[-1]) * (nexts[-1] - starts[-1]) / f[-1]
     return at[:-1], at[1:]
 
 
 def repeat_limits(hz, left, ppq, starts):
-    """For each repeat (start ticks, not rounded): the tick the sound it's in ends at (the end of the tones that
-    touch or overlap around it, their falls included: tails)."""
+    """per repeat start: the tick its sound ends (touching tones' end, falls included)"""
     at, ends = cached(hz, ("limits", left, ppq), lambda: _spans(hz, left, ppq))
     return ends[np.maximum(np.searchsorted(at, starts, "right") - 1, 0)]
 
 
 def _spans(hz, left, ppq):
-    """The stretches the tones sound in together (touching or overlapping, falls included): (start ticks, a hair
-    early; end ticks)."""
+    """joined sounding stretches: (start ticks a hair early, end ticks), falls included"""
     spans, tail = [], tails(hz)
     for n in sorted(hz["tones"], key=lambda n: n["t"]):
         end = n["t"] + n["len"] + tail.get(n["id"], 0.0)
@@ -459,10 +432,8 @@ def _whole(v):
 
 
 def vibrato_keys(hz, beat, tone, before=None):
-    """Keys the Vibrato moves a stretch of tone's repeats at beat (an array; 0 without it), as the notes are made
-    (hz_grid.KeyGrid.made: each wave VIBRATO x the line longer / shorter, its Rate counted from the start of the
-    note's chain of slides; a Rate the MOD tab moves added up, on from the stretch before in its chain: before =
-    (its last beat, turns there, Rate there)), for the red line only; and (last beat, turns, Rate) for the next."""
+    """Vibrato keys at beat (0 without it) and (last beat, turns, Rate) for the next stretch; red line only before:
+    (last beat, turns, Rate) of the stretch before in its chain"""
     depth = fx_at(hz, "vibrato", beat, tone) if "vibrato" in (hz.get("fx") or {}) and len(beat) else None
     if depth is None or not np.any(depth):
         return 0.0, None
@@ -487,32 +458,29 @@ def _heard(hz_json, left, ppq, bpm):
     out, runs = [], list(tone_runs(hz, left, ppq))
     after = follows(hz, [(s[0], e[-1], w[0], w[1]) for s, e, w in runs])
     lasts = {}
-    for i in sorted(range(len(runs)), key=lambda i: runs[i][0][0]):  # (a stretch after the one it goes on from)
+    for i in sorted(range(len(runs)), key=lambda i: runs[i][0][0]):  # by start: the stretch a stretch goes on from
+    # comes first
         starts, nexts, whose = runs[i]
         limits = repeat_limits(hz, left, ppq, starts)
         j, chained = after[i]
         wobble, lasts[i] = vibrato_keys(hz, starts / ppq - left, whose[0], lasts.get(j) if chained else None)
-        mean = nexts - starts  # (the wave as made: with mixed gates the whole-tick ones come to this on average)
+        mean = nexts - starts  # mean wave length: mixed gates average to this
         starts, nexts = _whole(starts), _whole(nexts)
-        gates = np.maximum(nexts - starts, 1)  # (whole ticks: what the PPQ lets the wave be)
-        now = tempo_at(played, starts / ppq - left)  # (the tempo each repeat is played at)
+        gates = np.maximum(nexts - starts, 1)  # whole-tick gate, at least 1 tick
+        now = tempo_at(played, starts / ppq - left)
         keys, mean = (69.0 + 12.0 * np.log2(ppq * now / 60.0 / 440.0 / g) - hz["cents"] / 100.0 + wobble
                       for g in (gates, mean))
         ends = np.minimum(nexts, limits)
         keep = ends > starts
         if keep.any():
             out.append((i, starts[keep] / ppq - left, ends[keep] / ppq - left, keys[keep], mean[keep]))
-    return [got[1:] for got in sorted(out, key=lambda got: got[0])]  # (in tone_runs' order)
+    return [got[1:] for got in sorted(out, key=lambda got: got[0])]
 
 
 def heard(hz, left, ppq, bpm):
-    """What the placed tones really sound like at this PPQ and BPM (the red line of the Hz bass window): for each
-    unbroken stretch of tone, arrays (start, end in beats from the left edge, pitch in keys, average pitch) of its
-    repeats. A repeat lasts a whole number of ticks, so its pitch is a little off the wanted one: the lower the
-    PPQ, the more. Alternating ("mixed") gates take turns so that the average is the wanted tone; fixed gates are all the same, so
-    there the average is each repeat's own pitch.
-    The pitch is counted from the shape's own tuning (hz["cents"]), so a key's exact tone is that key. bpm: the
-    tempo it's played at, a number or a tempo line [[beat from the left edge, BPM], ...] (clean_tempo_steps)."""
+    """placed tones as heard at this PPQ and BPM (red line): per stretch (start beat, end beat, keys, average keys).
+    Whole-tick repeats are off a little: keep it, it is what is heard. Mixed gates average to the wanted pitch. bpm:
+    number or tempo line"""
     if isinstance(bpm, (list, tuple)):
         steps = bpm if _cleaned(bpm) else clean_tempo_steps([list(p) for p in bpm])
         bpm = ("tempo", tempo_key(steps)) if steps else float(bpm[0][1])
@@ -520,8 +488,7 @@ def heard(hz, left, ppq, bpm):
 
 
 def hz_text(hz):
-    """hz as the text a remembered result is found by; its tempo line (thousands of steps under a glide) as a key,
-    not written out every redraw (hz_of_text gives it back)."""
+    """hz as cache-key text; tempo line as a key (hz_of_text reverses it)"""
     return json.dumps(dict(hz, tempo=tempo_key(hz["tempo"])) if hz.get("tempo") else hz, sort_keys=True)
 
 
@@ -532,7 +499,7 @@ def hz_of_text(text):
     return hz
 
 
-_CLEAN = {}  # id(tempo line) -> the line, once found clean (clean_tempo_steps): the same line every redraw
+_CLEAN = {}  # id(tempo line) -> line, once found clean
 
 
 def _cleaned(steps):
@@ -557,8 +524,8 @@ def repeat_squares(hz_json, left, ppq):
 
 
 def repeat_grid(starts, limits):
-    """Repeats (start ticks, not rounded; the tick each one's sound ends at) -> (start, end) whole ticks in order,
-    each lasting until the next one starts; and which repeat each of them is."""
+    """repeats (start, sound end ticks) -> whole-tick (start, end) rows, each ending at the next start; and the repeat
+    index of each row"""
     if not len(starts):
         return np.zeros((0, 2), np.int64), np.zeros(0, np.int64)
     starts = _whole(starts)
@@ -567,7 +534,7 @@ def repeat_grid(starts, limits):
     first = np.concatenate([[True], starts[1:] != starts[:-1]])
     at = np.flatnonzero(first)
     order = order[at]
-    starts, limits = starts[at], np.maximum.reduceat(limits, at)  # (repeats of two lines on one tick: one note)
+    starts, limits = starts[at], np.maximum.reduceat(limits, at)  # two lines on one tick = one note (longest limit)
     ends = np.minimum(np.concatenate([starts[1:], limits[-1:]]), limits)
     keep = ends > starts
     out = np.column_stack([starts, ends])[keep]

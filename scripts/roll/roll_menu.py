@@ -42,14 +42,14 @@ class ShapeMenu:
     """Mixed into PianoRoll."""
 
     def show_menu(self, e, i):
-        """Right-click (no drag) near shape i: it gets selected (unless it already is), then the menu."""
+        """Right-click near shape i: selects it (unless picked already), then the menu."""
         app = self.app
-        app.commit_typing()  # (a number typed in a panel box goes to the shapes picked until now, before any item)
-        app.colour_edit_leave()  # (a colour step being edited: whole first)
+        app.commit_typing()  # typed panel numbers go to the picked shapes first.
+        app.colour_edit_leave()  # a colour step being edited is finished first.
         if i not in app.sels:
             app.select(i)
         sh = app.shapes[i]
-        # where it was clicked, for "... here" (Shift held on the right-click: exactly there, not snapped)
+        # click spot for "... here" items; Shift = exact, not snapped.
         at = SimpleNamespace(x=e.x, y=e.y, state=e.state & SHIFT)
         part = None
         if sh["kind"] == "funnel" and app.sels == {i}:
@@ -57,7 +57,7 @@ class ShapeMenu:
             if part and part not in app.parts:
                 app.set_parts(self.part_group(sh, part), main=part)
         m = tk.Menu(self, tearoff=0)
-        if self.kept_box():  # (right-clicked inside a kept Select box: Load MIDI's Extract first)
+        if self.kept_box():  # inside a kept Select box: Extract goes first.
             self.extract_item(m)
         got = self.funnel_parts()
         if got:
@@ -83,7 +83,7 @@ class ShapeMenu:
             m.add_command(label=tr("roll_menu.clear_highlight"), accelerator=tr("roll_menu.esc"),
                           command=lambda: app.set_parts(()))
             m.add_separator()
-        keys = not got  # with something highlighted, the shortcut keys work on that instead
+        keys = not got  # highlighted parts take the shortcut keys instead.
         curve_keys = not (got and got[2])
 
         def item(label, key, fn, on=True, keys=keys):
@@ -94,25 +94,26 @@ class ShapeMenu:
             hit = self.on_funnel_line(sh, at)
             item(tr("roll_menu.add_curve_start_here") if hit else tr("roll_menu.add_anchor_here"), "",
                  lambda: self.funnel_click(sh, at),
-                 new_start(sh, hit[1], hit[0]) is not None if hit else bool(sh["starts"]))  # (greyed: no room)
+                 new_start(sh, hit[1], hit[0]) is not None if hit else bool(sh["starts"]))  # greyed when there is no
+                 # room.
         if sh["kind"] == "poly" and len(app.sels) == 1:
             item(tr("roll_menu.add_point_here"), "", lambda: self.insert_poly_point(sh, at))
-        if sh["kind"] == "gliss" and len(app.sels) == 1:  # (bending a Glissando run, roll_gliss)
+        if sh["kind"] == "gliss" and len(app.sels) == 1:
             item(tr("roll_menu.add_anchor_here"), "", lambda: self.gliss_bend(sh, at))
             if len(sh["pts"]) >= 4:
                 item(tr("roll_menu.gliss_straight"), "", lambda: self.gliss_straight(sh))
         if sh["kind"] == "curve" and len(app.sels) == 1:
             item(tr("roll_menu.add_anchor_here"), "", lambda: self.curve_click(sh, at))
-            if not is_joined(sh):  # one half follows the other; the half right-clicked keeps its shape
+            if not is_joined(sh):  # the half right-clicked keeps its shape; the other follows.
                 symmetry_menu(m, sh.get("sym"), lambda mode: self.set_symmetry(sh, mode, at))
         if app.pattern_targets():
             self.formula_menu(m)
-        elif app.polygon_shapes():  # (a shape / pattern on the sides)
+        elif app.polygon_shapes():  # polygon shapes: formula on their sides.
             self.formula_menu(m, PolygonHost(app))
         if sh.get("text") and len(app.sels) == 1:
             item(tr("roll_menu.edit_text"), "", lambda: self.edit_text(at))
             self.text_items(item)
-        if "picture" in sh and len(app.sels) == 1:  # a placed picture (picture.py, image_window.py)
+        if "picture" in sh and len(app.sels) == 1:
             item(tr("image.menu_look"), tr("image.menu_double"), lambda: app.edit_picture(i), keys=True)
             item(tr("image.menu_other"), "", lambda: app.replace_picture(i))
             m.add_separator()
@@ -120,12 +121,12 @@ class ShapeMenu:
             item(tr("image.menu_own_shape"), "", lambda: app.picture_own_shape(i))
         if sh["kind"] == "custom" and "notes" not in sh and len(app.sels) == 1:
             k = None if sh.get("text") else self.stroke_at(sh, e.x, e.y)
-            if k is not None:  # the stroke right-clicked gets picked
+            if k is not None:
                 app.set_stroke(k)
                 if sh["strokes"][k]["kind"] == "curve":
                     item(tr("roll_menu.add_anchor_here"), "", lambda: self.stroke_click(sh, at))
                     symmetry_menu(m, sh["strokes"][k].get("sym"), lambda mode: self.stroke_symmetry(sh, mode, at))
-                if StrokeHost(app).targets():  # (a line, polyline, arc or curve; not a polygon's: it has its own)
+                if StrokeHost(app).targets():  # lines, polylines, arcs, curves; polygons have their own.
                     self.formula_menu(m, StrokeHost(app))
                 item(tr("roll_menu.delete_this_stroke"), tr("roll_menu.del"), lambda: self.delete_stroke(sh, k),
                      keys=True)
@@ -146,7 +147,7 @@ class ShapeMenu:
                          lambda: self.turn_stroke(sh, k, True))):
                     sub.add_command(label=label, accelerator=key, command=fn)
                 sub.add_separator()
-                self._role_var = tk.StringVar(value=sh["strokes"][k].get("role") or "both")  # (kept: the dot shows)
+                self._role_var = tk.StringVar(value=sh["strokes"][k].get("role") or "both")  # kept so the dot shows.
                 for role in ("both",) + ROLES:
                     sub.add_radiobutton(label=tr("drawer.role_" + role), value=role, variable=self._role_var,
                                         command=lambda r=role: self.set_stroke_role(sh, k, r))
@@ -157,13 +158,13 @@ class ShapeMenu:
                     state="disabled" if sh["strokes"][k].get("role") == "cut" else "normal")
                 m.add_cascade(label=tr("roll_menu.this_stroke"), menu=sub)
             item(tr("roll_menu.save_drawing_to_the_shape_library"), "", lambda: app.save_to_library(sh))
-            if not sh.get("text"):  # (greyed while the box is straight: it already hugs the drawing)
+            if not sh.get("text"):  # greyed while the box already hugs the drawing.
                 item(tr("roll_menu.fit_box_to_drawing"), "", lambda: self.fit_box(i), can_fit_upright(sh))
-        if app.note_tool_sels():  # (right under Save drawing, user)
+        if app.note_tool_sels():  # under Save drawing (user).
             item(tr("roll_menu.copy_path"), "", lambda: open_path(app))
         if app.tumour_targets():
             item(tr("roll_menu.tumours"), "", app.open_tumours)
-        if app.note_tool_sels():  # (pictures take no note tools, user)
+        if app.note_tool_sels():  # pictures take no note tools (user).
             item(tr("roll_menu.claw_machine"), tr("roll_menu.alt_w"), lambda: open_claw(app), keys=True)
             item(tr("roll_menu.strum"), tr("roll_menu.alt_s"), lambda: open_strum(app), keys=True)
             item(tr("roll_menu.chop"), tr("roll_menu.alt_u"), lambda: open_chop(app), keys=True)
@@ -171,19 +172,19 @@ class ShapeMenu:
             item(tr("roll_menu.gate_trim"), "", lambda: open_trim(app))
             self.glue_items(item)
         self.sustain_item(m)
-        if is_sustained(sh) and i in target_indices(app):  # (where on the shape: roll_sustain.py)
+        if is_sustained(sh) and i in target_indices(app):  # where on the shape (roll_sustain.py).
             f = self.stop_here(i, at)
             item(tr("sustain.add_here"), "", lambda: self.add_stop_here(i, f), f is not None)
         self.between_items(item, i)
         self.merge_menu(m)
         self.mask_items(item)
-        if len(app.sels) >= 2:  # (greyed out, saying why, when something else is selected too)
+        if len(app.sels) >= 2:  # label says why when greyed.
             ok = app.can_join()
             item(tr("roll_menu.join_shapes_into_one_curve") if ok else tr("roll_menu.join_shapes_into_one_curve_only"),
                  tr("roll_menu.ctrl_g"), app.join_selected, ok, keys=True)
         if len(app.sels) == 1 and sh["kind"] in LINE_KINDS:
             item(tr("roll_menu.split_here"), "", lambda: app.split_here(i, at))
-        if app.pieces():  # (cut by Split here / Slice: its notes follow the shape it was cut from, sliced.py)
+        if app.pieces():  # cut by Split here / Slice: notes follow the original (sliced.py).
             item(tr("roll_menu.make_complete"), "", app.make_complete)
         if app.live_problem() is None:
             item(tr("roll_menu.turn_into_live_shape"), tr("roll_menu.ctrl_r"), app.turn_into_live, keys=True)
@@ -193,13 +194,13 @@ class ShapeMenu:
         self.new_colours_menu(m)
         if app.fill_targets():
             item(tr("fill_gaps.menu"), "", lambda: open_fill(app))
-        if fold_targets(app):  # (Fold tracks…, fold_window.py)
+        if fold_targets(app):
             item(tr("fold.menu"), "", lambda: open_fold(app))
         if len(app.sels) == 1 and app.can_split_pieces(sh):
             label = (tr("roll_menu.split_back_into_the_shapes_it") if originals(sh) or merge_parts(sh) else
                      tr("roll_menu.split_into_separate_shapes"))
             item(label, tr("roll_menu.ctrl_shift_g"), lambda: app.split_pieces(i), keys=True)
-        # (with a stroke picked, the keys work on it)
+        # a picked stroke takes the keys.
         self.group_items(m, item, keys, curve_keys, app.picked() is None)
         self.properties_item(m)
         try:
@@ -208,8 +209,8 @@ class ShapeMenu:
             m.grab_release()
 
     def fit_box(self, i):
-        """A turned / skewed custom shape's box straight again round its drawing (custom.fit_upright). One step. The
-        notes are checked: anything different = nothing done and a message (user: it must keep what's shown)."""
+        """Straight box round the drawing: one undo step; nothing changes if the notes would (user: keep what's
+        shown)."""
         app = self.app
         sh = app.shapes[i]
         was, before = copy.deepcopy(sh), app.notes_of(sh)
@@ -224,29 +225,28 @@ class ShapeMenu:
         app.push_undo(name=tr("roll_menu.fit_box_to_drawing"))
         sh.clear()
         sh.update(fitted)
-        self.box_kept = None  # (a kept Select box was round the old box)
+        self.box_kept = None  # the kept Select box was round the old box.
         app.shapes_changed()
 
     def text_items(self, item):
-        """Split into letters (not Hz bass: its tones belong to the whole text) and Turn into custom shape, for the
+        """Split into letters (not for Hz bass: its tones belong to the whole text) and Turn into custom shape, for
         selected texts."""
         shapes = [self.app.shapes[j] for j in self.app.sels]
-        whole = not any(sh.get("cut") for sh in shapes)  # (a sliced piece's notes come from the whole text)
+        whole = not any(sh.get("cut") for sh in shapes)  # sliced pieces: notes come from the whole text.
         item(tr("roll_menu.split_into_letters"), "", self.split_letters, whole and not any(sh.get("hz") for sh in shapes)
              and any(sum(not c.isspace() for c in sh["text"]["text"]) > 1 for sh in shapes))
         item(tr("roll_menu.text_to_custom"), "", self.text_to_custom, whole)
 
     def split_letters(self):
-        """Each selected text becomes one-letter texts where its letters were (text.split_letters), all selected,
-        velocities kept where they were. One step."""
+        """Each selected text becomes one-letter texts; velocities kept; one undo step."""
         app = self.app
         self.end_typing()
         self.cancel_draft()
         app.push_undo(name=tr("roll_menu.split_into_letters"))
-        picked = []  # (indices in the new list)
+        picked = []  # indices in the new list.
         changed = False
         rows = lambda ns: sorted(map(tuple, ns[:, :4].tolist()))
-        for j in sorted(app.sels, reverse=True):  # (from the back: the shapes before it keep their numbers)
+        for j in sorted(app.sels, reverse=True):  # from the back: earlier shapes keep their numbers.
             sh = app.shapes[j]
             letters = split_letters(sh, app.notes_of, app.ppq)
             if len(letters) < 2:
@@ -257,9 +257,9 @@ class ShapeMenu:
                 p.pop("between", None)
                 piece_velocity(p, sh, span(p), whole)
                 part_glue(p, sh)
-            carry_stops(app, [sh], letters)  # (Sustain stops put by hand stay on their ticks)
-            carry_subtract(app, sh, letters)  # (Gate subtract's graph across the text: cut per letter)
-            carry_extend(app, sh, letters)  # (Gate extend's graph too)
+            carry_stops(app, [sh], letters)  # hand-set Sustain stops stay on their ticks.
+            carry_subtract(app, sh, letters)  # Gate subtract's graph is cut per letter.
+            carry_extend(app, sh, letters)  # same for Gate extend's graph.
             changed = changed or rows(app.notes_of(sh)) != rows(np.concatenate([app.notes_of(p) for p in letters]))
             app.unlink_groups([j])
             app.shapes[j:j + 1] = letters
@@ -267,26 +267,25 @@ class ShapeMenu:
         self.box_kept = None
         app.select_many(picked, min(picked))
         app.shapes_changed()
-        if changed:  # (user: split anyway, but say so)
+        if changed:  # split anyway, but say so (user).
             app.status.config(text=tr("roll_menu.split_notes_changed"))
 
     def text_to_custom(self):
-        """The selected texts become plain custom shapes (text.to_custom). One step."""
+        """Selected texts become plain custom shapes; one undo step."""
         app = self.app
         self.end_typing()
         self.cancel_draft()
         app.push_undo(name=tr("roll_menu.text_to_custom"))
         for j in app.sels:
             to_custom(app.shapes[j])
-        app.select_many(app.sels, app.sel)  # (the panel shows custom shape settings now)
+        app.select_many(app.sels, app.sel)  # the panel then shows custom shape settings.
         app.shapes_changed()
 
     def show_box_menu(self, e, i=None):
-        """Right-click inside the kept Select boxes with several shapes selected: only what works on all of them
-        at once (user asked; each shape's own options are left out). i: the shape right-clicked on, if any."""
+        """Box menu for several selected shapes: only what works on all of them (user); i = shape clicked, if any."""
         app = self.app
-        app.commit_typing()  # (a number typed in a panel box: to the selected shapes first)
-        app.colour_edit_leave()  # (a colour step being edited: whole first)
+        app.commit_typing()  # typed panel numbers go to the selected shapes first.
+        app.colour_edit_leave()  # a colour step being edited is finished first.
         m = tk.Menu(self, tearoff=0)
 
         def item(label, key, fn, on=True, keys=True):
@@ -296,18 +295,18 @@ class ShapeMenu:
         m.add_command(label=tr("roll_menu.box_selected", n=len(app.sels)), state="disabled")
         m.add_separator()
         self.extract_item(m)
-        n = len(app.sels)  # (user, 2026-10-02: shapes that all take a formula get Formula ▸, changing them all)
+        n = len(app.sels)  # shapes that all take a formula get Formula ▸, changing them all (user 2026-10-02).
         if len(app.pattern_targets()) == n:
             self.formula_menu(m)
         elif len(app.polygon_shapes()) == n:
             self.formula_menu(m, PolygonHost(app))
         if all(app.shapes[j].get("text") for j in app.sels):
             self.text_items(item)
-        if app.note_tool_sels():  # (where the one shape's menu has it: under Save drawing, user)
+        if app.note_tool_sels():  # same place as in the one-shape menu (user).
             item(tr("roll_menu.copy_path"), "", lambda: open_path(app))
         if app.tumour_targets():
             item(tr("roll_menu.tumours"), "", app.open_tumours)
-        if app.note_tool_sels():  # (pictures take no note tools, user)
+        if app.note_tool_sels():  # pictures take no note tools (user).
             item(tr("roll_menu.claw_machine"), tr("roll_menu.alt_w"), lambda: open_claw(app))
             item(tr("roll_menu.strum"), tr("roll_menu.alt_s"), lambda: open_strum(app))
             item(tr("roll_menu.chop"), tr("roll_menu.alt_u"), lambda: open_chop(app))
@@ -317,7 +316,7 @@ class ShapeMenu:
         self.sustain_item(m)
         if app.between_pair():
             item(tr("between.menu_add"), "", app.add_between)
-        elif app.between_blocked():  # (greyed, saying why: user 2026-11-25)
+        elif app.between_blocked():  # greyed with the reason (user 2026-11-25).
             item(tr("between.menu_add_only"), "", app.add_between, False)
         self.merge_menu(m)
         self.mask_items(item)
@@ -344,17 +343,16 @@ class ShapeMenu:
             m.grab_release()
 
     def extract_item(self, m, alone=False):
-        """Load MIDI's Extract (window/load_extract.py), first in a kept Select box's menu while a MIDI is loaded
-        (alone: the only item, no separator under it)."""
+        """Load MIDI's Extract and Delete while a MIDI is loaded; alone = no separator after."""
         if can_extract(self.app):
             m.add_command(label=tr("extract.menu"), command=lambda: extract_loaded(self.app))
-            # (group D: gone with no shape, like Domino's Delete)
+            # works with no shape picked.
             m.add_command(label=tr("delete_loaded.menu"), command=lambda: delete_loaded(self.app))
             if not alone:
                 m.add_separator()
 
     def show_extract_menu(self, e):
-        """Right-click inside a kept Select box that selected no shape, a MIDI loaded: Extract alone."""
+        """Right-click in a kept Select box with no shape picked and a MIDI loaded: Extract alone."""
         m = tk.Menu(self, tearoff=0)
         self.extract_item(m, alone=True)
         try:
@@ -363,7 +361,7 @@ class ShapeMenu:
             m.grab_release()
 
     def between_items(self, item, i):
-        """Add between (between.py): two open lines selected = start one; a group's shape = its own items."""
+        """Add between when two open lines are picked; a shape in a between group gets its own items."""
         app = self.app
         if app.between_pair():
             item(tr("between.menu_add"), "", app.add_between)
@@ -381,7 +379,6 @@ class ShapeMenu:
         item(tr("between.menu_unlink"), "", lambda: app.unlink_between(i))
 
     def mask_items(self, item):
-        """Apply mask, Combine masks / Separate masks, when masks are selected."""
         app = self.app
         if not any(is_mask(app.shapes[j]) for j in app.sels if j < len(app.shapes)):
             return
@@ -392,47 +389,47 @@ class ShapeMenu:
             item(tr("mask.separate"), "", app.separate_masks)
 
     def merge_menu(self, m):
-        """Gate sensitive merge… (two shapes selected; no anchor: where the menu was opened doesn't matter, user): its
-        window (merge_window.py; user 2026-10-19: four ways x two kinds was too many menu items)."""
+        """Merge for two shapes: opens its window. Where the menu was opened doesn't matter (user); four ways x two
+        kinds was too many items (user 2026-10-19)."""
         app = self.app
         if app.merge_pair():
             m.add_command(label=tr("join_split.merge_menu"), command=lambda: open_merge(app))
 
     def sustain_item(self, m):
-        """Sustain… (sustain_window.py), ticked while a selected shape is sustained; greyed when every selected shape
-        is a Hz bass; left out when every one is an image (like the note tools, user)."""
+        """Sustain… ticked while a selected shape is sustained; greyed for all-Hz-bass; left out for all-image
+        selections (user)."""
         app = self.app
         if not app.note_tool_sels():
             return
-        self._sustain_var = tk.BooleanVar(value=any_sustained(app))  # (kept: the tick shows)
+        self._sustain_var = tk.BooleanVar(value=any_sustained(app))  # kept so the tick shows.
         m.add_checkbutton(label=tr("sustain.menu"), variable=self._sustain_var, command=lambda: open_sustain(app),
                           state="normal" if sustain_targets(app) else "disabled")
-        self._subtract_var = tk.BooleanVar(value=any_subtracted(app))  # Gate subtract… (subtract_window.py), alike
+        self._subtract_var = tk.BooleanVar(value=any_subtracted(app))  # ticked while set, as Sustain.
         m.add_checkbutton(label=tr("subtract.menu"), variable=self._subtract_var, command=lambda: open_subtract(app),
                           state="normal" if subtract_targets(app) else "disabled")
-        self._extend_var = tk.BooleanVar(value=any_extended(app))  # Gate extend… (extend_window.py), alike
+        self._extend_var = tk.BooleanVar(value=any_extended(app))  # ticked while set, as Sustain.
         m.add_checkbutton(label=tr("extend.menu"), variable=self._extend_var, command=lambda: open_extend(app),
                           state="normal" if subtract_targets(app) else "disabled")
-        if strips_targets(app):  # Channel per strip… (strips_window.py): pasted notes only, else left out
+        if strips_targets(app):  # Channel per strip…: only for pasted notes; left out otherwise.
             self._strips_var = tk.BooleanVar(value=any_strips(app))
             m.add_checkbutton(label=tr("strips.menu"), variable=self._strips_var, command=lambda: open_strips(app))
-        if app.line_targets():  # Split into pieces… (each line onto its own track: lines_window.py)
+        if app.line_targets():  # each line on its own track.
             m.add_command(label=tr("lines.menu_split"), command=lambda: open_lines(app, "split"))
 
     def knife_item(self, item):
-        """Slice with shape, when the front-most selected shape's notes are over another (App.knife_menu; user
-        2026-10-26: the Slice ▾ was hard to find)."""
+        """Slice with shape, when the front-most selected shape's notes lie over another (user 2026-10-26: Slice ▾ was
+        hard to find)."""
         got = self.app.knife_menu()
         if got:
             item(tr("join_split.knife"), "", lambda: self.app.knife_cut(*got), keys=False)
 
     def new_colours_menu(self, m):
-        """New colours ▸ (Slice with shape pieces, user 2026-10-24/26; any plain notes): Next free colours (the
-        usual overlap rules) or one channel by hand. Plain notes only, else left out; greyed outside Multi channel."""
+        """New colours ▸ for plain notes: next free colours or one channel; greyed outside Multi channel (user
+        2026-10-24, 2026-10-26)."""
         app = self.app
         if not app.new_colour_targets():
-            # (a drawn shape: Reverse track order alone, kept as a colour step in the shape; PLAN.md stage E,
-            # user 2026-11-10: no Turn into plain notes needed)
+            # drawn shape: only Reverse track order, kept as a colour step in the shape (user 2026-11-10: no Turn into
+            # plain notes needed).
             if any(app.reverse_drawn(i) for i in app.sels):
                 m.add_command(label=tr("join_split.reverse_tracks"), command=app.reverse_tracks,
                               state="normal" if app.reverse_targets() else "disabled")
@@ -445,30 +442,27 @@ class ShapeMenu:
                 sub.add_command(label=tr("join_split.new_channel", n=ch), command=lambda ch=ch: app.new_colours(ch))
         m.add_cascade(label=tr("join_split.new_colours"), menu=sub,
                       state="normal" if app.channel_mode.get() == "auto" else "disabled")
-        # Reverse track order (user 11-05 picked A: right here, beside New colours; greyed with one colour)
-        # (greyed: one colour or colours playing together in this Channels mode; with Colours Shuffle / Split on it
-        # turns round the colours they show, PLAN.md stage B)
+        # Reverse track order: here, beside New colours (user 2026-11-05).
+        # greyed with one colour or colours playing together; with Colours Shuffle / Split on, turns the colours they
+        # show.
         ok = app.reverse_targets()
         m.add_command(label=tr("join_split.reverse_tracks"), command=app.reverse_tracks,
                       state="normal" if ok else "disabled")
 
     def properties_item(self, m):
-        """Properties… (window/properties_window.py), the LAST item (PLAN.md "Properties", user 2026-11-11: like
-        many programs' right-click menus; it replaced Effect order…), after a line."""
+        """Properties…: last item, after a separator (user 2026-11-11: replaced Effect order…)."""
         from window.properties_window import open_properties
-        m.add_separator()  # (a Deform ▸ menu above it was dropped, user 2026-11-17: the side panel's Deform row is
-        # enough; only Properties… lives here)
+        m.add_separator()  # no Deform ▸ here: the side panel's Deform row is enough (user 2026-11-17).
         m.add_command(label=tr("props.menu"), accelerator=tr("props.key"), command=lambda: open_properties(self.app))
 
     def glue_items(self, item):
-        """Glue (glue.py): in the kept Select boxes if there are any, else all the selected shapes' notes."""
+        """Glue: in the kept Select boxes if any, else the selected shapes' notes."""
         app = self.app
         item(tr("roll_menu.glue_in_box") if self.kept_box() else tr("roll_menu.glue"), "", app.glue_selected)
         if any(app.shapes[i].get("glue") for i in app.sels):
             item(tr("roll_menu.remove_glue"), "", app.unglue_selected)
 
     def group_items(self, m, item, keys, curve_keys, whole):
-        """The menu's part for everything selected: delete, duplicate, copy, paste, flip, turn."""
         app = self.app
         n = len(app.sels)
         shapes = tr("roll_menu.shape") if n == 1 else tr("roll_menu.n_shapes", n=n)
@@ -482,15 +476,15 @@ class ShapeMenu:
              bool(app.clipboard) or app.shared_clip(quick=True) is not None or app.domino_newer(),
              keys=curve_keys and app.clip_kind != "stroke")
         m.add_separator()
-        # Flip ▸ and Turn ▸ (user 2026-11-24: the flips had grown to four or five lines)
+        # Flip ▸ and Turn ▸ submenus (user 2026-11-24: the flips had grown too long).
         flips, turns = tk.Menu(m, tearoff=0), tk.Menu(m, tearoff=0)
 
         def sub_item(menu, label, key, fn, on=True, keys=True):
             menu.add_command(label=label, accelerator=key if keys else "", command=fn,
                              state="normal" if on else "disabled")
         gf = app.gate_flip_state()
-        if gf:  # (above the normal flips, ticked while on; greyed saying why in a few words, user)
-            self._gate_flip_var = tk.BooleanVar(value=gf[1])  # (kept: the tick shows)
+        if gf:  # above the normal flips; ticked while on; greyed with a few words why (user).
+            self._gate_flip_var = tk.BooleanVar(value=gf[1])  # kept so the tick shows.
             flips.add_checkbutton(label=tr("roll_menu.gate_flip_" + gf[2]) if gf[2] else tr("roll_menu.gate_flip"),
                                   variable=self._gate_flip_var, command=app.gate_flip,
                                   state="normal" if gf[0] else "disabled")
@@ -498,7 +492,7 @@ class ShapeMenu:
                  keys=curve_keys and whole)
         sub_item(flips, tr("roll_menu.flip_upside_down"), tr("roll_menu.ctrl_j"), lambda: app.flip(False, whole=True),
                  keys=curve_keys and whole)
-        if app.line_targets():  # (each line inside its own place: lines_window.py, notes/lines.py)
+        if app.line_targets():  # each line inside its own place.
             flips.add_separator()
             sub_item(flips, tr("lines.menu_sideways"), "", lambda: open_lines(app, "sideways"))
             sub_item(flips, tr("lines.menu_upside"), "", lambda: open_lines(app, "upside"))
@@ -512,13 +506,12 @@ class ShapeMenu:
         m.add_cascade(label=tr("roll_menu.turn_menu"), menu=turns)
 
     def formula_menu(self, m, host=None):
-        """"Formula ▸" for the selected curves (host: formula_host.py, default the piano roll's curves). The dots
-        show the curve right-clicked's."""
-        self._formula_picks = {}  # (kept, so the dots show)
+        """Formula ▸ for the selected curves (host: default the piano roll's); dots show the right-clicked curve's."""
+        self._formula_picks = {}  # kept so the dots show.
         formula_menu(m, host or RollHost(self.app), self._formula_picks)
 
     def link_menu(self, m, sh, curves, part):
-        """"Link curves ▸" for the highlighted curves. The curve right-clicked keeps its shape, the others follow."""
+        """Link curves ▸ for highlighted curves: the right-clicked one keeps its shape, others follow."""
         source = part[1:] if part and part[0] == "curve" and part[1:] in curves else min(curves)
         others = sorted(curves - {source})
         sub = tk.Menu(m, tearoff=0)

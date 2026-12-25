@@ -16,7 +16,7 @@ from files.lang import tr
 from files.mathexpr import calc, fmt
 from notes.recolour import KEEP, MOST_PUSH, MOST_TIGHT, PATTERNS, SPLIT, TIGHT, clean_recolour, palettes, wanted, \
     weights
-from window.widgets import help_page  # (THE CONTROL SCHEME)
+from window.widgets import help_page
 from window import look
 from window.default_pin import DefaultPin
 from window.edit_line import EditLine
@@ -29,15 +29,14 @@ COLUMNS = 4
 
 
 class ShareKnob(Knob):
-    """A knob from 0 (pointing down-left) to top (down-right), turned like the note tool knobs, no stop on the way.
-    Middle-click = even()."""
+    """A 0..top knob, no stops; middle-click calls even()."""
 
     TURN = 135
 
     def __init__(self, parent, scale, changed, pressed, even, top=100.0):
         self.top = top
         super().__init__(parent, scale, changed, look.KNOB_GREEN, 40, pressed)
-        self.bind("<ButtonPress-2>", lambda e: even())  # (back to an even share)
+        self.bind("<ButtonPress-2>", lambda e: even())
 
     def draw(self):
         self.delete("all")
@@ -63,7 +62,7 @@ class ShareKnob(Knob):
         self.focus_set()
         c = self.size / 2
         if (e.x - c) ** 2 + (e.y - c) ** 2 > 4:
-            deg = math.degrees(math.atan2(e.x - c, c - e.y))  # (0 = up, clockwise)
+            deg = math.degrees(math.atan2(e.x - c, c - e.y))  # 0 = up, clockwise
             self.turn_to((deg + 135) / 270 * self.top)
 
     def press(self, e):
@@ -91,10 +90,8 @@ class ShareKnob(Knob):
 
 
 class AngleKnob(ShareKnob):
-    """Split: Clumps' Angle, -360..360 (most: Stir's Turn goes on for many turns, user 11-04): its pointer shows the
-    way (0 = right, turning counter-clockwise); dragged 1° a pixel (Shift 0.1°), the right button points it at the
-    mouse (in the turn it's on), middle-click = 0. Past a whole turn the ring is full in the last turn's colour and
-    the new turn's arc goes over it in the next colour (look.KNOB_LAPS)."""
+    """Clumps' Angle, -360..360 (most: Stir's Turn goes on for many turns, user 2026-11-04). Pointer shows the way (0 =
+    right, counter-clockwise); the right button points it at the mouse."""
 
     def __init__(self, parent, scale, changed, pressed, most=360.0):
         self.most = most
@@ -108,10 +105,10 @@ class AngleKnob(ShareKnob):
         if self.value:
             laps = int(abs(self.value) // 360)
             rest = math.copysign(abs(self.value) - 360 * laps, self.value)
-            laps_of = look.KNOB_LAPS_BACK if self.value < 0 else look.KNOB_LAPS  # (minus: darker, hunt 11-04)
+            laps_of = look.KNOB_LAPS_BACK if self.value < 0 else look.KNOB_LAPS  # negative turns: darker colours
             colour = lambda n: (laps_of[n % len(laps_of)] if self.most > 360 else self.color) \
                 if self.enabled else look.KNOB_RING_OFF
-            if laps:  # (whole turns done: the ring full in the last one's colour)
+            if laps:
                 self.create_oval(m, m, s - m, s - m, outline=colour(laps - 1), width=max(2, m // 2))
             if rest:
                 self.create_arc(m, m, s - m, s - m, start=0, extent=max(-359.9, min(359.9, rest)), style="arc",
@@ -129,7 +126,7 @@ class AngleKnob(ShareKnob):
         c = self.size / 2
         if (e.x - c) ** 2 + (e.y - c) ** 2 > 4:
             a = math.degrees(math.atan2(c - e.y, e.x - c))
-            if self.most > 360:  # (stays in the turn it's on: pointing never throws whole turns away)
+            if self.most > 360:  # keeps the turn it is on: pointing never drops whole turns
                 a += 360 * round((self.value - a) / 360)
             self.turn_to(a)
 
@@ -150,14 +147,14 @@ class AngleKnob(ShareKnob):
 
 
 class LockButton(tk.Canvas):
-    """A small padlock drawn with lines (no font glyph: Linux): open + grey = free, shut + dark = locked, shut +
-    grey = mixed. Click / Space / Enter = toggled(); greyed = nothing."""
+    """Padlock drawn with lines (Linux has no lock glyph): open = free, dark shut = locked, grey shut = mixed; click
+    calls toggled()."""
 
     def __init__(self, parent, scale, toggled):
         self.size = size = round(18 * scale)
         super().__init__(parent, width=size, height=size, highlightthickness=0, takefocus=True, cursor="hand2",
                          background=ttk.Style().lookup("TFrame", "background") or "#f0f0f0")
-        self.locked, self.enabled, self.toggled = False, True, toggled  # (locked: True / False / None = mixed)
+        self.locked, self.enabled, self.toggled = False, True, toggled  # True = locked, False = free, None = mixed
         self.bind("<ButtonPress-1>", lambda e: self.click())
         for key in ("<space>", "<Return>"):
             self.bind(key, lambda e: self.click())
@@ -181,8 +178,8 @@ class LockButton(tk.Canvas):
         col = look.LOCK_ON if self.locked is True and self.enabled else \
             look.KNOB_RING_OFF if not self.enabled else look.LOCK_OFF
         w = max(1, round(s / 10))
-        x0, x1, y0, y1 = s * 0.2, s * 0.8, s * 0.45, s * 0.9  # (body)
-        lift = 0 if shut else s * 0.12  # (open: the shackle lifted, its right leg off the body)
+        x0, x1, y0, y1 = s * 0.2, s * 0.8, s * 0.45, s * 0.9
+        lift = 0 if shut else s * 0.12  # open: shackle lifted, its right leg off the body
         r0, r1 = s * 0.3, s * 0.7
         self.create_arc(r0, s * 0.1 - lift, r1, s * 0.6 - lift, start=0, extent=180, style="arc", outline=col,
                         width=w)
@@ -192,7 +189,7 @@ class LockButton(tk.Canvas):
 
 
 def share_text(text):
-    """A typed share -> %: "1/4" = 25, "25" or "25%" = 25 (ValueError: not one)."""
+    """A typed share ("1/4", "25" or "25%") -> percent; ValueError if it isn't one."""
     text = text.strip().rstrip("%").strip()
     if "/" in text:
         top, _, bottom = text.partition("/")
@@ -207,9 +204,8 @@ def share_text(text):
 
 
 def spread(shares, i, v, pins=()):
-    """shares (%, adding up to 100) with place i set to v: the others not pinned scaled to make 100 again, keeping
-    their sizes to each other (all of them 0: shared evenly); pinned ones stay. v is kept within what the pinned
-    ones leave; nothing free to take the rest = unchanged."""
+    """Shares (%, total 100) with place i set to v: free others rescale to keep 100, pinned stay; v is clamped to what
+    the pins leave."""
     n = len(shares)
     free = [k for k in range(n) if k != i and k not in pins]
     if not free:
@@ -223,12 +219,13 @@ def spread(shares, i, v, pins=()):
     out[i] = v
     out = [round(x, 3) for x in out]
     big = max(free, key=lambda k: out[k])
-    out[big] = round(max(0.0, out[big] + 100 - sum(out)), 3)  # (the rounding left over: 100 exactly)
+    out[big] = round(max(0.0, out[big] + 100 - sum(out)), 3)  # rounding gap goes to the largest share, so the total is
+    # exactly 100
     return out
 
 
 def evened(shares, pins=()):
-    """Every share not pinned the same, sharing what the pinned ones leave."""
+    """Unpinned shares made equal, sharing what the pinned ones leave."""
     free = [k for k in range(len(shares)) if k not in pins]
     if not free:
         return list(shares)
@@ -239,7 +236,7 @@ def evened(shares, pins=()):
 
 
 class KnobHold:
-    """A share knob held (App.held_scrub): shortcuts wait, Ctrl+Z goes back to the press with no step."""
+    """A held share knob (App.held_scrub): shortcuts wait; Ctrl+Z goes back to the press."""
 
     def __init__(self, win, knob):
         self.win, self.knob, self.drag = win, knob, {"gesture": object()}
@@ -249,18 +246,17 @@ class KnobHold:
 
 
 class HeldKnobs:
-    """Knobs in a small window (Shares…, Stir…): a held turn = one undo step, wheel / arrow steps in a row too,
-    Ctrl+Z while held = back to the press. Needs self.app, self.hold, self.wheel, self.sync(), self.take_typing()."""
+    """Knob handling for small windows (Shares, Stir): a held turn or a wheel / arrow run = one undo step. Needs app,
+    hold, wheel, sync(), take_typing()."""
 
     def knob_pressed(self, knob):
-        self.take_typing()  # (a number typed in a box first: its own step)
+        self.take_typing()  # a number typed first gets its own step
         self.hold = KnobHold(self, knob)
-        self.app.held_scrub = self.hold  # (shortcuts wait, Ctrl+Z = back to the press: App.key_undo)
-        self.app.scrubbing = "follow"  # (slow notes made in the background over and over while held: App.shapes_changed)
+        self.app.held_scrub = self.hold  # shortcuts wait; Ctrl+Z = back to the press (App.key_undo)
+        self.app.scrubbing = "follow"  # background notes would be redone on each step (App.shapes_changed)
 
     def on_turn(self, knob, done, run):
-        """A knob turned (run = its change): a held turn is one undo step (scrub_step), wheel / arrow steps in a
-        row too."""
+        """Knob turned (run = its change): a held turn or wheel / arrow run is one undo step (scrub_step)."""
         hold = self.hold if self.hold and self.hold.knob is knob else None
         if hold:
             gesture = hold.drag["gesture"]
@@ -271,13 +267,13 @@ class HeldKnobs:
             gesture = self.wheel[1]
         if not (hold and done and not knob.held()):
             self.app.scrub_step(gesture, run)
-        if hold and done and not knob.held():  # (let go: the notes catch up, the window shows what's there)
+        if hold and done and not knob.held():  # let go: notes catch up, boxes show the result
             self.end_hold()
-        else:  # (held too: the boxes follow the turn, user 2026-11-02; the held knob is left to the mouse: held_knob)
+        else:  # while held the boxes follow the turn (user 2026-11-02); held_knob leaves the held knob to the mouse
             self.sync()
 
     def held_knob(self):
-        """The knob held now (sync leaves it where the mouse put it), or None."""
+        """The knob held now (sync leaves it to the mouse), or None."""
         return self.hold.knob if self.hold else None
 
     def end_hold(self):
@@ -288,7 +284,7 @@ class HeldKnobs:
         self.sync()
 
     def call_off(self, hold):
-        """Ctrl+Z while a knob is held: the settings as at the press, no step; the held mouse turns nothing more."""
+        """Ctrl+Z while held: settings back to the press, no undo step; the mouse turns nothing more."""
         if self.hold is not hold:
             return
         hold.knob.call_off()
@@ -300,12 +296,12 @@ class HeldKnobs:
         self.sync()
 
 
-MINE_KEYS = ("colours", "shares", "pins", "pattern", "angle", "tight")  # (a "use as default"'s: never the Clumps
-# Centre point (a dot on the piano roll) or Push)
+MINE_KEYS = ("colours", "shares", "pins", "pattern", "angle", "tight")  # default never saves Clumps' Centre point (a
+# dot on the piano roll) or Push
 
 
 def clean_mine(v):
-    """A saved Shares default: only usable settings (None: none)."""
+    """Saved Shares default -> only the usable settings; None if none."""
     if not isinstance(v, dict):
         return None
     out = {}
@@ -328,13 +324,13 @@ def clean_mine(v):
 
 
 class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
-    notes_pass = True  # (its clicks / drags don't wait for notes made in the background: notes_wait.pass_window)
-    KEY = "shares"  # (its section in shape-defaults.ini)
+    notes_pass = True  # clicks / drags don't wait for background notes (notes_wait.pass_window)
+    KEY = "shares"  # its section in shape-defaults.ini
     ATTR = "shares_window"
 
     # ---- the user's own default ("use as default" pin, window/default_pin.py; user 2026-11-23): Colours, each
-    # colour's share + lock, Clumps' pattern / angle / tightness; put on when the window opens on recoloured shapes
-    # still at the program's own (none of these set), like the note tool pages
+    # colour's share + lock, Clumps' pattern / angle / tightness; put on at open on recoloured shapes at the program's
+    # own settings
 
     @classmethod
     def clean_saved(cls, v):
@@ -375,7 +371,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         return ", ".join(words) or tr("defaults.own_settings")
 
     def change_rc(self, change, name, push=True):
-        """The selected shapes' Recolour changed (one undo step, App.change_recolour)."""
+        """Change the selected shapes' Recolour as one undo step (App.change_recolour)."""
         return self.app.change_recolour(change, name, push)
 
     def put_mine(self):
@@ -398,8 +394,8 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.title(tr("shares.title"))
         self.transient(app)
         self.resizable(False, False)
-        self.hold = None  # a knob held (KnobHold)
-        self.wheel = None  # (knob, gesture) of wheel / arrow steps in a row: one undo step
+        self.hold = None  # held knob (KnobHold)
+        self.wheel = None  # (knob, gesture) of a run of wheel / arrow steps
         self.n_shown = ""
         box = ttk.Frame(self, padding=12)
         box.pack(fill="both", expand=True)
@@ -445,7 +441,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.hint = ttk.Label(box, text=tr("shares.hint"), foreground=look.HINT, wraplength=int(300 * app.scale),
                               justify="left")
         self.hint.pack(anchor="w", fill="x", pady=(8, 0))
-        self.edit_line = EditLine(box, app, "mode", self.hint, 220)  # (later colour steps hidden: PLAN.md stage C)
+        self.edit_line = EditLine(box, app, "mode", self.hint, 220)
         row = self.bottom_row = ttk.Frame(box)
         row.pack(fill="x", pady=(10, 0))
         self.close_button = ttk.Button(row, text=tr("shares.close"), command=self.close)
@@ -457,22 +453,22 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.even.pack(side="left")
         Tooltip(self.even, tr("shares.even_tip"))
         self.bind("<Escape>", lambda e: self.close())
-        help_page(self, self.app, "recolour")  # (THE CONTROL SCHEME: F1 = this window's page)
+        help_page(self, self.app, "recolour")  # F1 opens this window's page
         self.protocol("WM_DELETE_WINDOW", self.close)
         if not self.editing_default:
-            self.put_mine()  # (a default saved: on at once, user 2026-11-23)
+            self.put_mine()  # a saved default goes on at once (user 2026-11-23)
         self.sync()
         centre_over(self, app)
         remember_place(self, "shares")
-        app.centre_first = "clumps"  # (its dots win over the Stir's on one spot: roll_centre.centre_boxes)
+        app.centre_first = "clumps"  # its dots win over Stir's on one spot (roll_centre.centre_boxes)
         self.bind("<FocusIn>", lambda e: setattr(app, "centre_first", "clumps"), add="+")
         self.deiconify()
 
     def _build_clumps(self, parent):
-        """Split: Clumps' areas (shown while a selected shape uses it; user 2026-10-25 picked this window): Pattern,
-        Angle, Swirl tightness, Centre point, Push."""
+        """Clumps' areas (shown while a selected shape uses it; user 2026-10-25): Pattern, Angle, Swirl tightness,
+        Centre point, Push."""
         app = self.app
-        box = self.clumps_box = ttk.Frame(parent)  # (packed by sync)
+        box = self.clumps_box = ttk.Frame(parent)  # packed by sync
         head = ttk.Frame(box)
         head.pack(fill="x", pady=(10, 4))
         ttk.Label(head, text=tr("shares.clumps")).pack(side="left")
@@ -536,7 +532,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         ttk.Label(side, text=tr("shares.push")).pack(anchor="w")
         self.push_text = ttk.Label(side, text="", foreground=look.HINT)
         self.push_text.pack(anchor="w")
-        # (flipped / turned since: the areas went with it, the numbers stay as typed; recolour.py FRAME)
+        # shown when flipped / turned: the areas went with it, the numbers stay as typed (recolour.py FRAME)
         self.framed = ttk.Label(box, text=tr("shares.framed"), foreground=look.HINT,
                                 wraplength=int(300 * app.scale), justify="left")
 
@@ -552,13 +548,13 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
     # ---- what the selection holds
 
     def targets(self):
-        """The selected recoloured shapes (not Off with only a Stir)."""
+        """Selected recoloured shapes (not Off with only a Stir)."""
         return [t for t in self.app.recolour_targets() if (clean_recolour(t.get("recolour")) or {}).get("mode")
                 not in (None, KEEP)]
 
     def layout(self, sh):
-        """sh's {own: the most own colours in a set, least: the fewest Colours can be (Split: 2), used: colours used
-        in a set, shares: % per place, pins}."""
+        """sh's own (most own colours in a set), least (fewest Colours allowed; Split: 2), used (colours used per set),
+        shares (% per place), pins."""
         rc = clean_recolour(sh.get("recolour")) or {}
         owns = self.app.colour_owns(sh)
         own = max((len(o) for o in owns), default=1)
@@ -568,8 +564,8 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
                 "shares": shares, "pins": [p for p in rc.get("pins", ()) if p < used]}
 
     def sync(self):
-        """Show the selected recoloured shapes' colours and shares (a held knob stays where the mouse put it): a box
-        where they differ is blank; boxes being typed in (changed, with the keyboard) keep the typing."""
+        """Show the selected shapes' colours and shares; a box where they differ is blank; a held knob or a box being
+        typed in is left alone."""
         app = self.app
         held = self.held_knob()
         tgts = self.targets()
@@ -589,10 +585,10 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.n_shown = n_text
         self.n_tip.text = tr("shares.colours_tip", least=lays[0]["least"] if on else 1, most=most)
         self.even.state(["!disabled" if on and used > 1 else "disabled"])
-        greyed_why(self.n_entry, tr("shares.why_none"))  # (QoL H: greyed controls say why)
+        greyed_why(self.n_entry, tr("shares.why_none"))
         greyed_why(self.even, tr("shares.why_none") if not on else tr("shares.why_one"))
         rcs = [clean_recolour(t.get("recolour")) for t in tgts]
-        areas = bool(rcs) and all(r["mode"] == "clumps" for r in rcs)  # (the shares = area sizes)
+        areas = bool(rcs) and all(r["mode"] == "clumps" for r in rcs)  # Clumps shares are area sizes.
         for i, c in enumerate(self.cells):
             show = i < used
             if show != bool(c["cell"].winfo_manager()):
@@ -622,10 +618,10 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
             c["lock"].show(pinned.pop() if len(pinned) == 1 else None, used > 1)
         self.hint.config(text=tr("shares.hint_clumps" if areas else "shares.hint"))
         self.sync_clumps([r for r in rcs if r["mode"] == "clumps"])
-        app.roll.request_redraw()  # (the Centre point dots: roll_centre.py)
+        app.roll.request_redraw()  # Centre point dots: roll_centre.py.
 
     def sync_clumps(self, rcs):
-        """The Clumps rows: shown while a selected shape uses Split: Clumps (what they set goes to those only)."""
+        """Show the Clumps rows while a selected shape uses Split: Clumps; edits reach only those shapes."""
         shown = bool(rcs)
         if shown != bool(self.clumps_box.winfo_manager()):
             if shown:
@@ -672,7 +668,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
                 self.framed.pack_forget()
 
     def show_box(self, name, vals, on):
-        """A Clumps number box shows vals (blank where they differ), unless being typed in."""
+        """Set a Clumps number box to vals[0], blank where they differ; skipped while typed in."""
         b = self.boxes[name]
         text = fmt(vals[0]) if len(set(vals)) == 1 else ""
         if self.focus_get() is not b["entry"] or b["var"].get() == b["shown"]:
@@ -684,7 +680,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
     # ---- changes (each shape on its own list)
 
     def change(self, fn, name=None, push=True):
-        """Each selected shape's shares / pins = fn(its layout) -> (shares, pins); one undo step."""
+        """fn(layout) -> (shares, pins) per shape; one undo step."""
         def changed(old, sh):
             if not old:
                 return old
@@ -708,7 +704,6 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.on_turn(self.cells[i]["knob"], done, lambda: self.set_share(i, v))
 
     def on_turned(self, name, v, done):
-        """The Angle / Swirl tightness knob turned."""
         knob = self.angle_knob if name == "angle" else self.tight_knob
         self.on_turn(knob, done, lambda: self.set_clumps(name, v))
 
@@ -723,7 +718,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
             return bad(c["entry"])
         good(c["entry"])
         self.wheel = None
-        c["shown"] = c["var"].get()  # (a sync while the shapes change shows what they got)
+        c["shown"] = c["var"].get()  # so the sync after shows the value the shapes got
         self.set_share(i, v)
         self.sync()
 
@@ -737,7 +732,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.change(lambda L: (evened(L["shares"], L["pins"]) if L["pins"] else None, L["pins"]))
 
     def on_pin(self, i):
-        on = self.cells[i]["lock"].locked is not True  # (mixed = locked for all, like a half-ticked box)
+        on = self.cells[i]["lock"].locked is not True  # a mixed lock locks all, like a half-ticked box
         self.wheel = None
 
         def pinned(L):
@@ -749,7 +744,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.sync()
 
     def on_colours(self):
-        """Colours typed: each set uses that many (each shape: its own ones at least, at most a set's 15 / 16)."""
+        """Colours typed: each shape gets that many, at least its own and at most set_most()."""
         if not self.targets() or str(self.n_entry.cget("state")) == "disabled" or self.n_var.get() == self.n_shown:
             return
         try:
@@ -776,8 +771,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
     # ---- Split: Clumps
 
     def set_clumps(self, key, value, name=None):
-        """Each selected Split: Clumps shape's key = value (centre0 / centre1: one side of the Centre point); one
-        undo step."""
+        """Set key on each Clumps shape (centre0 / centre1: one side of the Centre point); one undo step."""
         def changed(old, sh):
             if not old or old["mode"] != "clumps":
                 return old
@@ -814,7 +808,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.sync()
 
     def on_push(self, dx, dy):
-        """A Push button: the areas a step more toward that side (dx None: no push)."""
+        """Push one step toward dx, dy (dx None: clear the push)."""
         self.wheel = None
 
         def pushed(old, sh):
@@ -828,7 +822,7 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
         self.change_rc(pushed, tr("shares.undo_push"))
 
     def take_typing(self):
-        """A number typed without Enter is used (closing: like Settings' typed voice limit)."""
+        """Use numbers typed without Enter (called when closing)."""
         for i, c in enumerate(self.cells):
             if c["cell"].winfo_manager() and c["var"].get() != c["shown"]:
                 self.on_typed(i)
@@ -843,9 +837,9 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
             self.call_off(self.hold)
         self.take_typing()
         setattr(self.app, self.ATTR, None)
-        self.app.colour_edit_leave("mode")  # (Shuffle / Split's later colour steps worked out again, PLAN.md C)
+        self.app.colour_edit_leave("mode")  # Later colour steps (Shuffle / Split) are worked out again.
         roll = self.app.roll
-        if (roll.drag or ("",))[0] == "rccentre":  # (a Centre point dot held: let go, what it moved kept)
+        if (roll.drag or ("",))[0] == "rccentre":  # a held Centre point dot is let go; what it moved stays
             roll.drag = None
         self.destroy()
         self.app.roll.focus_set()
@@ -853,9 +847,8 @@ class SharesWindow(DefaultPin, HeldKnobs, tk.Toplevel):
 
 
 def shares_editor(cls):
-    """The Shares window changing the user's DEFAULT only (Settings → User set defaults; like
-    default_pin.default_editor): a stand-in Split: Clumps line no one sees (so every row shows); no shape, selection
-    or undo step touched; Push greyed (never in a default); OK saves, Close changes nothing."""
+    """The Shares window for the user's default (Settings -> User set defaults), on a stand-in shape: OK saves, Close
+    changes nothing."""
     class Editor(cls):
         ATTR = cls.ATTR + "_defaults"
         editing_default = True
@@ -877,7 +870,7 @@ def shares_editor(cls):
             return [self.fake]
 
         def pin_row(self, row):
-            """(no pin here: OK is what saves)"""
+            """No pin row here: OK is what saves."""
 
         def change_rc(self, change, name, push=True):
             old = clean_recolour(self.fake.get("recolour"))
@@ -895,7 +888,7 @@ def shares_editor(cls):
             for b in list(self.pushes.values()) + [self.push_none]:
                 b.state(["disabled"])
                 greyed_why(b, tr("deform.why_default_shape"))
-            for k in ("centre0", "centre1"):  # (a dot on the piano roll: never in a default)
+            for k in ("centre0", "centre1"):  # no Centre point in a default: it is a dot on the roll
                 self.boxes[k]["entry"].config(state="disabled")
                 greyed_why(self.boxes[k]["entry"], tr("deform.why_default_shape"))
 

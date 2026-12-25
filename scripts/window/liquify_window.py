@@ -15,7 +15,7 @@ from files.lang import tr
 from files.mathexpr import calc, fmt
 from notes import liquify as lq
 from notes.recolour import KEEP, STIR_EDGES, clean_recolour
-from window.widgets import help_page  # (THE CONTROL SCHEME)
+from window.widgets import help_page
 from window import look
 from window.default_pin import DefaultPin
 from window.edit_line import EditLine
@@ -23,21 +23,20 @@ from window.widgets import Scrub, ShortLabel, Tooltip, bad, good, leave_box, ope
     same_or_blank, unchanged
 from window.widgets_tips import greyed_why
 
-# (Pinch + Bulge and Freeze + Thaw = ONE tool each here, Alt held = the other: user 11-07 "too much options"; the
-# dab maths keep all of them)
+# Pinch and Freeze: Alt held = Bulge / Thaw (user 2026-11-07: too many options).
 TOOL_ROWS = (("push", "restore", "smooth"), ("twirl", "pinch", "freeze"))
 TOOLS = tuple(t for row in TOOL_ROWS for t in row)
-# name -> (default, least, most, unit, steps)
+# name -> (default, least, most, unit, scrub steps)
 BRUSH = {"size": (100.0, 4.0, 1000.0, "px", (5, 50, 1)),
          "density": (50.0, 0.0, 100.0, "%", (1, 10, 0.1)),
          "pressure": (50.0, 1.0, 100.0, "%", (1, 10, 0.1)),
          "rate": (80.0, 0.0, 100.0, "%", (1, 10, 0.1)),
          "smoothing": (0.0, 0.0, 100.0, "%", (1, 10, 0.1))}
-SIZE_STEP = 0.1  # [ / ] change the Size by this share of it (at least 1 px)
+SIZE_STEP = 0.1  # Size share per [ / ] press (at least 1 px).
 
 
 def saved(name):
-    """A brush setting as saved (settings.ini [liquify]), or its default."""
+    """Saved brush setting (settings.ini [liquify]) or its default."""
     d, lo, hi = BRUSH[name][:3]
     try:
         v = float(settings.get("liquify", name, d))
@@ -46,8 +45,7 @@ def saved(name):
     return min(max(v, lo), hi) if v == v else d
 
 
-# what a shape without a Liquify takes at its first stroke, as the program has it (user 2026-11-23: never remembered
-# from last time, only the user's pinned default; the brush is a drawing aid and stays in settings.ini)
+# First-stroke defaults for a shape without a Liquify; not remembered from last time (user 2026-11-23).
 PROGRAM = {"edge": "escape", "moves": "colours", "bend_colours": True, "chop": True}
 
 
@@ -57,7 +55,7 @@ def put(name, value):
 
 
 def clean_picks(v):
-    """A saved Liquify default: only usable picks (None: none)."""
+    """Saved default keeping only valid picks; None if none."""
     if not isinstance(v, dict):
         return None
     out = {k: v[k] for k in ("bend_colours", "chop") if isinstance(v.get(k), bool)}
@@ -66,13 +64,12 @@ def clean_picks(v):
 
 
 class LiquifyWindow(DefaultPin, tk.Toplevel):
-    notes_pass = True  # (its clicks / keys don't wait for notes made in the background: notes_wait.pass_window)
-    KEY = "liquify"  # (its section in shape-defaults.ini)
+    notes_pass = True  # Clicks don't wait for background notes.
+    KEY = "liquify"  # Section in shape-defaults.ini.
     ATTR = "liquify_window"
 
     # ---- the user's own default ("use as default" pin, window/default_pin.py): At the edges + Moves + its ticks for
-    # a shape's first stroke; never the bends / freeze mask (on the piano roll), Strength / show (a Liquify's own) or
-    # the brush (a drawing aid)
+    # Saved as the first-stroke default: edges, Moves, ticks. Not the bends, freeze mask, Strength / show or brush.
 
     @classmethod
     def clean_saved(cls, v):
@@ -94,7 +91,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         return True
 
     def default_now(self):
-        """The first selected Liquify's settings (a shape without one: the window's picks)."""
+        """First selected shape's Liquify settings; window picks if none."""
         out = {"edge": self.edge, "moves": self.moves, "bend_colours": self.bend_colours_pick, "chop": self.chop_pick}
         tgts = self.targets()
         g = (clean_recolour(tgts[0].get("recolour")) or {}).get("liquify") if tgts else None
@@ -110,7 +107,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
                           tr("stir.edge_" + v["edge"])])
 
     def change_rc(self, change, name):
-        """The selected shapes' Recolour changed (one undo step)."""
+        """Change the selected shapes' Recolour as one undo step."""
         self.app.change_recolour(change, name)
 
     def __init__(self, app):
@@ -127,7 +124,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         self.tool = tk.StringVar(value=tool if tool in TOOLS else "push")
         way = settings.get("liquify", "twirl", "right")
         self.twirl = tk.StringVar(value=way if way in ("left", "right") else "right")
-        self.edge = mine["edge"]  # (a shape's first stroke takes it)
+        self.edge = mine["edge"]  # A shape's first stroke takes it.
         self.show_mask = tk.BooleanVar(value=settings.get("liquify", "show_mask", "1") != "0")
         box = ttk.Frame(self, padding=12)
         box.pack(fill="both", expand=True)
@@ -135,9 +132,8 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         self.what.pack(anchor="w", fill="x")
         form = ttk.Frame(box)
         form.pack(anchor="w", fill="x", pady=(8, 0))
-        form.columnconfigure(3, weight=1)  # (the wide rows' room goes there: the units stay by their boxes)
-        # (Moves: Colours / Shape on top, like Stir's and Warp's (PLAN.md "Deform shapes" stage G); Colours bend too
-        # beside it; a shape without a Liquify takes them with its first stroke: the program's own / the pinned default)
+        form.columnconfigure(3, weight=1)  # Room goes here; units stay by their boxes.
+        # Moves on top, as in Stir and Warp; a shape without a Liquify takes these at its first stroke.
         self.moves, self.bend_colours_pick, self.chop_pick = mine["moves"], mine["bend_colours"], mine["chop"]
         word = ttk.Label(form, text=tr("stir.moves"))
         word.grid(row=0, column=0, sticky="nw", pady=(0, 6))
@@ -156,7 +152,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
                                                      command=self.on_bend_colours)
         t.pack(side="left", padx=(12, 0))
         Tooltip(t, tr("liquify.bend_colours_tip"))
-        # (Cut notes where bent under Moves, like the Stir window's; live on drawn shapes set to Shape)
+        # Cut notes where bent (drawn shapes set to Shape).
         self.chop = tk.BooleanVar(value=True)
         t = self.chop_tick = ttk.Checkbutton(top, text=tr("stir.chop"), variable=self.chop, command=self.on_chop)
         t.pack(anchor="w", pady=(2, 0))
@@ -171,7 +167,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
                 b.grid(row=r, column=c, sticky="w", padx=(0, 8))
                 self.tool_buttons.append(b)
                 Tooltip(b, tr(f"liquify.{t}_tip"))
-        # (Twirl's way round: easy to find here; Alt held turns it back, like the editors; user 11-07)
+        # Twirl's way round; Alt turns it back (user 2026-11-07).
         self.twirl_word = ttk.Label(form, text=tr("liquify.twirl_way"))
         self.twirl_word.grid(row=2, column=0, sticky="w", pady=(0, 6))
         Tooltip(self.twirl_word, tr("liquify.twirl_way_tip"))
@@ -200,7 +196,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
             e.bind("<FocusOut>", lambda ev, name=name: self.on_box(name), add="+")
             self.boxes[name] = (e, var, word)
         row = len(BRUSH) + 3
-        # (At the edges: Stir's choices, the shapes' own)
+        # Edge choices as in Stir; each shape keeps its own.
         self.edge_word = ttk.Label(form, text=tr("liquify.edge"))
         self.edge_word.grid(row=row, column=0, sticky="w", pady=(6, 2))
         Tooltip(self.edge_word, tr("liquify.edge_tip"))
@@ -209,8 +205,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         self.edge_box.grid(row=row, column=1, columnspan=3, sticky="w", padx=(6, 0), pady=(6, 2))
         self.edge_box.bind("<<ComboboxSelected>>", lambda e: self.on_edge())
         Tooltip(self.edge_box, tr("liquify.edge_tip"))
-        # (Strength % + the show tick: the shapes' own (user 2026-11-09: in the window, like Warp's; they were a
-        # Recolour row); one undo step each, several picked and different = blank box / half tick, typing sets all)
+        # Each shape's own (user 2026-11-09); several differing = blank box / half tick.
         row += 1
         word = ttk.Label(form, text=tr("liquify.strength"))
         word.grid(row=row, column=0, sticky="w", pady=2)
@@ -257,12 +252,12 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
                               wraplength=int(300 * app.scale), justify="left")
         self.hint.pack(anchor="w", fill="x", pady=(10, 0))
         self.warn = ttk.Label(box, text="", foreground=look.WARN, wraplength=int(300 * app.scale), justify="left")
-        self.edit_line = EditLine(box, app, "liquify", self.hint, 220)  # (later colour steps hidden: PLAN.md C)
+        self.edit_line = EditLine(box, app, "liquify", self.hint, 220)  # Later colour steps hidden.
         self.protocol("WM_DELETE_WINDOW", self.close)
-        # (Esc: a straight stroke's start placed goes first, like on the piano roll; then the window closes)
+        # Esc first cancels a straight stroke's start, then closes.
         self.bind("<Escape>", lambda e: self.on_escape())
-        # ([ / ]: App.liquify_size_key, bound for every widget of the main window and this one)
-        help_page(self, self.app, "liquify")  # (THE CONTROL SCHEME: F1 = this window's page)
+        # [ / ] keys: App.liquify_size_key, bound on the main window too.
+        help_page(self, self.app, "liquify")  # F1 = this window's help page.
         self.sync()
         remember_place(self, "liquify")
         self.deiconify()
@@ -271,8 +266,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         return self.app.recolour_targets()
 
     def kind_picks(self, sh=None):
-        """What a shape's first stroke takes from the window: Moves (+ Colours bend too / Cut notes where bent off), as
-        saved (a picture: nothing, it stays Colours; hunt 2026-11-17)."""
+        """Window picks a shape's first stroke takes (none for pictures: they stay Colours)."""
         from notes.shape_bend import can_bend
         if self.moves != "shape" or (sh is not None and not can_bend(sh)):
             return {}
@@ -280,7 +274,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
                 **({} if self.chop_pick else {"chop": False})}
 
     def kind_of(self, sh):
-        """What shape sh's Liquify bends ("colours" / "shape"; none yet = the window's pick; a picture = Colours)."""
+        """Shape sh's Liquify bend: colours or shape (window pick if none yet; pictures: colours)."""
         from notes.shape_bend import can_bend
         if not can_bend(sh):
             return "colours"
@@ -288,12 +282,11 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         return (g.get("moves") if g else self.moves) or "colours"
 
     def kinds(self):
-        """What each selected shape's Liquify bends."""
+        """Each selected shape's bend kind."""
         return [self.kind_of(t) for t in self.targets()]
 
     def on_moves(self):
-        """Moves: Colours / Shape: the selected shapes' Liquifies bend that (one undo step); the window's pick for
-        shapes without one yet."""
+        """Set Moves on the selected shapes (one undo step); window pick for those without one."""
         i = self.moves_box.current()
         if i < 0:
             return
@@ -301,27 +294,27 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
 
         from notes.shape_bend import can_bend
 
-        # (a Colours map says where colours come FROM, a Shape one where points GO: one can't be read as the other.
-        # Bends of the other kind = asked first, then cleared (user 2026-11-17, PLAN.md Liquify Shape rebuild))
+        # A Colours map and a Shape one can't be read as each other: other-kind bends are asked about, then cleared
+        # (user 2026-11-17).
         def bent(sh):
             g = (clean_recolour(sh.get("recolour")) or {}).get("liquify")
             return bool(g and g.get("map") and can_bend(sh) and (g.get("moves") or "colours") != kind)
         if any(bent(sh) for sh in self.targets()):
             from tkinter import messagebox
             if not messagebox.askyesno(tr("liquify.title"), tr("liquify.moves_ask"), parent=self):
-                self.sync()  # (the box back to what the shapes have)
+                self.sync()
                 return
         self.moves = kind
         put("moves", self.moves)
 
         def change(old, sh):
             got = (old or {}).get("liquify")
-            if not got or not can_bend(sh):  # (a picture keeps its colour Liquify: hunt 2026-11-17)
+            if not got or not can_bend(sh):  # A picture keeps its colour Liquify.
                 return old
             if (got.get("moves") or "colours") == kind:
                 return old
             new = {k: v for k, v in got.items() if k not in ("moves", "bend_colours", "chop", "map", "forward")}
-            new = dict(new, forward=True, **self.kind_picks(sh)) if kind == "shape" else new  # (+ the window's ticks)
+            new = dict(new, forward=True, **self.kind_picks(sh)) if kind == "shape" else new  # Plus the window's ticks.
             return dict(old, liquify=new)
         self.change_rc(change, tr("liquify.undo_moves"))
         self.sync()
@@ -357,12 +350,11 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         self.sync()
 
     def size_px(self):
-        """The brush's width on screen in real pixels (the window's scale taken in)."""
+        """Brush width in real pixels, window scale applied."""
         return self.brush["size"] * self.app.scale
 
     def turn(self):
-        """Twirl's way round as liquify.dab's turn: Right = clockwise on screen (dab's +1 turns the colours
-        anticlockwise: each spot fetches from clockwise of it; dev/scratch/lq_twirl_way.py)."""
+        """dab turn: -1 = Right = clockwise on screen, +1 = Left."""
         return -1 if self.twirl.get() == "right" else 1
 
     def on_tool(self):
@@ -370,13 +362,13 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         self.sync_tool()
 
     def sync_tool(self):
-        """Settings a tool doesn't use greyed (Twirl's way round). Rate never: Push uses it too, on a held straight
-        stroke (user 11-07)."""
+        """Grey the settings the chosen tool doesn't use. Rate is never greyed: Push uses it on held straight strokes
+        (user 2026-11-07)."""
         tool = self.tool.get()
         on = ["!disabled"] if tool == "twirl" else ["disabled"]
         for b in (*self.twirl_buttons, self.twirl_word):
             b.state(on)
-        for b in self.twirl_buttons:  # (QoL H: greyed controls say why)
+        for b in self.twirl_buttons:
             if not getattr(b, "no_why", False):
                 greyed_why(b, tr("liquify.why_twirl"))
 
@@ -385,8 +377,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
             self.close()
 
     def take_typed(self):
-        """Numbers typed in the boxes without Enter count from now on (a press on the piano roll: before its first
-        dab, like the panel's boxes; their leaving the keyboard comes only after the press)."""
+        """Apply typed box numbers before a piano roll press's first dab."""
         for name in self.boxes:
             self.on_box(name)
 
@@ -399,7 +390,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         except ValueError:
             ok = False
         if not ok:
-            var.set(fmt(self.brush[name]))  # (back to the last good one)
+            var.set(fmt(self.brush[name]))
             good(e)
             return
         good(e)
@@ -411,8 +402,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         self.app.roll.draw_liquify_brush()
 
     def size_step(self, bigger):
-        """[ / ] (QoL F, user 2026-11-23, like image editors): the brush Size a step smaller / bigger, the step
-        growing with the size (a tenth of it, at least 1 px), within its limits."""
+        """Brush Size one step smaller / bigger (user 2026-11-23): step = a tenth of Size, at least 1 px."""
         d, lo, hi = BRUSH["size"][:3]
         now = self.brush["size"]
         step = max(1.0, round(now * SIZE_STEP))
@@ -438,8 +428,8 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         self.sync()
 
     def on_shown(self, what, left=None):
-        """The show tick (what = "on": the bends shown / hidden, kept either way) or Strength ("strength"). Only
-        shapes with a Liquify change; several picked keep their own strengths until one is typed."""
+        """Show tick ("on") or Strength; only shapes with a Liquify change. Several picked keep their own strengths
+        until typed."""
         if self.app._loading or (left is not None and unchanged(left)):
             return
         if what == "on":
@@ -485,20 +475,18 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
                          tr("liquify.n_shapes", n=len(tgts)))
         rcs = [clean_recolour(t.get("recolour")) for t in tgts]
         lqs = [(r or {}).get("liquify") for r in rcs]
-        # (Moves: each shape's own (none yet = the window's pick); Shape greys At the edges, never warns about
-        # Channels, says in orange when the outline stays as it was)
+        # Shape greys Edges and never warns about Channels; orange = outline stays as it was.
         kinds = set(self.kinds()) or {self.moves}
         shape = kinds == {"shape"}
         if len(kinds) > 1:
             self.moves_box.set("")
         else:
             self.moves_box.current(("colours", "shape").index(next(iter(kinds))))
-        pictures = tgts and all("picture" in t or "picture_notes" in t for t in tgts)  # (pictures: Shape greyed)
+        pictures = tgts and all("picture" in t or "picture_notes" in t for t in tgts)
         self.moves_box.config(state="readonly" if tgts and not pictures else "disabled")
-        # (Cut notes where bent: drawn shapes set to Shape (pasted notes are always cut); Colours bend too only where
-        # the outline bends, user 2026-11-17)
-        # (cut anyway: pasted notes / funnels / Glissandos..., or a Stir tab / the Warp set to Shape already cuts:
-        # ticked + greyed, hunt 2026-11-17 #3 / #5)
+        # Drawn shapes set to Shape are cut where bent; pasted notes always are. Colours bend only where the outline
+        # bends (user 2026-11-17).
+        # Cut anyway (pasted notes, funnels, Glissandos, or Stir / Warp already cutting): ticked and greyed.
         from notes.shape_bend import always_cut, cut_before
         shaped = [(g, t, r) for g, k, t, r in zip(lqs, self.kinds(), tgts, rcs) if k == "shape"]
         drawn = [g for g, t, r in shaped if not always_cut(t) and not cut_before(r, t, "liquify")]
@@ -526,7 +514,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         hint = tr("liquify.hint_shape" if shape else "liquify.hint")
         if self.hint.cget("text") != hint:
             self.hint.config(text=hint)
-        zero = lqs and all(g and g.get("strength", 100.0) == 0 for g in lqs)  # (Strength 0 %)
+        zero = lqs and all(g and g.get("strength", 100.0) == 0 for g in lqs)
         text = (tr("liquify.needs") if lonely else tr("liquify.one") if single else tr("liquify.zero") if zero else
                 tr("liquify.shape_same") if same else "")
         if text != self.warn.cget("text"):
@@ -535,10 +523,10 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
                 self.warn.pack(anchor="w", fill="x", pady=(6, 0), after=self.hint)
             else:
                 self.warn.pack_forget()
-        # (At the edges: the shapes' own, a shape without a Liquify yet = the window's pick for its first stroke)
+        # Edge box: each shape's own; window pick if none yet.
         edges = {((r or {}).get("liquify") or {"edge": self.edge}).get("edge", "escape") for r in rcs} or {self.edge}
         self.edge_box.set(tr(f"stir.edge_{edges.pop()}") if len(edges) == 1 else "")
-        # (Strength + tick: greyed while no selected shape has a Liquify yet (a first stroke starts at 100 %, shown))
+        # Strength and tick grey until a selected shape has a Liquify (first stroke starts at 100 %, shown).
         have = [dict(lq.DEFAULTS, **g) for g in lqs if g]
         e = self.strength_entry
         try:
@@ -550,13 +538,12 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
             ons = {g["on"] for g in have} or {True}
             self.shown.set(ons == {True})
             self.shown_tick.state(["alternate" if len(ons) > 1 else "!alternate"])
-            if typing is not e or unchanged(e):  # (never under the typing)
+            if typing is not e or unchanged(e):  # Never overwrite while typing.
                 same_or_blank(e, self.strength_var, [fmt(g["strength"]) for g in have] or ["100"])
         finally:
             app._loading = False
         for w in (e, self.shown_tick):
             w.state(["!disabled"] if have else ["disabled"])
-        # (QoL H: greyed controls say why)
         greyed_why(self.moves_box, tr("deform.why_select") if not tgts else tr("deform.why_pictures"))
         greyed_why(self.chop_tick, tr("deform.why_chop"))
         greyed_why(self.bend_colours_tick, tr("deform.why_bend_colours"))
@@ -571,14 +558,14 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
         roll = self.app.roll
         if (roll.drag or ("",))[0] == "liquify":
             roll.liquify_release(None)
-        # (numbers typed without Enter count, like the Stir window: X / Esc never lose them; hunt 2026-11-09)
+        # typed numbers count even without Enter (X / Esc too)
         self.take_typed()
         if not unchanged(self.strength_entry):
             self.on_shown("strength", self.strength_entry)
         setattr(self.app, self.ATTR, None)
-        self.app.colour_edit_leave("liquify")  # (its later colour steps worked out again, PLAN.md stage C)
-        self.app.colour_window_closed()  # (quick strokes' kept work let go: memory use, user 2026-11-10)
-        roll.lq_end = None  # (a straight stroke's start: forgotten with the window)
+        self.app.colour_edit_leave("liquify")  # so the colour steps after it are worked out again
+        self.app.colour_window_closed()  # frees quick strokes' kept work (memory; user 2026-11-10)
+        roll.lq_end = None  # straight stroke's start, dropped with the window
         self.destroy()
         roll.focus_set()
         roll.draw_liquify_mask()
@@ -586,9 +573,7 @@ class LiquifyWindow(DefaultPin, tk.Toplevel):
 
 
 def liquify_editor(cls):
-    """The Liquify window changing the user's DEFAULT only (Settings → User set defaults; like
-    default_pin.default_editor): no shape at all, so it shows and changes only the picks for a shape's first stroke;
-    Restore All and the mask buttons greyed; OK saves, Esc / X change nothing."""
+    """Liquify window for the user's defaults only (no shape): OK saves, Esc / X change nothing."""
     class Editor(cls):
         ATTR = cls.ATTR + "_defaults"
         editing_default = True
@@ -606,23 +591,22 @@ def liquify_editor(cls):
             return []
 
         def pin_row(self, row):
-            """(no pin here: OK is what saves)"""
+            """No pin on defaults: OK is what saves."""
 
         def change_rc(self, change, name):
-            """(no shape: only the window's picks changed)"""
+            """Defaults have no shape: only the picks change."""
 
         def sync(self):
             super().sync()
             self.what.config(text="")
-            self.moves_box.config(state="readonly")  # (greyed with nothing selected in the real window)
-            # (the brush, tool, Twirl way and mask tick are drawing aids in settings.ini, never in a default: greyed,
-            # hunt: changing them here changed the real ones)
+            self.moves_box.config(state="readonly")  # greyed, as in the real window with nothing selected
+            # drawing aids, not defaults: greyed (changing them here would change the real ones)
             brush = [e for e, var, word in self.boxes.values()]
             for b in ([self.restore_button, self.show_mask_tick] + self.mask_buttons + self.tool_buttons
                       + self.twirl_buttons + brush):
                 b.state(["disabled"])
                 greyed_why(b, tr("deform.why_default_brush"))
-                b.no_why = True  # (sync_tool keeps this reason)
+                b.no_why = True  # sync_tool keeps this reason
 
         def ok(self):
             self.save_default()
@@ -638,7 +622,7 @@ def liquify_editor(cls):
 
 def open_liquify(app):
     def make():
-        app.roll.lq_end = None  # (a straight stroke starts from a stroke made since the window opened)
+        app.roll.lq_end = None  # straight strokes start from strokes made since opening
         LiquifyWindow(app)
     if open_or_lift(app, "liquify_window", make):
-        app.tips.show("liquify", wait=True)  # (the first time: what it does, Help → Liquify)
+        app.tips.show("liquify", wait=True)  # first time only: tip pointing to Help → Liquify
