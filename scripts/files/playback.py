@@ -1,6 +1,7 @@
 """Playback through a MIDI-OUT device: Windows' own (winmm.dll via ctypes, nothing to install) or the built-in synth
 (BUILTIN, files/synth.py's Live; the only one elsewhere)."""
 
+import contextlib
 import bisect
 import ctypes
 import heapq
@@ -912,6 +913,9 @@ class Player:
         self.speed = 1.0  # 1 = as written; under 1 = slower.
         self._speed_wanted = None  # Kestrel alone: speed asked for, taken up by the playing thread.
         self._tempo_wanted = None  # Kestrel alone: tempo (bpm, tempo) asked for, taken up by the playing thread.
+        # Kestrel with a loaded MIDI along: its feeder (taker) takes up a new tempo (map) with the notes sent ahead, own
+        # notes resting meanwhile (_pause; user 2026-12-26: some played twice, some jumped).
+        self.taker = self._map_wanted = self._pause = None
         self.device_stuck = False  # Stop found the playing thread stuck in a send; the out was let go.
         self._tempo = (120, None)  # (bpm, tempo) as handed over, before the speed.
         self._swap = None  # new notes ready for the playing thread.
@@ -948,6 +952,7 @@ class Player:
         self.edo_drums = getattr(self.out, "drum_code", None) if self.tune else None
         self.speed, self._speed_wanted, self._tempo_wanted = 1.0, None, None
         self.map = self._time_map(bpm, tempo)
+        self._map_wanted = None
         self._clock = None  # the line waits at its start while notes are put in order.
         self._gen += 1
         self._swap = self._wanted = None
@@ -967,19 +972,46 @@ class Player:
         self._new_notes(notes)
         self.ports = 0 if self.tune else ports
         self.stop_beat = stop_beat
-        new = self._time_map(bpm, tempo)
-        with self._clock_lock:
-            clock = self._clock
-            if clock is not None:  # the same spot in the song, at the new speed.
-                now = time.perf_counter()
-                t, sec, old = clock
-                self._clock = (now, new.sec(old.tick(sec + now - t)), new)
-        self.map = new
+        self._on_map(self._time_map(bpm, tempo))
         with self._lock:  # a thread just ending would miss these notes; it marks itself done under this lock.
             self._wanted = (self._gen, notes, use10, self._edo_cc(cc))
             if not self._sorting:
                 self._sorting = True
                 threading.Thread(target=self._sort, daemon=True).start()
+
+    def _on_map(self, new):
+        """The line goes on from the same spot on another tempo map; the taker does it, if any."""
+        with self._clock_lock:
+            clock = self._clock
+            if clock is not None and self.taker is not None:
+                self._map_wanted = new
+                return
+            if clock is not None:
+                now = time.perf_counter()
+                t, sec, old = clock
+                self._clock = (now, new.sec(old.tick(sec + now - t)), new)
+            self.map = new
+
+    def taker_gone(self, taker):
+        """The loaded MIDI's feeder ended: a tempo it hadn't taken up yet starts now."""
+        with self._clock_lock:
+            if self.taker is not taker:
+                return
+            self.taker, new, self._map_wanted = None, self._map_wanted, None
+        if new is not None:
+            self._on_map(new)
+
+    @contextlib.contextmanager
+    def resting(self):
+        """While inside, the playing thread sends nothing (the feeder takes notes back and sends them again)."""
+        self._pause = p = threading.Event()
+        end = time.perf_counter() + 0.5  # it looks every 10 ms at most; not playing yet / stuck: not waited for
+        try:
+            while self.running and not p.wait(0.005) and time.perf_counter() < end:
+                pass
+            yield
+        finally:
+            self._pause = None
 
     def _edo_cc(self, cc):
         """cc as played: 31-EDO puts each message on every channel of its group (edo_fan); otherwise as given."""
@@ -1059,21 +1091,20 @@ class Player:
         """stop = the run's own Event when the playing thread calls this; if a Stop + new Play came meanwhile, nothing
         is written."""
         new = self._time_map(bpm, tempo)
+        k = self.out.handle if getattr(self.out, "name", None) == KESTREL and not self.along else None
+        if k is None:  # (Kestrel with a loaded MIDI along: its feeder)
+            self._on_map(new)
+            return
         with self._clock_lock:
             clock = self._clock
             if clock is not None:
                 now = time.perf_counter()
                 t, sec, old = clock
-                k = self.out.handle if getattr(self.out, "name", None) == KESTREL and not self.along else None
-                # Kestrel alone; with a loaded MIDI playing along, its feeder does this.
-                if k is None:
+                done = self._kestrel_retime(k, clock, new, stop)
+                if done is None:
+                    return  # Stop came meanwhile.
+                if not done:
                     self._clock = (now, new.sec(old.tick(sec + now - t)), new)
-                else:
-                    done = self._kestrel_retime(k, clock, new, stop)
-                    if done is None:
-                        return  # Stop came meanwhile.
-                    if not done:
-                        self._clock = (now, new.sec(old.tick(sec + now - t)), new)
         if stop is not None and stop.is_set():
             return
         self.map = new
@@ -1222,6 +1253,11 @@ class Player:
         # most notes)
         busy = 0
         while True:
+            p = self._pause
+            if p is not None:
+                p.set()
+                while self._pause is p and not stop.is_set():
+                    sleep(0.001)
             if stop.is_set():
                 return
             if behind is not None:

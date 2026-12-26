@@ -17,6 +17,7 @@ events up to the play line's tick, through the budget, as raw bytes to each synt
 behind (Shinki's wall: hundreds of millions of notes in a beat) = a jump: every sound stopped, reading starts
 again just ahead of the line."""
 
+import contextlib
 import ctypes
 import os
 import threading
@@ -1369,6 +1370,7 @@ class LoadedPlayer:
         stamp = _loops()[5]
         kout = self.out.handle
         BLOCK = kout.k.block
+        self.player.taker = self  # tempo changes come here from now on (_new_tempo) till _feeding ends
         line = midi_play.Line()  # each key's notes in Kestrel's order: offs of left-out notes go too
         counts = np.zeros(3, np.int64)
         table = (np.zeros(midi_play.COPY_TABLE, np.uint32), np.zeros(midi_play.COPY_TABLE, np.int64),
@@ -1404,6 +1406,8 @@ class LoadedPlayer:
             time.sleep(STEP_S)
             if self.player._clock is not None:  # Kestrel behind: the line waits too.
                 self.player.kestrel_wait(kout)
+            if getattr(self.player, "_map_wanted", None) is not None:
+                held = self._new_tempo(kout, ahead, held)
             clock = self.player._clock
             if clock is None:
                 continue
@@ -1440,19 +1444,6 @@ class LoadedPlayer:
             if hush and not self._stop.is_set():  # outside the lock: Stop never waits on it
                 kout.cancel()
                 self._jumped()
-            if tm_of is not None and tmap is not tm_of:  # tempo changed mid-play: see _retime
-                new = _tm_arrays(tmap)
-                if not all(np.array_equal(a, b) for a, b in zip(tm, new)):
-                    base_new = kout._f0 + (t_c - sec - kout._t0) * K_RATE + align
-                    held, base = self._retime(kout, ahead, held, tm, base, new, base_new)
-                    if base != base_new:  # clock moves so the line, shapes and these notes stay together
-                        with self.player._clock_lock:
-                            clock = self.player._clock
-                            if clock is not None and clock[2] is tmap:
-                                self.player._clock = clock = (clock[0] + (base - base_new) / K_RATE, clock[1],
-                                                              clock[2])
-                                t_c = clock[0]
-                tm_of, tm = tmap, new
             if self._stop.is_set():  # take-back was slow and Stop came meanwhile: push nothing more
                 break
             with self._lock:
@@ -1465,7 +1456,8 @@ class LoadedPlayer:
                 if tm_of is not tmap:
                     tm_of, tm = tmap, _tm_arrays(tmap)
                 base = kout._f0 + (t_c - sec - kout._t0) * K_RATE + align
-                held = self._catch_in(kout, catches, line, ahead, held, tmap, tm, base, stamp, table, counts)
+                with getattr(self.player, "resting", contextlib.nullcontext)():
+                    held = self._catch_in(kout, catches, line, ahead, held, tmap, tm, base, stamp, table, counts)
             if cur is None:
                 self.prof[3] += 1
                 if horizon is not None:
@@ -1566,6 +1558,9 @@ class LoadedPlayer:
             from files.errors import write_log
             import sys
             write_log(*sys.exc_info(), "(playing a loaded MIDI)")
+        finally:
+            if hasattr(self.player, "taker_gone"):  # (not a test's stand-in)
+                self.player.taker_gone(self)
 
     def _song(self, tm):
         """Kestrel song number: hash of this MIDI (a counter, not id(): addresses get reused), tempo, mutes, notes and
@@ -1632,16 +1627,44 @@ class LoadedPlayer:
             mine = tuple(a[o] for a in mine)
         return mine if back is None else _merge(back, mine)
 
+    def _new_tempo(self, kout, ahead, held):
+        """Kestrel: takes up the tempo map asked for (Player._map_wanted): all notes sent ahead, own ones too, and the
+        line change over together. Returns the held notes."""
+        from files.kestrel import RATE as K_RATE
+        pl = self.player
+        clock, new = pl._clock, pl._map_wanted
+        if clock is None or new is None:
+            return held
+        differs = any(not np.array_equal(a, b) for a, b in zip(_tm_arrays(clock[2]), _tm_arrays(new)))
+        with pl.resting() if differs else contextlib.nullcontext():
+            with pl._clock_lock:
+                clock, new, play = pl._clock, pl._map_wanted, pl._gen
+                pl._map_wanted = None
+            if clock is None or new is None:  # a new play began
+                return held
+            t, sec, old = clock
+            now = time.perf_counter()
+            line = (now, new.sec(old.tick(sec + now - t)), new)
+            if differs:
+                base = kout._f0 + (t - sec - kout._t0) * K_RATE + kout.align
+                held, start = self._retime(kout, ahead, held, _tm_arrays(old), base, _tm_arrays(new))
+                if start is not None:
+                    line = (kout._t0 + (start - kout.align - kout._f0) / K_RATE, 0.0, new)
+            with pl._clock_lock:
+                if pl._gen == play:
+                    pl._clock, pl.map = line, new
+        return held
+
     @staticmethod
-    def _retime(kout, ahead, held, tm, base, new, base_new):
-        """Re-times the sound pushed ahead when the tempo changes (Kestrel); returns (held, song start frame). The new
-        tempo starts exactly where the old sound ends (frame `at`), not by the clock: a clock start made every note in
-        that gap play at once."""
+    def _retime(kout, ahead, held, tm, base, new):
+        """Re-times the sound pushed ahead when the tempo changes (Kestrel); returns (held, song start frame; None = no
+        answer, nothing moved). The new tempo starts exactly where the old sound ends (frame `at`), not by the clock: a
+        clock start made every note in that gap play at once."""
         from files.kestrel import RATE as K_RATE
         BLOCK = kout.k.block
         at = kout.k.cut((kout.k.stats()["rendered"] // BLOCK + 2) * BLOCK)
         if at is None:
-            return held, base_new
+            return held, None
 
         def tick_of(f):  # old tempo: frame -> tick
             ticks, secs, spt = tm
