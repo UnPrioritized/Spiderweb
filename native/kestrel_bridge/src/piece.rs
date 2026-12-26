@@ -112,6 +112,19 @@ fn piece_config(opts: &KbOptions, f: &Fonts, engine: Engine, midi: &Path) -> Res
         // piece: 9.7 s -> 4.8 s; the sound differs by rounding only, 120 dB under its peak, the same every run))
         cfg.merlin_km_slice_records = PIECE_SLICE_RECORDS;
     }
+    if engine == Engine::Kestrel && opts.rts_hz > 0.0 {
+        cfg.rts = Some(kestrel::rts::Settings {
+            hz: opts.rts_hz,
+            tolerance: opts.rts_tolerance,
+            seed: opts.rts_seed,
+            hitches: opts.rts_hitches,
+            origin: opts.rts_origin,
+        });
+        // (as `--rts` does: most notes start and end in one frame, and would be silent without these)
+        cfg.note_grid = true;
+        cfg.instant_notes = true;
+        cfg.validate()?;
+    }
     if !f.bank.uses_lfo {
         cfg.lfo_enabled = false;
     }

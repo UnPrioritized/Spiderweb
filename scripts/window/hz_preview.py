@@ -406,7 +406,7 @@ class Preview:
             if card is not None:  # graphics card, with Rendered ahead's engine and settings
                 from files.ahead_pieces import card_piece
                 engine, song = card
-                job.result, stats["end"] = card_piece(song, engine, self.app.ahead_opts, font_list(self.cfg),
+                job.result, stats["end"] = card_piece(song, engine, {**self.app.ahead_opts, "rts": False}, font_list(self.cfg),
                                                       self.app.kestrel_opts.get("card", ""), f0, f0 + n, job.cancel,
                                                       lambda p: setattr(job, "done", int(p * n)))
                 job.card = True

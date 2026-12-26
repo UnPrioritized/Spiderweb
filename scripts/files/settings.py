@@ -166,6 +166,11 @@ APP_KEYS = {
     "ahead_dc_blocker": ("sound", "rendered_ahead_dc_blocker", bool),
     "ahead_omni_linked": ("sound", "rendered_ahead_omnimidi_both_sides_together", bool),  # both sides together (user
     # 2026-11-30)
+    "ahead_rts": ("sound", "rendered_ahead_realtime_simulation", bool),
+    "ahead_rts_hz": ("sound", "rendered_ahead_realtime_frames_a_second", int),
+    "ahead_rts_tol": ("sound", "rendered_ahead_realtime_unevenness", int),
+    "ahead_rts_hitch": ("sound", "rendered_ahead_realtime_freezes_a_minute", int),
+    "ahead_rts_seed": ("sound", "rendered_ahead_realtime_random_pattern", int),
     "soundfont": ("sound", "soundfont", str),  # Hz bass preview's font; shared with Built-in BASSMIDI
     "more_soundfonts": ("sound", "more_soundfonts", PATHS),  # extra fonts listed under it (user 2026-10-25)
     "hz_on": ("hz_preview", "on", bool),

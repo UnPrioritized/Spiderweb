@@ -28,6 +28,7 @@ import numpy as np
 from files import errors
 from files.midi_bytes import vlq as _vlq
 from files.playback import TimeMap
+from files.render_ahead import rts_late
 from files.synth import RATE
 
 class PieceMidi(bytearray):
@@ -405,6 +406,8 @@ class Song:
     ports: synth ports (0 = one); tempo: [(tick, us)] from 0 (None = bpm). Keys over 127 are left out,
     except in 31-EDO (each row on its channel's group)."""
 
+    late_s = 0.0  # seconds Realtime simulation can hold an event back (Maker): pieces start that much earlier.
+
     def __init__(self, notes, ccs, ports, use10, ppq, bpm, tempo=None, edo_first=None, one_sound=False,
                  drums=False, near=0):
         """one_sound: a row sounds one note at a time (31-EDO on BASSMIDI). drums: channel 10 = drum notes (31-EDO).
@@ -602,6 +605,7 @@ class Song:
         frame; f0 past it counts as last, so the ring after the last note is still made. pre: seconds early; pedal:
         False leaves out a pedal down there."""
         last = self.last if last is None else last
+        pre += self.late_s
         t_pre = self.tick_at(max(0, min(f0, last) - int(pre * RATE)))
         floor = self.tick_at(max(0, min(f0, last) - int(HELD_PRE * RATE)))
         # a pedal down at the start: from where it went down, so notes let go under it still ring.
@@ -869,6 +873,8 @@ def _card_one(song, engine, opts, fonts, card, f0, f1, cancel, progress, plain=F
              "lfo_phases": data.lfo_phases(opts["block"] if engine == "kestrel" else 0)}
         if engine == "kestrel":
             o.update(voices=opts["voices"], interpolation=opts["interpolation"], min_velocity=opts["min_velocity"])
+            if opts.get("rts"):
+                o.update({k: opts[k] for k in ("rts_hz", "rts_tol", "rts_hitch", "rts_seed")}, rts_origin=f0 - skip)
         piece = kestrel.Piece(loaded, data, engine, skip, f1 - f0, **o)
         del data  # let go before the long wait: the connector has its own copy.
         try:
@@ -936,7 +942,7 @@ def card_piece(song, engine, opts, fonts, card, f0, f1, cancel, progress=None, p
     elif out is not None and len(out) < f1 - f0:  # silence at the end was left out: put back.
         out = np.concatenate([out, np.zeros((f1 - f0 - len(out), 2), np.float32)])
     elif out is not None and f1 > song.last:  # Merlin returns the whole piece: find the ring's end here.
-        end = _died_at(out, f0, song.last)
+        end = _died_at(out, f0, song.last + int(getattr(song, "late_s", 0.0) * RATE))
     return out, end
 
 
@@ -976,6 +982,7 @@ class Maker:
 
     def __init__(self, engine, opts, fonts, card="", synth=None):
         self.engine, self.opts, self.fonts, self.card, self.synth = engine, dict(opts), list(fonts), card, synth
+        self.late_s = rts_late(self.opts) if engine == "kestrel" else 0.0
         self.song = None
         self.span = (0, 0)  # frames with sound: first note .. the ring's end.
         self.blocks = {}  # block -> audio (BLOCK frames each).
@@ -1020,6 +1027,8 @@ class Maker:
 
     def set_song(self, song):
         """A new song: every block made again."""
+        if song is not None:
+            song.late_s = self.late_s
         self.song = song
         self.clear()
         self.span = (song.first, song.last + int(TAIL * RATE)) if song is not None and len(song) else (0, 0)
@@ -1027,6 +1036,8 @@ class Maker:
     def update_song(self, song):
         """The song changed: only the changed stretch (+ its ring, TAIL) is made again; another PPQ / tempo =
         everything. True when anything was thrown away."""
+        if song is not None:
+            song.late_s = self.late_s
         old = self.song
         if old is None or song is None or old.ppq != song.ppq or old.edo_first != song.edo_first or \
                 getattr(old, "drums", False) != getattr(song, "drums", False) or not same_tempo(old, song):

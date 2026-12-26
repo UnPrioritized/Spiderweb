@@ -354,19 +354,22 @@ class _Options(ctypes.Structure):
                 ("lfo", ctypes.c_uint32), ("mod_env", ctypes.c_uint32),
                 ("clock_seed", ctypes.c_double),  # Connector 0.9.0+; older ones read only the fields before it.
                 ("omni_linked", ctypes.c_uint32),  # Connector 0.10.4+.
-                ("lfo_phases", ctypes.c_double * 256)]  # Connector 0.11.0+.
+                ("lfo_phases", ctypes.c_double * 256),  # Connector 0.11.0+.
+                ("rts_hz", ctypes.c_double), ("rts_tolerance", ctypes.c_double),  # Connector 0.12.0+, to the end.
+                ("rts_hitches", ctypes.c_double), ("rts_seed", ctypes.c_uint64), ("rts_origin", ctypes.c_uint64)]
 
 
 def _options(block=BLOCK, ahead=AHEAD, voices=MAX_VOICES, lower=True, limiter=2, ceiling_db=0.0, dc_blocker=True,
              dc_blocker_hz=0.0, interpolation=1, steal=2, release_floor=-100, min_velocity=0, admit=0, max_steal=25,
              max_layers=16, filter=True, lfo=True, mod_env=True, card="", clock_seed=0.0, omni_linked=False,
-             lfo_phases=None):
+             lfo_phases=None, rts_hz=0, rts_tol=50, rts_hitch=0, rts_seed=0, rts_origin=0):
     """Kestrel's keywords (App.kestrel_opts) -> the connector's options struct."""
     limiter = int(limiter) if int(limiter) in (0, 1, 2, OMNI) else 0
     return _Options(ctypes.sizeof(_Options), RATE, block, ahead, voices, int(lower), limiter, float(ceiling_db),
                     int(dc_blocker), dc_blocker_hz, interpolation, steal, release_floor, min_velocity, admit, max_steal,
                     max_layers, int(filter), int(lfo), int(mod_env), float(clock_seed), int(bool(omni_linked)),
-                    (ctypes.c_double * 256)(*(lfo_phases if lfo_phases is not None else ())))
+                    (ctypes.c_double * 256)(*(lfo_phases if lfo_phases is not None else ())), rts_hz, rts_tol, rts_hitch,
+                    rts_seed, rts_origin)
 
 
 class _Stats(ctypes.Structure):
@@ -529,6 +532,11 @@ def omni_here():
 def linked_here():
     """True if the connector can link Omni's two sides (0.10.4+); the tick is hidden otherwise."""
     return _at_least((0, 10, 4))
+
+
+def rts_here():
+    """True if the connector has Kestrel's realtime simulation (0.12.0+); its tick is hidden otherwise."""
+    return _at_least((0, 12, 0))
 
 
 def _error(d, h=None):

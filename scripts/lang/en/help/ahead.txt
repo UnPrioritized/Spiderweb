@@ -28,6 +28,18 @@ Merlin can't use more than one soundfont yet: with several in the list, Kestrel 
 
 • BASSMIDI (processor): works on any PC. Slower to make in busy parts.
 
+## Realtime simulation
+
+The tick under Engine (Kestrel only, off at first) makes the song sound as if a realtime player played it. Such a player sends its notes once per video frame, so every note waits for the next frame: fast runs turn into steps, dense bursts land together and very short notes are let go at once. Only the sound changes, never your notes or your export.
+
+• Frames a second (60 to start): fewer = rougher. At 60 a note can come about 17 ms late, at 240 about 4 ms. Pick 30, 60, 120 or 240, or type any whole number from 1 to 1000.
+
+• Unevenness (50 % to start): how much the frames differ in length. 0 = every frame is equally long.
+
+• Freezes (0 to start): how often a minute the player freezes for a moment. The notes it held back then come all at once.
+
+• Random pattern: another number = other uneven frames and freezes at other places. The same number always sounds the same.
+
 Merlin and Kestrel need 64-bit Windows or Linux and a fairly recent graphics card with an up-to-date driver (see [page:kestrel|Kestrel (GPU) playback]).
 
 ## Settings

@@ -225,15 +225,27 @@ class AheadPlay:
         app = self.app
         opts = {k: v for k, v in app.ahead_opts.items() if k not in ("lower", "limiter", "ceiling_db", "while_stopped",
                                                                    "dc_blocker", "omni_linked")}
+        if not self.rts_on(engine):  # its boxes change nothing then
+            opts = {k: v for k, v in opts.items() if not k.startswith("rts")}
         from files import playback  # 31-EDO tuning: in the bends, so a change makes all again
         return (engine, tuple(sorted(opts.items())), tuple(font_list(app.hz_preview)), app.kestrel_opts.get("card", ""),
                 playback.edo_shift if app.out.edo else 0.0)
 
+    def engine_picked(self):
+        """The Engine setting; while playing, the one picked at Play."""
+        from files.render_ahead import engine_used
+        return self.picked if self.audio is not None and self.picked else engine_used(self.app.ahead_engine.get())
+
+    def rts_on(self, engine):
+        """True when Realtime simulation is used: ticked, with Kestrel picked (not standing in for Merlin, where the
+        tick is greyed)."""
+        from files.kestrel import rts_here
+        return bool(self.app.ahead_opts["rts"]) and engine == self.engine_picked() == "kestrel" and rts_here()
+
     def engine_for(self):
         """Returns (engine, reason Kestrel stands in or None); while playing, the engine picked at Play."""
         from window.hz_preview import font_list
-        from files.render_ahead import engine_used
-        engine = self.picked if self.audio is not None and self.picked else engine_used(self.app.ahead_engine.get())
+        engine = self.engine_picked()
         why = merlin_gap(font_list(self.app.hz_preview)) if engine == "merlin" else None
         return ("kestrel", why) if why else (engine, None)
 
@@ -321,7 +333,7 @@ class AheadPlay:
                 self.load = threading.Thread(target=self._open_fonts, args=(synth, list(fonts)), daemon=True)
                 self.load.error = None
                 self.load.start()
-        self.maker = Maker(engine, self.app.ahead_opts, fonts, card, synth)
+        self.maker = Maker(engine, {**self.app.ahead_opts, "rts": self.rts_on(engine)}, fonts, card, synth)
         self.key = key
         self.factor = 1.0
         errors.note("Rendered ahead", f"{engine}, ahead {self.app.ahead_seconds} s")

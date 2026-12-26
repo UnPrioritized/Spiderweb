@@ -31,15 +31,19 @@ DEFAULTS = {"voices": 1 << 20,  # (Kestrel's own default: making ahead can affor
             # (M2, user 2026-11-03, ON at first: stopped, the play line rested REST_S = made from there, so a heavy
             # song can be waited out before Play)
             "while_stopped": True,
-            "omni_linked": False}  # (user 2026-11-30: OmniMIDI's two sides together; off = as the original)
-BOOLS = ("lower", "while_stopped", "dc_blocker", "omni_linked")  # (ticks: True / False)
+            "omni_linked": False,  # (user 2026-11-30: OmniMIDI's two sides together; off = as the original)
+            # (user 2026-12-26: Realtime simulation = Kestrel's --rts, Kestrel engine only, its own defaults)
+            "rts": False, "rts_hz": 60, "rts_tol": 50, "rts_hitch": 0, "rts_seed": 0}
+BOOLS = ("lower", "while_stopped", "dc_blocker", "omni_linked", "rts")  # (ticks: True / False)
+RTS_HZ = (30, 60, 120, 240)  # Frames a second's list (user 2026-12-26); any whole number in RTS_RANGES can be typed
+RTS_RANGES = {"rts_hz": (1, 1000), "rts_tol": (0, 200), "rts_hitch": (0, 120), "rts_seed": (0, 999999)}
 REST_S = 0.5  # seconds the play line / notes rest before making starts while stopped
 # rows shown for each engine ("card" = the shared one; Merlin reads neither Max voices nor Interpolation, and
 # can't skip quiet notes yet: those pieces would go to Kestrel; "fonts_note" = a line, no setting)
-ROWS = {"merlin": ("fonts_note", "card", "block", "limiter", "ceiling_db", "omni_linked", "dc_blocker"),
-        "kestrel": ("card", "voices", "lower", "block", "interpolation", "min_velocity", "limiter", "ceiling_db",
+ROWS = {"merlin": ("fonts_note", "rts", "card", "block", "limiter", "ceiling_db", "omni_linked", "dc_blocker"),
+        "kestrel": ("rts", "card", "voices", "lower", "block", "interpolation", "min_velocity", "limiter", "ceiling_db",
                     "omni_linked", "dc_blocker"),
-        "bassmidi": ("bass_voices", "lower", "limiter", "ceiling_db", "omni_linked", "dc_blocker")}
+        "bassmidi": ("rts", "bass_voices", "lower", "limiter", "ceiling_db", "omni_linked", "dc_blocker")}
 
 
 def check_opt(key, value):
@@ -66,7 +70,7 @@ def check_opt(key, value):
         raise ValueError(value)
     lo, hi = {"voices": VOICES_RANGE, "bass_voices": BASS_VOICES, "min_velocity": RANGES["min_velocity"],
               "ceiling_db": DECIMALS["ceiling_db"], "interpolation": (0, CHOICES["interpolation"] - 1),
-              "limiter": (0, CHOICES["limiter"] - 1), "block": (BLOCKS[0], BLOCKS[-1])}[key]
+              "limiter": (0, CHOICES["limiter"] - 1), "block": (BLOCKS[0], BLOCKS[-1]), **RTS_RANGES}[key]
     if not lo <= v <= hi or key == "block" and v not in BLOCKS:
         raise ValueError(value)
     return v
@@ -82,6 +86,11 @@ def take_opts(saved):
         except ValueError:
             out[k] = d
     return out
+
+
+def rts_late(opts):
+    """Seconds Realtime simulation can hold an event back: the longest frame, + freezes (0.25 s each; two in a row)."""
+    return (1 + opts["rts_tol"] / 200) / opts["rts_hz"] + (0.5 if opts["rts_hitch"] else 0.0) if opts["rts"] else 0.0
 
 
 def engines():

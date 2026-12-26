@@ -69,6 +69,7 @@ class LoadedSong:
     counts_notes = True  # Merlin pieces send stacks of identical notes once (counted midi)
     release_s = None  # longest soundfont release in seconds; notes ended longer ago are silent and not carried; None =
     # unknown
+    late_s = 0.0  # as Song's
 
     def counted_here(self):
         """True when pieces can go counted: no own shapes, no moved ticks, and the connector reads repeat marks."""
@@ -654,13 +655,14 @@ class LoadedSong:
 
     def piece_start(self, f0):
         """(tick the piece starts at, its early start tick) for frame f0; shorter pre-roll in dense stretches."""
-        key = (f0,)
+        key = (f0, self.late_s)
         hit = self._starts.get(key)
         if hit is not None:
             return hit
         at = min(f0, self.last)
         pre = PRE
         for pre in PRE_STEPS:
+            pre += self.late_s
             a = max(0, at - int(pre * RATE))
             if self._span_bytes(self.tick_at(a), self.tick_at(at)) <= PRE_MOST:
                 break

@@ -75,6 +75,14 @@ pub struct KbOptions {
     /// (0.11.0) Where in its swing (0..1) each port x 16 + channel's vibrato / tremolo starts in a piece (Kestrel's
     /// Config::lfo_phase, our fork): it goes on there instead of starting over at every join.
     pub lfo_phases: [f64; 256],
+    /// (0.12.0) Realtime simulation (Kestrel's `--rts`), Kestrel pieces only: frames a second, 0 = off; how much a
+    /// frame's length varies in all (%); freezes a minute; which random pattern.
+    pub rts_hz: f64,
+    pub rts_tolerance: f64,
+    pub rts_hitches: f64,
+    pub rts_seed: u64,
+    /// The song frame the piece's file starts at, so the pattern runs on across pieces (our fork's Settings::origin).
+    pub rts_origin: u64,
 }
 
 impl Default for KbOptions {
@@ -104,6 +112,11 @@ impl Default for KbOptions {
             clock_seed: 0.0,
             omni_linked: 0,
             lfo_phases: [0.0; 256],
+            rts_hz: 0.0,
+            rts_tolerance: 50.0,
+            rts_hitches: 0.0,
+            rts_seed: 0,
+            rts_origin: 0,
         }
     }
 }
@@ -1181,7 +1194,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.11.1; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi fbcf9fe)";
+    static V: &CStr = c"0.12.0; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 04a611f)";
     V.as_ptr()
 }
 
