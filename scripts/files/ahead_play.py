@@ -683,5 +683,8 @@ class AheadPlay:
         if self.audio is not None:
             self.audio.stop()
             self.audio = None
+            # a setting changed while playing: what's made is for the old one, made again while stopped
+            if self.maker is not None and self.key != self._want_key(self.engine_for()[0]):
+                self._dirty = True
         if self.factor != 1.0 and self.maker is not None:
             self._set_factor(1.0)

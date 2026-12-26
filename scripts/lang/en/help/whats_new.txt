@@ -22,6 +22,10 @@ What's new:
 
 • Fixed: Kestrel (GPU) playback: playing from the middle of a big MIDI uses its bend range and tuning, nothing of the last Play or the last MIDI stays on (bend range, tuning, filter, attack, tremolo), your own shapes always play as the piano beside a loaded MIDI, and the first Play after the PC slept starts right.
 
+• Fixed: Kestrel (GPU) playback played your own notes twice for a moment after a tempo change while playing (also with Slow down to keep up).
+
+• Fixed: Rendered ahead: after changing a setting while playing, Stop showed the old sound as ready, and the next Play had to make everything again. It's now made again while stopped.
+
 • Settings: the Copying page is now called Copying and Domino.
 
 • Draw on Domino snaps to Domino's Quantize box (Custom steps too) instead of Spiderweb's own Snap. If Domino's box can't be read, Spiderweb's Snap is used. See [page:companion|Draw on Domino].

@@ -267,6 +267,12 @@ pub struct Budget {
     /// (lower) rule until they climb back to the remembered ones, at most TROUBLE_BLOCKS blocks (counted down).
     following: bool,
     trouble: u32,
+    /// Realtime simulation: note-ons come a video frame's worth at a time, the blocks between stay empty. What a block
+    /// leaves of its allowance goes to the next ones, at most `carry_most` blocks' worth (0 = off).
+    carry: f64,
+    pub carry_most: f64,
+    /// Note-ons of the newest block that had any: a cut judged on an empty block goes by it.
+    busy: usize,
 }
 
 impl Budget {
@@ -314,7 +320,15 @@ impl Budget {
             level: Level::new(),
             following: false,
             trouble: 0,
+            carry: 0.0,
+            carry_most: 0.0,
+            busy: 0,
         }
+    }
+
+    /// The allowance of a block that may use what the blocks before it left.
+    fn with_carry(&self) -> Option<f64> {
+        self.allow.map(|a| a + self.carry.min(a * self.carry_most))
     }
 
     /// The limits for the next block: (note-ons, voices), INFINITY = none.
@@ -354,6 +368,7 @@ impl Budget {
     pub fn restart(&mut self) {
         self.trouble = 0;
         self.following = false;
+        self.carry = 0.0;
     }
 
     /// Every note's pairing forgotten: a cancel (the offs pushed ahead are gone; Spiderweb ends what sounds itself).
@@ -399,7 +414,7 @@ impl Budget {
     pub fn filter(&mut self, block: &[Pending], ranked: Option<usize>, lower: bool, mut push: impl FnMut(&Pending, f32)) -> u64 {
         // one ranked group over the allowance: the lean way (no arrays the size of the block: a Shinki block of
         // ~370,000 messages took 1.75 ms the general way, mostly zeroing them)
-        if let (Some(allow), Some(n)) = (self.allow.filter(|_| lower), ranked) {
+        if let (Some(allow), Some(n)) = (self.with_carry().filter(|_| lower), ranked) {
             if n > allow as usize {
                 return self.filter_ranked(block, n, allow as usize, &mut push);
             }
@@ -414,7 +429,7 @@ impl Budget {
         self.keep.clear();
         self.keep.resize(block.len(), true);
         let mut dropped = 0u64;
-        if let Some(allow) = self.allow.filter(|_| lower) {
+        if let Some(allow) = self.with_carry().filter(|_| lower) {
             let allow = allow as usize;
             if self.ons.len() > allow {
                 dropped = (self.ons.len() - allow) as u64;
@@ -742,6 +757,12 @@ impl Budget {
     /// started.
     pub fn measured(&mut self, load: f64, ready: usize, ahead: usize, voices: u64, lower: bool) {
         self.ahead = ahead;
+        if let Some(a) = self.allow.filter(|_| self.carry_most > 0.0) {
+            self.carry = (a + self.carry.min(a * self.carry_most) - self.wanted as f64).max(0.0);
+        }
+        if self.wanted > 0 {
+            self.busy = self.wanted;
+        }
         let cuts = self.cuts;
         self.judge(load, ready, ahead, voices, lower);
         if self.following && self.cuts != cuts {
@@ -799,7 +820,8 @@ impl Budget {
         if trouble {
             // (in proportion to how far behind this block was: a block 2.7x too slow cuts to ~30 % at once; a
             // fixed 0.7 took ~30 slow blocks to come down from Shinki's 185,000 a block = 0.7 s of silence)
-            let base = self.allow.map_or(self.wanted as f64, |a| a.min(self.wanted as f64));
+            let asked = if self.carry_most > 0.0 { self.busy } else { self.wanted } as f64;
+            let base = self.allow.map_or(asked, |a| a.min(asked));
             let factor = (HIGH * 0.9 / load.max(1e-6)).min(0.7);
             // the level that was too much: climbed past only slowly from now on (it swung every ~75 ms
             // otherwise, each swing a 5-9 ms gap: user heard it, 2026-10-27). Only a level that was CLIMBED
@@ -1131,5 +1153,27 @@ mod tests {
         assert_eq!(n, 20_000);
         eprintln!("200,000 note-ons chosen in {:.2?}", t.elapsed());
         assert!(t.elapsed().as_millis() < 20);
+    }
+
+    /// Realtime simulation: a burst may use what the empty block before it left, one block's worth at most; a cut
+    /// judged on an empty block goes by the last busy one. Without it: as before.
+    #[test]
+    fn a_burst_uses_what_the_empty_blocks_left() {
+        let burst: Vec<Pending> = (0..400).map(|i| on(0, i % 128, 1 + i % 100)).collect();
+        for (carry_most, want) in [(0.0, 100), (1.0, 200)] {
+            let mut b = Budget::new(1 << 20);
+            b.carry_most = carry_most;
+            b.fix(100, true);
+            b.measured(0.1, 5, 6, 1, true);
+            for _ in 0..5 {
+                b.filter(&[], None, true, |_, _| {});
+                b.measured(0.1, 5, 6, 1, true);
+            }
+            let mut kept = 0;
+            assert_eq!(b.filter(&burst, None, true, |_, _| kept += 1), 400 - want);
+            assert_eq!(kept as u64, want);
+            b.measured(0.1, 5, 6, 1, true);
+            assert_eq!(b.filter(&burst, None, true, |_, _| {}), 300, "nothing left over after a burst");
+        }
     }
 }

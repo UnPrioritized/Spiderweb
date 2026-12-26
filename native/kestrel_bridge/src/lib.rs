@@ -323,8 +323,6 @@ struct Batch {
     /// (not the front batch) messages taken already: a later push due sooner (own shapes 0.2 s ahead behind the
     /// loaded MIDI's 1 s) is played on time, not after the one before it (hunt 2026-10-27: 0.8 s late)
     pos: usize,
-    /// Pushed with copies (the loaded MIDI's feeder): `cut` takes these back from a frame on.
-    song: bool,
 }
 
 #[derive(Default)]
@@ -655,12 +653,14 @@ impl Synth {
             ahead,
             worst_us: AtomicU32::new(0),
         });
-        let mut made = Synth::start(shared, driver, synth, &cfg)?;
+        // (blocks a video frame lasts, one at most: a burst of more would take longer to make than the blocks kept ready)
+        let carry = rts_settings(opts).map_or(0.0, |s| (cfg.sample_rate as f64 / s.hz / cfg.block_frames as f64).min(1.0));
+        let mut made = Synth::start(shared, driver, synth, &cfg, carry)?;
         made.rts = rts_settings(opts).map(|s| kestrel::rts::Player::new(&s, cfg.sample_rate));
         Ok(made)
     }
 
-    fn start(shared: Arc<Shared>, driver: Driver, synth: GpuSynth, cfg: &Config) -> Result<Synth> {
+    fn start(shared: Arc<Shared>, driver: Driver, synth: GpuSynth, cfg: &Config, carry_most: f64) -> Result<Synth> {
         let block = cfg.block_frames;
         let s = shared.clone();
         let rate = cfg.sample_rate;
@@ -670,7 +670,7 @@ impl Synth {
             .spawn(move || {
                 let s2 = s.clone();
                 let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                    render_loop(&s2, driver, synth, block, rate, max_voices)
+                    render_loop(&s2, driver, synth, block, rate, max_voices, carry_most)
                 }));
                 let err = match run {
                     Ok(Ok(())) => None,
@@ -735,7 +735,6 @@ impl Synth {
         let mut whole = self.shared.pool.lock().unwrap().pop().unwrap_or_default();
         whole.spans.clear();
         whole.pos = 0;
-        whole.song = copies.is_some();
         let batch = &mut whole.msgs;
         batch.clear();
         // (one pass: the batch is ~50 bytes a message, each more pass over it shows)
@@ -800,7 +799,7 @@ impl Synth {
         *self.rts_origin.lock().unwrap() = origin;
     }
 
-    /// The loaded MIDI's messages (pushed with copies) from `frame` on taken back, never one already made into
+    /// Every message from `frame` on taken back (the loaded MIDI's and own shapes'), never one already made into
     /// sound: returns the frame they were taken back from (`frame`, or the first block not made yet), None when the
     /// render thread didn't answer within a second. The tempo changed while playing: Spiderweb pushes them again
     /// at the new speed (they were pushed a second ahead).
@@ -961,10 +960,11 @@ const PLAN_RISE: f32 = 1.1;
 /// Messages other batches may have due in a block for its front batch to still be read the fast way (`apart`).
 const FEW_OTHERS: usize = 4096;
 
-fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, rate: u32, max_voices: u32) -> Result<()> {
+fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, rate: u32, max_voices: u32, carry_most: f64) -> Result<()> {
     let samples = block as usize * 2;
     let block_us = block as f64 * 1e6 / rate as f64;
     let mut budget = Budget::new(max_voices);
+    budget.carry_most = carry_most;
     let mut cap = max_voices;
     let mut taken: Vec<Pending> = Vec::new();
     // (the general way's scratch: two batches' messages put together, each message's place in its batch's order)
@@ -1023,11 +1023,13 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
                 let from = frame.max(end - block as u64);
                 for (i, b) in future.iter_mut().enumerate() {
                     let start = if i == 0 { at } else { b.pos }.min(b.msgs.len());
-                    if !b.song {
-                        continue;
-                    }
                     if let Some(k) = b.msgs[start..].iter().position(|p| p.due() >= from) {
-                        b.msgs.truncate(start + k);
+                        // (own shapes' messages aren't strictly in order: only the later ones go)
+                        let mut i = 0;
+                        b.msgs.retain(|p| {
+                            i += 1;
+                            i <= start + k || p.due() < from
+                        });
                         b.spans.retain(|g| (g.start + g.len) as usize <= start + k);
                     }
                 }
@@ -1332,7 +1334,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.13.0; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 04a611f)";
+    static V: &CStr = c"0.13.1; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 04a611f)";
     V.as_ptr()
 }
 
@@ -1657,7 +1659,7 @@ pub unsafe extern "C" fn kb_cancel(h: *const Synth) {
     }
 }
 
-/// The loaded MIDI's messages from `frame` on taken back (`Synth::cut`): the frame they were taken back from, or
+/// Every message from `frame` on taken back (`Synth::cut`): the frame they were taken back from, or
 /// u64::MAX when the render thread didn't answer.
 #[no_mangle]
 pub unsafe extern "C" fn kb_cut(h: *const Synth, frame: u64) -> u64 {

@@ -717,7 +717,8 @@ def remember_good(root):
         w = ev.widget
         if isinstance(w, ttk.Entry) and not str(w.cget("style")).startswith("Bad."):
             w.good_text = w.get()
-    root.bind_class("TEntry", "<FocusIn>", got, add="+")
+    for kind in ("TEntry", "TCombobox"):  # (a dropdown you can type in too)
+        root.bind_class(kind, "<FocusIn>", got, add="+")
 
 
 class PointGraph:

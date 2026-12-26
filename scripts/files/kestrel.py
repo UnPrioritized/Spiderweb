@@ -545,10 +545,11 @@ def rts_here():
 
 
 def rts_late(opts):
-    """Seconds Realtime simulation can hold an event back: the longest frame, + freezes (0.25 s each; two in a row)."""
+    """Seconds Realtime simulation can hold an event back: the longest frame, + freezes (0.05-0.25 s each, but one
+    can start inside another: 0.9 s in a row in 6 h of the most, 120 a minute)."""
     if not opts.get("rts"):
         return 0.0
-    return (1 + opts["rts_tol"] / 200) / opts["rts_hz"] + (0.5 if opts["rts_hitch"] else 0.0)
+    return (1 + opts["rts_tol"] / 200) / opts["rts_hz"] + (1.0 if opts["rts_hitch"] else 0.0)
 
 
 def _error(d, h=None):
@@ -1176,7 +1177,7 @@ class Kestrel:
         return True
 
     def cut(self, frame):
-        """Takes back what push_copies sent from frame on; returns the frame it took back from, or None."""
+        """Takes back what was sent from frame on; returns the frame it took back from, or None."""
         at = self._call(self.dll.kb_cut, int(frame))
         return None if at is None or at == 2 ** 64 - 1 else int(at)
 
@@ -1296,7 +1297,8 @@ class KestrelOut:
 
     lead = LEAD
     own_ports = None  # port each own port plays on; None = as sent
-    _hold = 0  # frames Realtime simulation can hold a message back; 0 = off
+    hold = 0  # frames Realtime simulation can hold a message back; 0 = off
+    align = 0.0  # frames own notes are moved by to lie as the loaded MIDI's (line_start)
     _pulled, _pulled_at, _stall_from = None, 0.0, None  # frames the device took; set by resync
 
     def __init__(self, synth, fonts, loaded=None, **kw):
@@ -1310,29 +1312,32 @@ class KestrelOut:
         self._offs = []  # note-offs pushed ahead; cancel() sends them again
         self._own = []  # pushed ahead; retime() takes them back and pushes again
         self.late = 0  # messages that came too late (frame already made)
-        self._hold = int(rts_late(kw) * RATE)  # frames Realtime simulation can hold a message back
+        self.hold = int(rts_late(kw) * RATE)  # frames Realtime simulation can hold a message back
         self.resync()
 
     def fresh(self):
         """Resets every channel for a new Play, clock lined up first (after sleep, messages went far ahead)."""
         from files.play_loaded import ALL_BACK, on_ports
         self.own_ports = None
-        self.rts_stop()
+        self.line_stop()
         self.resync()
         ms = on_ports(ALL_BACK, range(16))
         self.k.push([self.frame_at(time.perf_counter())] * len(ms), ms, [0] * len(ms))
 
-    def rts_start(self, when, sec, whole_blocks=False):
-        """A play begins: Realtime simulation's frames counted from the song's start, song second sec sounding at
-        perf_counter time when. The same till Stop, tempo changes too (another count would swap notes and their offs).
-        whole_blocks: on a block edge, as a loaded MIDI's feeder lays its notes."""
-        if self._hold:
-            f = self._f0 + (when - sec - self._t0) * RATE
-            self.k.set_rts(round(f / self.k.block) * self.k.block if whole_blocks else round(f))
+    def line_start(self, when, sec, whole_blocks=False):
+        """A play begins, song second sec sounding at perf_counter time when. whole_blocks: own notes laid from a block
+        edge, as a loaded MIDI's feeder lays its own (same tick = same frame). Realtime simulation counts its frames
+        from the song's start, the same till Stop, tempo changes too (else notes and their offs could swap)."""
+        f = self._f0 + (when - sec - self._t0) * RATE
+        base = round(f / self.k.block) * self.k.block if whole_blocks else round(f)
+        self.align = base - f if whole_blocks else 0.0
+        if self.hold:
+            self.k.set_rts(base)
 
-    def rts_stop(self):
-        """Messages sound when due again: Stop's note-offs, keys played by hand."""
-        if self._hold:
+    def line_stop(self):
+        """The play ended: messages sound when due (Stop's note-offs, keys played by hand)."""
+        self.align = 0.0
+        if self.hold:
             self.k.set_rts(None)
 
     def own_apart(self, used):
@@ -1392,7 +1397,7 @@ class KestrelOut:
 
     def send_at(self, msg, when, length=None):
         """msg sounds at perf_counter time when; length = note-on length in seconds (None = unknown)."""
-        f = self.frame_at(when)
+        f = max(0, int(round(self._f0 + (when - self._t0) * RATE + self.align)))
         if self.own_ports is not None:
             msg = msg & 0xF0FFFFFF | self.own_ports[msg >> 24 & 15] << 24
         with self._lock:
@@ -1418,7 +1423,7 @@ class KestrelOut:
             fr, ms, ln = self._frames[:n], self._msgs[:n], self._lens[:n]
             del self._frames[:n], self._msgs[:n], self._lens[:n]
             if len(self._offs) > 4096:  # only the ones still ahead are needed
-                now = self.k.frame() - self._hold
+                now = self.k.frame() - self.hold
                 self._offs = [o for o in self._offs if o[0] >= now]
             made = self.k.stats()["rendered"]
             self._own = [o for o in self._own if o[0] >= made] + list(zip(fr, ms, ln))
@@ -1450,7 +1455,7 @@ class KestrelOut:
         """Forgets what was sent ahead; its note-offs sound now, so nothing rings."""
         with self._lock:
             # once: a stats call per note-off made Stop slow. Ones held back are forgotten with the rest: sent again.
-            now = self.k.frame() - self._hold
+            now = self.k.frame() - self.hold
             offs = [m for f, m in self._offs if f >= now]
             offs += [m for m in self._msgs if m & 0xF0 == 0x80 or (m & 0xF0 == 0x90 and not (m >> 16) & 0x7F)]
             self._frames, self._msgs, self._lens, self._offs, self._own = [], [], [], [], []

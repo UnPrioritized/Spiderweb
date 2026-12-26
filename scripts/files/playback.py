@@ -1185,6 +1185,8 @@ class Player:
         kestrel = getattr(out, "name", None) == KESTREL and getattr(out, "handle", None) is not None
         if kestrel:
             out.handle.resync()
+        from files.kestrel import RATE as K_RATE
+        rest = getattr(out.handle, "hold", 0) / K_RATE if kestrel else 0.0
         # Kestrel falling behind: this line waits when alone, else the loaded MIDI's feeder does
         behind = out.handle if kestrel and not self.along else None
         # CC values at the start, worked out before the clock starts (a big load here made the first notes late)
@@ -1195,7 +1197,7 @@ class Player:
         # Kestrel: the line starts `lead` seconds ahead, so the first notes go early too
         line = (clock() + lead + self.head, self.map.sec(t0), self.map)
         if kestrel:  # before the clock is set: a loaded MIDI's feeder sends as soon as it is
-            out.handle.rts_start(line[0], line[1], whole_blocks=self.along)
+            out.handle.line_start(line[0], line[1], whole_blocks=self.along)
         self._clock = line
         ahead = lead or self.early  # read after the wait: a loaded MIDI's group is made before its gate opens
         held = self.held = {}
@@ -1290,7 +1292,8 @@ class Player:
             t_now, sec_now, tmap = self._clock
             t1 = self.stop_beat * self.ppq
             if tick is None or tick >= t1:  # nothing left to play: wait for the end
-                wait = t_now + tmap.sec(t1) - sec_now - clock()
+                # Realtime simulation can hold the last notes back: the line rests at the end till they sounded
+                wait = t_now + tmap.sec(t1) - sec_now - clock() + rest
                 if wait <= 0:
                     return
                 flush()
@@ -1359,7 +1362,7 @@ class Player:
                 errors.note("playing", "no")
                 return
             if getattr(self.out, "name", None) == KESTREL and self.out.handle:
-                self.out.handle.rts_stop()  # its note-offs below sound at once
+                self.out.handle.line_stop()  # its note-offs below sound at once
             getattr(self.out, "cancel", lambda: None)()  # Kestrel: what was sent ahead is cancelled
             # note-offs for sounding notes, so the synth releases (a reset would cut it off); one per note on a key
             # a channel with very many notes gets one all-notes-off instead (also a release; one by one kept Stop

@@ -280,3 +280,54 @@ fn a_picked_graphics_card_loads_and_a_missing_one_is_said() {
     let err = Loaded::new_on(&[&fa], Some(backend), Some("no such card 123".into())).err().expect("opened");
     assert!(format!("{err:#}").contains("no gpu adapter matched"), "{err:#}");
 }
+
+/// Own shapes' messages (pushed without copies) taken back by a cut and sent again play once, not twice (a tempo
+/// change while playing did both, hunt 2026-12-26). One isn't in order: only messages from the cut on may go.
+#[test]
+fn messages_taken_back_and_sent_again_sound_once() {
+    let (_, b, _) = files();
+    let blocks = 180;
+    let mut heard: Vec<Vec<f32>> = Vec::new();
+    for again in [false, true] {
+        let Ok(s) = Synth::open(&[b.clone()], &opts(1 << 16)) else {
+            eprintln!("no graphics card: skipped");
+            return;
+        };
+        s.wait_ready(opts(1).ahead_blocks as usize);
+        let start = s.stats().rendered;
+        let mut ev: Vec<(u64, u32)> = events().iter().map(|e| (e.0 + start, e.1)).collect();
+        let i = ev.iter().position(|e| e.0 >= start + 60 * BLOCK as u64).unwrap();
+        if again {
+            ev.swap(i - 1, i); // (a message due before the cut stands after one due later)
+        }
+        let push = |ev: &[(u64, u32)]| {
+            let frames: Vec<u64> = ev.iter().map(|e| e.0).collect();
+            let msgs: Vec<u32> = ev.iter().map(|e| e.1).collect();
+            s.push(&frames, &msgs, &vec![0; ev.len()]);
+        };
+        push(&ev);
+        let mut skip = vec![0.0f32; start as usize * 2];
+        s.fill(&mut skip);
+        let n = BLOCK as usize * 2;
+        let mut out = vec![0.0f32; blocks * n];
+        std::thread::scope(|sc| {
+            let cut = again.then(|| {
+                sc.spawn(|| {
+                    let at = s.cut(start + 60 * BLOCK as u64).expect("an answer");
+                    push(&ev.iter().copied().filter(|e| e.0 >= at).collect::<Vec<_>>());
+                })
+            });
+            for k in 0..blocks {
+                if k == 20 {
+                    while cut.as_ref().is_some_and(|c| !c.is_finished()) {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+                s.wait_ready(1);
+                s.fill(&mut out[k * n..(k + 1) * n]);
+            }
+        });
+        heard.push(out);
+    }
+    same(&heard[0], &heard[1], "taken back and sent again");
+}

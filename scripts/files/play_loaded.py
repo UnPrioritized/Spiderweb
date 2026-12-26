@@ -1431,7 +1431,7 @@ class LoadedPlayer:
                     tm_of = None
                     # song start on a block edge: same blocks each play, so Kestrel's remembered limits hold
                     raw = kout._f0 + (t_c - sec - kout._t0) * K_RATE
-                    align = self.k_align = round(raw / BLOCK) * BLOCK - raw
+                    align = self.k_align = kout.align = round(raw / BLOCK) * BLOCK - raw
                 if cur is None and self._unpart is None:
                     cur = unmuted(self._next(T))
                     if cur is not None:
@@ -1444,7 +1444,7 @@ class LoadedPlayer:
                 new = _tm_arrays(tmap)
                 if not all(np.array_equal(a, b) for a, b in zip(tm, new)):
                     base_new = kout._f0 + (t_c - sec - kout._t0) * K_RATE + align
-                    held, base = self._retime(kout, ahead, held, tm, base, new, base_new, align)
+                    held, base = self._retime(kout, ahead, held, tm, base, new, base_new)
                     if base != base_new:  # clock moves so the line, shapes and these notes stay together
                         with self.player._clock_lock:
                             clock = self.player._clock
@@ -1633,7 +1633,7 @@ class LoadedPlayer:
         return mine if back is None else _merge(back, mine)
 
     @staticmethod
-    def _retime(kout, ahead, held, tm, base, new, base_new, align=0.0):
+    def _retime(kout, ahead, held, tm, base, new, base_new):
         """Re-times the sound pushed ahead when the tempo changes (Kestrel); returns (held, song start frame). The new
         tempo starts exactly where the old sound ends (frame `at`), not by the clock: a clock start made every note in
         that gap play at once."""
@@ -1654,9 +1654,9 @@ class LoadedPlayer:
             j = np.maximum(np.searchsorted(ticks, t, "right") - 1, 0)
             return secs[j] + (t - ticks[j]) * spt[j]
         anchor = at - float(sec_new(tick_of([at]))[0]) * K_RATE
-        # own shapes' notes sent ahead: same re-timing; align = the song start's block shift
+        # own shapes' notes sent ahead: same re-timing (they lie as these: KestrelOut.align)
         if hasattr(kout, "retime"):
-            kout.retime(at, lambda f: float(sec_new(tick_of([f + align]))[0]) * K_RATE + anchor - align)
+            kout.retime(at, lambda f: float(sec_new(tick_of([f]))[0]) * K_RATE + anchor)
         got = []
         for c in ahead + ([held] if held is not None else []):
             k = int(np.searchsorted(c[0], at))

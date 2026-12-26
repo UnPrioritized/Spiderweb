@@ -1243,7 +1243,7 @@
  "ra.rts_tol_tip": "How much the frames differ in length, 0 to 200 %. 0 = every frame is equally long. 50 = from 25 % shorter to 25 % longer. {when}\nDefault: 50",
  "ra.rts_hitch": "Freezes:",
  "ra.rts_hitch_unit": "a minute",
- "ra.rts_hitch_tip": "How often the simulated player freezes for a moment (50 to 250 ms), on average, 0 to 120 times a minute (0 = never). The notes it held back then come all at once. {when}\nDefault: 0",
+ "ra.rts_hitch_tip": "How often the simulated player freezes for a moment (50 to 250 ms), on average, 0 to 120 times a minute (0 = never). At 4 frames a second or fewer it does nothing: a frame is longer than a freeze. The notes it held back then come all at once. {when}\nDefault: 0",
  "ra.rts_seed": "Random pattern:",
  "ra.rts_seed_tip": "Another number = other uneven frames and freezes at other places. The same number always sounds the same. {when}\nDefault: 0",
  "ra.while_stopped": "Make ahead while stopped",
