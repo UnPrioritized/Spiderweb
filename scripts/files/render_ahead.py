@@ -35,8 +35,6 @@ DEFAULTS = {"voices": 1 << 20,  # (Kestrel's own default: making ahead can affor
             # (user 2026-12-26: Realtime simulation = Kestrel's --rts, Kestrel engine only, its own defaults)
             "rts": False, "rts_hz": 60, "rts_tol": 50, "rts_hitch": 0, "rts_seed": 0}
 BOOLS = ("lower", "while_stopped", "dc_blocker", "omni_linked", "rts")  # (ticks: True / False)
-RTS_HZ = (30, 60, 120, 240)  # Frames a second's list (user 2026-12-26); any whole number in RTS_RANGES can be typed
-RTS_RANGES = {"rts_hz": (1, 1000), "rts_tol": (0, 200), "rts_hitch": (0, 120), "rts_seed": (0, 999999)}
 REST_S = 0.5  # seconds the play line / notes rest before making starts while stopped
 # rows shown for each engine ("card" = the shared one; Merlin reads neither Max voices nor Interpolation, and
 # can't skip quiet notes yet: those pieces would go to Kestrel; "fonts_note" = a line, no setting)
@@ -48,7 +46,7 @@ ROWS = {"merlin": ("fonts_note", "rts", "card", "block", "limiter", "ceiling_db"
 
 def check_opt(key, value):
     """A setting typed / saved / picked, as stored (whole numbers, ceiling to tenths), or ValueError."""
-    from files.kestrel import CHOICES, DECIMALS, RANGES, VOICES_RANGE, read_voices
+    from files.kestrel import CHOICES, DECIMALS, RANGES, RTS_RANGES, VOICES_RANGE, read_voices
     from files.mathexpr import calc
     if key in BOOLS:
         if isinstance(value, bool):
@@ -86,11 +84,6 @@ def take_opts(saved):
         except ValueError:
             out[k] = d
     return out
-
-
-def rts_late(opts):
-    """Seconds Realtime simulation can hold an event back: the longest frame, + freezes (0.25 s each; two in a row)."""
-    return (1 + opts["rts_tol"] / 200) / opts["rts_hz"] + (0.5 if opts["rts_hitch"] else 0.0) if opts["rts"] else 0.0
 
 
 def engines():

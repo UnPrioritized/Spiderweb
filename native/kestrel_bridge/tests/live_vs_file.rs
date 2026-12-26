@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use kestrel::gpu::GpuSynth;
 use kestrel::midi::{Event, MidiStream, MidiWriter, TempoClock};
+use kestrel::rts::Settings;
 use kestrel::{Config, Driver};
 use kestrel_bridge::{KbOptions, Synth};
 
@@ -91,9 +92,13 @@ fn file_render(cfg: &Config, sf: &Path, midi: &Path, blocks: usize) -> Option<Ve
 }
 
 /// The connector's render of the same events, started after its first blocks are ready (a real start mid-run).
-fn live_render(sf: &Path, events: &[(u64, u32)], blocks: usize, lower: bool) -> Vec<f32> {
+fn live_render(sf: &Path, events: &[(u64, u32)], blocks: usize, lower: bool, rts: Option<Settings>) -> Vec<f32> {
     // (the DC blocker off: Kestrel's file render has it off)
     let opts = KbOptions { block_frames: BLOCK, lower_by_itself: lower as u32, dc_blocker: 0, ..Default::default() };
+    let opts = match rts {
+        Some(r) => KbOptions { rts_hz: r.hz, rts_tolerance: r.tolerance, rts_hitches: r.hitches, rts_seed: r.seed, ..opts },
+        None => opts,
+    };
     let s = Synth::open(&[sf.to_path_buf()], &opts).unwrap();
     s.wait_ready(opts.ahead_blocks as usize);
     let start = s.stats().rendered;
@@ -101,7 +106,14 @@ fn live_render(sf: &Path, events: &[(u64, u32)], blocks: usize, lower: bool) -> 
     let frames: Vec<u64> = events.iter().map(|e| e.0 + start).collect();
     let msgs: Vec<u32> = events.iter().map(|e| e.1).collect();
     let tracks: Vec<u16> = events.iter().map(|e| ((e.1 >> 24) & 15) as u16).collect();
-    s.push(&frames, &msgs, &tracks);
+    s.set_rts(rts.map(|_| start as i64));
+    // (in several pushes, as Spiderweb sends them: a held-back message of one meets the next one's)
+    let mut a = 0;
+    while a < frames.len() {
+        let b = (a + 97).min(frames.len());
+        s.push(&frames[a..b], &msgs[a..b], &tracks[a..b]);
+        a = b;
+    }
     let mut skip = vec![0.0f32; start as usize * 2];
     s.fill(&mut skip);
     assert!(skip.iter().all(|&x| x == 0.0));
@@ -114,12 +126,25 @@ fn live_render(sf: &Path, events: &[(u64, u32)], blocks: usize, lower: bool) -> 
     }
     let st = s.stats();
     assert_eq!(st.failed, 0, "{:?}", s.error());
-    assert_eq!(st.budget_dropped, 0);
+    assert_eq!(st.budget_dropped, 0, "lower {lower}, {rts:?}");
     out
 }
 
-fn compare(sf: &Path, midi: &Path, seconds: f64) {
+fn compare(sf: &Path, midi: &Path, seconds: f64, lowers: &[bool]) {
+    for rts in [
+        None,
+        Some(Settings::default()),
+        Some(Settings { hz: 24.0, tolerance: 200.0, seed: 3, hitches: 120.0, ..Default::default() }),
+    ] {
+        compare_with(sf, midi, seconds, lowers, rts);
+    }
+}
+
+fn compare_with(sf: &Path, midi: &Path, seconds: f64, lowers: &[bool], rts: Option<Settings>) {
     let cfg = Config {
+        rts,
+        note_grid: rts.is_some(),
+        instant_notes: rts.is_some(),
         block_frames: BLOCK,
         steal_fade_frames: Config::default().steal_fade_frames.min(BLOCK - 1),
         ..Config::default()
@@ -130,10 +155,10 @@ fn compare(sf: &Path, midi: &Path, seconds: f64) {
         return;
     };
     let events = file_events(midi, cfg.sample_rate, (blocks * BLOCK as usize) as u64);
-    for lower in [false, true] {
-        let got = live_render(sf, &events, blocks, lower);
+    for &lower in lowers {
+        let got = live_render(sf, &events, blocks, lower, rts);
         if let Some(i) = (0..want.len()).find(|&i| want[i].to_bits() != got[i].to_bits()) {
-            panic!("lower {lower}: sample {i} (block {}): file {} live {}", i / (BLOCK as usize * 2), want[i], got[i]);
+            panic!("lower {lower}, {rts:?}: sample {i} (block {}): file {} live {}", i / (BLOCK as usize * 2), want[i], got[i]);
         }
         let energy: f64 = want.iter().map(|&x| (x as f64) * (x as f64)).sum();
         assert!(energy > 1.0, "nothing was heard, so nothing was compared");
@@ -146,7 +171,7 @@ fn live_equals_file_render() {
     std::fs::create_dir_all(&dir).unwrap();
     let sf = dir.join("rich.sf2");
     kestrel::testkit::rich_sf2(&sf, 48_000).unwrap();
-    compare(&sf, &mixed_midi(&dir), 6.0);
+    compare(&sf, &mixed_midi(&dir), 6.0, &[false, true]);
 }
 
 #[test]
@@ -156,5 +181,6 @@ fn live_equals_file_render_real() {
         return;
     };
     let seconds = std::env::var("KB_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20.0);
-    compare(Path::new(&sf), Path::new(&midi), seconds);
+    // (pulled faster than real time, a real song looks like falling behind: "Lower it by itself" would drop notes)
+    compare(Path::new(&sf), Path::new(&midi), seconds, &[false]);
 }

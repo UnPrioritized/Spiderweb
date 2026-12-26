@@ -216,6 +216,8 @@ class BuiltinPanel(ttk.Frame):
         app, box = self.app, self
         vars_ = app.kestrel_vars
         before = set(box.grid_slaves())
+        self.rts = {}  # "kestrel" / "ahead" -> (the tick, its boxes' widgets)
+        r = self.rts_rows(r, ahead=False)
         lb = ttk.Label(box, text=tr("ks.voices"))
         lb.grid(row=r, column=0, sticky="w", padx=(0, 8), pady=3)
         row = ttk.Frame(box)
@@ -405,29 +407,31 @@ class BuiltinPanel(ttk.Frame):
         self.a_rows = [w for w in box.grid_slaves() if w not in before]
         return r
 
-    def rts_rows(self, r):
-        """Realtime simulation under Engine (user 2026-12-26): greyed with a reason unless the engine is Kestrel; its
-        boxes show only while it's ticked."""
-        from files.kestrel import rts_here
-        from files.render_ahead import RTS_HZ, RTS_RANGES
+    def rts_rows(self, r, ahead=True):
+        """Realtime simulation (user 2026-12-26), its boxes shown only while it's ticked: Rendered ahead's under Engine,
+        greyed with a reason unless that's Kestrel; live Kestrel's on top of its rows."""
+        from files.kestrel import RTS_HZ, RTS_RANGES, rts_here
         app, box = self.app, self
-        self.rts_tick, self.rts_boxes = None, []
         if not rts_here():
             return r
-        var = app.ahead_vars["rts"]
-        c = self.rts_tick = ttk.Checkbutton(box, text=tr("ra.rts"), variable=var, takefocus=False,
-                                            command=lambda: app.on_ahead_opt("rts"))
+        when = tr("ra.rts_when" if ahead else "ks.rts_when")
+        var = (app.ahead_vars if ahead else app.kestrel_vars)["rts"]
+        c = ttk.Checkbutton(box, text=tr("ra.rts"), variable=var, takefocus=False,
+                            command=lambda: app.on_ahead_opt("rts") if ahead else app.on_kestrel_opt("rts"))
         c.grid(row=r, column=1, columnspan=2, sticky="w", pady=3)
-        Tooltip(c, tr("ra.rts_tip"))
-        greyed_why(c, tr("ra.rts_why"))
+        Tooltip(c, tr("ra.rts_tip", when=when))
+        if ahead:
+            greyed_why(c, tr("ra.rts_why"))
         r += 1
         before = set(box.grid_slaves())
         for key, steps, unit, values in (("rts_hz", (1, 10, 1), None, RTS_HZ), ("rts_tol", (5, 25, 1), "%", None),
                                          ("rts_hitch", (1, 10, 1), tr("ra.rts_hitch_unit"), None),
                                          ("rts_seed", (1, 10, 1), None, None)):
-            r = self.number_row(r, key, "ra." + key, RTS_RANGES[key], unit=unit, steps=steps, ahead=True, values=values)
-        self.rts_boxes = [w for w in box.grid_slaves() if w not in before]
-        for w in self.rts_boxes:
+            r = self.number_row(r, key, "ra." + key, RTS_RANGES[key], unit=unit, steps=steps, ahead=ahead, values=values,
+                                tip_text=tr("ra." + key + "_tip", when=when))
+        boxes = [w for w in box.grid_slaves() if w not in before]
+        self.rts["ahead" if ahead else "kestrel"] = c, boxes
+        for w in boxes:
             if int(w.grid_info()["column"]) == 0:
                 w.grid_configure(padx=(round(16 * app.scale), 8))
         follow(c, var, lambda *a: self.sync_rts())
@@ -435,14 +439,15 @@ class BuiltinPanel(ttk.Frame):
 
     def sync_rts(self):
         """Realtime simulation greyed unless the engine is Kestrel; its boxes hidden while it's off or greyed."""
-        c = getattr(self, "rts_tick", None)
-        if c is None or not c.winfo_exists() or self.which != "ahead":
+        c, boxes = getattr(self, "rts", {}).get(getattr(self, "which", None), (None, ()))
+        if c is None or not c.winfo_exists():
             return
         from files.render_ahead import engine_used
-        ok = engine_used(self.app.ahead_engine.get()) == "kestrel"
+        ok = self.which == "kestrel" or engine_used(self.app.ahead_engine.get()) == "kestrel"
+        on = (self.app.ahead_vars if self.which == "ahead" else self.app.kestrel_vars)["rts"].get()
         c.state(["!disabled" if ok else "disabled"])
-        for w in self.rts_boxes:
-            w.grid() if ok and self.app.ahead_vars["rts"].get() else w.grid_remove()
+        for w in boxes:
+            w.grid() if ok and on else w.grid_remove()
 
     def ahead_block_row(self, r):
         """Rendered ahead's Block size (render_ahead.BLOCKS; bigger than live play's)."""
@@ -536,9 +541,10 @@ class BuiltinPanel(ttk.Frame):
         Tooltip(lb, tr(tip or text + "_tip"))
         return r + 1
 
-    def number_row(self, r, key, text, span, unit=None, steps=(1, 10, 1), ahead=False, tip=None, values=None):
+    def number_row(self, r, key, text, span, unit=None, steps=(1, 10, 1), ahead=False, tip=None, values=None,
+                   tip_text=None):
         """A number box row; span = the limits, unit after the box. ahead: Rendered ahead's setting (app.ahead_vars).
-        values: common ones in a dropdown."""
+        values: common ones in a dropdown; tip_text: the tip itself."""
         app, box = self.app, self
         var = (app.ahead_vars if ahead else app.kestrel_vars)[key]
         changed = (lambda: app.on_ahead_opt(key)) if ahead else (lambda: app.on_kestrel_opt(key))
@@ -562,8 +568,9 @@ class BuiltinPanel(ttk.Frame):
         Scrub(app, [(e, var, changed)], steps, *span, label=lb, no_undo=True)
         if unit:
             ttk.Label(row, text=unit).pack(side="left", padx=(4, 0))
-        Tooltip(e, tr(tip or text + "_tip"))
-        Tooltip(lb, tr(tip or text + "_tip"))
+        tip_text = tip_text or tr(tip or text + "_tip")
+        Tooltip(e, tip_text)
+        Tooltip(lb, tip_text)
         return r + 1
 
     def show_for(self, which):
@@ -580,7 +587,7 @@ class BuiltinPanel(ttk.Frame):
                 for w in rows:
                     w.grid() if key in shown else w.grid_remove()
             self.sync_fonts_note()
-            self.sync_rts()
+        self.sync_rts()
         self.sync_linked()
 
     def linked_tick(self, r, group, var, command, limiter_var, ok, tip):
@@ -630,7 +637,7 @@ class BuiltinPanel(ttk.Frame):
         app.on_ahead_seconds()
         if app.ahead_var.get() != str(app.ahead_seconds):
             app.ahead_var.set(str(app.ahead_seconds))
-        from files.render_ahead import RTS_RANGES
+        from files.kestrel import RTS_RANGES
         for key in ("voices", "bass_voices", "min_velocity", "ceiling_db", *RTS_RANGES):
             app.on_ahead_opt(key)
             app.show_ahead_opts(key)

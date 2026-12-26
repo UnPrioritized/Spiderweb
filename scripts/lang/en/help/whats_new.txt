@@ -10,7 +10,7 @@ What's new:
 
 • Rendered ahead with Merlin now follows volume, expression, pan, sustain pedal, vibrato and the other controllers while a note sounds, almost exactly like Kestrel. The tick "Use Kestrel where Merlin isn't exact" isn't needed any more, so it's gone. Songs packed with pitch bends can take a little longer to make than before. See [page:ahead#Engine|Rendered ahead playback].
 
-• Rendered ahead with the Kestrel engine has a new tick, Realtime simulation (Settings → Sound): the song gets the roughness of a realtime player, which sends its notes once per video frame. Frames a second, unevenness, freezes and the random pattern can be set. Off at first. See [page:ahead#Realtime simulation|Rendered ahead playback].
+• Kestrel (GPU) playback, and Rendered ahead with the Kestrel engine, have a new tick, Realtime simulation (Settings → Sound): the song gets the roughness of a realtime player, which sends its notes once per video frame. Frames a second, unevenness, freezes and the random pattern can be set. Off at first. See [page:ahead#Realtime simulation|Rendered ahead playback].
 
 • Kestrel (GPU) playback and Rendered ahead now use Kestrel 1.5.0. It needs a graphics card with Vulkan or DirectX 12: cards that only have OpenGL no longer work with it.
 

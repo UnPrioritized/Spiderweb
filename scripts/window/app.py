@@ -78,7 +78,7 @@ from window.strum_window import open_strum
 from window.chop_window import open_chop, quick_chop
 from window.hz_preview import clean_settings as clean_preview
 from window.builtin_settings import Overload
-from files.kestrel import BLOCKS as KESTREL_BLOCKS, KESTREL_DEFAULTS
+from files.kestrel import BLOCKS as KESTREL_BLOCKS, KESTREL_DEFAULTS, RANGES as KESTREL_RANGES
 from window.panel_tumour import TumourPanel
 from notes.joined import is_joined
 from window.join_split import JoinSplit
@@ -382,14 +382,14 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.kestrel_opts = dict(KESTREL_DEFAULTS)
         self.kestrel_vars = {"voices": tk.StringVar(self, value=f"{KESTREL_DEFAULTS['voices']}"),
                              **{k: tk.BooleanVar(self, value=KESTREL_DEFAULTS[k]) for k in ("lower", "dc_blocker",
-                                                                                           "omni_linked")},
+                                                                                           "omni_linked", "rts")},
                              # limiter list by connector number + dB box (user 2026-11-02)
                              "limiter": tk.IntVar(self, value=KESTREL_DEFAULTS["limiter"]),
                              "ceiling_db": tk.StringVar(self, value=f"{KESTREL_DEFAULTS['ceiling_db']:g}"),
                              "block": tk.IntVar(self, value=KESTREL_BLOCKS.index(KESTREL_DEFAULTS["block"])),
-                             # a list by place; min_velocity as text; card as cards()' "backend:name"
+                             # a list by place; number boxes as text; card as cards()' "backend:name"
                              "interpolation": tk.IntVar(self, value=KESTREL_DEFAULTS["interpolation"]),
-                             "min_velocity": tk.StringVar(self, value=str(KESTREL_DEFAULTS["min_velocity"])),
+                             **{k: tk.StringVar(self, value=str(KESTREL_DEFAULTS[k])) for k in KESTREL_RANGES},
                              "card": tk.StringVar(self, value="")}
         self.overload, self.overload_text = Overload(), ""  # red on the status line while it can't keep up
         # slow down to keep the sound going, a tick each (user 2026-10-29: off at first)

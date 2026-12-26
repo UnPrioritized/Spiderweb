@@ -149,6 +149,11 @@ APP_KEYS = {
     "kestrel_card": ("sound", "kestrel_graphics_card", str),  # backend:name; empty = Kestrel's pick
     "kestrel_interpolation": ("sound", "kestrel_interpolation", int),
     "kestrel_min_velocity": ("sound", "kestrel_velocity_threshold", int),
+    "kestrel_rts": ("sound", "kestrel_realtime_simulation", bool),
+    "kestrel_rts_hz": ("sound", "kestrel_realtime_frames_a_second", int),
+    "kestrel_rts_tol": ("sound", "kestrel_realtime_unevenness", int),
+    "kestrel_rts_hitch": ("sound", "kestrel_realtime_freezes_a_minute", int),
+    "kestrel_rts_seed": ("sound", "kestrel_realtime_random_pattern", int),
     "kestrel_slow_down": ("sound", "kestrel_slow_down", bool),
     "play_slow_down": ("sound", "slow_down", bool),
     "ahead_engine": ("sound", "rendered_ahead_engine", str),  # files/render_ahead.ENGINES

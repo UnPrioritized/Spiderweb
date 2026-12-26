@@ -75,13 +75,13 @@ pub struct KbOptions {
     /// (0.11.0) Where in its swing (0..1) each port x 16 + channel's vibrato / tremolo starts in a piece (Kestrel's
     /// Config::lfo_phase, our fork): it goes on there instead of starting over at every join.
     pub lfo_phases: [f64; 256],
-    /// (0.12.0) Realtime simulation (Kestrel's `--rts`), Kestrel pieces only: frames a second, 0 = off; how much a
-    /// frame's length varies in all (%); freezes a minute; which random pattern.
+    /// (0.12.0) Realtime simulation (Kestrel's `--rts`): frames a second, 0 = off; how much a frame's length varies in
+    /// all (%); freezes a minute; which random pattern. Kestrel pieces, and live play (0.13.0, once `kb_rts` starts it).
     pub rts_hz: f64,
     pub rts_tolerance: f64,
     pub rts_hitches: f64,
     pub rts_seed: u64,
-    /// The song frame the piece's file starts at, so the pattern runs on across pieces (our fork's Settings::origin).
+    /// (pieces) The song frame the piece's file starts at, so the pattern runs on across pieces (our fork's Settings::origin).
     pub rts_origin: u64,
 }
 
@@ -167,6 +167,8 @@ pub struct KbStats {
 struct Pending {
     frame: u64,
     msg: u32,
+    /// Frames Realtime simulation holds it back: it was due at `frame - wait` (`due`).
+    wait: u32,
     track: u16,
     /// A note-on's length in frames, paired with its note-off in the same push; LONG = its end wasn't in it
     /// (the budget keeps the longest start of a key: a held note beside spam on one key)
@@ -193,6 +195,7 @@ impl Pending {
         Pending {
             frame,
             msg,
+            wait: 0,
             track,
             len: LONG,
             rank: 0,
@@ -204,6 +207,10 @@ impl Pending {
             k_ratio: 1.0,
             copies: 1,
         }
+    }
+
+    fn due(&self) -> u64 {
+        self.frame - self.wait as u64
     }
 }
 
@@ -283,6 +290,10 @@ pub struct Synth {
     shared: Arc<Shared>,
     /// push's scratch: note-ons waiting for their off, per channel + key (indices into the batch), and the ranker
     prep: Mutex<(Vec<VecDeque<u32>>, Vec<rank::Ranker>)>,
+    /// Realtime simulation's player, and the output frame of the song's second 0 while it holds messages back
+    /// (`set_rts`; None = they sound when due).
+    rts: Option<kestrel::rts::Player>,
+    rts_origin: Mutex<Option<i64>>,
     thread: Option<JoinHandle<()>>,
     /// Measuring (KB_RECORD set): every sample handed to the output, saved as a WAV when closed.
     record: Option<Mutex<Vec<f32>>>,
@@ -441,6 +452,17 @@ impl Loaded {
     }
 }
 
+/// The realtime player to simulate, or None (off).
+fn rts_settings(opts: &KbOptions) -> Option<kestrel::rts::Settings> {
+    (opts.rts_hz > 0.0).then_some(kestrel::rts::Settings {
+        hz: opts.rts_hz,
+        tolerance: opts.rts_tolerance,
+        seed: opts.rts_seed,
+        hitches: opts.rts_hitches,
+        origin: 0,
+    })
+}
+
 /// A synth's Kestrel settings from Spiderweb's options.
 fn config(opts: &KbOptions) -> Result<Config> {
     let block = opts.block_frames.clamp(64, 16384);
@@ -497,8 +519,14 @@ fn config(opts: &KbOptions) -> Result<Config> {
         filter_enabled: opts.filter != 0,
         lfo_enabled: opts.lfo != 0,
         mod_env_enabled: opts.mod_env != 0,
+        // (as `--rts` does: most notes start and end in one video frame, and would be silent without these)
+        note_grid: opts.rts_hz > 0.0,
+        instant_notes: opts.rts_hz > 0.0,
         ..Config::default()
     };
+    if let Some(s) = rts_settings(opts) {
+        s.validate()?;
+    }
     cfg.validate()?;
     Ok(cfg)
 }
@@ -546,7 +574,9 @@ impl Synth {
             ahead,
             worst_us: AtomicU32::new(0),
         });
-        Synth::start(shared, driver, synth, &cfg)
+        let mut made = Synth::start(shared, driver, synth, &cfg)?;
+        made.rts = rts_settings(opts).map(|s| kestrel::rts::Player::new(&s, cfg.sample_rate));
+        Ok(made)
     }
 
     fn start(shared: Arc<Shared>, driver: Driver, synth: GpuSynth, cfg: &Config) -> Result<Synth> {
@@ -574,6 +604,8 @@ impl Synth {
         Ok(Synth {
             shared,
             prep: Mutex::new((vec![VecDeque::new(); 256 * 128], rankers())),
+            rts: None,
+            rts_origin: Mutex::new(None),
             thread: Some(thread),
             record: std::env::var_os("KB_RECORD").map(|_| Mutex::new(Vec::new())),
             block_frames: block,
@@ -624,6 +656,7 @@ impl Synth {
                 p.copies = c.max(1);
             }
         }
+        self.hold_back(batch);
         let t = profile_add(0, t);
         // then each busy block's priority order: worked out here on the caller's thread, not the render thread's
         {
@@ -640,7 +673,7 @@ impl Synth {
                     open[slot].push_back(i as u32);
                 } else if let Some(j) = open[slot].pop_front() {
                     let j = j as usize;
-                    batch[j].len = (batch[i].frame.saturating_sub(batch[j].frame)).min(LONG as u64 - 1) as u32;
+                    batch[j].len = (batch[i].due().saturating_sub(batch[j].due())).min(LONG as u64 - 1) as u32;
                 }
             }
             for i in (0..n).take_while(|_| lens.is_none()) {
@@ -689,6 +722,29 @@ impl Synth {
             profile_add(2, t);
         }
         self.shared.inbox.lock().unwrap().batches.push_back(whole);
+    }
+
+    /// Realtime simulation: each message to the first video frame at or after its time, counted from the song's start.
+    fn hold_back(&self, batch: &mut [Pending]) {
+        let (Some(player), Some(origin)) = (&self.rts, *self.rts_origin.lock().unwrap()) else { return };
+        // (messages due from .0 to .1 all go out at .1: asked once a video frame, not once a message)
+        let mut now = (1i64, 0i64);
+        for p in batch {
+            let due = p.frame as i64 - origin;
+            if due < 0 {
+                continue;
+            }
+            if !(now.0..=now.1).contains(&due) {
+                now = (due, player.deliver(due as u64) as i64);
+            }
+            p.wait = (now.1 - due) as u32;
+            p.frame += p.wait as u64;
+        }
+    }
+
+    /// Realtime simulation from now on, the song's second 0 at output frame `origin`; None = messages sound when due.
+    pub fn set_rts(&self, origin: Option<i64>) {
+        *self.rts_origin.lock().unwrap() = origin;
     }
 
     /// The loaded MIDI's messages (pushed with copies) from `frame` on taken back, never one already made into
@@ -914,7 +970,7 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
                     if !b.song {
                         continue;
                     }
-                    if let Some(k) = b.msgs[start..].iter().position(|p| p.frame >= from) {
+                    if let Some(k) = b.msgs[start..].iter().position(|p| p.due() >= from) {
                         b.msgs.truncate(start + k);
                         b.spans.retain(|g| (g.start + g.len) as usize <= start + k);
                     }
@@ -1194,7 +1250,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.12.0; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 04a611f)";
+    static V: &CStr = c"0.13.0; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 04a611f)";
     V.as_ptr()
 }
 
@@ -1534,6 +1590,15 @@ pub unsafe extern "C" fn kb_cut(h: *const Synth, frame: u64) -> u64 {
 pub unsafe extern "C" fn kb_song(h: *const Synth, origin: f64, song: u32) {
     if !h.is_null() {
         guard((), || (*h).set_song(origin, song))
+    }
+}
+
+/// (0.13.0) Realtime simulation (opened with rts_hz): `on` = hold messages back from now on, the song's second 0 at
+/// output frame `origin` (may be before 0); off = they sound when due (Stop's note-offs, keys played by hand).
+#[no_mangle]
+pub unsafe extern "C" fn kb_rts(h: *const Synth, origin: i64, on: u32) {
+    if !h.is_null() {
+        guard((), || (*h).set_rts((on != 0).then_some(origin)))
     }
 }
 

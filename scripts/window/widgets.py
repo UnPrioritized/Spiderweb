@@ -627,7 +627,7 @@ def no_spaces(var):
 def good(e):
     """Keeps the box's text as its last good value; shows it as normal."""
     e.good_text = box_text(e)
-    e.config(style="TEntry")
+    e.config(style=e.winfo_class())  # TEntry, or TCombobox (as TEntry a dropdown loses its arrow)
 
 
 def bad(e, typing=False):
@@ -635,8 +635,8 @@ def bad(e, typing=False):
     Enter / leaving."""
     text = getattr(e, "good_text", None)
     if typing or text is None:  # none known: stays red, nothing to go back to
-        return e.config(style="Bad.TEntry")
-    e.config(style="TEntry")
+        return e.config(style="Bad." + e.winfo_class())
+    e.config(style=e.winfo_class())
     if e.get() != text:
         e.delete(0, "end")
         e.insert(0, text)
@@ -645,7 +645,7 @@ def bad(e, typing=False):
 def watch_bad(e):
     """Checks a typing box on Enter / when it's left: still red = back to its good value."""
     def check(ev):
-        if str(e.cget("style")) == "Bad.TEntry":
+        if str(e.cget("style")).startswith("Bad."):
             bad(e)
     e.bind("<Return>", check, add="+")
     e.bind("<FocusOut>", check, add="+")
@@ -715,7 +715,7 @@ def remember_good(root):
     """Sets a number box's good value when it gets the keyboard."""
     def got(ev):
         w = ev.widget
-        if isinstance(w, ttk.Entry) and str(w.cget("style")) != "Bad.TEntry":
+        if isinstance(w, ttk.Entry) and not str(w.cget("style")).startswith("Bad."):
             w.good_text = w.get()
     root.bind_class("TEntry", "<FocusIn>", got, add="+")
 

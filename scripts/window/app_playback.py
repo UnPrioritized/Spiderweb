@@ -63,8 +63,10 @@ def kestrel_voices_top(err):
 
 
 def _same_opts(a, b):
-    """Same Kestrel settings? "lower" is ignored: it changes while open"""
-    return {k: v for k, v in a.items() if k != "lower"} == {k: v for k, v in b.items() if k != "lower"}
+    """Same Kestrel settings? "lower" is ignored: it changes while open; Realtime simulation's boxes while it's off"""
+    def heard(o):
+        return {k: v for k, v in o.items() if k != "lower" and (o.get("rts") or not k.startswith("rts_"))}
+    return heard(a) == heard(b)
 
 
 def scrub_note(out, ch, p, vel):

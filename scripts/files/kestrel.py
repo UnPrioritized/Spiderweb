@@ -41,7 +41,11 @@ KESTREL_DEFAULTS = {"voices": LIVE_VOICES, "lower": True, "block": BLOCK,
                     # Changing card resends the soundfonts.
                     "card": "", "interpolation": 1, "min_velocity": 0,
                     # OmniMIDI's two sides turned down together (user 2026-11-30); off = as the original.
-                    "omni_linked": False}
+                    "omni_linked": False,
+                    # Realtime simulation = Kestrel's --rts (user 2026-12-26), as Rendered ahead's; Kestrel's defaults.
+                    "rts": False, "rts_hz": 60, "rts_tol": 50, "rts_hitch": 0, "rts_seed": 0}
+RTS_HZ = (30, 60, 120, 240)  # Frames a second's list (user 2026-12-26); any whole number in RTS_RANGES can be typed
+RTS_RANGES = {"rts_hz": (1, 1000), "rts_tol": (0, 200), "rts_hitch": (0, 120), "rts_seed": (0, 999999)}
 # Removed as player settings (user 2026-10-29); _options still takes them at Kestrel's defaults. A row back needs: its
 # KESTREL_DEFAULTS key, CHOICES / RANGES entry, settings.APP_KEYS line, BuiltinPanel row and texts (filter also needs
 # loaded_for's filter).
@@ -52,7 +56,7 @@ CHOICES = {"interpolation": 3, "limiter": 4}
 # nothing: the stage's last step clips at full volume.
 OMNI = 3
 LIMITER_ORDER = (2, 1, 3, 0)  # Shown order: Balanced, Brickwall, OmniMIDI, Off.
-RANGES = {"min_velocity": (0, 127)}
+RANGES = {"min_velocity": (0, 127), **RTS_RANGES}
 DECIMALS = {"ceiling_db": (-24.0, 0.0)}  # Number boxes that take decimals and a minus sign.
 
 
@@ -362,13 +366,13 @@ class _Options(ctypes.Structure):
 def _options(block=BLOCK, ahead=AHEAD, voices=MAX_VOICES, lower=True, limiter=2, ceiling_db=0.0, dc_blocker=True,
              dc_blocker_hz=0.0, interpolation=1, steal=2, release_floor=-100, min_velocity=0, admit=0, max_steal=25,
              max_layers=16, filter=True, lfo=True, mod_env=True, card="", clock_seed=0.0, omni_linked=False,
-             lfo_phases=None, rts_hz=0, rts_tol=50, rts_hitch=0, rts_seed=0, rts_origin=0):
+             lfo_phases=None, rts=False, rts_hz=60, rts_tol=50, rts_hitch=0, rts_seed=0, rts_origin=0):
     """Kestrel's keywords (App.kestrel_opts) -> the connector's options struct."""
     limiter = int(limiter) if int(limiter) in (0, 1, 2, OMNI) else 0
     return _Options(ctypes.sizeof(_Options), RATE, block, ahead, voices, int(lower), limiter, float(ceiling_db),
                     int(dc_blocker), dc_blocker_hz, interpolation, steal, release_floor, min_velocity, admit, max_steal,
                     max_layers, int(filter), int(lfo), int(mod_env), float(clock_seed), int(bool(omni_linked)),
-                    (ctypes.c_double * 256)(*(lfo_phases if lfo_phases is not None else ())), rts_hz, rts_tol, rts_hitch,
+                    (ctypes.c_double * 256)(*(lfo_phases if lfo_phases is not None else ())), rts_hz if rts else 0, rts_tol, rts_hitch,
                     rts_seed, rts_origin)
 
 
@@ -452,6 +456,7 @@ def load():
                             # 31-EDO channel tunings, connector 0.10.0+.
                             ("kb_tune", [p, u32, u32, ctypes.c_int32], None),
                             # Merlin's kept card devices let go, connector 0.10.2+.
+                            ("kb_rts", [p, ctypes.c_int64, u32], None),
                             ("kb_merlin_let_go", [], ctypes.c_int32)):
         fn = getattr(d, name, None)
         if fn is not None:
@@ -535,8 +540,15 @@ def linked_here():
 
 
 def rts_here():
-    """True if the connector has Kestrel's realtime simulation (0.12.0+); its tick is hidden otherwise."""
-    return _at_least((0, 12, 0))
+    """True if the connector has Kestrel's realtime simulation (0.13.0+); its ticks are hidden otherwise."""
+    return _at_least((0, 13, 0))
+
+
+def rts_late(opts):
+    """Seconds Realtime simulation can hold an event back: the longest frame, + freezes (0.25 s each; two in a row)."""
+    if not opts.get("rts"):
+        return 0.0
+    return (1 + opts["rts_tol"] / 200) / opts["rts_hz"] + (0.5 if opts["rts_hitch"] else 0.0)
 
 
 def _error(d, h=None):
@@ -1172,6 +1184,12 @@ class Kestrel:
         """song number (0 = none) and the frame its time 0 falls on; places keep the note limits of their first play."""
         self._call(self.dll.kb_song, float(origin), int(song) & 0xFFFFFFFF)
 
+    def set_rts(self, origin):
+        """Realtime simulation holds messages back from now on, the song's time 0 at frame origin; None = not now."""
+        fn = getattr(self.dll, "kb_rts", None)
+        if fn is not None:
+            self._call(fn, 0 if origin is None else int(origin), int(origin is not None))
+
     def set_lower(self, on):
         self._call(self.dll.kb_set_lower, int(on))
 
@@ -1278,6 +1296,7 @@ class KestrelOut:
 
     lead = LEAD
     own_ports = None  # port each own port plays on; None = as sent
+    _hold = 0  # frames Realtime simulation can hold a message back; 0 = off
     _pulled, _pulled_at, _stall_from = None, 0.0, None  # frames the device took; set by resync
 
     def __init__(self, synth, fonts, loaded=None, **kw):
@@ -1291,15 +1310,30 @@ class KestrelOut:
         self._offs = []  # note-offs pushed ahead; cancel() sends them again
         self._own = []  # pushed ahead; retime() takes them back and pushes again
         self.late = 0  # messages that came too late (frame already made)
+        self._hold = int(rts_late(kw) * RATE)  # frames Realtime simulation can hold a message back
         self.resync()
 
     def fresh(self):
         """Resets every channel for a new Play, clock lined up first (after sleep, messages went far ahead)."""
         from files.play_loaded import ALL_BACK, on_ports
         self.own_ports = None
+        self.rts_stop()
         self.resync()
         ms = on_ports(ALL_BACK, range(16))
         self.k.push([self.frame_at(time.perf_counter())] * len(ms), ms, [0] * len(ms))
+
+    def rts_start(self, when, sec, whole_blocks=False):
+        """A play begins: Realtime simulation's frames counted from the song's start, song second sec sounding at
+        perf_counter time when. The same till Stop, tempo changes too (another count would swap notes and their offs).
+        whole_blocks: on a block edge, as a loaded MIDI's feeder lays its notes."""
+        if self._hold:
+            f = self._f0 + (when - sec - self._t0) * RATE
+            self.k.set_rts(round(f / self.k.block) * self.k.block if whole_blocks else round(f))
+
+    def rts_stop(self):
+        """Messages sound when due again: Stop's note-offs, keys played by hand."""
+        if self._hold:
+            self.k.set_rts(None)
 
     def own_apart(self, used):
         """Puts own shapes on the ports the loaded MIDI (used) leaves free; none free = shared."""
@@ -1384,7 +1418,7 @@ class KestrelOut:
             fr, ms, ln = self._frames[:n], self._msgs[:n], self._lens[:n]
             del self._frames[:n], self._msgs[:n], self._lens[:n]
             if len(self._offs) > 4096:  # only the ones still ahead are needed
-                now = self.k.frame()
+                now = self.k.frame() - self._hold
                 self._offs = [o for o in self._offs if o[0] >= now]
             made = self.k.stats()["rendered"]
             self._own = [o for o in self._own if o[0] >= made] + list(zip(fr, ms, ln))
@@ -1415,7 +1449,8 @@ class KestrelOut:
     def cancel(self):
         """Forgets what was sent ahead; its note-offs sound now, so nothing rings."""
         with self._lock:
-            now = self.k.frame()  # once: a stats call per note-off made Stop slow
+            # once: a stats call per note-off made Stop slow. Ones held back are forgotten with the rest: sent again.
+            now = self.k.frame() - self._hold
             offs = [m for f, m in self._offs if f >= now]
             offs += [m for m in self._msgs if m & 0xF0 == 0x80 or (m & 0xF0 == 0x90 and not (m >> 16) & 0x7F)]
             self._frames, self._msgs, self._lens, self._offs, self._own = [], [], [], [], []

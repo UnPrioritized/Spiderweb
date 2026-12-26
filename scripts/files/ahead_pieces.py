@@ -28,7 +28,6 @@ import numpy as np
 from files import errors
 from files.midi_bytes import vlq as _vlq
 from files.playback import TimeMap
-from files.render_ahead import rts_late
 from files.synth import RATE
 
 class PieceMidi(bytearray):
@@ -874,7 +873,7 @@ def _card_one(song, engine, opts, fonts, card, f0, f1, cancel, progress, plain=F
         if engine == "kestrel":
             o.update(voices=opts["voices"], interpolation=opts["interpolation"], min_velocity=opts["min_velocity"])
             if opts.get("rts"):
-                o.update({k: opts[k] for k in ("rts_hz", "rts_tol", "rts_hitch", "rts_seed")}, rts_origin=f0 - skip)
+                o.update({k: opts[k] for k in ("rts", "rts_hz", "rts_tol", "rts_hitch", "rts_seed")}, rts_origin=f0 - skip)
         piece = kestrel.Piece(loaded, data, engine, skip, f1 - f0, **o)
         del data  # let go before the long wait: the connector has its own copy.
         try:
@@ -982,6 +981,7 @@ class Maker:
 
     def __init__(self, engine, opts, fonts, card="", synth=None):
         self.engine, self.opts, self.fonts, self.card, self.synth = engine, dict(opts), list(fonts), card, synth
+        from files.kestrel import rts_late
         self.late_s = rts_late(self.opts) if engine == "kestrel" else 0.0
         self.song = None
         self.span = (0, 0)  # frames with sound: first note .. the ring's end.

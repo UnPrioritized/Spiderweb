@@ -30,7 +30,7 @@ Merlin can't use more than one soundfont yet: with several in the list, Kestrel 
 
 ## Realtime simulation
 
-The tick under Engine (Kestrel only, off at first) makes the song sound as if a realtime player played it. Such a player sends its notes once per video frame, so every note waits for the next frame: fast runs turn into steps, dense bursts land together and very short notes are let go at once. Only the sound changes, never your notes or your export.
+The tick under Engine (Kestrel only, off at first) makes the song sound as if a realtime player played it. Such a player sends its notes once per video frame, so every note waits for the next frame: fast runs turn into steps, dense bursts land together and very short notes are let go at once. Only the sound changes, never your notes or your export. [page:kestrel|Kestrel (GPU) playback] has the same tick with its own values.
 
 • Frames a second (60 to start): fewer = rougher. At 60 a note can come about 17 ms late, at 240 about 4 ms. Pick 30, 60, 120 or 240, or type any whole number from 1 to 1000.
 

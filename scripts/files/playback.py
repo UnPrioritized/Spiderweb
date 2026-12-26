@@ -1193,7 +1193,10 @@ class Player:
         if stop.is_set():
             return
         # Kestrel: the line starts `lead` seconds ahead, so the first notes go early too
-        self._clock = (clock() + lead + self.head, self.map.sec(t0), self.map)
+        line = (clock() + lead + self.head, self.map.sec(t0), self.map)
+        if kestrel:  # before the clock is set: a loaded MIDI's feeder sends as soon as it is
+            out.handle.rts_start(line[0], line[1], whole_blocks=self.along)
+        self._clock = line
         ahead = lead or self.early  # read after the wait: a loaded MIDI's group is made before its gate opens
         held = self.held = {}
         sent = self.cc_sent = set()
@@ -1355,6 +1358,8 @@ class Player:
                 from files import errors
                 errors.note("playing", "no")
                 return
+            if getattr(self.out, "name", None) == KESTREL and self.out.handle:
+                self.out.handle.rts_stop()  # its note-offs below sound at once
             getattr(self.out, "cancel", lambda: None)()  # Kestrel: what was sent ahead is cancelled
             # note-offs for sounding notes, so the synth releases (a reset would cut it off); one per note on a key
             # a channel with very many notes gets one all-notes-off instead (also a release; one by one kept Stop
