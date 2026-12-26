@@ -214,6 +214,30 @@ impl Pending {
     }
 }
 
+/// Realtime simulation over one push: each message to the first video frame at or after its time, counted from the
+/// song's start.
+struct Hold<'a> {
+    player: &'a kestrel::rts::Player,
+    origin: i64,
+    /// (messages due from .0 to .1 all go out at .1: asked once a video frame, not once a message)
+    now: (i64, i64),
+}
+
+impl Hold<'_> {
+    /// The frame a message due at `frame` goes out at, and how long it waited.
+    fn back(&mut self, frame: u64) -> (u64, u32) {
+        let due = frame as i64 - self.origin;
+        if due < 0 {
+            return (frame, 0);
+        }
+        if !(self.now.0..=self.now.1).contains(&due) {
+            self.now = (due, self.player.deliver(due as u64) as i64);
+        }
+        let wait = (self.now.1 - due) as u32;
+        (frame + wait as u64, wait)
+    }
+}
+
 /// Measures (tests): nanoseconds summed in each step: 0 push copy, 1 push pairing, 2 push ranking, 3 render
 /// choosing + handing to Kestrel, 4 Kestrel's render_live; 5 pushes, 6 blocks.
 pub static PROFILE: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
@@ -226,6 +250,63 @@ fn profile_add(step: usize, since: Instant) -> Instant {
 
 /// `Pending::len` of a note whose end comes in a later push (or not a note-on).
 pub(crate) const LONG: u32 = u32::MAX;
+
+const NONE: u32 = u32::MAX;
+
+/// push's scratch: per channel + key the first and last note-on still waiting for its off (places in the push) and
+/// the push they are of, pushes so far, each note-on's next, the lengths found; and the rankers.
+struct Prep {
+    open: Vec<[u32; 3]>,
+    pushes: u32,
+    next: Vec<u32>,
+    lens: Vec<u32>,
+    rankers: Vec<rank::Ranker>,
+}
+
+impl Prep {
+    /// Each note-on's length from its note-off in the same push (first in, first out per channel + key; LONG = none).
+    /// Read from the caller's own lists: the batch's messages are 12x the memory.
+    fn pair(&mut self, frames: &[u64], msgs: &[u32]) {
+        let n = msgs.len();
+        // (a slot last used in an earlier push counts as empty: no pass to empty them after each push)
+        self.pushes = self.pushes.wrapping_add(1);
+        if self.pushes == 0 {
+            self.open.fill([NONE, NONE, 0]);
+            self.pushes = 1;
+        }
+        self.lens.clear();
+        self.lens.resize(n, LONG);
+        self.next.clear();
+        self.next.resize(n, NONE);
+        let slot = |m: u32| ((((m >> 24) & 0x0F) << 4 | (m & 0x0F)) * 128 + ((m >> 8) & 0x7F)) as usize;
+        for (i, &m) in msgs.iter().enumerate() {
+            let status = m & 0xF0;
+            if status != 0x90 && status != 0x80 {
+                continue;
+            }
+            let [first, last, push] = &mut self.open[slot(m)];
+            if *push != self.pushes {
+                (*first, *last, *push) = (NONE, NONE, self.pushes);
+            }
+            if status == 0x90 && (m >> 16) & 0x7F != 0 {
+                if *last == NONE {
+                    *first = i as u32;
+                } else {
+                    self.next[*last as usize] = i as u32;
+                }
+                *last = i as u32;
+            } else if *first != NONE {
+                let j = *first as usize;
+                *first = self.next[j];
+                if *first == NONE {
+                    *last = NONE;
+                }
+                self.lens[j] = (frames[i].saturating_sub(frames[j])).min(LONG as u64 - 1) as u32;
+            }
+        }
+        trim(&mut self.next, n);
+    }
+}
 
 struct Ring {
     blocks: VecDeque<Vec<f32>>,
@@ -288,8 +369,8 @@ struct Shared {
 
 pub struct Synth {
     shared: Arc<Shared>,
-    /// push's scratch: note-ons waiting for their off, per channel + key (indices into the batch), and the ranker
-    prep: Mutex<(Vec<VecDeque<u32>>, Vec<rank::Ranker>)>,
+    /// push's scratch: the pairing's lists and the rankers
+    prep: Mutex<Prep>,
     /// Realtime simulation's player, and the output frame of the song's second 0 while it holds messages back
     /// (`set_rts`; None = they sound when due).
     rts: Option<kestrel::rts::Player>,
@@ -603,7 +684,7 @@ impl Synth {
             })?;
         Ok(Synth {
             shared,
-            prep: Mutex::new((vec![VecDeque::new(); 256 * 128], rankers())),
+            prep: Mutex::new(Prep { open: vec![[NONE, NONE, 0]; 256 * 128], pushes: 0, next: Vec::new(), lens: Vec::new(), rankers: rankers() }),
             rts: None,
             rts_origin: Mutex::new(None),
             thread: Some(thread),
@@ -640,52 +721,36 @@ impl Synth {
         }
         let t = Instant::now();
         PROFILE[5].fetch_add(1, Ordering::Relaxed);
+        let (frames, msgs, tracks) = (&frames[..n], &msgs[..n], &tracks[..n]);
+        let mut prep = self.prep.lock().unwrap();
+        // note lengths given, or paired inside this push
+        let lens = match lens {
+            Some(l) => l,
+            None => {
+                prep.pair(frames, msgs);
+                &prep.lens[..]
+            }
+        };
+        let t = profile_add(1, t);
         let mut whole = self.shared.pool.lock().unwrap().pop().unwrap_or_default();
         whole.spans.clear();
         whole.pos = 0;
         whole.song = copies.is_some();
         let batch = &mut whole.msgs;
         batch.clear();
-        // note lengths given, or paired below inside this push (FIFO per channel + key)
-        match lens {
-            Some(l) => batch.extend((0..n).map(|i| Pending { len: l[i], ..Pending::new(frames[i], msgs[i], tracks[i]) })),
-            None => batch.extend((0..n).map(|i| Pending::new(frames[i], msgs[i], tracks[i]))),
-        }
-        if let Some(c) = copies {
-            for (p, &c) in batch.iter_mut().zip(c) {
-                p.copies = c.max(1);
-            }
-        }
-        self.hold_back(batch);
+        // (one pass: the batch is ~50 bytes a message, each more pass over it shows)
+        let mut hold = self.hold();
+        batch.extend((0..n).map(|i| {
+            let (frame, wait) = hold.as_mut().map_or((frames[i], 0), |h| h.back(frames[i]));
+            Pending { wait, len: lens[i], copies: copies.map_or(1, |c| c[i].max(1)), ..Pending::new(frame, msgs[i], tracks[i]) }
+        }));
         let t = profile_add(0, t);
+        trim(&mut prep.lens, n);
         // then each busy block's priority order: worked out here on the caller's thread, not the render thread's
         {
-            let mut prep = self.prep.lock().unwrap();
-            let (open, ranker) = &mut *prep;
-            for i in (0..n).take_while(|_| lens.is_none()) {
-                let m = batch[i].msg;
-                let status = m & 0xF0;
-                if status != 0x90 && status != 0x80 {
-                    continue;
-                }
-                let slot = ((((m >> 24) & 0x0F) << 4 | (m & 0x0F)) * 128 + ((m >> 8) & 0x7F)) as usize;
-                if status == 0x90 && (m >> 16) & 0x7F != 0 {
-                    open[slot].push_back(i as u32);
-                } else if let Some(j) = open[slot].pop_front() {
-                    let j = j as usize;
-                    batch[j].len = (batch[i].due().saturating_sub(batch[j].due())).min(LONG as u64 - 1) as u32;
-                }
-            }
-            for i in (0..n).take_while(|_| lens.is_none()) {
-                let m = batch[i].msg;
-                if m & 0xF0 == 0x90 {
-                    let slot = ((((m >> 24) & 0x0F) << 4 | (m & 0x0F)) * 128 + ((m >> 8) & 0x7F)) as usize;
-                    open[slot].clear();
-                }
-            }
+            let ranker = &mut prep.rankers;
             // only blocks that may go over the allowance are worth ranking (it may halve before they play; and
             // past RANK_ALWAYS note-ons a block is ranked anyway: a cut must not find a wall unranked)
-            let t = profile_add(1, t);
             let allow = self.shared.allow_now.load(Ordering::Relaxed) as usize;
             let over = (allow / 2).min(rank::RANK_ALWAYS);
             let bf = self.block_frames as u64;
@@ -724,22 +789,10 @@ impl Synth {
         self.shared.inbox.lock().unwrap().batches.push_back(whole);
     }
 
-    /// Realtime simulation: each message to the first video frame at or after its time, counted from the song's start.
-    fn hold_back(&self, batch: &mut [Pending]) {
-        let (Some(player), Some(origin)) = (&self.rts, *self.rts_origin.lock().unwrap()) else { return };
-        // (messages due from .0 to .1 all go out at .1: asked once a video frame, not once a message)
-        let mut now = (1i64, 0i64);
-        for p in batch {
-            let due = p.frame as i64 - origin;
-            if due < 0 {
-                continue;
-            }
-            if !(now.0..=now.1).contains(&due) {
-                now = (due, player.deliver(due as u64) as i64);
-            }
-            p.wait = (now.1 - due) as u32;
-            p.frame += p.wait as u64;
-        }
+    /// Realtime simulation holding this push's messages back, or None (they sound when due).
+    fn hold(&self) -> Option<Hold<'_>> {
+        let origin = (*self.rts_origin.lock().unwrap())?;
+        Some(Hold { player: self.rts.as_ref()?, origin, now: (1, 0) })
     }
 
     /// Realtime simulation from now on, the song's second 0 at output frame `origin`; None = messages sound when due.
@@ -914,6 +967,9 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
     let mut budget = Budget::new(max_voices);
     let mut cap = max_voices;
     let mut taken: Vec<Pending> = Vec::new();
+    // (the general way's scratch: two batches' messages put together, each message's place in its batch's order)
+    let mut joined: Vec<Pending> = Vec::new();
+    let mut keys: Vec<u64> = Vec::new();
     // (a block's kept messages when its few others are chosen apart: frame, message, loudness factor)
     let mut kept_a: Vec<(u64, u32, f32)> = Vec::new();
     let mut kept_b: Vec<(u64, u32, f32)> = Vec::new();
@@ -1085,7 +1141,9 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
         } else {
             // every batch's messages due in this block, each read from where it is; several batches = put together
             // by frame, each one's own order kept (sorted by its running highest frame: as Kestrel plays a batch)
-            let mut keys: Vec<u64> = Vec::new();
+            keys.clear();
+            // (where each batch's part of `taken` ends)
+            let mut parts: Vec<usize> = Vec::new();
             for (i, batch) in future.iter_mut().enumerate() {
                 let mut k = if i == 0 { at } else { batch.pos };
                 let mut high = 0u64;
@@ -1102,8 +1160,26 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
                 } else {
                     batch.pos = k;
                 }
+                if parts.last() != Some(&taken.len()) {
+                    parts.push(taken.len());
+                }
             }
-            if others {
+            if others && parts.len() == 2 {
+                // two batches (a Realtime simulation burst over two pushes, ~130,000 messages): put together in one go
+                let mid = parts[0];
+                let (mut a, mut b) = (0, mid);
+                joined.clear();
+                while a < mid || b < taken.len() {
+                    if b >= taken.len() || (a < mid && keys[a] <= keys[b]) {
+                        joined.push(taken[a]);
+                        a += 1;
+                    } else {
+                        joined.push(taken[b]);
+                        b += 1;
+                    }
+                }
+                std::mem::swap(&mut taken, &mut joined);
+            } else if others {
                 let mut order: Vec<usize> = (0..taken.len()).collect();
                 order.sort_by_key(|&i| keys[i]);
                 taken = order.iter().map(|&i| taken[i]).collect();
@@ -1123,9 +1199,15 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
             taken.clear();
             d
         };
-        trim(&mut taken, n_msgs);
-        trim(&mut kept_a, n_msgs);
-        trim(&mut kept_b, n_msgs);
+        // (not at an empty block between busy ones: Realtime simulation's bursts leave every third one empty, and
+        // the lists were made again for each burst)
+        if n_msgs > 0 || future.is_empty() {
+            trim(&mut taken, n_msgs);
+            trim(&mut joined, n_msgs);
+            trim(&mut keys, n_msgs);
+            trim(&mut kept_a, n_msgs);
+            trim(&mut kept_b, n_msgs);
+        }
         if future.is_empty() && n_msgs == 0 {
             // (nothing queued: a dense part's big batches aren't kept for a push that may never come)
             s.pool.lock().unwrap().retain(|p| p.msgs.capacity() <= 4 * POOL_SMALL);

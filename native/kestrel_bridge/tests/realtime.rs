@@ -289,6 +289,8 @@ fn realtime() {
             limiter_ceiling_db: ceiling,
             // KB_LIMITER=0: no limiter (what the notes themselves add up to)
             limiter: env("KB_LIMITER", 1.0) as u32,
+            // KB_RTS=N: Realtime simulation at N frames a second
+            rts_hz: env("KB_RTS", 0.0),
             ..Default::default()
         };
         let block = opts.block_frames as u64;
@@ -302,6 +304,9 @@ fn realtime() {
         }
         synth.wait_ready(opts.ahead_blocks as usize);
         let start = synth.stats().rendered;
+        if opts.rts_hz > 0.0 {
+            synth.set_rts(Some(start as i64));
+        }
         // pulls of 480 frames (10 ms, like a sound device) at real time; events pushed one block ahead of the pull
         let pull = 480usize;
         let mut buf = vec![0.0f32; pull * 2];
@@ -424,7 +429,11 @@ fn realtime() {
             let p: Vec<f64> = kestrel_bridge::PROFILE.iter().map(|a| a.swap(0, std::sync::atomic::Ordering::Relaxed) as f64).collect();
             let (pushes, blocks) = (p[5].max(1.0), p[6].max(1.0));
             eprintln!("   per push ({pushes}): copy {:.2} ms, pairing {:.2}, ranking {:.2} | per block ({blocks}): choose + hand {:.2} ms, Kestrel render {:.2}",
-                p[0] / pushes / 1e6, p[1] / pushes / 1e6, p[2] / pushes / 1e6, p[3] / blocks / 1e6, p[4] / blocks / 1e6);        }
+                p[0] / pushes / 1e6, p[1] / pushes / 1e6, p[2] / pushes / 1e6, p[3] / blocks / 1e6, p[4] / blocks / 1e6);
+            // (a block's connector time: the pushes' share + choosing; Kestrel's own beside it)
+            eprintln!("   CONNECTOR {:.1} us a block (push {:.1} + choose {:.1}), KESTREL {:.1} us a block",
+                (p[0] + p[1] + p[2] + p[3]) / blocks / 1e3, (p[0] + p[1] + p[2]) / blocks / 1e3, p[3] / blocks / 1e3, p[4] / blocks / 1e3);
+        }
         eprintln!("   fast blocks {}, note-ons carrying merged copies {} (factor mean {:.2}, most {:.1})", st.fast_blocks,
             st.merged, st.merge_mean, st.merge_max);
         assert_eq!(st.failed, 0, "{:?}", synth.error());

@@ -18,11 +18,34 @@ use crate::Pending;
 pub struct Level {
     vol: [u8; 256],
     expr: [u8; 256],
+    /// Each channel's factor, worked out when a controller changes it (three divisions a note-on were ~0.1 ms of a
+    /// dense block).
+    gain: [f64; 256],
+}
+
+/// Each velocity's amplitude, (vel / 127)^2: looked up, not divided, for every note-on of a dense block.
+fn vel_amps() -> &'static [f64; 128] {
+    static AMP: std::sync::OnceLock<[f64; 128]> = std::sync::OnceLock::new();
+    AMP.get_or_init(|| {
+        std::array::from_fn(|v| {
+            let v = v as f64 / 127.0;
+            v * v
+        })
+    })
 }
 
 impl Level {
     fn new() -> Self {
-        Level { vol: [100; 256], expr: [127; 256] }
+        let mut level = Level { vol: [100; 256], expr: [127; 256], gain: [0.0; 256] };
+        for c in 0..256 {
+            level.set_gain(c);
+        }
+        level
+    }
+
+    fn set_gain(&mut self, c: usize) {
+        let (v, e) = (self.vol[c] as f64 / 127.0, self.expr[c] as f64 / 127.0);
+        self.gain[c] = v * v * e * e;
     }
 
     fn ch(msg: u32) -> usize {
@@ -39,15 +62,14 @@ impl Level {
                 // (Reset All Controllers: expression back; volume stays, as in GM)
                 self.expr[Self::ch(msg)] = 127;
             }
-            _ => {}
+            _ => return,
         }
+        self.set_gain(Self::ch(msg));
     }
 
     /// Amplitude factor of the message's channel.
     pub fn gain(&self, msg: u32) -> f64 {
-        let c = Self::ch(msg);
-        let (v, e) = (self.vol[c] as f64 / 127.0, self.expr[c] as f64 / 127.0);
-        v * v * e * e
+        self.gain[Self::ch(msg)]
     }
 }
 
@@ -62,6 +84,68 @@ fn merged_scale(a: f64, copies: u32, coh: f64, pow: f64, no_merge: bool) -> f32 
         copies as f32
     } else {
         (((own + coh).powi(2) + pow).sqrt() / a) as f32
+    }
+}
+
+/// Each (frame, key)'s note that rank.rs puts in tier 3: the longest, then the loudest (the earlier of two alike).
+/// A table by frame when the block's frames are close together (they nearly always are: the hash map alone took
+/// ~2 ms of a 130,000-message block where Realtime simulation's bursts straddle two pushes), else a map.
+#[derive(Default)]
+struct Reps {
+    table: Vec<u32>,
+    map: std::collections::HashMap<(u64, usize), usize>,
+    /// The block's lowest frame, or None = by the map.
+    base: Option<u64>,
+}
+
+/// Frames a block may span for `Reps`' table (x 128 keys x 4 bytes = 2 MB).
+const REPS_SPAN: u64 = 4096;
+
+impl Reps {
+    fn make(&mut self, block: &[Pending], ons: &[usize]) {
+        let rank = |i: usize| (block[i].len, (block[i].msg >> 16) & 0x7F);
+        let key = |i: usize| ((block[i].msg >> 8) & 0x7F) as usize;
+        let low = ons.iter().map(|&i| block[i].frame).min().unwrap_or(0);
+        let high = ons.iter().map(|&i| block[i].frame).max().unwrap_or(0);
+        self.base = (high - low < REPS_SPAN).then_some(low);
+        self.map.clear();
+        if self.base.is_some() && self.table.is_empty() {
+            self.table = vec![u32::MAX; REPS_SPAN as usize * 128];
+        }
+        for &i in ons {
+            match self.base {
+                Some(low) => {
+                    let b = &mut self.table[(block[i].frame - low) as usize * 128 + key(i)];
+                    if *b == u32::MAX || rank(i) > rank(*b as usize) {
+                        *b = i as u32;
+                    }
+                }
+                None => {
+                    let b = self.map.entry((block[i].frame, key(i))).or_insert(i);
+                    if rank(i) > rank(*b) {
+                        *b = i;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The note of `i`'s frame and key.
+    fn of(&self, block: &[Pending], i: usize) -> usize {
+        let key = ((block[i].msg >> 8) & 0x7F) as usize;
+        match self.base {
+            Some(low) => self.table[(block[i].frame - low) as usize * 128 + key] as usize,
+            None => self.map[&(block[i].frame, key)],
+        }
+    }
+
+    /// The table's used places emptied again.
+    fn clear(&mut self, block: &[Pending], ons: &[usize]) {
+        if let Some(low) = self.base {
+            for &i in ons {
+                self.table[(block[i].frame - low) as usize * 128 + ((block[i].msg >> 8) & 0x7F) as usize] = u32::MAX;
+            }
+        }
     }
 }
 
@@ -161,6 +245,9 @@ pub struct Budget {
     t1: Vec<usize>,
     t2: Vec<usize>,
     t3: Vec<usize>,
+    t4: Vec<usize>,
+    /// (`tiers`: each frame + key's note, made once a block)
+    reps: Reps,
     per_track: Vec<u32>,
     tracks: Vec<u16>,
     by_track: Vec<usize>,
@@ -212,6 +299,8 @@ impl Budget {
             t1: Vec::new(),
             t2: Vec::new(),
             t3: Vec::new(),
+            t4: Vec::new(),
+            reps: Reps::default(),
             per_track: vec![0; 1 << 16],
             tracks: Vec::new(),
             by_track: Vec::new(),
@@ -371,10 +460,8 @@ impl Budget {
     /// ONE pass over the messages (a Shinki block is ~15 MB of them): what stays is listed on the way, each kept
     /// note-on with its channel's level then, and handed out after, once the copies' loudness is all summed.
     fn filter_ranked(&mut self, block: &[Pending], n: usize, allow: usize, push: &mut impl FnMut(&Pending, f32)) -> u64 {
-        let amp = |p: &Pending| {
-            let v = ((p.msg >> 16) & 0x7F) as f64 / 127.0;
-            v * v
-        };
+        let amps = vel_amps();
+        let amp = |p: &Pending| amps[((p.msg >> 16) & 0x7F) as usize];
         self.coh.clear();
         self.coh.resize(allow, 0.0);
         self.pow.clear();
@@ -470,26 +557,26 @@ impl Budget {
             if *b == usize::MAX || rank(i) > rank(*b) {
                 *b = i;
             }
-        }
-        for &i in &self.ons {
             let b = &mut self.by_slot[slot(i)];
             if *b == usize::MAX || rank(i) > rank(*b) {
                 *b = i;
             }
         }
         // (3. one of each key at each frame: rank.rs "TIER 3 KEEPS THE RHYTHM")
-        let by_frame = Self::frame_reps(block, &self.ons);
+        let mut by_frame = std::mem::take(&mut self.reps);
+        by_frame.make(block, &self.ons);
         let (mut t1, mut t2, mut t3) = (std::mem::take(&mut self.t1), std::mem::take(&mut self.t2), std::mem::take(&mut self.t3));
-        let mut t4 = Vec::new();
+        let mut t4 = std::mem::take(&mut self.t4);
         t1.clear();
         t2.clear();
         t3.clear();
+        t4.clear();
         for &i in &self.ons {
             if by_key[key(i)] == i {
                 t1.push(i);
             } else if self.by_slot[slot(i)] == i {
                 t2.push(i);
-            } else if by_frame[&(block[i].frame, key(i))] == i {
+            } else if by_frame.of(block, i) == i {
                 t3.push(i);
             } else {
                 t4.push(i);
@@ -507,21 +594,10 @@ impl Budget {
                 left = 0;
             }
         }
-        (self.t1, self.t2, self.t3) = (t1, t2, t3);
-        self.merge_loudness(block);
-    }
-
-    /// Each (frame, key)'s note that rank.rs puts in tier 3: the longest, then the loudest.
-    fn frame_reps(block: &[Pending], ons: &[usize]) -> std::collections::HashMap<(u64, usize), usize> {
-        let rank = |i: usize| (block[i].len, (block[i].msg >> 16) & 0x7F);
-        let mut reps = std::collections::HashMap::new();
-        for &i in ons {
-            let b = reps.entry((block[i].frame, ((block[i].msg >> 8) & 0x7F) as usize)).or_insert(i);
-            if rank(i) > rank(*b) {
-                *b = i;
-            }
-        }
-        reps
+        (self.t1, self.t2, self.t3, self.t4) = (t1, t2, t3, t4);
+        self.merge_loudness(block, &by_frame);
+        by_frame.clear(block, &self.ons);
+        self.reps = by_frame;
     }
 
     /// MERGED, NOT JUST DROPPED (user 2026-10-27): each dropped copy's loudness goes to a kept note of its key
@@ -529,17 +605,14 @@ impl Budget {
     /// times stays louder than its neighbours, as in a full render. Kestrel's velocity curve at full tracking:
     /// amplitude = (vel / 127)^2 (bank.rs velocity_atten_cb). Copies on the same frame add as amplitudes (the
     /// same sound starting together), on other frames as powers.
-    fn merge_loudness(&mut self, block: &[Pending]) {
+    fn merge_loudness(&mut self, block: &[Pending], by_frame: &Reps) {
         // (channel levels as of the block's start: this way is for blocks split over pushes, rare)
         let level = self.level;
-        let amp = |i: usize| {
-            let v = ((block[i].msg >> 16) & 0x7F) as f64 / 127.0;
-            v * v * level.gain(block[i].msg)
-        };
+        let amps = vel_amps();
+        let amp = |i: usize| amps[((block[i].msg >> 16) & 0x7F) as usize] * level.gain(block[i].msg);
         let key = |i: usize| ((block[i].msg >> 8) & 0x7F) as usize;
         // (its frame's note of the key if kept, else the longest kept note of the key takes the loudness)
         let rank = |i: usize| (block[i].len, (block[i].msg >> 16) & 0x7F);
-        let by_frame = Self::frame_reps(block, &self.ons);
         let mut by_key = [usize::MAX; 128];
         for &i in &self.ons {
             if self.keep[i] {
@@ -559,7 +632,7 @@ impl Budget {
             if self.keep[i] {
                 continue;
             }
-            let s = by_frame[&(block[i].frame, key(i))];
+            let s = by_frame.of(block, i);
             let t = if self.keep[s] { s } else { by_key[key(i)] };
             if t == usize::MAX {
                 continue;
