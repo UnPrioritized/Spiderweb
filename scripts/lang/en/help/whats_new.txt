@@ -60,7 +60,7 @@ What's new:
 
 • Text tool: the caret, Delete, Ctrl+arrows and double-click no longer split accented letters or emoji made of several parts (skin tones, families).
 
-• Note making: fixed an error at every edit with more than 512 sliced shapes, a custom shape with area colours and a one-point line making no notes, a negative Grow making text letters bigger, and a Glissando past the top key. Fill with many open lines or thousands of interlocking teeth, Multi channel with thousands of sliced pieces, Fold tracks, Even steps and cutting a looping line are much faster.
+• Note making: fixed an error at every edit with more than 512 sliced shapes, a custom shape with area colours and a one-point line making no notes, a negative Grow making text letters bigger, and a Glissando past the top key. Fill with many open lines or thousands of interlocking teeth, Multi channel with thousands of sliced pieces, Fold tracks, Even steps and cutting a looping line are much faster. Coloured areas squeezed very small (like in the middle of a strong negative Bulge) no longer lose their notes.
 
 • Playback: Built-in BASSMIDI now plays pasted instrument changes and channel pressure. An unplugged MIDI device stops playback with a message and opens again at the next Play. Your own notes after a loaded MIDI's end no longer cut out every few seconds, and Stop no longer freezes on a hanging device or huge stacks past channel 16. Rendered ahead no longer stops by itself when its engine is switched while playing, and adding the first CC line while playing no longer cuts notes on track 16 and later.
 

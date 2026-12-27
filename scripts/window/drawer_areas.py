@@ -12,7 +12,7 @@ from files.lang import tr
 from files.speed import Photo
 from notes.areas import ALL_COLOURS, most_colours
 from notes.custom import (DRAWN_FRAME, area_paint, areas_filled, colour_of, filled_spots, open_paths, role_of,
-                          shape_areas)
+                          shape_areas, spot_labels)
 from roll.roll_shared import SLOT_COLORS
 from window import look
 
@@ -180,8 +180,8 @@ class DrawerAreas:
         picks = {k: s for k, s in picks.items() if paint[k] != (-1 if colour is None else colour)}
         if not picks:
             return False
-        labs = amap.at([a[0] for a in self.areas], [a[1] for a in self.areas]).tolist() if self.areas else []
-        keep = [a for a, k in zip(self.areas, labs) if k not in picks]
+        labs = zip(*spot_labels(self.areas, amap)) if self.areas else ()
+        keep = [a for a, both in zip(self.areas, labs) if not any(k in picks for k in both)]
         new = keep + ([[round(u, 5), round(v, 5), colour] for u, v in picks.values()] if colour is not None else [])
         if undo:
             self.push_undo()

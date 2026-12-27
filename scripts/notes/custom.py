@@ -2431,14 +2431,26 @@ def area_spans(sh, ppq):
     return got
 
 
+def spot_labels(areas, amap):
+    """Each hand-coloured spot's area number twice: (by the map's cells, exact on the lines). They differ where lines
+    are so close that the cells cut one area into scraps."""
+    u, v = np.asarray([a[:2] for a in areas], float).reshape(-1, 2).T
+    return amap.at(u, v).tolist(), amap.fine_at(u, v).tolist()
+
+
 def area_paint(sh, amap):
     """Colour per area as given by hand (-1: as normal, 0: empty, k: colour k); the last one is for walls. The outside
     area never gets one."""
     paint = np.full(amap.count + 1, -1, np.int64)
-    seeds = np.asarray([a[:2] for a in sh["areas"]], float).reshape(-1, 2)
+    if not sh["areas"]:
+        return paint
     out = amap.outside()
-    for lab, a in zip(amap.at(seeds[:, 0], seeds[:, 1]).tolist(), sh["areas"]):
+    cells, exact = spot_labels(sh["areas"], amap)
+    for lab, a in zip(cells, sh["areas"]):
         if lab >= 0 and lab != out:
+            paint[lab] = a[2]
+    for lab, a in zip(exact, sh["areas"]):  # an area known by another scrap than its spot's: had no colour, no notes
+        if lab >= 0 and lab != out and paint[lab] < 0:
             paint[lab] = a[2]
     return paint
 
