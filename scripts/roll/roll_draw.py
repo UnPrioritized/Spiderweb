@@ -770,6 +770,7 @@ class RollDrawing:
         if (self.draft and self._draft_made and self._draft_made[1] is not None
                 and self._draft_made[0] == (shape_key(self.draft), app.ppq, app.keys)):
             app._notes_cache[self._draft_made[0]] = self._draft_made[1]
+            app._key_took[self._draft_made[0]] = self._draft_time
         self._draft_made = None
 
     @stale_ok  # stale_ok: redraw on the notes on screen while others are made in the background (notes_wait.py).

@@ -2424,6 +2424,9 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
             self._make_time = time.perf_counter() - started  # late_ok reads it: set on every make
             if self._notes_worked != worked:
                 self._notes_time = self._make_time
+        # Remembered notes: never more than these shapes need (a closed or deleted heavy one's time stayed).
+        took = self._shape_took
+        self._notes_time = min(self._notes_time, self._make_time + sum(took.get(id(sh), 0.0) for sh in self.shapes))
         if self.fit_into(made):  # more colours on a laid shape: lay again
             if any("into_ch" in sh for sh in self.shapes):  # undo / redo give the same tracks
                 tidy_tracks(self)
