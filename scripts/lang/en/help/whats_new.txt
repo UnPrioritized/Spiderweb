@@ -78,6 +78,8 @@ What's new:
 
 • If one of Spiderweb's fast parts fails, a message now says so once per start: work gets slower until you start Spiderweb again, your notes aren't affected, and the details are in the error log.
 
+• New, Open and Load MIDI now free the memory of the project you had open: after a heavy project, hundreds of MB could stay in use.
+
 • Fixed: after closing a heavy project or deleting a heavy shape, the notes of newly drawn shapes disappeared for a moment when you let go.
 
 • Fixed: an error in the Change visual time signature window with notes squeezed to 1 tick, and a rare crash while dragging files onto the window.

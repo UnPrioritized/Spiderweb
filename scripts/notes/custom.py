@@ -3849,6 +3849,15 @@ def pack_notes(rows):
     return TRACKS + base64.b64encode(zlib.compress(a.astype("<i4").tobytes(), 1)).decode("ascii")
 
 
+def forget_strokes(texts):
+    """engine.forget_shapes' part for strokes and unpacked notes."""
+    _POINTS.clear()
+    _JSON.clear()
+    _held[:] = [0, 0]
+    for text in [t for t in list(_unpacked) if t not in texts]:
+        _unpacked.pop(text, None)
+
+
 def unpack_notes(text):
     """pack_notes' text -> (start, end, row, velocity, track) int64 rows."""
     got = _unpacked.get(text)

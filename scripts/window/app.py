@@ -3669,7 +3669,6 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.roll.drop_lasso()  # a waiting lasso would cut the new one
         self.stop_play()
         self.undo_stack.clear()  # nothing of the old project comes back (like Open)
-        self.forget_pool()
         self.roll.warp_drop_pick()
         self.redo_stack.clear()
         self._redo_kept = self._trimmed = None
@@ -3678,6 +3677,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         if hasattr(self, "track_list"):  # its mutes and picks belong to the old song
             self.track_list.forget()
         self.shapes.clear()
+        self.forget_pool()
         self.project_file = None
         self.save_name = None
         self.written_files.clear()  # another project: exporting over the old MIDI asks again

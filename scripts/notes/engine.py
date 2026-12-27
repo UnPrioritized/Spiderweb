@@ -58,7 +58,7 @@ from notes.sustain import auto_gap, clean_sustain, cut_by, held, is_sustained, s
 from notes.bezier import anchor_count, sample
 from notes.paths import SNAP_ENDS, dedupe, dot_segment_notes, path_notes, rows_up_to, snap_steps
 from notes.pattern import FORMULA_KINDS, clean_pattern, clean_shape_formula, formed_paths
-from notes.custom import ROUND, block_shift, strokes_json, even_on, frame_upright, notes_resampled, pack_notes, unpack_notes
+from notes.custom import ROUND, block_shift, strokes_json, even_on, forget_strokes, frame_upright, notes_resampled, pack_notes, unpack_notes
 from notes.picture import clean_picture, turned_notes
 from notes.polygon import clean_polygon, polygon_strokes
 from notes.mask import clean_mask, is_mask
@@ -1421,6 +1421,15 @@ def _read_at_shown(sh, rows, n, ppq):
 PASTE_KEPT_MOST = 4  # pasted texts whose repeat check / own-overlap fix are kept (_PASTE_KEPT)
 PASTE_KEPT_LEAST = 100_000  # fewer notes: done each time, it's quick
 _PASTE_KEPT = {}  # packed notes text -> {"stats", "keep", way: fixed notes, or True: none}
+
+
+def forget_shapes(texts):
+    """Another project: drops what's remembered of its shapes, except pasted notes with these packed texts."""
+    _KEPT.clear()
+    _paths.clear()
+    for text in [t for t in list(_PASTE_KEPT) if t not in texts]:
+        _PASTE_KEPT.pop(text, None)
+    forget_strokes(texts)
 
 
 def paste_moved(sh, ppq, keys):

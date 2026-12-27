@@ -12,7 +12,7 @@ from files.own_tracks import clean_file_gone, clean_file_order, clean_file_props
 from notes import loaded_map
 from window import rebar_edit
 from notes.loaded import extract_groups
-from notes.engine import BIG_MARK, BIG_TEXT, with_big
+from notes.engine import BIG_MARK, BIG_TEXT, forget_shapes, with_big
 from notes.merge import merge_parts
 from notes.text import Strokes, strokes_token
 from notes.tempo import TempoSnap, changed as tempo_edited, snap_line, tempo_snap
@@ -255,8 +255,15 @@ class HistoryPanel:
             self.put_back_kept(aside)
 
     def forget_pool(self):
-        """Open / New: drop the shape strings kept for sharing."""
+        """Open / New, once the new shapes are in: drop the closed project's shape strings and remembered notes."""
         _POOL.clear()
+        for kept in (self._notes_cache, self._notes_used, self._notes_deps, self._notes_top, self._key_took,
+                     self._shape_took, self._bent_timed):
+            kept.clear()
+        self._rebar_seen = None
+        if hasattr(self, "roll"):
+            self.roll._making = self.roll._long = None
+        forget_shapes({sh.get("notes") for sh in self.shapes})
 
     def kept_aside(self):
         """What the newest step set aside, for put_back_kept: redo steps, cut oldest steps, moved save marks."""
