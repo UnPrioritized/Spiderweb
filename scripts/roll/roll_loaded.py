@@ -44,6 +44,9 @@ TIMED_LEAST = 4 << 20  # smaller pictures don't time the rate: fixed costs would
 SMALL_TRACK = 1 << 20  # tracks this small are read in one compiled call (read_small)
 SMALL_BATCH = 4 << 20  # bytes per read_small call at most; stops are checked between calls
 
+PART_BYTES = 1 << 20  # a track holding this much in view is painted only where pixels are open
+LEFT_BYTES = 4 << 20  # Left counts again after this much was read
+
 SHOWN_POLL_MS = 200
 
 
@@ -350,7 +353,8 @@ class LoadedNotes:
         if rest:  # slow: this view first, so it's exact soonest
             parts.insert(0, (bx, W))
         chain = LS.chain_of(self.app)
-        go = lambda: self._start_exact(ExactJob(lm, style, ax, parts, order, faint, chain))
+        have = tuple(e for e in getattr(self, "_loaded_exact", ()) if e.style == style and e.ax == ax)
+        go = lambda: self._start_exact(ExactJob(lm, style, ax, parts, order, faint, chain, have))
         if rest:
             self._loaded_timer = self.after(REST_MS, go)
         else:
@@ -893,11 +897,13 @@ def loaded_pixels(img, x0, y0, tab, marks, c0, c1, kb, row0, row1, rgb):
 
 
 class ExactJob:
-    """Exact pictures made on a thread; parts = [(bx, W)], finished ones go to .made."""
+    """Exact pictures made on a thread; parts = [(bx, W)], finished ones go to .made. have = pictures already made:
+    what they hold isn't read again."""
 
-    def __init__(self, lm, style, ax, parts, order, faint, chain=None):
+    def __init__(self, lm, style, ax, parts, order, faint, chain=None, have=()):
         self.lm, self.style, self.ax, self.parts, self.order, self.faint = lm, style, ax, parts, order, faint
         self.chain = chain  # moved file ticks, see loaded_view
+        self.have = have
         self.stop = False
         self.done = False
         self.made = []
@@ -911,17 +917,50 @@ class ExactJob:
     def run(self):
         try:
             for bx, W in self.parts:
-                began, took = time.perf_counter(), [0]
-                tab, marks = exact_tab(self.lm, self.ax, bx, W, 0, self.lm.keys, stop=lambda: self.stop,
-                                       tracks=self.order, faint=self.faint, took=took, loud=self.style[-1],
-                                       only=style_only(self.style), chain=self.chain)
-                if tab is None or self.stop:
+                e = self.make(bx, W)
+                if e is None or self.stop:
                     break
-                learn_rate(self.lm, took[0], time.perf_counter() - began)
-                self.made.append(Exact(self.style, self.ax, bx, W, tab, marks))
+                self.made.append(e)
         except Exception:  # a changed or gone file: the overview stays
             write_log_now()
         self.done = True
+
+    def unsure(self, bx, W):
+        """Whether a track on several channels sounds on past this picture's right edge: which of its notes on one key
+        ends first (= on top) isn't known there, so the picture can't be gone on from."""
+        # shortcut: such songs read whole pictures at a page turn, read on to those notes' ends if one gets slow
+        t1 = LV.span(self.chain, self.ax, bx, W)[1]
+        ts = self.lm.tracks
+        return any(t.notes and t.first <= t1 < t.end and np.count_nonzero(t.chn) > 1
+                   for t in (ts if self.order is None else (ts[n] for n in self.order)))
+
+    def make(self, bx, W):
+        """The picture of W columns at bx, joined from .have's fullest one + the missing sides; None = stopped."""
+        best, a, b = None, 0, 0  # columns a..b come from best
+        for e in self.have:
+            d = bx - e.bx
+            r = round(d)
+            lo, hi = max(0, r), min(W, r + e.W)
+            if (abs(d - r) < 1e-6 and hi - lo > b - a and not self.unsure(e.bx, e.W)
+                    and not (lo and self.unsure(bx, lo))):
+                best, a, b = e, lo, hi
+        got = []
+        for x0, x1 in ((0, a), (b, W)):
+            if x1 <= x0:
+                continue
+            began, took = time.perf_counter(), [0]
+            part = exact_tab(self.lm, self.ax, bx - x0, x1 - x0, 0, self.lm.keys, stop=lambda: self.stop,
+                             tracks=self.order, faint=self.faint, took=took, loud=self.style[-1],
+                             only=style_only(self.style), chain=self.chain)
+            if part[0] is None:
+                return None
+            learn_rate(self.lm, took[0], time.perf_counter() - began)
+            got.append((x0, part))
+        if best is not None:
+            r = round(bx - best.bx)
+            got.append((a, (best.tab[:, a - r:b - r], best.marks[:, a - r:b - r])))
+        got = [p for _, p in sorted(got, key=lambda g: g[0])]
+        return Exact(self.style, self.ax, bx, W, *(np.concatenate(p, axis=1) for p in zip(*got)))
 
 
 def merge_loud(tab, marks, ttab, tmarks, tnx, tfilled, ghost):
@@ -959,6 +998,7 @@ def exact_tab(lm, ax, bx, W, k_lo, nk, stop=lambda: False, tracks=None, faint=()
         return None, None
     covered = []  # fully painted tracks: only marks left, read in read_covered
     rd = TrackReader(lm, ax, bx, W, k_lo, t0, t1, faint, only, bd)
+    left = Left(lambda: tab < 0, rd)
     run = []  # small tracks waiting to be read together
     try:
         for n in order:
@@ -974,9 +1014,16 @@ def exact_tab(lm, ax, bx, W, k_lo, nk, stop=lambda: False, tracks=None, faint=()
                 if not read_small(rd, run, tab, nx, filled, marks, stop, covered):
                     return None, None
                 run = []
-            if fast and (filled[max(t.klo, k_lo) - k_lo:min(t.khi, k_lo + nk - 1) - k_lo + 1] >= W).all():
-                covered.append(n)
-                continue
+            full = fast and (filled[max(t.klo, k_lo) - k_lo:min(t.khi, k_lo + nk - 1) - k_lo + 1] >= W).all()
+            if full or fast and rd.bytes_in(t) >= PART_BYTES:
+                spans = [] if full else left.spans(t, rd.took)
+                # one channel: painted only round its open pixels, its shades come with the covered tracks (channels
+                # sharing a key: the note ending first is on top, so all of them are read)
+                if not spans or np.count_nonzero(t.chn) == 1:
+                    if spans and not rd.read_spans(n, spans, tab, nx, filled, marks):
+                        return None, None
+                    covered.append(n)
+                    continue
             if not rd.read(n, tab, nx, filled, marks):
                 return None, None
         if run and not read_small(rd, run, tab, nx, filled, marks, stop, covered):
@@ -1062,29 +1109,82 @@ def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chai
     return tab, marks
 
 
+class Left:
+    """Pixels of a table still open (get() -> bool table), counted along each row. Pixels only ever close, so counts taken
+    a while ago are safe: at worst a track is read for nothing."""
+
+    def __init__(self, get, rd):
+        self.get, self.rd, self.sums, self.at = get, rd, None, 0
+
+    def spans(self, t, took):
+        """File ticks [(from, to)] where track t may touch an open pixel, by its small picture; took = bytes read so
+        far."""
+        rd = self.rd
+        whole = [(rd.t0, rd.t1)]
+        if not t.pic_cols or t.end // rd.lm.G >= midi_index.GRID_MOST - 1:  # notes past the overview aren't in it
+            return whole
+        if self.sums is None or took - self.at >= LEFT_BYTES:
+            left = self.get()
+            sums = np.zeros((left.shape[0], left.shape[1] + 1), np.int32)
+            np.cumsum(left, axis=1, out=sums[:, 1:])
+            self.sums, self.at = sums, took
+        sums = self.sums
+        if not sums[:, -1].any():
+            return []
+        ticks = (t.pic_glo + np.arange(t.pic_cols + 1, dtype=np.int64) * t.pic_pf) * rd.lm.G
+        if len(rd.bd):
+            px = np.searchsorted(rd.bd, ticks, "right") - 1
+        else:
+            px = np.clip(np.floor(ticks * rd.ax + rd.bx + 0.5), -2, rd.W + 2).astype(np.int64)
+        x0, x1 = np.clip(px[:-1] - 1, 0, rd.W), np.clip(px[1:] + 2, 0, rd.W)  # (a pixel to spare each side)
+        on = np.flatnonzero(x1 > x0)
+        k0, k1 = max(t.pic_klo, rd.k_lo), min(t.pic_klo + t.pic.shape[0], rd.k_lo + len(sums))
+        if not len(on) or k1 <= k0:
+            return []
+        c0, c1 = int(on[0]), int(on[-1]) + 1
+        bits = np.unpackbits(t.pic[k0 - t.pic_klo:k1 - t.pic_klo, c0 >> 3:(c1 + 7) >> 3], axis=1)
+        rows = sums[k0 - rd.k_lo:k1 - rd.k_lo]
+        hit = on[(bits[:, on - (c0 & ~7)] & (rows[:, x1[on]] > rows[:, x0[on]])).any(axis=0)]
+        if not len(hit):
+            return []
+        # a column's edge can sit half a pixel off its ticks: 2 more pixels read each side
+        more = 2 * (rd.t1 - rd.t0) // rd.W + 2 if not len(rd.bd) else 2 * int(np.diff(rd.bd).max()) + 2
+        runs = np.split(hit, np.flatnonzero(np.diff(hit) > 1) + 1)
+        return [(max(rd.t0, int(ticks[r[0]]) - more), min(rd.t1, int(ticks[r[-1] + 1]) + more)) for r in runs]
+
+
 def read_covered(lm, covered, first, tab, marks, stop):
-    """Reads covered tracks on several cores, each with own marks, joined after; False = stopped or changed."""
+    """Reads covered tracks on several cores; False = stopped or changed. They only add shades (4), and a pixel with any
+    mark looks the same with one more: a track whose pixels are all marked isn't read."""
     n_threads = min(len(covered), max(1, (os.cpu_count() or 2) // 2))
     nk, W = tab.shape
     queue = list(reversed(covered))
     lock = threading.Lock()
     bad = []
+    left, took = Left(lambda: marks == 0, first), [0]
 
     def work(rd, own):
         full = np.full((nk, W + 1), W, np.int64)  # every pixel taken: marks only
         dummy = np.zeros(nk, np.int64)
         while not bad:
             with lock:
-                if not queue:
-                    return
-                n = queue.pop()
-            if stop() or not rd.read(n, tab, full, dummy, own):
+                spans = []
+                while queue and not spans:
+                    n = queue.pop()
+                    spans = left.spans(lm.tracks[n], took[0])
+            was = rd.took
+            if not spans:
+                return
+            if stop() or not rd.read_spans(n, spans, tab, full, dummy, own):
                 bad.append(True)
                 return
+            with lock:
+                np.bitwise_or(marks, own, out=marks)
+                took[0] += rd.took - was
     readers = [first] + [TrackReader(lm, first.ax, first.bx, W, first.k_lo, first.t0, first.t1, first.faint,
                                      first.only, first.bd)
                          for _ in range(n_threads - 1)]
-    owns = [marks] + [np.zeros_like(marks) for _ in range(n_threads - 1)]
+    owns = [np.zeros_like(marks) for _ in range(n_threads)]
     failed = []
 
     def safe(rd, own):  # a helper's error is re-raised after the join
@@ -1107,11 +1207,7 @@ def read_covered(lm, covered, first, tab, marks, stop):
             first.took += rd.took
     if failed:
         raise failed[0]
-    if bad:
-        return False
-    for own in owns[1:]:
-        marks |= own
-    return True
+    return not bad
 
 
 def small_tables(lm):
@@ -1211,9 +1307,29 @@ class TrackReader:
         self.f = self.buf = None
         self.took = 0
 
-    def read(self, n, tab, nx, filled, marks):
-        """Paints track n into the tables; False = file changed or gone (lm.changed)."""
-        lm, t, t0, t1 = self.lm, self.lm.tracks[n], self.t0, self.t1
+    def bytes_in(self, t):
+        """Bytes of track t that read() takes for the view."""
+        if not len(t.cp_off):
+            return 0
+        j2 = int(np.searchsorted(t.cp_tick, self.t1, "right"))
+        end = int(t.cp_off[j2]) if j2 < len(t.cp_off) else t.limit
+        return end - int(t.cp_off[max(0, int(np.searchsorted(t.cp_tick, self.t0, "right")) - 1)])
+
+    def read_spans(self, n, spans, tab, nx, filled, marks):
+        """read() only round these file ticks; spans sharing a checkpoint are read as one."""
+        cps, got = self.lm.tracks[n].cp_tick, []
+        for a, b in spans:
+            if got and np.searchsorted(cps, a, "right") - 1 <= np.searchsorted(cps, got[-1][1], "right"):
+                got[-1][1] = b
+            else:
+                got.append([a, b])
+        return all(self.read(n, tab, nx, filled, marks, a, b) for a, b in got)
+
+    def read(self, n, tab, nx, filled, marks, t0=None, t1=None):
+        """Paints track n into the tables; False = file changed or gone (lm.changed). t0, t1: file ticks, else the
+        view's."""
+        lm, t = self.lm, self.lm.tracks[n]
+        t0, t1 = self.t0 if t0 is None else t0, self.t1 if t1 is None else t1
         if not len(t.cp_off):
             return True
         j = max(0, int(np.searchsorted(t.cp_tick, t0, "right")) - 1)
