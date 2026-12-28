@@ -1171,9 +1171,9 @@ class LoadedPlayer:
             kout = self.out.handle
             if kout is None:
                 return
+            from files.kestrel import NOW
             ms = self._kestrel_silence(msgs)
-            at = kout.frame_at(time.perf_counter())
-            kout.k.push([at] * len(ms), ms, [0] * len(ms))
+            kout.k.push([NOW] * len(ms), ms, [0] * len(ms))
         else:
             self.sending = True
             for ch in range(16):
@@ -1442,8 +1442,10 @@ class LoadedPlayer:
                         took(cur)
                 horizon = getattr(self, "_horizon", None)
             if hush and not self._stop.is_set():  # outside the lock: Stop never waits on it
-                kout.cancel()
-                self._jumped()
+                with kout.gate:
+                    if kout.feeder is self:
+                        kout.cancel()
+                        self._jumped()
             if self._stop.is_set():  # take-back was slow and Stop came meanwhile: push nothing more
                 break
             with self._lock:
@@ -1538,16 +1540,26 @@ class LoadedPlayer:
             while a < cut and not self._stop.is_set():
                 b = min(cut, int(np.searchsorted(fr, (int(fr[a]) // BLOCK + PIECE_BLOCKS) * BLOCK)))
                 t_p = time.perf_counter()
-                kout.k.push_copies(fr[a:b], m[a:b], tr[a:b], cp[a:b])
+                with kout.gate:
+                    if kout.feeder is not self:  # Stop didn't wait and ended the notes: none after that
+                        return
+                    kout.k.push_copies(fr[a:b], m[a:b], tr[a:b], cp[a:b])
                 ahead.append((fr[a:b], m[a:b], tr[a:b], cp[a:b]))
                 self.prof[1] += time.perf_counter() - t_p
                 self.prof[2] += 1
                 a = b
-        if self.abandoned:  # Stop didn't wait: here it would cut the new play's queue
-            return
-        kout.cancel()
-        kout.k.set_song(0.0, 0)  # own shapes alone next: no song place
-        self.silence()
+        self._kestrel_end(kout)
+
+    def _kestrel_end(self, kout):
+        """Ends this play's notes in Kestrel, once: by the feeder, or by Stop when the feeder is late (a dense part;
+        its notes rang on till the next Play)."""
+        with kout.gate:
+            if kout.feeder is not self:
+                return
+            kout.feeder = None
+            kout.cancel()
+            kout.k.set_song(0.0, 0)  # own shapes alone next: no song place
+            self.silence()
 
     def _feeding(self, feeder):
         """Runs a feeder thread; an error stops playing and is logged."""
@@ -1723,6 +1735,8 @@ class LoadedPlayer:
         self._unpart = None
         self._catches = []
         self._read_mutes()  # before the reader picks parts read ahead: they hold every track
+        if self.kind == "kestrel":
+            self.out.handle.feeder = self
         self.silence(reset=True)
         feeder = self._feeder_kestrel if self.kind == "kestrel" else self._feeder
         self.threads = [threading.Thread(target=self._reader, args=(int(t0),), daemon=True),
@@ -1740,6 +1754,8 @@ class LoadedPlayer:
         alive = any(th.is_alive() for th in self.threads)
         self.abandoned = alive  # abandoned: a late thread never touches the device
         self.stuck = self.sending and self.kind in ("device", "kdmapi") and alive
+        if self.kind == "kestrel" and self.out.handle is not None:
+            self._kestrel_end(self.out.handle)
         self.threads = []
         with self._lock:
             self._queue.clear()

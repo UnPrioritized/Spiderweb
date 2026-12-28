@@ -1289,6 +1289,8 @@ class Kestrel:
 LEAD = 0.2  # player's send-ahead in seconds; more than the blocks made ahead (64 ms)
 GAP_S = 0.01  # how often waited() asks for the silence handed out
 STALL_S = 0.3  # device taking no sound this long: the line waits
+NOW = 0  # frame of a message for the next block made: a clock's frame runs ahead of the sound when Kestrel is behind,
+# and a tempo change's cut still waiting would take it back
 DEVICE_GONE_S = 10.0  # device silent this long: playing stops with a message
 
 
@@ -1298,6 +1300,7 @@ class KestrelOut:
     lead = LEAD
     own_ports = None  # port each own port plays on; None = as sent
     hold = 0  # frames Realtime simulation can hold a message back; 0 = off
+    feeder = None  # the LoadedPlayer whose notes go in; only it pushes them, under gate
     align = 0.0  # frames own notes are moved by to lie as the loaded MIDI's (line_start)
     _pulled, _pulled_at, _stall_from = None, 0.0, None  # frames the device took; set by resync
 
@@ -1308,6 +1311,7 @@ class KestrelOut:
         self.lead = max(LEAD, (self.k.ahead + 3) * self.k.block / RATE)
         self.font_paths = list(fonts)  # kept for App.fresh_builtin: another font list reopens it
         self._lock = threading.Lock()
+        self.gate = threading.Lock()
         self._frames, self._msgs, self._lens = [], [], []
         self._offs = []  # note-offs pushed ahead; cancel() sends them again
         self._own = []  # pushed ahead; retime() takes them back and pushes again
@@ -1318,11 +1322,13 @@ class KestrelOut:
     def fresh(self):
         """Resets every channel for a new Play, clock lined up first (after sleep, messages went far ahead)."""
         from files.play_loaded import ALL_BACK, on_ports
+        with self.gate:
+            self.feeder = None
         self.own_ports = None
         self.line_stop()
         self.resync()
         ms = on_ports(ALL_BACK, range(16))
-        self.k.push([self.frame_at(time.perf_counter())] * len(ms), ms, [0] * len(ms))
+        self.k.push([NOW] * len(ms), ms, [0] * len(ms))
 
     def line_start(self, when, sec, whole_blocks=False):
         """A play begins, song second sec sounding at perf_counter time when. whole_blocks: own notes laid from a block
@@ -1455,14 +1461,14 @@ class KestrelOut:
         """Forgets what was sent ahead; its note-offs sound now, so nothing rings."""
         with self._lock:
             # once: a stats call per note-off made Stop slow. Ones held back are forgotten with the rest: sent again.
-            now = self.k.frame() - self.hold
+            # Half a second back too: a Kestrel behind may not have taken Stop's own offs yet.
+            now = self.k.frame() - self.hold - RATE // 2
             offs = [m for f, m in self._offs if f >= now]
             offs += [m for m in self._msgs if m & 0xF0 == 0x80 or (m & 0xF0 == 0x90 and not (m >> 16) & 0x7F)]
             self._frames, self._msgs, self._lens, self._offs, self._own = [], [], [], [], []
         self.k.cancel()
-        now = self.frame_at(time.perf_counter())
         if offs:
-            self.k.push([now] * len(offs), offs, [(m & 15) | ((m >> 24) & 15) << 4 for m in offs])
+            self.k.push([NOW] * len(offs), offs, [(m & 15) | ((m >> 24) & 15) << 4 for m in offs])
 
     def close(self):
         self.k.close()
