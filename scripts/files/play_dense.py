@@ -645,6 +645,7 @@ def ensure(lm):
     from files.playback import TimeMap
     from notes.loaded import conductor_line, file_tempos
     from notes.tempo_file import heard_tempo
-    tmap = TimeMap(lm.ppq, heard_tempo(conductor_line(lm), 120, lm.ppq, lm.end + 1, file_tempos(lm)))
+    heard = heard_tempo(conductor_line(lm), 120, lm.ppq, lm.end + 1, file_tempos(lm))
+    tmap = TimeMap(lm.ppq, heard or [(0, 500_000)])  # a file without a tempo = 120 BPM
     lm.dense = Dense(lm, tmap)
     return lm.dense
