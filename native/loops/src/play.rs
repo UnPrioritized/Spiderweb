@@ -477,6 +477,25 @@ pub fn stamp(ms: &[i32], trk: &[i32], i0: i64, i1: i64, ticks: &[i64], muted: &[
 pub fn condense(ts: &[i64], ms: &[i32], ks: &[i32], tport: &[i64], n: i64, out_t: &mut [i64], out_m: &mut [u32],
                 out_tr: &mut [u16], out_cp: &mut [u32], tab_key: &mut [u32], tab_gen: &mut [i64],
                 tab_at: &mut [i64], counts: &mut [i64], last_on: &mut [i64]) -> i64 {
+    condense_by::<false>(ts, ms, ks, tport, &[], n, out_t, out_m, out_tr, out_cp, tab_key, tab_gen, tab_at, counts, last_on)
+}
+
+/// midi_play.condense_times -> n.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+pub fn condense_times(ts: &[i64], ms: &[i32], ks: &[i32], tport: &[i64], times: &[i64], n: i64, out_t: &mut [i64],
+                      out_m: &mut [u32], out_tr: &mut [u16], out_cp: &mut [u32], tab_key: &mut [u32],
+                      tab_gen: &mut [i64], tab_at: &mut [i64], counts: &mut [i64], last_on: &mut [i64]) -> i64 {
+    condense_by::<true>(ts, ms, ks, tport, times, n, out_t, out_m, out_tr, out_cp, tab_key, tab_gen, tab_at, counts, last_on)
+}
+
+/// Both: TIMES = each note counts times[its track] times, else once.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn condense_by<const TIMES: bool>(ts: &[i64], ms: &[i32], ks: &[i32], tport: &[i64], times: &[i64], n: i64,
+                                  out_t: &mut [i64], out_m: &mut [u32], out_tr: &mut [u16], out_cp: &mut [u32],
+                                  tab_key: &mut [u32], tab_gen: &mut [i64], tab_at: &mut [i64], counts: &mut [i64],
+                                  last_on: &mut [i64]) -> i64 {
     let mut n = n;
     let len = ts.len();
     let room = out_t.len().min(out_m.len()).min(out_tr.len()).min(out_cp.len());
@@ -497,7 +516,9 @@ pub fn condense(ts: &[i64], ms: &[i32], ks: &[i32], tport: &[i64], n: i64, out_t
         }
         let m = g(ms, i) as i64;
         let hi = (m & 0xFF) >> 4;
-        let port = tport[u(g(ks, i) as i64)];
+        let trk = u(g(ks, i) as i64);
+        let port = tport[trk];
+        let many = if TIMES { times[trk] } else { 1 };
         let p16 = fmodi(port, 16);
         if hi == 0x8 || hi == 0x9 {
             let q = u((p16 * 16 + (m & 15)) * 128 + ((m >> 8) & 127));
@@ -519,17 +540,17 @@ pub fn condense(ts: &[i64], ms: &[i32], ks: &[i32], tport: &[i64], n: i64, out_t
                 h = (h + 1) & (COPY_TABLE - 1);
             }
             if hi == 0x9 && (m >> 16) & 127 > 0 {
-                ons += 1;
+                ons += many;
                 if found >= 0 {
                     let f = u(found);
-                    out_cp[f] = out_cp[f].wrapping_add(1);
+                    out_cp[f] = out_cp[f].wrapping_add(many as u32);
                     continue;
                 }
                 put(last_on, q, n);
             } else {
                 if found >= 0 && found > g(last_on, q) {
                     let f = u(found);
-                    out_cp[f] = out_cp[f].wrapping_add(1);
+                    out_cp[f] = out_cp[f].wrapping_add(many as u32);
                     continue;
                 }
                 if found >= 0 {
@@ -541,7 +562,7 @@ pub fn condense(ts: &[i64], ms: &[i32], ks: &[i32], tport: &[i64], n: i64, out_t
         put(out_t, nu, t);
         put(out_m, nu, ((m & 0xFFFFFF) as u32) | ((p16 as u32) << 24));
         put(out_tr, nu, ((m & 15) | p16 << 4) as u16);
-        put(out_cp, nu, 1);
+        put(out_cp, nu, many as u32);
         n += 1;
     }
     counts[0] += ons;

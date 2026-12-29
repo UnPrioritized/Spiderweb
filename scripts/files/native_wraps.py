@@ -37,7 +37,8 @@ NEEDS = {
     "midi_cover_many": ("midi_cover_many",), "loaded_pixels": ("loaded_pixels",), "all_tops": ("all_tops",),
     "play_read": ("play_read",), "play_programs": ("play_programs",), "play_order": ("play_order",),
     "play_order_count": ("play_order_count",), "play_order_place": ("play_order_place",), "play_hist": ("play_hist",),
-    "play_stamp": ("play_stamp",), "play_condense": ("play_condense",), "play_stamp_pre": ("play_stamp_pre", "play_stamp_pre16"),
+    "play_stamp": ("play_stamp",), "play_condense": ("play_condense",),
+    "play_condense_times": ("play_condense_times",), "play_stamp_pre": ("play_stamp_pre", "play_stamp_pre16"),
     "play_emit": ("play_emit",),
     "piece_track": ("piece_track",), "piece_held_ons": ("piece_held_ons",), "piece_held_head": ("piece_held_head",),
     "piece_note_ons": ("piece_note_ons",), "piece_runs_sort": ("piece_runs_sort",),
@@ -890,6 +891,14 @@ class Wraps:
         got = self.x.play_condense(*args)
         if got < 0 and (got := self._again("play_condense", got, args)) < 0:
             return self.base.play_condense(*args)
+        return got
+
+    def play_condense_times(self, ts, ms, ks, tport, times, n, out_t, out_m, out_tr, out_cp, tab_key, tab_gen, tab_at,
+                            counts, last_on):
+        args = (ts, ms, ks, tport, times, n, out_t, out_m, out_tr, out_cp, tab_key, tab_gen, tab_at, counts, last_on)
+        got = self.x.play_condense_times(*args)
+        if got < 0 and (got := self._again("play_condense_times", got, args)) < 0:
+            return self.base.play_condense_times(*args)
         return got
 
     def play_stamp_pre(self, ts, ms, trs, cps, t0, i0, i1, mt, ms_, mspt, base, rate, least, fr, out, tr, cp, counts,

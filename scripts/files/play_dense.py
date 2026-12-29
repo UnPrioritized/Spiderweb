@@ -34,6 +34,7 @@ EARLY_BEATS = 0.25  # each part starts this many beats before its first dense st
 PART_MOST = 1 << 26  # events a part keeps after collapsing (~1.2 GB at most); more = read live
 GROUP_TRACKS = 64  # one tick holding more than a window: its tracks read this many at a time
 SLICE = 1 << 22  # events collapsed at a time
+HOLDS = (64, 66, 72)  # controllers that change what a note's end does: sustain, sostenuto, release time (+ 120-127)
 PART_TICKS = 1 << 30  # ticks a part spans at most (its times are 32-bit from its start)
 PLAN_BUCKETS = 1 << 22  # 1/16 beats above which plan works by runs (_runs_plan): one entry per 1/16 beat would use too
 # much memory.
@@ -218,6 +219,117 @@ def _condense():
     return fast.play_condense if fast is not None else midi_play.condense
 
 
+def copies(lm, tport, todo):
+    """Per track, the track whose reading stands for it while the parts todo are read (itself, or an exact copy on the
+    same port + channel before it); None = no copies. A copy with controllers inside a part is read itself (which track's
+    comes last on a tick matters), and one with stray note-offs (they may end another track's note)."""
+    from notes.loaded import twins
+    ids = twins(lm)
+    if ids is None or not todo or lm.cc_over or speed.loops() is not None and speed.compiled("play_condense_times") is None:
+        return None  # (a library older than that loop, or controllers' places not kept: every copy read)
+    a, b = np.array(todo, np.int64).T
+    of, first = np.arange(len(lm.tracks)), {}
+    for n, t in enumerate(lm.tracks):
+        if n in lm.gone or lm.h_at[n] != lm.h_at[n + 1] or t.orphan:
+            continue
+        if len(t.c_tick) and (np.searchsorted(t.c_tick, a) < np.searchsorted(t.c_tick, b)).any():
+            continue
+        of[n] = first.setdefault((ids[n], int(tport[n]), -1 if lm.rechannel is None else int(lm.rechannel[n])), n)
+    return of if (of != np.arange(len(of))).any() else None
+
+
+class Copies:
+    """copies()' answer (of) as the reader needs it."""
+
+    def __init__(self, lm, tport, of):
+        n = len(of)
+        self.of, self.n = of, n
+        self.left = np.flatnonzero(of != np.arange(n))  # not read
+        self.times = np.bincount(of, minlength=n).astype(np.int64)  # how often each track's notes count
+        self.times[self.left] = 0
+        # rows with a track number past n count once (in_place)
+        self.many = np.concatenate([self.times, np.ones(n, np.int64)])
+        self.tport = np.concatenate([tport, tport])
+        o = np.argsort(of, kind="stable")  # each read track's copies, itself first
+        self.each, self.at = o, np.searchsorted(of[o], np.arange(n + 1))
+        keys = [np.zeros(0, np.int64)]
+        for k, t in enumerate(lm.tracks):
+            if k in lm.gone or not len(t.c_tick):
+                continue
+            code = np.asarray(t.c_code, np.int64)
+            cc = code >> 8 & 127
+            on = ((code & 0xF0) == 0xB0) & (np.isin(cc, HOLDS) | (cc >= 120))
+            ch = code[on] & 15
+            if lm.rechannel is not None and lm.rechannel[k] >= 0:
+                ch = np.full(len(ch), int(lm.rechannel[k]))
+            keys.append(np.stack([t.c_tick[on], int(tport[k]) % 16 * 16 + ch]))
+        got = np.unique(np.concatenate([k for k in keys if k.ndim == 2], 1), axis=1) if len(keys) > 1 else None
+        self.c_tick, self.c_ch = (got[0], got[1]) if got is not None else (keys[0], keys[0])
+
+    def parts(self, ts, ms, ks):
+        """in_place()'s events, whole ticks at a time: about SLICE at most, copies counted."""
+        if not len(ts):
+            return
+        a, b = np.searchsorted(self.c_tick, [ts[0], ts[-1] + 1])
+        if a == b:
+            yield ts, ms, ks
+            return
+        w = np.cumsum(self.times[ks])
+        at = np.searchsorted(w, np.arange(SLICE, int(w[-1]), SLICE))
+        cuts = np.unique(np.concatenate([[0], np.searchsorted(ts, ts[at], "left"), [len(ts)]]))
+        for x, y in zip(cuts[:-1].tolist(), cuts[1:].tolist()):
+            yield self.in_place(ts[x:y], ms[x:y], ks[x:y])
+
+    def in_place(self, ts, ms, ks):
+        """A window's events (by tick, then track) with the copies' note-offs put back in their own tracks' places on
+        every tick with a pedal (HOLDS) on their channel: one pressed between two copies holds only the later one's."""
+        a, b = np.searchsorted(self.c_tick, [ts[0], ts[-1] + 1])
+        at = np.unique(self.c_tick[a:b])
+        lo, hi = np.searchsorted(ts, at, "left"), np.searchsorted(ts, at, "right")
+        size = hi - lo
+        rows = np.repeat(lo - np.cumsum(size) + size, size) + np.arange(int(size.sum()))  # every event on those ticks
+        m = ms[rows]
+        hi4 = m & 0xF0
+        rows = rows[((hi4 == 0x80) | (hi4 == 0x90) & ((m >> 16 & 127) == 0)) & (self.times[ks[rows]] > 1)]
+        if len(rows):
+            ch = self.tport[ks[rows]] % 16 * 16 + (ms[rows] & 15)
+            # (tick's place in at) x 256 + port and channel: small numbers however far the tick
+            have = np.searchsorted(at, self.c_tick[a:b]) * 256 + self.c_ch[a:b]
+            rows = rows[np.isin(np.searchsorted(at, ts[rows]) * 256 + ch, have)]
+        if not len(rows):
+            return ts, ms, ks
+        k = ks[rows]
+        many = self.times[k]
+        first = np.cumsum(many) - many
+        src = np.repeat(rows, many)
+        own = self.each[np.repeat(self.at[k] - first, many) + np.arange(len(src))]  # the copy each one belongs to
+        keep = np.ones(len(ts), bool)
+        keep[rows] = False
+        rest = np.flatnonzero(keep)
+        # only the ticks touched are sorted again; a track's own events keep their order
+        t0 = np.unique(ts[rows])
+        busy = np.zeros(len(ts), bool)
+        for x, y in zip(np.searchsorted(ts, t0, "left").tolist(), np.searchsorted(ts, t0, "right").tolist()):
+            busy[x:y] = True
+        near = rest[busy[rest]]
+        idx = np.concatenate([near, src])
+        trk = np.concatenate([ks[near].astype(np.int64), own])
+        o = np.lexsort((idx, trk, ts[idx]))
+        put_t, put_m = ts[idx][o], ms[idx][o]
+        put_k = np.concatenate([ks[near].astype(np.int64), own + self.n])[o]
+        far = rest[~busy[rest]]
+        where = np.searchsorted(ts[far], put_t, "left")  # (no far event shares a tick with these)
+        p = where + np.arange(len(put_t))
+        spot = np.ones(len(far) + len(put_t), bool)
+        spot[p] = False
+        made = []
+        for x, y in ((ts, put_t), (ms, put_m), (ks, put_k)):
+            z = np.empty(len(spot), x.dtype)
+            z[p], z[spot] = y, x[far]
+            made.append(z)
+        return tuple(made)
+
+
 _fastest = [0.0]  # MB a second, this run's best timing: one taken while the PC was busy (playing) reads too low
 _sure = [False]  # whether all TRIES were taken this run: later MIDIs are timed once
 
@@ -328,6 +440,10 @@ class Dense:
             self.mbs = mbs
             saved, self.stale = None, True  # a kept file beside it can't be used: may_keep offers it again
             self.todo, self.rates = plan(lm, self.tmap, self.mbs)
+            of = copies(lm, rd.tport, self.todo)
+            if of is not None:
+                rd.copies = Copies(lm, rd.tport, of)
+                rd._table(frozenset(rd.copies.left.tolist()))
             from files.system import free_memory
             free = free_memory()
             cap = DENSE_SHARE * free if free else float("inf")  # free memory unknown: no cap
@@ -383,7 +499,11 @@ class Dense:
     def _part(self, rd, t0, t1, most):
         """One part read and collapsed; None if stopped or too much kept."""
         from files.play_loaded import SKIP
-        condense = _condense()
+        condense, tport, extra, same = _condense(), rd.tport, (), rd.copies
+        if same is not None:
+            fast = speed.loops()
+            condense = fast.play_condense_times if fast is not None else midi_play.condense_times
+            tport, extra = same.tport, (same.many,)
         s0, _ = rd._place(t0)  # notes sounding at t0 (for a play starting inside the part)
         last_on = np.full(SKIP, -1, np.int64)
         counts = np.array([0, 0, 0, -1], np.int64)
@@ -408,11 +528,13 @@ class Dense:
         def take(ts, ms, ks):
             """Collapse events into out, a slice at a time (a read can be far bigger than what it keeps)."""
             nonlocal n
-            for s in range(0, len(ts), SLICE):
-                z = min(SLICE, len(ts) - s)
-                if not room(n, z):
-                    return False
-                n = condense(ts[s:s + z], ms[s:s + z], ks[s:s + z], rd.tport, n, *out, *tab, counts, last_on)
+            # shortcut: a tick over a window (its tracks read in groups) has its copies sorted within a group only
+            for ts, ms, ks in ((ts, ms, ks),) if same is None else same.parts(ts, ms, ks):
+                for s in range(0, len(ts), SLICE):
+                    z = min(SLICE, len(ts) - s)
+                    if not room(n, z):
+                        return False
+                    n = condense(ts[s:s + z], ms[s:s + z], ks[s:s + z], tport, *extra, n, *out, *tab, counts, last_on)
             return True
         while w0 < t1:
             if self._stop.is_set():

@@ -110,6 +110,7 @@ def readable(n):
 
 
 TAP_VELOCITY = 100  # velocity of a piano key tapped while picking Glissando keys
+READ_AHEAD_MS = 800  # wait after a loaded MIDI's tracks changed before its dense parts are read ahead again (ms)
 AHEAD_IDLE_MS = 150  # how often Rendered ahead's making is checked while stopped (ms)
 READY_AFTER_MS = 1500  # ms after the start that Built-in BASSMIDI is made ready (ready_builtin); None = never (tests)
 END_SHARE = 0.9  # End key: the play line this far across the view (share of its width)
@@ -1022,13 +1023,26 @@ class Playback:
             ensure(self.loaded)
             self.watch_ahead()
 
+    def read_ahead_soon(self):
+        """read_ahead() once the loaded tracks have stayed as they are for READ_AHEAD_MS: each change makes the old one
+        useless, and Play right before a dense part would read it live."""
+        if getattr(self, "_ahead_soon", None) is not None:
+            self.after_cancel(self._ahead_soon)
+
+        def go():
+            self._ahead_soon = None
+            if not self.player.running:  # Play makes its own
+                self.read_ahead()
+        self._ahead_soon = self.after(READ_AHEAD_MS, go)
+
     def drop_read_ahead(self):
         """Stops and lets go of the loaded MIDI's read-ahead when its MIDI goes or another out is picked (it could keep
         up to 3 GB). Picking Kestrel again reads again."""
-        job = getattr(self, "_ahead_job", None)
-        if job is not None:
-            self.after_cancel(job)
-            self._ahead_job = None
+        for name in ("_ahead_job", "_ahead_soon"):
+            job = getattr(self, name, None)
+            if job is not None:
+                self.after_cancel(job)
+                setattr(self, name, None)
         lm = self.loaded
         if getattr(lm, "dense", None) is not None:
             lm.dense.stop()

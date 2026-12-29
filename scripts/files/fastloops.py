@@ -76,7 +76,7 @@ Each gives exactly what that NumPy code gives (dev/tests/fast_loops.py compares 
                  to read a track from anywhere, the overview picture), the very same functions compiled
   midi_cover_many  roll_loaded's exact pictures: many small tracks painted in one call (TrackReader.read each)
   play_read, play_order, play_order_count, play_order_place, play_hist, play_emit, play_programs, play_stamp,
-  play_condense, play_stamp_pre   midi_play's functions (playing a loaded MIDI), compiled
+  play_condense, play_condense_times, play_stamp_pre   midi_play's functions (playing a loaded MIDI), compiled
   piece_track    midi_piece.piece_track (Rendered ahead: a loaded track's piece copied from its bytes), compiled
   piece_held_ons, piece_held_head, piece_note_ons   midi_piece's (a piece's held copies, each at its own note-on)
   piece_runs_sort, piece_runs_merge, piece_counted_track, piece_order_ok, piece_open_at   midi_piece's (Merlin pieces' counted
@@ -5962,6 +5962,7 @@ play_emit = njit(nogil=True)(midi_play.emit)
 play_programs = njit(nogil=True)(midi_play.programs)
 play_stamp = njit(nogil=True)(midi_play.stamp)
 play_condense = njit(nogil=True)(midi_play.condense)
+play_condense_times = njit(nogil=True)(midi_play.condense_times)
 play_stamp_pre = njit(nogil=True)(midi_play.stamp_pre)
 piece_track = njit(nogil=True)(midi_piece.piece_track)
 piece_held_ons = njit(nogil=True)(midi_piece.held_ons)
@@ -7441,6 +7442,9 @@ def warm():
     play_condense(i1, i32, i32, i1.copy(), 0, i1.copy(), np.zeros(1, np.uint32),
                   np.zeros(1, np.uint16), np.zeros(1, np.uint32), np.zeros(1, np.uint32), np.zeros(1, np.int64),
                   np.zeros(1, np.int64), np.zeros(4, np.int64), np.full(1 << 17, -1, np.int64))
+    play_condense_times(i1, i32, i32, i1.copy(), i1.copy(), 0, i1.copy(), np.zeros(1, np.uint32),
+                        np.zeros(1, np.uint16), np.zeros(1, np.uint32), np.zeros(1, np.uint32), np.zeros(1, np.int64),
+                        np.zeros(1, np.int64), np.zeros(4, np.int64), np.full(1 << 17, -1, np.int64))
     for cps in (np.zeros(1, np.uint32), np.zeros(1, np.uint16)):  # (a read-ahead part's copies: 4 or 2 bytes)
         play_stamp_pre(i32, np.zeros(1, np.uint32), np.zeros(1, np.uint8), cps, 0, 0, 0,
                        i1.copy(), f1, f1.copy(), 0.0, 48000.0, 0.0, np.zeros(1, np.uint64),

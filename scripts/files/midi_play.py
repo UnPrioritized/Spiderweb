@@ -418,6 +418,67 @@ def condense(ts, ms, ks, tport, n, out_t, out_m, out_tr, out_cp, tab_key, tab_ge
     return n
 
 
+def condense_times(ts, ms, ks, tport, times, n, out_t, out_m, out_tr, out_cp, tab_key, tab_gen, tab_at, counts,
+                   last_on):
+    """condense with exact track copies read once: times[track] = how often each of its notes counts. The same notes
+    start and end on each tick as with every copy read (only the order inside a tick can differ)."""
+    for i in range(len(ts)):
+        t = ts[i]
+        if t != counts[3]:
+            counts[3] = t
+            counts[2] += 1
+        m = ms[i]
+        hi = (m & 0xFF) >> 4
+        port = tport[ks[i]]
+        many = times[ks[i]]
+        if hi == 0x8 or hi == 0x9:
+            q = ((port % 16) * 16 + (m & 15)) * 128 + ((m >> 8) & 127)
+            if hi == 0x9 and (m >> 16) & 127 > 0:
+                counts[0] += many
+                key = np.uint32(m & 0xFFFFFF) | np.uint32(port % 16) << np.uint32(24)
+                h = (int(key) * 2654435761) & (COPY_TABLE - 1)
+                found = -1
+                for _ in range(COPY_PROBES):
+                    if tab_gen[h] != counts[2]:
+                        tab_gen[h] = counts[2]
+                        tab_key[h] = key
+                        tab_at[h] = n
+                        break
+                    if tab_key[h] == key:
+                        found = tab_at[h]
+                        break
+                    h = (h + 1) & (COPY_TABLE - 1)
+                if found >= 0:
+                    out_cp[found] += many
+                    continue
+                last_on[q] = n
+            else:  # offs collapse too, never past a note-on of their key
+                key = np.uint32(m & 0xFFFFFF) | np.uint32(port % 16) << np.uint32(24)
+                h = (int(key) * 2654435761) & (COPY_TABLE - 1)
+                found = -1
+                for _ in range(COPY_PROBES):
+                    if tab_gen[h] != counts[2]:
+                        tab_gen[h] = counts[2]
+                        tab_key[h] = key
+                        tab_at[h] = n
+                        break
+                    if tab_key[h] == key:
+                        found = tab_at[h]
+                        break
+                    h = (h + 1) & (COPY_TABLE - 1)
+                if found >= 0 and found > last_on[q]:
+                    out_cp[found] += many
+                    continue
+                if found >= 0:  # a note-on came between: this off starts a new run
+                    tab_at[h] = n
+        out_t[n] = t
+        out_m[n] = np.uint32(m & 0xFFFFFF) | np.uint32(port % 16) << np.uint32(24)
+        out_tr[n] = (m & 15) | (port % 16) << 4
+        out_cp[n] = many
+        n += 1
+    return n
+
+
 def stamp_pre(ts, ms, trs, cps, t0, i0, i1, mt, ms_, mspt, base, rate, least, fr, out, tr, cp, counts, dry,
               head, tail, val, nxt, st):
     """stamp for a read-ahead part (condense's arrays, ticks from t0); returns how many (room: pre_room). dry: no

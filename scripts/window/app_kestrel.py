@@ -280,7 +280,8 @@ class KestrelSetup:
         drop_loaded_soon()
         why = plain_reason(err)
         errors.note("Kestrel (GPU)", f"{'stopped' if during else 'failed'}: {err}")
-        self.drop_read_ahead()  # nothing read ahead for a Kestrel that doesn't play
+        self.kestrel_ok = False  # nothing read ahead for a Kestrel that doesn't play, until it opens again
+        self.drop_read_ahead()
         path = getattr(err, "path", None)
         if why == "ks.why_font" and path and not during:
             text = tr("ks.why_font") + "\n" + os.path.basename(path) + "\n\n" + tr("synth.pick_other")

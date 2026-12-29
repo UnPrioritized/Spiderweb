@@ -118,6 +118,7 @@ def sync_extract(app, found=None):
     else:  # Rendered ahead made while stopped; also redone once background reads finish.
         app.ahead_play.mark_dirty()
         app.kick_ahead()
+        app.read_ahead_soon()
 
 
 def same_array(a, b):
@@ -155,6 +156,7 @@ def sync_channels(app):
     else:
         app.ahead_play.mark_dirty()
         app.kick_ahead()
+        app.read_ahead_soon()
 
 
 def read_boxes(app, lm, boxes):

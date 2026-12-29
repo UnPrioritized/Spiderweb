@@ -215,6 +215,8 @@ class LoadedPlayer:
     """Plays lm along the player's clock. sinks: a LiveGroup's Lives, or None = out (one message at a time) muted():
     track numbers, or (track, channel), not to play now (asked every 100 ms)"""
 
+    copies = None  # play_dense.Copies: exact track copies read once
+
     def __init__(self, lm, player, out, sinks=None, kind="device", muted=lambda: (), chain=()):
         self.lm, self.player, self.out, self.sinks = lm, player, out, sinks
         # shown ticks = moved time signature; file ticks are converted at the edges of _read, _last_ctl, _instruments.
@@ -269,13 +271,13 @@ class LoadedPlayer:
 
     # --- the reader ---------------------------------------------------------------------------------------------
 
-    def _table(self):
+    def _table(self, leave=()):
         """Sets each playable track's arrays, one place per track (a slot); checkpoints joined into one searchable
         table."""
         lm = self.lm
         # tracks removed in the track list are skipped, as in export
         num = [n for n, (t, mt) in enumerate(zip(lm.tracks, lm.mf.tracks)) if playable(mt) and t.limit > 0
-               and n not in lm.gone]
+               and n not in lm.gone and n not in leave]
         self.num = np.array(num, np.int64)
         self.start_of = np.array([lm.mf.tracks[n].start for n in num], np.int64)
         self.limit = np.array([lm.tracks[n].limit for n in num], np.int64)
@@ -466,7 +468,8 @@ class LoadedPlayer:
         if len(live):
             port = self.tport[self.num[live // 2048]] % (16 if self.kind == "kestrel" else 64)  # Kestrel: 16 ports;
             # others 64
-            np.add.at(skip, port * 2048 + live % 2048, opened[live])
+            many = 1 if self.copies is None else self.copies.times[self.num[live // 2048]]
+            np.add.at(skip, port * 2048 + live % 2048, opened[live] * many)
         return skip, chase
 
     def _off_now(self):
