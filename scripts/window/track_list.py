@@ -43,8 +43,9 @@ from window.widgets import bind_double
 from window import look, sizing
 from window.notes_wait import stale_ok
 from window.track_windows import AddTracksBox, PropertiesBox
-from window.track_pictures import (MUTED_CODE, SQUARE, TILE, AllJob, BehindWindow, RowJob, all_codes, cut_text,
-                                   moved_on, moved_to, notes_on, old_owners, row_mask, shape_ids, small_mask, squares, sync_onion)
+from window.track_pictures import (MUTED_CODE, READERS, SQUARE, TILE, AllJob, BehindWindow, RowJob, all_codes, cut_text,
+                                   moved_on, moved_to, notes_on, old_owners, row_mask, shape_ids, small_mask, squares,
+                                   strip_rows, sync_onion)
 from window.widgets import Tooltip, bad, good, read_number
 
 VIEW_FAR = float(MOST_TICK)  # view's far end, in beats (a loaded MIDI's last tick at PPQ 1)
@@ -59,8 +60,10 @@ WHEEL_ROWS = 4  # tracks one wheel notch scrolls
 COLUMN = 28  # bar numbers closer than this many pixels share a column: 2, 4, 8... bars
 TIP_SHAPES = 8  # shapes named in a row's tip, at most
 FAINT = 25  # % the tracks behind the current one are drawn at first (0 = hidden)
-ROWS_INLINE_S = 0.12  # seconds a loaded MIDI's rows may take inside a redraw; slower reads go to the background so rows
+ROWS_INLINE_S = 0.03  # seconds a loaded MIDI's rows may take inside a redraw; slower reads go to the background so rows
 # keep their look
+ROUGH_MOST = 2000  # unread blocks noted before those no kept square shows are forgotten
+REPAINT_PART = 4  # a square with some rows still rough is painted again after this many times what painting takes here
 TILES_BYTES = 128 << 20  # bytes of blocks kept at most; the oldest used go first
 AHEAD_MS = 50  # ms of scroll rest before the squares around the view are painted
 ALL_BLOCKS = 96  # blocks kept for the All tracks row of a loaded MIDI (oldest used go first)
@@ -177,6 +180,9 @@ class TrackList(tk.Canvas):
         # a loaded MIDI's exact rows: the zoom they're for, {(row, block): keys x TILE mask; False = unreadable}
         # the blocks' bytes; oldest used first; the background read
         self._row_place, self._tiles, self._tile_bytes, self._row_job = None, OrderedDict(), 0, None
+        self._paint_took = 0.0  # seconds the rows' last painting took
+        self._strips, self._strip_look = {}, None  # the blocks squeezed to a line's pixel rows, for (keys, pixel rows)
+        self._row_view, self._row_asked = (0, 0, 0, 0), None  # read_rows' last place + move; what it asked for
         self._heard = None  # (key, heard()'s answer) for the tempo line
         self._tip_memo = (None, "")  # (row, notes, shape count) -> row_tip's text
         self._fonts = {}  # font -> (tk font, its measurer)
@@ -917,7 +923,7 @@ class TrackList(tk.Canvas):
             # unnamed: its number in the file, wherever it's dragged (user decided on 2026-10-28).
             return tr("tracks.name", n=self.file_at(row) + 1)
         else:
-            own = self.own_track(int(self.tracks()[row]))
+            own = self.own_track(int(self._all[row]))
             if own is not None and own["name"]:
                 return own["name"]
         return tr("tracks.name", n=row + 1)
@@ -3064,6 +3070,12 @@ class TrackList(tk.Canvas):
         lo, hi = max(0.0, self.x2t(self.name_w)), self.x2t(w)
         return [(self.t2x(b), n) for b, n in bar_lines(sigs, lo, hi, COLUMN * self.scale / self.sx)]
 
+    def bar_pixels(self, sigs, cx, cw):
+        """Bar lines' pixel columns in cw pixels from cx; a line just outside may round onto the first or last one."""
+        got = bar_lines(sigs, (cx - 1) / self.sx, (cx + cw + 1) / self.sx, COLUMN * self.scale / self.sx)
+        xs = np.array([round(b * self.sx) - cx for b, _ in got], np.int64)
+        return xs[(xs >= 0) & (xs < cw)]
+
     def left_px(self):
         """View's left edge in whole pixels from the song's start."""
         return int(round(self.view_t * self.sx))
@@ -3091,6 +3103,9 @@ class TrackList(tk.Canvas):
                 self.mute_squares(st, st.get("muted") or set())
             if st["marks"] != marks:
                 self.remark(st, marks)
+        fresh = st is None or st["key"] != key
+        self.read_rows(ox, top, aw, ah, fresh or st.get("rough")
+                       or any((i, j) not in st["tiles"] for j in ys for i in xs))
         # only the shown squares now; the ring around them after scrolling rests
         got = self.tiled("_sheet", key, xs, ys, SQUARE, self.sheet_with_bg)
         self._sheet["marks"] = marks
@@ -3111,10 +3126,14 @@ class TrackList(tk.Canvas):
     def paint_ahead(self, key, ring, shown):
         """Paints the ring of squares around the view, if nothing changed since."""
         self._ahead = None
-        if self._sheet is None or self._sheet["key"] != key:
+        if self._sheet is None or self._sheet["key"] != key or not ring:
             return
-        for cols, rows in ring:
+        if self._row_job is None:  # else its rows are still being read: painted once, exactly
+            (cols, rows), ring = ring[0], ring[1:]
             self.tiled("_sheet", key, cols, rows, SQUARE, self.sheet_with_bg, held=shown)
+        if ring:  # a side at a time, so a scroll starting now isn't held up
+            self._ahead = self.after(1 if self._row_job is None else AHEAD_MS,
+                                     lambda: self.paint_ahead(key, ring, shown))
 
     def tiled(self, name, key, xs, ys, th, paint, held=()):
         """Returns {(column, row): Photo} of all kept squares; xs x ys painted if missing; held ones are never
@@ -3129,6 +3148,7 @@ class TrackList(tk.Canvas):
         if miss:
             i0, i1 = min(p[0] for p in miss), max(p[0] for p in miss)
             j0, j1 = min(p[1] for p in miss), max(p[1] for p in miss)
+            began = time.perf_counter()
             img = paint(i0 * SQUARE, j0 * th, (i1 - i0 + 1) * SQUARE, (j1 - j0 + 1) * th)
             img, bg = img if isinstance(img, tuple) else (img, None)
             for i, j in miss:
@@ -3139,6 +3159,8 @@ class TrackList(tk.Canvas):
                 kept[(i, j)] = photo
                 if bg is not None:
                     pix[(i, j)] = (part, bg[cut].copy())
+            if name == "_sheet":
+                self._paint_took = time.perf_counter() - began
         held = [p for p in held if p in kept]
         for p in held + want:
             kept.move_to_end(p)
@@ -3218,14 +3240,11 @@ class TrackList(tk.Canvas):
         kind = np.where(rows >= count, 3, rows % 2)
         for line, k in self.marked_lines().items():
             kind[rows == line] = k
-        img = np.empty((ch, cw, 3), np.uint8)
-        img[:] = base[kind][:, None, :]
+        img = np.repeat(base[kind][:, None, :], cw, axis=1)
         edge = ((np.arange(ch) + cy) % rh == rh - 1) & (rows < count)  # faint line under each row
         img[edge] = hex_rgb(look.TRACK_LINE)
         sigs = sigs_of(self.app.tempo)
-        xs = np.array([round(b * self.sx) - cx for b, _ in bar_lines(sigs, cx / self.sx, (cx + cw) / self.sx,
-                                                                     COLUMN * self.scale / self.sx)], np.int64)
-        xs = xs[(xs >= 0) & (xs < cw)]
+        xs = self.bar_pixels(sigs, cx, cw)
         img[:, xs] = hex_rgb(look.TRACK_BAR)
         img[rows >= count] = base[3]
         self.paint_loaded_rows(img, rows, cx, cy)
@@ -3373,10 +3392,6 @@ class TrackList(tk.Canvas):
         line_row, line_ch, _, _, _ = self.lines()
         first = max(0, cy // self.row_h)
         last = min(len(line_row) - 1, (cy + ah) // self.row_h)
-
-        def files_in(a, b):  # rows a..b-1 with notes: [(row, track number)]
-            return [(row, self.file_at(row)) for row in range(max(0, a), min(b, len(self._all)))
-                    if self.file_at(row) is not None and lm.tracks[self.file_at(row)].notes]
         # (line, track, channel or None = whole track)
         shown = []
         for line in range(first, last + 1):
@@ -3384,43 +3399,26 @@ class TrackList(tk.Canvas):
             if r is not None and lm.tracks[r].notes:
                 shown.append((line, r, int(line_ch[line]) if line_ch[line] >= 0 else self.row_only(int(line_row[line]))))
         pad = round(PAD * self.scale)
-        inner = max(1, self.row_h - 2 * pad - 1)
-        ax = self.sx / lm.ppq  # pixel = tick * ax
+        span, inner = self.strip_look()  # whole key range: every row keeps its key height
+        thick = max(1, inner // span)
+        used = min(inner, span * thick)
         chain = LS.chain_of(self.app)  # file ticks moved by Change visual time signature
-        place = (id(lm), lm.hide_ver, self.sx, LS.map_key(self.app.loaded_map))  # notes taken out or put back: read
-        # again
-        if self._row_place != place:
-            self._row_place = place
-            self._tiles.clear()
-            self._tile_bytes = 0
-            self.stop_rows()
-        self.take_rows()
         j0, j1 = cx // TILE, (cx + aw - 1) // TILE
-        end_j = int(LS.shown_span(chain, lm)[1] * ax) // TILE + 1  # blocks past the song: empty, never read or kept
-        # the picture's own blocks: kept over reading ahead
-        self._shown_tiles = {(r, j, c) for _, r, c in shown for j in range(j0, min(j1 + 1, end_j))}
-        rate = RL.rate_of(lm)
-        until = time.perf_counter() + (ROWS_INLINE_S if RL.speed.loops() else 0)
-        waiting = []
-        span = self.app.keys  # whole key range: every row keeps its key height
+        end_j = self.end_block(lm, chain)
+        rough = self._sheet.setdefault("rough", {}) if self._sheet is not None else {}  # unread: their lines
         channel_of = np.argsort(COLOURS_16)
+        fast = RL.speed.compiled("loaded_pixels")
         for line, r, c in shown:  # r: track number in the file; blocks keyed by track + channel
             t = lm.tracks[r]
             parts = []
             for j in range(j0, j1 + 1):
                 if j >= end_j:
-                    parts.append(np.full((t.khi - t.klo + 1, TILE), -1, np.int8))
+                    parts.append(np.full((min(span, inner), TILE), -1, np.int8))
                     continue
                 got = self._tiles.get((r, j, c))
                 if got is None:
-                    if time.perf_counter() + RL.view_bytes(lm, (r,), ax, -float(j * TILE), TILE, chain) / rate <= until:
-                        got = row_mask(lm, r, ax, -float(j * TILE), TILE, c, chain)
-                        self.keep_tile((r, j, c), got)
-                    else:
-                        waiting.append((r, j, c))
-                else:
-                    self._tiles.move_to_end((r, j, c))
-                parts.append(got)
+                    rough[(r, j, c)] = line
+                parts.append(self.strip_of((r, j, c)) if isinstance(got, np.ndarray) else got)
             if all(isinstance(p, np.ndarray) for p in parts):
                 got = np.concatenate(parts, axis=1)[:, cx - j0 * TILE:cx - j0 * TILE + aw]
             else:  # unread blocks: small picture there; a sub-row: nothing
@@ -3437,57 +3435,105 @@ class TrackList(tk.Canvas):
                     got = np.full((t.khi - t.klo + 1, aw), -1, np.int8)
                 else:
                     got = np.where(small, COLOURS_16[RL.track_channel(lm, r)], -1).astype(np.int8)
+                got = strip_rows(got, t.klo, span, inner)
                 for j, p in enumerate(parts, j0):
                     if isinstance(p, np.ndarray):
                         a, b = max(cx, j * TILE), min(cx + aw, (j + 1) * TILE)
                         got[:, a - cx:b - cx] = p[:, a - j * TILE:b - j * TILE]
-            full = np.full((span, aw), -1, np.int8)
-            k_lo, k_hi = max(t.klo, 0), min(t.khi, span - 1)
-            if k_hi >= k_lo:
-                full[k_lo:k_hi + 1] = got[k_lo - t.klo:k_hi - t.klo + 1]
-            got = full
-            thick = max(1, inner // span)
-            used = min(inner, span * thick)
             y0 = line * self.row_h - cy + pad + (inner - used) // 2  # top key's first pixel row
-            ys = np.arange(max(0, y0), min(ah, y0 + used))
-            if not len(ys):
+            if y0 >= ah or y0 + used <= 0:
                 continue
-            # each pixel row: the keys it covers, top first; a sounding one shows its channel colour
-            top = got[::-1][:-(-(ys[-1] + 1 - y0) * span // used)]  # keys up to the last pixel row, rounded up
-            k0 = (ys - y0) * span // used
-            group = np.maximum.reduceat(top, k0, axis=0) if span > used else top[k0]
-            on = group >= 0
+            # each pixel row: the keys it covers; a sounding one shows its channel colour
             lut = np.array([hex_rgb(self.note_colour(-1 - r, int(channel_of[g]))) for g in range(16)], np.uint8)
+            if fast is not None:
+                at = y0 + np.arange(len(got), dtype=np.int64) * thick
+                fast.loaded_pixels(img, 0, 0, got.astype(np.int64), np.zeros(got.shape, np.uint8), 0, aw, 0, at,
+                                   at + thick, np.repeat(lut[:, None], 2, axis=1))
+                continue
+            ys = np.arange(max(0, y0), min(ah, y0 + used))
+            group = got[(ys - y0) // thick]
+            on = group >= 0
             img[ys[0]:ys[-1] + 1][on] = lut[group[on]]
+
+    def end_block(self, lm, chain):
+        """First block past the song's end: empty, never read or kept."""
+        return int(LS.shown_span(chain, lm)[1] * self.sx / lm.ppq) // TILE + 1
+
+    def read_rows(self, cx, cy, aw, ah, wait):
+        """Asks for the blocks of the view (cx, cy, aw x ah px) and those around it, first where the view is moving to;
+        waits a moment for the quick ones in view (wait: something there is to be painted)."""
+        lm = self.app.loaded
+        if lm is None or not len(self._file_row):
+            return
+        ax = self.sx / lm.ppq  # pixel = tick * ax
+        chain = LS.chain_of(self.app)
+        # notes taken out or put back: read again
+        place = (id(lm), lm.hide_ver, self.sx, LS.map_key(self.app.loaded_map))
+        if self._row_place != place:
+            self._row_place = place
+            self._tiles.clear()
+            self._strips.clear()
+            self._tile_bytes = 0
+            self.stop_rows()
+        line_row, line_ch = self.lines()[:2]
+        j0, j1 = cx // TILE, min((cx + aw - 1) // TILE, self.end_block(lm, chain) - 1)
+        l0, l1 = max(0, cy // self.row_h), min(len(line_row) - 1, (cy + ah - 1) // self.row_h)
+        x, y, dx, dy = self._row_view
+        if (cx, cy) != (x, y):  # which way it moves; kept while it stands still
+            dx, dy = cx - x, cy - y
+            self._row_view = cx, cy, dx, dy
+        nj, nl = max(1, j1 - j0 + 1), max(1, l1 - l0 + 1)
+        cut = self.cut_tracks(lm)
+
+        def block(line):  # (track, channel or None = whole track), None = no notes
+            r = self.file_at(int(line_row[line]))
+            if r is None or not lm.tracks[r].notes:
+                return None
+            return r, int(line_ch[line]) if line_ch[line] >= 0 else self.row_only(int(line_row[line]))
+        view = [(b[0], j, b[1]) for b in map(block, range(l0, l1 + 1)) if b for j in range(j0, j1 + 1)]
         # All tracks row: tracks with notes taken out are read exactly too, off-screen rows included
-        for r in self.cut_tracks(lm):
-            for j in range(j0, min(j1 + 1, end_j)):
-                self._shown_tiles.add((r, j, None))
-                if (r, j, None) in self._tiles:
-                    self._tiles.move_to_end((r, j, None))
-                elif time.perf_counter() + RL.view_bytes(lm, (r,), ax, -float(j * TILE), TILE, chain) / rate <= until:
-                    self.keep_tile((r, j, None), row_mask(lm, r, ax, -float(j * TILE), TILE, None, chain))
-                else:
-                    waiting.append((r, j, None))
+        view += [(r, j, None) for r in cut for j in range(j0, j1 + 1)]
+        self._shown_tiles = set(view)  # kept over reading ahead
+        for k in view:
+            if k in self._tiles:
+                self._tiles.move_to_end(k)
+        miss = [k for k in dict.fromkeys(view) if k not in self._tiles]
         if RL.changed(self, lm):  # file changed or closed: stop; small pictures stay
             return
-        # background reading: shown blocks first, then those around the picture so scrolling finds them
-        rows_shown = sorted({int(line_row[line]) for line, _, _ in shown}) or (
-            [int(line_row[first])] if first < len(line_row) else [])
-        ahead = [(r, j, c) for _, r, c in shown
-                 for j in range(max(0, (cx - aw // 2) // TILE), min((cx + aw + aw // 2) // TILE + 1, end_j))]
-        if rows_shown:
-            a, b = rows_shown[0], rows_shown[-1]
-            half = (b - a) // 2
-            ahead += [(r, j, None) for _, r in files_in(a - half, a) + files_in(b + 1, b + half + 1)
-                      for j in range(j0, min(j1 + 1, end_j))]
-        todo = list(dict.fromkeys(waiting + [k for k in ahead if k not in self._tiles]))
+        asked = (place, j0, j1, l0, l1, dx > 0, dx < 0, dy > 0, dy < 0, id(self._lines))
+        if miss or asked != self._row_asked:
+            self._row_asked = asked
+            # a view further where it moves, half a view elsewhere; nearest first
+            far = lambda a, n, d: a / n * (1 if (a > 0) == (d > 0) and d else 2)  # noqa: E731
+            cols = [(max(far(j - j1, nj, dx) if j > j1 else 0, -far(j - j0, nj, dx) if j < j0 else 0), j)
+                    for j in range(max(0, j0 - nj), min(j1 + nj, self.end_block(lm, chain) - 1) + 1)]
+            rows = [(max(far(i - l1, nl, dy) if i > l1 else 0, -far(i - l0, nl, dy) if i < l0 else 0), i)
+                    for i in range(max(0, l0 - nl), min(l1 + nl, len(line_row) - 1) + 1)]
+            near = sorted((max(a, b), i, j) for a, j in cols if a <= 1 for b, i in rows if b <= 1 and (a or b))
+            room = max(0, TILES_BYTES * 3 // 4 // (TILE * max(1, self.app.keys)) - len(self._shown_tiles))
+            blocks = {i: block(i) for _, i in rows}
+            ahead = [(blocks[i][0], j, blocks[i][1]) for _, i, j in near if blocks[i]][:room]
+            ahead = [k for k in ahead if k not in self._tiles]
+            if miss or ahead:
+                job = self._row_job
+                if job is None:
+                    job = self._row_job = RowJob(lm, place, ax, self.strip_look(), chain)
+                    self.after(RL.POLL_MS, lambda: self._poll_rows(job))
+                job.look = self.strip_look()
+                job.want(miss, ahead)
+        if miss and wait and ROWS_INLINE_S > 0 and RL.speed.loops():
+            rate, readers = getattr(lm, "row_rate", None), READERS  # as timed on this PC, else guessed for one reader
+            if rate is None:
+                rate, readers = RL.rate_of(lm), 1
+            took = [RL.view_bytes(lm, (r,), ax, -float(j * TILE), TILE, chain) / rate for r, j, _ in miss]
+            if max(took) <= ROWS_INLINE_S and sum(took) <= ROWS_INLINE_S * readers:  # hopeless: no wait at all
+                self._row_job.hold(False)
+                self._row_job.wait_for(miss, ROWS_INLINE_S)
         job = self._row_job
-        if todo and (job is None or waiting):  # blocky blocks first
-            self.stop_rows()
-            job = self._row_job = RowJob(lm, place, todo, ax, set(waiting), chain)
-            threading.Thread(target=job.run, daemon=True, name="track rows").start()
-            self.after(RL.POLL_MS, self._poll_rows)
+        if job is not None:  # until this redraw is done
+            job.hold(True)
+            self.after_idle(job.hold, False)
+        self.repaint_read(self.take_rows())
 
     def cut_tracks(self, lm):
         """Listed tracks with notes hidden: extracted or deleted"""
@@ -3512,7 +3558,7 @@ class TrackList(tk.Canvas):
         def size(m):
             return m.nbytes if isinstance(m, np.ndarray) else 0
         old = self._tiles.pop(key, None)
-        self._tile_bytes -= size(old)
+        self._tile_bytes -= size(old) + size(self._strips.pop(key, None))
         self._tiles[key] = mask
         self._tile_bytes += size(mask)
         if self._tile_bytes > TILES_BYTES:
@@ -3521,65 +3567,107 @@ class TrackList(tk.Canvas):
                 if self._tile_bytes <= TILES_BYTES:
                     break
                 if k != key and k not in shown:
-                    self._tile_bytes -= size(self._tiles.pop(k))
+                    self._tile_bytes -= size(self._tiles.pop(k)) + size(self._strips.pop(k, None))
             if self._tile_bytes > TILES_BYTES and key not in shown:
                 self._tile_bytes -= size(self._tiles.pop(key))
                 return False
         return True
 
+    def strip_look(self):
+        """(keys, pixel rows) of a line's notes; the strips made for others are dropped."""
+        look = self.app.keys, max(1, self.row_h - 2 * round(PAD * self.scale) - 1)
+        if look != self._strip_look:
+            self._strip_look = look
+            self._tile_bytes -= sum(s.nbytes for s in self._strips.values())
+            self._strips.clear()
+        return look
+
+    def keep_strip(self, key, strip):
+        self._tile_bytes += strip.nbytes - (self._strips[key].nbytes if key in self._strips else 0)
+        self._strips[key] = strip
+
+    def strip_of(self, key):
+        """Kept block key squeezed to a line's pixel rows."""
+        got = self._strips.get(key)
+        if got is None:
+            got = strip_rows(self._tiles[key], self.app.loaded.tracks[key[0]].klo, *self._strip_look)
+            self.keep_strip(key, got)
+        return got
+
     def take_rows(self):
-        """Keeps the background reading's blocks; True when a shown blocky block came"""
-        job, came = self._row_job, False
+        """Keeps the background reading's blocks; returns the ones that came."""
+        job, came = self._row_job, []
         if job is None or job.place != self._row_place:
-            return False
+            return came
         while job.out:
-            key, mask = job.out.popleft()
-            if not self.keep_tile(key, mask):
-                job.stop = True
-            came = came or key in job.shown
+            key, mask, look, strip = job.out.popleft()
+            if self.keep_tile(key, mask):
+                if strip is not None and look == self.strip_look():
+                    self.keep_strip(key, strip)
+            else:
+                job.want([k for k in job.shown if k not in self._tiles])  # no room: nothing more read ahead
+            came.append(key)
         return came
+
+    def forget_rows(self):
+        """Lets go of the old MIDI's rows (New or another MIDI): its readers stopped, blocks and pictures dropped."""
+        self.stop_rows()
+        self.stop_all_job()
+        self._tiles.clear()
+        self._strips.clear()
+        self._tile_bytes, self._row_place, self._row_asked = 0, None, None
+        self._pics = self._all_ex = self._all_place = self._sheet = self._all_sheet = None
+        self._all_blocks = OrderedDict()
 
     def stop_rows(self):
         if self._row_job is not None:
             self._row_job.stop = True
             self._row_job = None
 
-    def repaint_read(self, done):
-        """Repaints only the squares of the lines just read (user 2026-10-28: the whole list flashed); the All tracks
-        row too for a whole track. done = {(track, channel or None)}"""
-        if any(c is None for _, c in done):
+    def repaint_read(self, came, all_in=False):
+        """Forgets only the squares painted without the blocks that came (user 2026-10-28: the whole list flashed), each
+        once all its rows are in, or a while later (all_in: now); the All tracks row for a track with notes taken out.
+        True = something to paint."""
+        lm, st = self.app.loaded, self._sheet
+        if lm is None:
+            return False
+        cut = set(self.cut_tracks(lm)) if came else ()
+        again = any(c is None and r in cut for r, _, c in came)
+        if again:
             self._all_sheet = None
-        st = self._sheet
-        if st is None:
-            return
-        rows, chs = self.lines()[:2]
-        lines = []
-        for line in range(len(rows)):
-            row = int(rows[line])
-            r = self.file_at(row)
-            if r is None:
-                continue
-            c = int(chs[line]) if chs[line] >= 0 else self.row_only(row)
-            if (r, c) in done:
-                lines.append(line)
-        self.forget_squares(st, lines)  # and their kept pixels
+        rough = (st or {}).get("rough")
+        if rough is None:
+            return again
 
-    def _poll_rows(self):
-        job = self._row_job
-        if job is None:
+        def on(k, line):  # the squares showing block k
+            cols = range(k[1] * TILE // SQUARE, ((k[1] + 1) * TILE - 1) // SQUARE + 1)
+            rows = range(line * self.row_h // SQUARE, ((line + 1) * self.row_h - 1) // SQUARE + 1)
+            return [(i, j) for i in cols for j in rows]
+        if len(rough) > ROUGH_MOST:  # scrolled far: only what the kept squares show
+            rough = st["rough"] = {k: line for k, line in rough.items() if any(p in st["tiles"] for p in on(k, line))}
+        due, now = st.setdefault("due", {}), time.perf_counter()  # square -> when its first late block came
+        for k in came:
+            line = rough.pop(k, None)
+            for p in on(k, line) if line is not None else ():
+                due.setdefault(p, now)
+        if not due:
+            return again
+        short = set() if all_in else {p for k, line in rough.items() for p in on(k, line)}
+        for p in [p for p, t in due.items() if p not in short or now - t > REPAINT_PART * self._paint_took]:
+            del due[p]
+            if st["tiles"].pop(p, None) is not None:
+                st.get("pix", {}).pop(p, None)
+                again = True
+        return again
+
+    def _poll_rows(self, job):
+        if job is not self._row_job:
             return
-        self.take_rows()
-        if job.shown:  # a row's blocky blocks all read: repaint that row, reading goes on
-            groups = {}
-            for k in job.shown:
-                groups.setdefault((k[0], k[2]), []).append(k)
-            done = {g for g, ks in groups.items() if all(k in self._tiles for k in ks)}
-            if done:
-                job.shown = {k for k in job.shown if (k[0], k[2]) not in done}
-                self.repaint_read(done)
-                self.request_redraw()
-        if not job.done:
-            self.after(RL.POLL_MS, self._poll_rows)
+        done = job.done  # asked first: a block may come right after
+        if self.repaint_read(self.take_rows(), done):
+            self.request_redraw()
+        if not done:
+            self.after(RL.POLL_MS, lambda: self._poll_rows(job))
             return
         self._row_job = None
         RL.changed(self, job.lm)
@@ -3694,9 +3782,8 @@ class TrackList(tk.Canvas):
         img = np.empty((h, cw, 3), np.uint8)
         img[:] = hex_rgb(look.TRACK_PICKED if self.current is None and not self.conductor_on else look.TRACK_ROW)
         sigs = sigs_of(self.app.tempo)
-        xs = np.array([round(b * self.sx) - cx for b, _ in bar_lines(sigs, cx / self.sx, (cx + cw) / self.sx,
-                                                                     COLUMN * self.scale / self.sx)], np.int64)
-        img[:, xs[(xs >= 0) & (xs < cw)]] = hex_rgb(look.TRACK_BAR)
+        xs = self.bar_pixels(sigs, cx, cw)
+        img[:, xs] = hex_rgb(look.TRACK_BAR)
         n, ppq, lm = self.app.rendered, self.app.ppq, self.app.loaded
         lo_t, hi_t = cx / self.sx * ppq, (cx + cw) / self.sx * ppq
         if len(n):
@@ -3892,6 +3979,7 @@ class TrackList(tk.Canvas):
 
     def start_all(self, ex, j0, j1):
         lm, order, faint, chain, span = ex["args"]
+        self.stop_all_job()
         job = self._all_job = AllJob(lm, ex["place"], self.sx / lm.ppq, j0, j1, span, order, faint, chain)
         threading.Thread(target=job.run, daemon=True, name="all tracks row").start()
         self.after(RL.POLL_MS, self._poll_all)
@@ -3924,7 +4012,9 @@ class TrackList(tk.Canvas):
             blocks.popitem(last=False)
 
     def stop_all_job(self):
-        self._all_job = None  # a let-go job finishes alone; its result is dropped
+        if self._all_job is not None:
+            self._all_job.stop = True
+        self._all_job = None
 
     def _poll_all(self):
         job = self._all_job

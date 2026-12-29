@@ -2,6 +2,9 @@
 small_mask, RowJob), the squares painted, shapes' tracks (shape_ids, moved_to), the main toolbar's Multiple tracks
 toggle (build_onion, sync_onion), the strip under the list (build_strip), its picker (BehindWindow), cut_text."""
 from collections import deque
+import os
+import threading
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -19,12 +22,12 @@ TILE = 512  # px: block width a loaded MIDI's rows are read in; kept while the z
 SQUARE = 256  # px: painting square size (rows, All tracks, Conductor)
 
 
-def row_mask(lm, r, ax, bx, W, ch=None, chain=None):
-    """Track r's exact note colour groups (keys x W px; -1 none, False if unreadable). ch: one channel; chain: moved
-    ticks."""
+def row_mask(lm, r, ax, bx, W, ch=None, chain=None, stop=lambda: False):
+    """Track r's exact note colour groups (keys x W px; -1 none, False if unreadable or stopped). ch: one channel;
+    chain: moved ticks."""
     t = lm.tracks[r]
     try:
-        tab, _ = RL.exact_tab(lm, ax, bx, W, t.klo, t.khi - t.klo + 1, tracks=(r,),
+        tab, _ = RL.exact_tab(lm, ax, bx, W, t.klo, t.khi - t.klo + 1, stop, tracks=(r,),
                               only=None if ch is None else {r: ch}, chain=chain)
     except Exception:  # a changed or gone file: keep the small picture
         RL.write_log_now()
@@ -71,32 +74,125 @@ def small_mask(lm, t, cx, aw, sx, chain=None):
     return out
 
 
-class RowJob:
-    """Blocks [(track, block, channel or None)] read in order on a background thread; stop gives up. shown = the blocks
-    on screen."""
+def strip_rows(mask, klo, span, inner):
+    """row_mask squeezed to the pixel rows of a line (top key first, the highest colour group where keys share one);
+    a line taller than the keys: a row per key."""
+    k0, k1 = max(klo, 0), min(klo + len(mask), span)
+    full = np.full((span, mask.shape[1]), -1, np.int8)
+    if k1 > k0:
+        full[k0:k1] = mask[k0 - klo:k1 - klo]
+    top = full[::-1]
+    if span <= inner:
+        return top.copy()
+    at = (np.arange(inner + 1) * span // inner).tolist()  # row by row: 9x faster than reduceat down the columns
+    return np.stack([top[a:b].max(axis=0) for a, b in zip(at, at[1:])])
 
-    def __init__(self, lm, place, todo, ax, shown, chain=None):
-        self.lm, self.place, self.todo, self.ax, self.shown = lm, place, todo, ax, shown
-        self.chain = chain  # moved ticks (loaded_view)
-        self.stop = self.done = False
-        self.out = deque()  # ((track, block, channel), mask) pairs, read by TrackList.take_rows
+
+READERS = min(8, max(1, (os.cpu_count() or 2) // 2))  # threads reading rows (a dense view: 1.2 s on 1, 0.23 s on 8)
+TIMED_BYTES = 1 << 20  # smaller blocks don't time the reading: fixed costs would skew it
+HOLD_S = 0.1  # longest a redraw holds up the reading
+
+
+class RowJob:
+    """Reads blocks (track, block, channel or None) on background threads, the first asked first. want() swaps what is
+    still to read (a scroll step loses nothing being read); stop gives up."""
+
+    def __init__(self, lm, place, ax, look, chain=None):
+        self.lm, self.place, self.ax, self.chain = lm, place, ax, chain  # chain: moved ticks (loaded_view)
+        self.look = look  # (keys, pixel rows) strip_rows squeezes to
+        self.lock = threading.Condition()
+        self.todo, self.shown, self.wanted = deque(), set(), set()  # shown = the blocks on screen; wanted = + ahead
+        self.busy, self.threads = set(), 0  # busy: the blocks being read
+        self.stop = False
+        self.held = 0.0  # no new block before this time: the window is drawing (its Python and theirs take turns)
+        self.out = deque()  # ((track, block, channel), mask, look, its strip) read by TrackList.take_rows
+
+    @property
+    def done(self):
+        return not self.threads
+
+    def want(self, shown, ahead=()):
+        with self.lock:
+            got = {o[0] for o in self.out}
+            self.shown = set(shown)
+            self.wanted = self.shown.union(ahead)  # a block no longer in it stops being read
+            self.todo = deque(k for k in (*shown, *ahead) if k not in self.busy and k not in got)
+            most = READERS if RL.speed.loops() else 1  # plain Python only takes turns
+            while self.threads < min(most, len(self.todo) + len(self.busy)):
+                self.threads += 1
+                threading.Thread(target=self.run, daemon=True, name="track rows").start()
+            self.lock.notify_all()
 
     def run(self):
-        for r, j, c in self.todo:
-            if self.stop:
-                break
-            self.out.append(((r, j, c), row_mask(self.lm, r, self.ax, -float(j * TILE), TILE, c, self.chain)))
-        self.done = True
+        while True:
+            with self.lock:
+                while self.todo and not self.stop:
+                    rest = self.held - time.perf_counter()
+                    if rest > 0:
+                        self.lock.wait(rest)
+                        continue
+                    r, j, c = key = self.todo[0]
+                    if key in self.shown or len(self.busy) < max(1, READERS // 2):  # ahead: half the threads
+                        break
+                    self.lock.wait()
+                if self.stop or not self.todo:
+                    self.threads -= 1
+                    self.lock.notify_all()
+                    return
+                self.todo.popleft()
+                self.busy.add(key)
+            mask, look, strip, began = False, self.look, None, time.perf_counter()
+            left = []  # filled once the reading was given up part way
+
+            def stop():
+                if self.stop or key not in self.wanted:
+                    left.append(True)
+                return bool(left)
+            try:
+                mask = row_mask(self.lm, r, self.ax, -float(j * TILE), TILE, c, self.chain, stop)
+                if mask is not False:
+                    strip = strip_rows(mask, self.lm.tracks[r].klo, *look)
+                    size = RL.view_bytes(self.lm, (r,), self.ax, -float(j * TILE), TILE, self.chain)
+                    if size >= TIMED_BYTES:  # one reader's speed beside the others, on this PC
+                        rate, was = size / (time.perf_counter() - began), getattr(self.lm, "row_rate", None)
+                        self.lm.row_rate = rate if was is None else was * 0.8 + rate * 0.2
+            except Exception:  # (out of memory): the small picture stays, this reader goes on
+                RL.write_log_now()
+                mask = False
+            finally:
+                with self.lock:
+                    self.busy.remove(key)
+                    if not left:
+                        self.out.append((key, mask, look, strip))
+                    elif key in self.wanted:  # scrolled back meanwhile
+                        self.todo.appendleft(key)
+                    self.lock.notify_all()
+
+    def hold(self, on):
+        with self.lock:
+            self.held = time.perf_counter() + HOLD_S if on else 0.0
+            if not on:
+                self.lock.notify_all()
+
+    def wait_for(self, keys, seconds):
+        """Waits until these blocks are read, at most so long."""
+        keys, until = set(keys), time.perf_counter() + seconds
+        with self.lock:
+            while keys - {o[0] for o in self.out} and self.threads:
+                left = until - time.perf_counter()
+                if left <= 0:
+                    return
+                self.lock.wait(left)
 
 
 MUTED_CODE = 1 << 12  # all_codes: a muted track's note (drawn faint, under the others)
 
 
-def all_codes(lm, ax, bx, W, nk, order, faint, chain=None):
-    """Exact All tracks picture (keys 0..nk-1 x W px; MUTED_CODE for muted, -1 none, None if unreadable). order: tracks,
-    top first."""
+def all_codes(lm, ax, bx, W, nk, order, faint, chain=None, stop=lambda: False):
+    """Exact All tracks picture (keys 0..nk-1 x W px; MUTED_CODE for muted, -1 none, None if unreadable or
+    stopped). order: tracks, top first."""
     try:
-        tab, _ = RL.exact_tab(lm, ax, bx, W, 0, nk, tracks=order, faint=faint, chain=chain)
+        tab, _ = RL.exact_tab(lm, ax, bx, W, 0, nk, stop, tracks=order, faint=faint, chain=chain)
     except Exception:  # a changed or gone file: keep the small pictures
         RL.write_log_now()
         return None
@@ -112,11 +208,11 @@ class AllJob:
     def __init__(self, lm, place, ax, j0, j1, nk, order, faint, chain=None):
         self.lm, self.place, self.ax, self.j0, self.j1, self.nk = lm, place, ax, j0, j1, nk
         self.order, self.faint, self.chain = order, faint, chain
-        self.out, self.done = None, False
+        self.out, self.done, self.stop = None, False, False
 
     def run(self):
         self.out = all_codes(self.lm, self.ax, -float(self.j0 * SQUARE), (self.j1 - self.j0 + 1) * SQUARE, self.nk,
-                             self.order, self.faint, self.chain)
+                             self.order, self.faint, self.chain, lambda: self.stop)
         self.done = True
 
 

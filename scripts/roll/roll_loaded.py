@@ -44,6 +44,7 @@ TIMED_LEAST = 4 << 20  # smaller pictures don't time the rate: fixed costs would
 SMALL_TRACK = 1 << 20  # tracks this small are read in one compiled call (read_small)
 SMALL_BATCH = 4 << 20  # bytes per read_small call at most; stops are checked between calls
 
+PIECE = 4 << 20  # bytes of a track read + painted at once (a buffer for a whole dense part stalled every thread)
 PART_BYTES = 1 << 20  # a track holding this much in view is painted only where pixels are open
 LEFT_BYTES = 4 << 20  # Left counts again after this much was read
 
@@ -421,10 +422,7 @@ class LoadedNotes:
         self.app._file_tracks = None
         tl = getattr(self.app, "track_list", None)
         if tl is not None:
-            tl._pics = None
-            # and the All tracks row's blocks and read: they held it too
-            tl._all_ex = tl._all_job = tl._all_place = None
-            tl._all_blocks = OrderedDict()
+            tl.forget_rows()
 
 
 def cut(e, rows, d, W):
@@ -997,7 +995,7 @@ def exact_tab(lm, ax, bx, W, k_lo, nk, stop=lambda: False, tracks=None, faint=()
     if lm.mode != "memory" and not still_same(lm):
         return None, None
     covered = []  # fully painted tracks: only marks left, read in read_covered
-    rd = TrackReader(lm, ax, bx, W, k_lo, t0, t1, faint, only, bd)
+    rd = TrackReader(lm, ax, bx, W, k_lo, t0, t1, faint, only, bd, stop)
     left = Left(lambda: tab < 0, rd)
     run = []  # small tracks waiting to be read together
     try:
@@ -1057,7 +1055,7 @@ def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chai
         blocks = [b for b in np.split(np.array(busy, np.int64), cut) if len(b)]
     else:
         blocks = [busy]
-    readers = [TrackReader(lm, ax, bx, W, k_lo, t0, t1, faint, only, bd) for _ in blocks]
+    readers = [TrackReader(lm, ax, bx, W, k_lo, t0, t1, faint, only, bd, stop) for _ in blocks]
     made = [None] * len(blocks)
     bad = []
 
@@ -1182,7 +1180,7 @@ def read_covered(lm, covered, first, tab, marks, stop):
                 np.bitwise_or(marks, own, out=marks)
                 took[0] += rd.took - was
     readers = [first] + [TrackReader(lm, first.ax, first.bx, W, first.k_lo, first.t0, first.t1, first.faint,
-                                     first.only, first.bd)
+                                     first.only, first.bd, stop)
                          for _ in range(n_threads - 1)]
     owns = [np.zeros_like(marks) for _ in range(n_threads)]
     failed = []
@@ -1294,7 +1292,8 @@ def read_small(rd, ns, tab, nx, filled, marks, stop, covered):
 class TrackReader:
     """One track painted into an exact picture's tables; own scratch + file, so several read side by side."""
 
-    def __init__(self, lm, ax, bx, W, k_lo, t0, t1, faint, only=None, bd=LV.EMPTY):
+    def __init__(self, lm, ax, bx, W, k_lo, t0, t1, faint, only=None, bd=LV.EMPTY, stop=lambda: False):
+        self.stop = stop  # asked between a track's pieces
         self.lm, self.ax, self.bx, self.W, self.k_lo, self.t0, self.t1, self.faint = lm, ax, bx, W, k_lo, t0, t1, faint
         self.bd = bd  # bd: pixel bounds in file ticks (loaded_view.view); empty = the file's ticks as they are
         self.only = only or {}  # {track: channel, or frozenset of channels (a part)}
@@ -1326,8 +1325,8 @@ class TrackReader:
         return all(self.read(n, tab, nx, filled, marks, a, b) for a, b in got)
 
     def read(self, n, tab, nx, filled, marks, t0=None, t1=None):
-        """Paints track n into the tables; False = file changed or gone (lm.changed). t0, t1: file ticks, else the
-        view's."""
+        """Paints track n into the tables; False = stopped, or file changed or gone (lm.changed). t0, t1: file
+        ticks, else the view's."""
         lm, t = self.lm, self.lm.tracks[n]
         t0, t1 = self.t0 if t0 is None else t0, self.t1 if t1 is None else t1
         if not len(t.cp_off):
@@ -1347,24 +1346,6 @@ class TrackReader:
         lanes, counts = lm.hidden_open(n, start)  # extracted notes don't sound
         cnt_q[lanes] -= counts
         skip = lm.skip_of(n)
-        self.took += end - start
-        if t.data is not None:
-            b = t.data[start:end]
-        else:
-            size = end - start
-            if self.buf is None or len(self.buf) < size:
-                self.buf = np.empty(max(size, 1 << 20), np.uint8)
-            try:
-                if self.f is None:
-                    self.f = open(lm.path, "rb")
-                self.f.seek(lm.mf.tracks[n].start + start)
-                got = self.f.readinto(memoryview(self.buf)[:size])
-            except OSError:
-                got = -1
-            if got != size:
-                lm.changed = True
-                return False
-            b = self.buf[:size]
         st[:] = 0
         st[C_TICK], st[C_RUN] = t.cp_tick[j], t.cp_run[j]
         colour = self.behind if n in self.faint else self.normal
@@ -1377,10 +1358,40 @@ class TrackReader:
                               colour, -1)
         args = (self.ax, self.bx, self.W, self.k_lo, colour, tab, nx, filled, marks, self.sq, self.sa, self.sb, self.sv,
                 self.bd)
-        p = self.cover(b, 0, len(b), start, skip, st, cnt_q, first_q, vel_q, t1, -1, *args)
+        while True:
+            if self.stop():
+                return False
+            to = end
+            if end - start > PIECE:  # cut at a checkpoint: never inside an event
+                j = max(j + 1, int(np.searchsorted(t.cp_off, start + PIECE, "right")) - 1)
+                to = min(end, int(t.cp_off[j])) if j < len(t.cp_off) else end
+            b = t.data[start:to] if t.data is not None else self.piece(lm.mf.tracks[n].start + start, to - start)
+            if b is None:
+                return False
+            self.took += to - start
+            p = self.cover(b, 0, len(b), start, skip, st, cnt_q, first_q, vel_q, t1, -1, *args)
+            if st[C_STOP] or to >= end:
+                break
+            start = to
         close = t1 + 1 if st[C_STOP] == 1 or end < t.limit else max(int(st[C_TICK]), t.last_tick)
         self.cover(b, p, p, start, skip, st, cnt_q, first_q, vel_q, t1, close, *args)
         return True
+
+    def piece(self, at, size):
+        """size bytes from file place at, in the reused buffer; None = file changed (lm.changed)."""
+        if self.buf is None or len(self.buf) < size:
+            self.buf = np.empty(max(size, 1 << 20), np.uint8)
+        try:
+            if self.f is None:
+                self.f = open(self.lm.path, "rb")
+            self.f.seek(at)
+            got = self.f.readinto(memoryview(self.buf)[:size])
+        except OSError:
+            got = -1
+        if got != size:
+            self.lm.changed = True
+            return None
+        return self.buf[:size]
 
     def read_bytes(self, ns, starts, ends, fstarts):
         """(buf, pos) of ns' byte ranges for read_small: from memory if kept, else the file (one read if close together,
