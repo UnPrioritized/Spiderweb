@@ -24,6 +24,8 @@ What's new:
 
 • Playing a dense loaded MIDI uses much less processor time at each page turn: only the new page's notes are read, and tracks that can't change what you see are skipped. The notes look exactly the same.
 
+• Merged MIDIs, where many tracks are exact copies of each other, scroll and zoom faster at their crash points: a copy hidden under its twin isn't read again. The notes look exactly the same.
+
 • Fixed: Kestrel (GPU) playback: stopping in a very dense part of a loaded MIDI, while it was falling behind, could leave notes ringing until the next Play.
 
 • Fixed: opening a project with a loaded MIDI brought removed tracks back in the piano roll and in playback, and tracks moved to another channel had their old one, until the next edit.

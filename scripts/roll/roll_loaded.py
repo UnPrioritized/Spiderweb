@@ -26,6 +26,7 @@ from files.midi_index import C_SIZE, C_STOP, C_TICK, C_RUN, QS, SlotTicks
 from files.midi_read import MidiError
 from files.own_tracks import key_track
 from notes import loaded_shown as LS, loaded_view as LV
+from notes.loaded import twins
 from roll.roll_draw import GHOST_BASE, TRACK_FADE, note_tables
 from roll.roll_shared import COLOURS_16
 
@@ -39,6 +40,8 @@ STRIP_S = 0.05  # max guessed seconds for a strip made in the frame (a slow fram
 EXACT_MOST_S = 8.0  # longest guessed seconds for a background picture; slower = overview only
 KEEP = 3  # exact pictures kept, newest first
 RATE = {"memory": 1.5e9, "file": 0.8e9}  # bytes a second before timing (read + painted), by mode
+LOUD_TRACK_S = 7e-5  # seconds a track in view adds with Louder note on top (measured, 5,000-30,000 tracks) ...
+LOUD_MOST_S = 0.15  # ... counted only past this (~2,100 tracks): a frame this slow beats notes switching
 RATE_PLAIN = 0.5e6  # same, plain Python (no speed-ups)
 TIMED_LEAST = 4 << 20  # smaller pictures don't time the rate: fixed costs would skew it
 SMALL_TRACK = 1 << 20  # tracks this small are read in one compiled call (read_small)
@@ -201,18 +204,17 @@ class LoadedNotes:
             self._keep_ahead(lm, style, e, d, ax, bx, W, order, faint)
             return cut(e, rows, d, W)
         M = int(W * MARGIN)
-        rate = rate_of(lm)
         now_ok = speed.loops() is not None and not changed(self, lm)  # plain Python: never read in the frame
-        got = self._extend(lm, style, ax, bx, W, M, rate, order, faint) if now_ok else None
+        got = self._extend(lm, style, ax, bx, W, M, order, faint) if now_ok else None
         if got is not None:
             e, d = got
             self._keep_ahead(lm, style, e, d, ax, bx, W, order, faint)
             return cut(e, rows, d, W)
-        if now_ok and guess_bytes(lm, order, ax, bx + M, W + 2 * M, chain) / rate <= INLINE_S:
+        if now_ok and guess_s(lm, order, ax, bx + M, W + 2 * M, chain, style[-1]) <= INLINE_S:
             e = self._make_now(lm, style, ax, bx + M, W + 2 * M, order, faint)
             if e is not None:
                 return cut(e, rows, M, W)
-        slow = guess_bytes(lm, order, ax, bx, W, chain) / rate
+        slow = guess_s(lm, order, ax, bx, W, chain, style[-1])
         if changed(self, lm):  # file changed or gone: keep what's made, read nothing more
             slow = EXACT_MOST_S if any(e.style == style for e in getattr(self, "_loaded_exact", ())) else math.inf
         elif now_ok and slow <= INLINE_S:
@@ -263,7 +265,7 @@ class LoadedNotes:
                 return e, int(r)
         return None
 
-    def _extend(self, lm, style, ax, bx, W, M, rate, order, faint):
+    def _extend(self, lm, style, ax, bx, W, M, order, faint):
         """Scrolled past a picture's edge: the uncovered strip is made and joined on if quick. -> (picture, column) or
         None."""
         for e in getattr(self, "_loaded_exact", ()):
@@ -276,7 +278,7 @@ class LoadedNotes:
             r = int(r)
             s0, s1 = (r - W // 8, 0) if r < 0 else (e.W, r + W + W // 8)
             chain = LS.chain_of(self.app)
-            if guess_bytes(lm, order, ax, e.bx - s0, s1 - s0, chain) / rate > STRIP_S:
+            if guess_s(lm, order, ax, e.bx - s0, s1 - s0, chain, style[-1]) > STRIP_S:
                 return None
             began, took = time.perf_counter(), [0]
             try:
@@ -453,15 +455,48 @@ def stand_in(e, ax, bx, W, rows, tab, marks):
     marks[:, idx] = m
 
 
+def no_copies(lm, order, faint=(), only=None):
+    """order (top first, None = the file's) without the exact copies under a twin that's drawn just like them: they can't
+    change a pixel. Copies with other notes extracted aren't alike."""
+    ids = twins(lm)
+    if ids is None:
+        return order
+    order = None if order is None else tuple(order)
+    moved, only, kept = lm.rechannel, only or {}, lm.__dict__.setdefault("_no_copies", OrderedDict())
+    key = (order, frozenset(faint), frozenset(only.items()), lm.hide_ver, lm.gone, id(moved))
+    got = kept.get(key)
+    if got is not None and got[0] is moved:
+        return got[1]
+    seen, out = set(), []
+    for n in order if order is not None else range(len(lm.tracks) - 1, -1, -1):
+        if n in lm.gone:
+            continue
+        look = (ids[n], n in faint, only.get(n), int(moved[n]) if moved is not None and n < len(moved) else -1,
+                lm.skip_of(n).tobytes())
+        if look not in seen:
+            seen.add(look)
+            out.append(n)
+    out = tuple(out)
+    kept[key] = (moved, out)
+    while len(kept) > KEEP:
+        try:
+            kept.popitem(last=False)
+        except KeyError:  # another thread emptied it
+            break
+    return out
+
+
 def spread(lm):
-    """-> (step, cumulative bytes per tick bucket, first, end, lead bytes) per note track; guesses without a loop."""
+    """-> (step, cumulative bytes per tick bucket, first, end, lead bytes) per note track that's read (no_copies);
+    guesses without a loop."""
+    order = no_copies(lm, None)
     got = getattr(lm, "_spread", None)
-    if got is not None:
-        return got
+    if got is not None and got[0] == order:
+        return got[1]
     step = max(lm.last_tick, 1) // 65536 + 1
     nb = max(lm.last_tick, 1) // step + 2
     ticks, sizes, first, end, lead = [], [], [], [], []
-    for t in lm.tracks:
+    for t in lm.tracks if order is None else [lm.tracks[n] for n in order]:
         if not t.notes or not len(t.cp_off):
             continue
         size = np.diff(np.append(t.cp_off, t.limit))
@@ -471,20 +506,33 @@ def spread(lm):
         end.append(t.end)
         lead.append(size.mean())
     h = np.bincount(np.concatenate(ticks), weights=np.concatenate(sizes), minlength=nb) if ticks else np.zeros(nb)
-    got = lm._spread = (step, np.concatenate([[0.0], np.cumsum(h)]), np.array(first, np.int64),
-                        np.array(end, np.int64), np.array(lead, np.float64))
+    got = (step, np.concatenate([[0.0], np.cumsum(h)]), np.array(first, np.int64), np.array(end, np.int64),
+           np.array(lead, np.float64))
+    lm._spread = (order, got)
     return got
 
 
 def guess_bytes(lm, order, ax, bx, W, chain=None):
     """Estimated bytes an exact picture of W columns reads; chain = moved ticks."""
     if order is not None:
-        return view_bytes(lm, order, ax, bx, W, chain)
+        return view_bytes(lm, no_copies(lm, order), ax, bx, W, chain)
     step, cum, first, end, lead = spread(lm)
     t0, t1 = LV.span(chain, ax, bx, W)
     n = len(cum) - 1
     g0, g1 = min(max(t0 // step, 0), n), min(max(t1 // step + 1, 0), n)
     return float(cum[g1] - cum[g0]) + float(lead[(first <= t1) & (end > t0)].sum())
+
+
+def guess_s(lm, order, ax, bx, W, chain=None, loud=False):
+    """Estimated seconds an exact picture takes. loud ("Louder note on top"): thousands of tracks in view cost time of
+    their own, however few bytes they have."""
+    s = guess_bytes(lm, order, ax, bx, W, chain) / rate_of(lm)
+    if loud:
+        order = no_copies(lm, order)
+        t0, t1 = LV.span(chain, ax, bx, W)
+        own = LOUD_TRACK_S * len(spans_of(lm, range(len(lm.tracks)) if order is None else order, t0, t1)[0])
+        s += own if own > LOUD_MOST_S else 0
+    return s
 
 
 def rate_of(lm):
@@ -789,7 +837,7 @@ def scrub_notes(roll, lm, lo, hi, at, seen=True, d=0):
     ax = (W - 1) / (hi - lo) if hi > lo else 1.0  # leaves room so hi lands on the last column
     bx = -lo * ax
     roll._scrub_src = (None, 1 / ax)
-    slow = speed.loops() is None or guess_bytes(lm, shown, ax, bx, W, chain) / rate_of(lm) > SCRUB_S
+    slow = speed.loops() is None or guess_s(lm, shown, ax, bx, W, chain, style[-1]) > SCRUB_S
     try:
         if not slow:
             tab, marks = exact_tab(lm, ax, bx, W, 0, lm.keys, tracks=order, faint=faint, loud=style[-1],
@@ -983,6 +1031,7 @@ def exact_tab(lm, ax, bx, W, k_lo, nk, stop=lambda: False, tracks=None, faint=()
               chain=None):
     """(tab, marks) of the notes on screen, tracks top first; None if stopped; took = [bytes read], added to. ax / bx
     are in shown ticks; chain = the Change visual time signature moves, None = file ticks."""
+    tracks = no_copies(lm, tracks, faint, only)
     if loud:
         return loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only, chain)
     fast = speed.loops()
@@ -1051,7 +1100,16 @@ def loud_tab(lm, ax, bx, W, k_lo, nk, stop, tracks, faint, took, only=None, chai
     n_threads = min(len(busy), max(1, (os.cpu_count() or 2) // 2)) if fast else 1
     if n_threads > 1:  # blocks of about equal bytes each
         size = np.array([view_bytes(lm, (n,), ax, bx, W, chain) for n in busy], np.float64)
-        cut = np.searchsorted(np.cumsum(size), np.arange(1, n_threads) * size.sum() / n_threads)
+        big = np.flatnonzero(size > size.sum() / n_threads)  # over one thread's share: read alone, or all wait for it
+        parts = n_threads - 2 * len(big)
+        if parts < 1:
+            big, parts = big[:0], n_threads
+        rest = size.copy()
+        rest[big] = 0
+        ways = [np.searchsorted(np.cumsum(size), np.arange(1, n_threads) * size.sum() / n_threads)]
+        apart = np.searchsorted(np.cumsum(rest), np.arange(1, parts) * rest.sum() / parts)
+        ways.append(np.unique(np.concatenate([apart, big, big + 1])))
+        cut = min(ways, key=lambda c: max(b.sum() for b in np.split(size, c)))  # the fullest thread has least to read
         blocks = [b for b in np.split(np.array(busy, np.int64), cut) if len(b)]
     else:
         blocks = [busy]

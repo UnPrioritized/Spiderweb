@@ -280,6 +280,18 @@ class Frozen:
         return getattr(self._lm, k)
 
 
+def twins(lm):
+    """Each track's number among the different ones (exact copies share it), or None = no copies; by fingerprint."""
+    got = getattr(lm, "_twins", None)
+    if got is None:
+        seen, ids = {}, []
+        for n, t in enumerate(lm.tracks):
+            h = lm.mf.tracks[n].hash
+            ids.append(seen.setdefault((h, t.notes, t.first, t.end) if h and t.notes else n, len(seen)))
+        got = lm._twins = (ids if len(seen) < len(ids) else None,)
+    return got[0]
+
+
 def track_port(t):
     """Port of a track (its first FF 21 event; 0 if none)."""
     got = t.metas(PORT)
