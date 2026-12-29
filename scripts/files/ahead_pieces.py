@@ -1029,6 +1029,7 @@ class Maker:
         """A new song: every block made again."""
         if song is not None:
             song.late_s = self.late_s
+            song.dodge_dips = self.engine == "bassmidi"
         self.song = song
         self.clear()
         self.span = (song.first, song.last + int(TAIL * RATE)) if song is not None and len(song) else (0, 0)
@@ -1038,6 +1039,7 @@ class Maker:
         everything. True when anything was thrown away."""
         if song is not None:
             song.late_s = self.late_s
+            song.dodge_dips = self.engine == "bassmidi"
         old = self.song
         if old is None or song is None or old.ppq != song.ppq or old.edo_first != song.edo_first or \
                 getattr(old, "drums", False) != getattr(song, "drums", False) or not same_tempo(old, song):

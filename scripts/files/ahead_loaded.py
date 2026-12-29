@@ -28,6 +28,9 @@ FAR = midi_piece.FAR
 PRE_MOST = 64 << 20  # bytes the early start writes at most; less in dense walls
 PRE_STEPS = (PRE, 0.5, 0.25, 0.1, 0.05, 0.02)  # early-start lengths in seconds, tried in turn; the last one goes
 # whatever it costs
+# early starts tried instead of one inside a volume dip (share of the usual length); see LoadedSong.dodge_dips
+DIP_STEPS = (0.75, 0.5, 0.25, 0.1, 1.5, 2.0)
+DIP_LEVEL = 127 * 16  # CC 7 x CC 11 under this = turned almost silent (-36 dB)
 SPAN_LEAST = RATE // 20  # shortest piece span: a piece is never cut shorter, however dense
 HELD_EXACT_MOST = 1 << 24  # each copy struck at its own note-on (one tick a key bursts at block edges, +15..+27 dB);
 # over this many: one tick a key
@@ -70,6 +73,10 @@ class LoadedSong:
     release_s = None  # longest soundfont release in seconds; notes ended longer ago are silent and not carried; None =
     # unknown
     late_s = 0.0  # as Song's
+    # BASSMIDI (low voice limit): a dense wall starting a piece while the volume dips took the held notes' voices, so
+    # they stayed silent once it came back (user 2026-12-29)
+    dodge_dips = False
+    _dips = None  # _quiet_spans of the song, made when needed
 
     def counted_here(self):
         """True when pieces can go counted: no own shapes, no moved ticks, and the connector reads repeat marks."""
@@ -657,7 +664,7 @@ class LoadedSong:
 
     def piece_start(self, f0):
         """(tick the piece starts at, its early start tick) for frame f0; shorter pre-roll in dense stretches."""
-        key = (f0, self.late_s)
+        key = (f0, self.late_s, self.dodge_dips)
         hit = self._starts.get(key)
         if hit is not None:
             return hit
@@ -668,6 +675,25 @@ class LoadedSong:
             a = max(0, at - int(pre * RATE))
             if self._span_bytes(self.tick_at(a), self.tick_at(at)) <= PRE_MOST:
                 break
+        got = self._start_at(f0, at, pre)
+        n = self._dipped(got[1]) if self.dodge_dips else 0
+        for k in DIP_STEPS if n else ():
+            a = max(0, at - int(pre * k * RATE))
+            if k > 1 and self._span_bytes(self.tick_at(a), self.tick_at(at)) > PRE_MOST:
+                break
+            other = self._start_at(f0, at, pre * k)
+            m = self._dipped(other[1])
+            if m < n:
+                got, n = other, m
+            if not n:
+                break
+        if len(self._starts) > 256:
+            self._starts.clear()
+        self._starts[key] = got
+        return got
+
+    def _start_at(self, f0, at, pre):
+        """piece_start's answer for an early start of `pre` seconds; at = f0, or the song's last frame."""
         got = self.own.piece_start(f0, self.last, pre)
         # own pedal left out in dense stretches: loaded notes since then are copied again, pieces got tiny
         if self._span_bytes(got[1], self.tick_at(max(0, at - int(pre * RATE)))) > PRE_MOST:
@@ -678,10 +704,16 @@ class LoadedSong:
             d = max(down, self.tick_at(max(0, at - int(HELD_PRE * RATE))) + 1)
             if d < got[1] and self._span_bytes(d, got[1]) <= PRE_MOST:
                 got = (min(got[0], d), d)
-        if len(self._starts) > 256:
-            self._starts.clear()
-        self._starts[key] = got
         return got
+
+    def _dipped(self, tick):
+        """How many port + channels with notes round tick are turned almost silent there."""
+        self._pedal_since(tick)  # makes _pc_spans + _dips, once
+        if self._dips is None:
+            self._dips = _quiet_spans(*self._controls(-1, FAR))
+        pc, a, b = self._dips
+        there = np.unique(pc[(a <= tick) & (tick < b)]).tolist()
+        return sum(any(x < tick < y for x, y in self._pc_spans.get(p, ())) for p in there)
 
     def _pedal_since(self, tick):
         """Earliest tick a sustain / sostenuto pedal still down at tick went down, on the port + channels with notes
@@ -701,6 +733,8 @@ class LoadedSong:
                     spans.setdefault(int(self.tport[j]) * 16 + ch, []).append(
                         (int(self.shown.shown(int(tr.first))), int(self.shown.shown(int(tr.end)))))
             self._pc_spans = spans
+            if self.dodge_dips:
+                self._dips = _quiet_spans(t, code)
             ev = self._pedals = pedal_moves(t, code)
         # no notes on its channel then: nothing let go under it
         return pedal_since(ev, tick, lambda pc, d: any(a < tick and b > d for a, b in self._pc_spans.get(pc, ())))
@@ -1393,6 +1427,30 @@ def _pairs_oddly(code):
     d1 = (code >> 8) & 127
     pressed = ~np.isin(d1, (64, 66)) | (((code >> 16) & 127) >= 64)
     return ((code & 0xF0) == 0xB0) & np.isin(d1, _PAIRING_CCS) & pressed
+
+
+def _quiet_spans(tick, code):
+    """(port + channels, first ticks, ticks after) of the stretches where CC 7 x CC 11 is under DIP_LEVEL."""
+    d1 = (code >> 8) & 127
+    i = np.flatnonzero(((code & 0xF0) == 0xB0) & ((d1 == 7) | (d1 == 11) | (d1 == _RESET)))
+    pc = ((code[i] >> 24) & 15) * 16 + (code[i] & 15)
+    out = [(np.zeros(0, np.int64),) * 3]
+    for p in np.unique(pc).tolist():
+        j = i[pc == p]
+        t, n, v = tick[j], d1[j], (code[j] >> 16) & 127
+        pos, level = np.arange(len(j)), 1
+        for cc, start in ((7, 100), (11, 127)):
+            mine = (n == cc) | (cc == 11) & (n == _RESET)  # a reset puts CC 11 back to 127, never CC 7
+            last = np.maximum.accumulate(np.where(mine, pos, -1))
+            level = level * np.where(last >= 0, np.where(n[last] == _RESET, 127, v[last]), start)
+        low = level < DIP_LEVEL
+        keep = np.append(t[1:] != t[:-1], True)  # a tick's last event counts
+        t, low = t[keep], low[keep]
+        turn = np.flatnonzero(np.diff(np.concatenate([[False], low])))  # down, up, down...
+        a = t[turn[::2]]
+        b = np.append(t[turn[1::2]], [FAR] * (len(turn) & 1))
+        out.append((np.full(len(a), p, np.int64), a, b.astype(np.int64)))
+    return tuple(np.concatenate(x) for x in zip(*out))
 
 
 def _rpn_walk(n, v):
