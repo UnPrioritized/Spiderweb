@@ -605,21 +605,28 @@ BLOCKED_S = 10.0
 BLOCKED_ERR = "Kestrel is stuck in the graphics driver"
 
 
-PIECE_STUCK_S = 5.0  # A piece still there this long after cancel or free = stuck.
-DEAD_CLOSE_S = 3.0  # A close sent apart still running this long = stuck.
-_dead_closes = {}  # Kestrel id -> time.monotonic() when its close went apart.
+PIECE_STUCK_S = 5.0  # A piece still there this long after cancel or free = stuck (a slow card: _patience).
+DEAD_CLOSE_S = 3.0  # A close sent apart still running this long = stuck (a slow card: _patience).
+STUCK_MOST_S = 30.0  # No card gets longer than this before the user is told.
+_took = {"piece": 0.0, "close": 0.0}  # Longest stop of a piece / close of a Kestrel that did end, this run (s).
+_dead_closes = {}  # Kestrel id -> time.monotonic() when its close went apart; None = waiting its turn, not counted.
 _count_lock = threading.Lock()
 _FREEING = {}  # Piece id -> time.monotonic() when its free began.
 _ASKED = weakref.WeakSet()  # Pieces cancelled and not closed yet.
 
 
+def _patience(least, kind):
+    """Seconds before a stop counts as stuck: at least `least`, on a slow card twice what its slowest one took."""
+    return max(least, min(STUCK_MOST_S, 2 * _took[kind]))
+
+
 def pieces_stuck():
     """No input; True when a piece is stuck (see PIECE_STUCK_S)."""
-    now = time.monotonic()
-    if any(now - t >= PIECE_STUCK_S for t in list(_FREEING.values())):
+    now, most = time.monotonic(), _patience(PIECE_STUCK_S, "piece")
+    if any(now - t >= most for t in list(_FREEING.values())):
         return True
     for p in list(_ASKED):
-        if p.asked_at and now - p.asked_at >= PIECE_STUCK_S and p.handle:
+        if p.asked_at and now - p.asked_at >= most and p.handle:
             # Short lock wait: a busy lock counts as not stuck this time.
             if p._lock.acquire(timeout=0.1):
                 try:
@@ -642,13 +649,13 @@ def stop_starts():
 def start_blocked():
     """(user 2026-11-29) True when Kestrel is stuck for good: a card-queue call held BLOCKED_S or more, a close apart or
     a piece stuck. Only a restart helps."""
-    return _OPENING.stuck_call() or dead_closing(DEAD_CLOSE_S) or pieces_stuck()
+    return _OPENING.stuck_call() or dead_closing(_patience(DEAD_CLOSE_S, "close")) or pieces_stuck()
 
 
 def dead_closing(older=0.0):
-    """True when a close sent apart has run `older` seconds or more."""
+    """True when a close sent apart has run `older` seconds or more (0 = any, waiting ones too)."""
     now = time.monotonic()
-    return any(now - t >= older for t in list(_dead_closes.values()))
+    return any(not older or t is not None and now - t >= older for t in list(_dead_closes.values()))
 
 
 def apart_closed(most):
@@ -1060,11 +1067,12 @@ class Piece:
             h, self.handle = self.handle, None
         _ASKED.discard(self)
         if h:
-            _FREEING[id(self)] = time.monotonic()  # Freeing began; see pieces_stuck.
+            began = _FREEING[id(self)] = time.monotonic()  # Freeing began; see pieces_stuck.
             try:
                 self.dll.kb_piece_free(h)
             finally:
                 _FREEING.pop(id(self), None)
+                _took["piece"] = max(_took["piece"], time.monotonic() - began)
         if getattr(self, "_queue", None) is not None:  # Card queue let go once the thread has ended.
             self._let_queue_go()
         if self.delete_midi:
@@ -1251,8 +1259,14 @@ class Kestrel:
             self.bass.BASS_StreamFree(self.stream)
             self.stream = 0
         if self.handle:
+            def clock(t):  # a dead close's time so far: a slow start ahead of it in the queue isn't its own
+                with _count_lock:
+                    if id(self) in _dead_closes:
+                        _dead_closes[id(self)] = t
+            clock(None)
             try:
                 with _card_queue():  # frees its part of the card; never beside a start
+                    clock(time.monotonic())
                     with self._calls:
                         # window's thread waits WINDOW_WAIT_S for calls still inside, then closes apart
                         if not self._calls.wait_for(lambda: not self._busy,
@@ -1260,7 +1274,9 @@ class Kestrel:
                             raise QueueBusy
                         h, self.handle = self.handle, None
                     if h:
+                        began = time.monotonic()
                         self.dll.kb_close(h)
+                        _took["close"] = max(_took["close"], time.monotonic() - began)
             except QueueBusy:
                 self.close_apart()
 

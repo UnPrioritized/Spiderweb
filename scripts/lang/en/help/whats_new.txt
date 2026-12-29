@@ -56,7 +56,13 @@ What's new:
 
 • Piano roll: Esc while holding a shape, point or handle puts it back where it was. A right-click while still drawing no longer throws the shape away. Circle, Polygon and strokes into a Live shape now ask before making lots of notes, like Custom shape. Big Live shapes no longer slow down with every stroke, clicks with thousands of shapes no longer lag, and zooming or scrolling while panning with the middle button no longer jumps. A project opened after one with a different number of keys now opens scrolled where it was saved. Snap lines no longer go missing in time signatures with long beats (like 4/2), and the first bar number no longer hides with Even tick columns on. The play line no longer hides under the keyboard after Home.
 
-• Track list: scrolling is faster, the All tracks row shows a loaded MIDI at full resolution, and the list no longer keeps the processor busy while Rendered ahead plays.
+• Fixed: Kestrel (GPU) now asks whether to keep a loaded MIDI's read-ahead once it's done. Before, the question only came with Save Index.
+
+• Fixed: bar lines in the track list could be missing on some rows, and New now gives back the closed MIDI's track list memory.
+
+• Slower PCs: Kestrel (GPU) reads more of a loaded MIDI's dense parts ahead when the PC needs it (measured on your PC), a slow graphics card is no longer called stuck too early, and a very big paste is no longer given up on while it's still being copied.
+
+• Track list: scrolling is faster (much smoother on very dense loaded MIDIs, with far less flicker from rough to fine notes), the All tracks row shows a loaded MIDI at full resolution, and the list no longer keeps the processor busy while Rendered ahead plays.
 
 • Tools: the Magnetic lasso no longer lags over dense notes, the Stir and Shares windows no longer lag with many shapes, Stir set to Shape no longer freezes on a paste with one very short note, and a heavily folded Warp grid or a Range with a huge To no longer use gigabytes of memory. Range… stops its work on Cancel. Stir set to Shape bends big shapes faster, and the piano roll no longer waits for it.
 

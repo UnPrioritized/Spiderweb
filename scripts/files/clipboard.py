@@ -83,7 +83,7 @@ def put(fmt, raw):
 
 
 # Calls run on a helper thread: a hung program holding the clipboard would freeze the window. Only one at a time.
-GET_LIMIT_S = 0.7
+GET_LIMIT_S = 0.7  # for the other program to answer; copying what it gave has no limit (it always ends)
 PUT_LIMIT_S = 0.7
 _job = [None]  # helper thread of the last call; alive = still stuck
 _stuck = [False]
@@ -94,8 +94,9 @@ def stuck():
     return _stuck[0]
 
 
-def _helper(fn, limit):
-    """fn() on a helper thread for up to limit s: (True, result) or (False, None); fn's errors are raised."""
+def _helper(fn, limit, answered=None):
+    """fn() on a helper thread for up to limit s: (True, result) or (False, None); fn's errors are raised. answered: an
+    Event fn sets once nothing can hang any more: waited for to its end."""
     last = _job[0]
     if last is not None and last.is_alive():
         _stuck[0] = True
@@ -112,6 +113,8 @@ def _helper(fn, limit):
     _job[0] = t
     t.start()
     t.join(limit)
+    if answered is not None and answered.is_set():
+        t.join()
     if t.is_alive():
         _stuck[0] = True
         return False, None
@@ -172,11 +175,12 @@ def get(fmt):
         return _x_get(fmt)
     if not has(fmt):  # checked without opening: never waits
         return b""
-    done, got = _helper(lambda: _get_now(fmt), GET_LIMIT_S)
+    answered = threading.Event()
+    done, got = _helper(lambda: _get_now(fmt, answered), GET_LIMIT_S, answered)
     return got if done else None
 
 
-def _get_now(fmt):
+def _get_now(fmt, answered):
     user32, kernel32 = _api()
     if not _open(user32, kernel32):
         return None
@@ -184,6 +188,7 @@ def _get_now(fmt):
         h = user32.GetClipboardData(fmt)
         if not h:
             return b""
+        answered.set()
         at = kernel32.GlobalLock(h)
         if not at:
             return b""

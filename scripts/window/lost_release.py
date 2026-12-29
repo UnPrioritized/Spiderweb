@@ -26,6 +26,11 @@ def any_held():
     return bool(_down)
 
 
+def any_waiting():
+    """A question, message box or file picker is waiting for its answer now."""
+    return _modal > 0
+
+
 def _kind(e):
     t = getattr(e, "type", "")
     return getattr(t, "name", str(t))

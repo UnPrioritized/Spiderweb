@@ -1036,7 +1036,7 @@ class Playback:
 
     def quiet_now(self):
         """True when a question may pop up: not playing or starting Kestrel, no mouse button held, no key or click for
-        QUIET_S."""
+        QUIET_S, no other window or question in use."""
         if not getattr(self, "_quiet_bound", False):
             self._quiet_bound = True
             self._input_at, self._buttons_down = time.perf_counter(), 0
@@ -1054,7 +1054,17 @@ class Playback:
             watch_input(self, "KeyPress", lambda e: setattr(self, "_input_at", time.perf_counter()))
             return False
         return (not self.player.running and self._kestrel_job is None and self._kestrel_made is None
-                and not self._buttons_down and time.perf_counter() - self._input_at >= QUIET_S)
+                and not self._buttons_down and time.perf_counter() - self._input_at >= QUIET_S
+                and not self.window_in_use())
+
+    def window_in_use(self):
+        """True while a question, a system dialog or a MIDI being loaded is up, or the keyboard is in another window of
+        Spiderweb's (Settings...)."""
+        from window import lost_release
+        if lost_release.any_waiting() or self.grab_current() is not None or getattr(self, "_finding", None) is not None:
+            return True
+        at = str(self.tk.call("focus"))  # ("" = another program has the keyboard)
+        return bool(at) and str(self.tk.call("winfo", "toplevel", at)) != str(self)
 
     def watch_ahead(self):
         """Once the read-ahead is done, asks whether to keep it on disk (never unasked; user 2026-10-28: 3 GB). Waits
@@ -1073,8 +1083,9 @@ class Playback:
             return
         from files.play_dense import decline, kept_bytes, may_keep, save
         from window.load_midi import ask_choice, size_text
-        if not may_keep(d):  # Extract, channels or removed tracks since the read: never asked; offered again at the
-            # next load.
+        # "Not now" lasts while this MIDI is loaded. Extract, channels or removed tracks since the read: never asked;
+        # offered again at the next load.
+        if getattr(lm, "ahead_later", False) or not may_keep(d):
             d.unsaved = False
             return
         size = kept_bytes(lm)
@@ -1102,7 +1113,7 @@ class Playback:
         elif answer == "never":
             decline(d)
         else:
-            d.unsaved = False  # asked again the next time the MIDI is loaded
+            d.unsaved, lm.ahead_later = False, True  # asked again the next time the MIDI is loaded
 
     def make_live(self):
         """Returns a Live built-in synth for playing; raises SynthError if it can't open."""
