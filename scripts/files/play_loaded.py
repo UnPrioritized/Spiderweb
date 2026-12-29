@@ -14,7 +14,7 @@ Reader thread: per track a place in its bytes, started from the checkpoint befor
 sounding there are counted, so their note-offs are left out; the controllers since that checkpoint are sent
 first), events of all tracks put in tick order a window of ticks at a time. Feeder thread: every few ms, the
 events up to the play line's tick, through the budget, as raw bytes to each synth (midi_play.emit). Falling far
-behind (Shinki's wall: hundreds of millions of notes in a beat) = a jump: every sound stopped, reading starts
+behind (a dense wall: hundreds of millions of notes in a beat) = a jump: every sound stopped, reading starts
 again just ahead of the line."""
 
 import contextlib
@@ -493,7 +493,7 @@ class LoadedPlayer:
             self.done[slots] = False
         opened = np.zeros(S * 2048, np.int64)  # slot x channel x key: notes sounding
         if len(self.cp_key):
-            # last checkpoint BEFORE t0: one on t0 can lose that tick's earlier events (Shinki beat 340 lost ~500
+            # last checkpoint BEFORE t0: one on t0 can lose that tick's earlier events (one song lost ~500
             # note-offs a key)
             j = self.cp_key.find(slots, self.shown.file_start(t0), "left") - 1
             has = (j >= self.seg0[slots]) & (j < self.seg1[slots])
@@ -515,7 +515,7 @@ class LoadedPlayer:
         pos[slots] = self.pos[slots]
         cp = self.tick.copy()
         before = self._instruments(pos, cp)
-        # notes only counted, not kept: those still open at t0 sound on (keeping them took 1.9 GB in Shinki's wall)
+        # notes only counted, not kept: those still open at t0 sound on (keeping them took 1.9 GB in a dense wall)
         ts, ms, ks = self._read(slots, t0, count=opened)
         self._rechannel(before[1], before[2])
         # other controllers set before the checkpoint too (volume, pan, pedal, bend), or a track's volume was lost

@@ -71,7 +71,7 @@ class AppTransform:
         # their bend is mirrored in the shape's own box, so the middle is the unbent notes'; hunt 2026-11-17: a bent
         # Spam shape crept sideways at each flip)
         # (a Recolour WITHOUT Shape steps only colours, its notes never move: kept, so a shape with nothing else to
-        # leave out is the shape itself and its remembered notes are used, not made again; 337.spwb: 0.22 s a flip)
+        # leave out is the shape itself and its remembered notes are used, not made again; a big project: 0.22 s a flip)
         from notes.shape_bend import has_shape
 
         def plain(sh):

@@ -1,6 +1,6 @@
 //! Each block's note-ons put in PRIORITY ORDER when they are pushed (on the caller's thread), so the render
 //! thread only cuts the order at its allowance: tiers + fair-by-track choice on the render thread took ~5 ms of a
-//! 10.7 ms block in Shinki's dense part (185,000 note-ons a block), which held the allowance at its floor.
+//! 10.7 ms block in a dense part (185,000 note-ons a block), which held the allowance at its floor.
 //!
 //! The order (budget.rs has the user's rules): tier 1 = one start of each key (the longest, then the loudest),
 //! tier 2 = one of each key on each channel, tier 3 = one of each key at each frame (the loudest there), tier 4
@@ -9,7 +9,7 @@
 //! turns to the others). Each note-on also gets the ranks of its key's two kept candidates, where its loudness
 //! goes if it is dropped (`srep` the same key at the same frame, `krep` the key's tier-1 note, always kept).
 //!
-//! TIER 3 KEEPS THE RHYTHM (2026-10-27): Shinki's spam starts stacks ~94 times a second; with every note playing,
+//! TIER 3 KEEPS THE RHYTHM (2026-10-27): dense spam started stacks ~94 times a second; with every note playing,
 //! the quiet stacks between the loud ones cancel part of the loud ones' low buzz. Loudest-first dropped the quiet
 //! stacks, and their loudness carried to a note at ANOTHER frame can't cancel anything: 60-120 Hz came out
 //! +2.7 dB (F#2 +6) against every note played. One note per key per frame, carrying its frame's dropped copies:
@@ -28,7 +28,7 @@ pub const RANK_ALWAYS: usize = 20_000;
 pub const HEARD: u32 = 96_000;
 
 /// Frames a note keeps sounding after its note-off (its release): a 2 ms spam note still makes ~0.5 s of sound.
-/// Counted by note length alone, spam copies merged into a long note added almost nothing (Shinki: merging on
+/// Counted by note length alone, spam copies merged into a long note added almost nothing (a dense song: merging on
 /// or off measured the same, 2026-10-27).
 pub static TAIL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(24_000);
 
@@ -49,7 +49,7 @@ fn ratio_with(tail: u32, copy: u32, into: u32) -> f32 {
 /// its share of the time.
 pub const COHERENT: f32 = 0.9;
 
-/// A note-on as the ranking reads it: packed small (a Shinki block's ~185,000 fit the CPU's cache; reading them
+/// A note-on as the ranking reads it: packed small (a dense block's ~185,000 fit the CPU's cache; reading them
 /// out of the batch's messages all over memory was most of the ~4.6 ms a block ranking took, 2026-10-27).
 #[derive(Clone, Copy)]
 struct On {
@@ -68,7 +68,7 @@ struct On {
 const NONE: u32 = u32::MAX;
 
 /// A ranked group in its batch: messages `start..start + len`, `ons` note-ons ranked 0..ons. The render thread
-/// finding its block is exactly one chooses it in one pass over the messages, no checking pass (a Shinki block
+/// finding its block is exactly one chooses it in one pass over the messages, no checking pass (a dense block
 /// is ~20 MB of messages: reading them twice was most of the render thread's ~2.9 ms of choosing, 2026-10-27).
 #[derive(Clone, Copy, Debug)]
 pub struct Span {
@@ -220,7 +220,7 @@ impl Ranker {
             p.srep = self.rank_of[s];
             p.krep = self.rank_of[k];
             // (the same sound = same frame AND same velocity: other velocities may be other samples, which add
-            // as powers; adding all same-frame copies as amplitudes left Shinki's F#2 / G2 6 dB too loud against
+            // as powers; adding all same-frame copies as amplitudes left one song's F#2 / G2 6 dB too loud against
             // every note played with 4 M voices, 2026-10-27)
             p.s_same = so.frame == o.frame && so.vel == o.vel;
             p.k_same = ko.frame == o.frame && ko.vel == o.vel;

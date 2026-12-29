@@ -108,7 +108,7 @@ fn piece_config(opts: &KbOptions, f: &Fonts, engine: Engine, midi: &Path) -> Res
         // and Kestrel, BASSMIDI and live play all pair per channel)
         cfg.merlin_km_track_pairing = false;
         // (a key's records planned and packed this many at a time, each lot on a core of its own. Kestrel's 2^20
-        // made every key of a piece one lot: one core planned, one packed, the card waited (Shinki's wall, a 10 s
+        // made every key of a piece one lot: one core planned, one packed, the card waited (a dense wall, a 10 s
         // piece: 9.7 s -> 4.8 s; the sound differs by rounding only, 120 dB under its peak, the same every run))
         cfg.merlin_km_slice_records = PIECE_SLICE_RECORDS;
     }

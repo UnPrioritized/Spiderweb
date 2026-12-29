@@ -1,9 +1,9 @@
 """Kestrel (GPU) and a loaded MIDI's densest parts (user 2026-10-27: live as close to their 2B-voice render as can
 be). Where the file's bytes come faster than the live reader keeps up (DENSE_MBS a song second or less, by this PC's
 measured speed: limit_for; worked out from every
-track's checkpoints: Shinki's beats 1123-1126 = its run-up + wall, 4.6 GB in 1.2 s; there the reader fell 2.8 s
+track's checkpoints: one song's run-up + wall, 4.6 GB in 1.2 s; there the reader fell 2.8 s
 behind and 142 M notes came too late), the part is read ONCE ahead, in the background, its exact copies collapsed as
-midi_play.stamp does live (Shinki's beats 1123-1126: 1.2 billion events -> 10.6 M, ~14 s on 4 threads), and the
+midi_play.stamp does live (that wall: 1.2 billion events -> 10.6 M, ~14 s on 4 threads), and the
 Kestrel feeder plays it from that (midi_play.stamp_pre; play_loaded's reader steps over it). Kept with the loaded MIDI
 (lm.dense) while its hidden notes, removed tracks and track channels stay as they were. Muted tracks: that play reads
 the parts live as before (the read-ahead holds every track)."""

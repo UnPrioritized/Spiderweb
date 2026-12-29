@@ -48,7 +48,7 @@ pub struct KbOptions {
     pub limiter: u32,
     pub limiter_ceiling_db: f32,
     /// Kestrel's DC blocker ahead of the limiter: 1 = on, at `dc_blocker_hz` (0 = Kestrel's 15 Hz). Off (Kestrel's
-    /// own default), Shinki's stacked walls came out with a DC offset of -0.055 eating the limiter's room: every key
+    /// own default), stacked walls came out with a DC offset of -0.055 eating the limiter's room: every key
     /// ~5 dB under the user's render, which had one on (2026-10-27).
     pub dc_blocker: u32,
     pub dc_blocker_hz: f32,
@@ -342,7 +342,7 @@ struct Inbox {
 struct Shared {
     inbox: Mutex<Inbox>,
     /// Played batches' memory, for the next pushes (fresh memory each push was most of push's copying: ~1.7 ms a
-    /// Shinki block, the system handing out ~20 MB page by page).
+    /// dense block, the system handing out ~20 MB page by page).
     pool: Mutex<Vec<Batch>>,
     ring: Mutex<Ring>,
     /// Signalled when the output took a block (room to render) or on close.
@@ -754,7 +754,7 @@ impl Synth {
             let over = (allow / 2).min(rank::RANK_ALWAYS);
             let bf = self.block_frames as u64;
             // a big push: its blocks ranked side by side, a share of whole blocks each (Spiderweb's feeder playing
-            // Shinki's dense part: ~0.8 s of one core a second of song, it fell behind)
+            // a dense part: ~0.8 s of one core a second of song, it fell behind)
             let parts = if n >= SIDE_BY_SIDE { ranker.len() } else { 1 };
             let mut cuts = vec![0usize];
             for k in 1..parts {
@@ -1066,7 +1066,7 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
             }
         };
         // the whole block inside the front batch (Spiderweb pushes whole blocks): read where it is. Copying
-        // ~370,000 messages a block (Shinki) into `taken` was most of the render thread's ~3.7 ms of preparing.
+        // ~370,000 messages a block (a dense song) into `taken` was most of the render thread's ~3.7 ms of preparing.
         // (a batch read to its end: gone first, so a block starting the next one is read in place too)
         while future.front().is_some_and(|b| at >= b.msgs.len()) {
             let b = future.pop_front().unwrap();
@@ -1076,7 +1076,7 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
         }
         // (a later batch with messages due in this block too: all read the general way below; unless they're few
         // (own shapes' notes beside a loaded MIDI's busy block): then the busy block keeps its fast way, the few are
-        // chosen apart, both put together by frame. A note every 20 ms beside Shinki sent 394 of 690 blocks the slow
+        // chosen apart, both put together by frame. A note every 20 ms beside a dense song sent 394 of 690 blocks the slow
         // way and the note limit fell from ~7,000 a block to ~200, C6 2026-10-28)
         let mut few = 0usize;
         let mut others = false;
@@ -1225,7 +1225,7 @@ fn render_loop(s: &Shared, mut driver: Driver, mut synth: GpuSynth, block: u32, 
         budget.measured(us / block_us, ready, s.ahead, bs.active_voices, lower);
         if let Some(p) = place.filter(|_| budget.wanted() > 0) {
             match had {
-                // (only limits that kept up: a play's first busy block has none yet and took ~120 ms in Shinki;
+                // (only limits that kept up: a play's first busy block has none yet and took ~120 ms in a dense song;
                 // remembered, every play there began with that gap)
                 None if us <= block_us => {
                     plan.insert(p, (used.0, used.1, used.0, used.1));
@@ -1614,7 +1614,7 @@ pub unsafe extern "C" fn kb_push_len(
 }
 
 /// `kb_push_len` (lens may be null) with each note-on standing for `copies[i]` exact copies (same frame, message,
-/// port; null = 1 each): Spiderweb's feeder sends a stack once (Shinki's dense part: 4.5x fewer note-ons). The
+/// port; null = 1 each): Spiderweb's feeder sends a stack once (a dense part: 4.5x fewer note-ons). The
 /// copies sound together: their loudness adds as amplitudes. A note-on's copies have their note-offs left out by
 /// the caller (one off ends it).
 #[no_mangle]

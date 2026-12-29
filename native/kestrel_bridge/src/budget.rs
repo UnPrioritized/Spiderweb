@@ -5,14 +5,14 @@
 //!
 //! Block time alone misleads (measured 2026-10-27, RTX 3080 Ti): a lightly used graphics card slows itself down,
 //! so easy blocks paced in real time take ~4 ms of 10.7 against ~1.2 ms back to back; a busy one runs at full
-//! speed (Shinki's dense part: 29 ms either way). So "behind" = block time near real time OR the blocks kept
-//! ready running out. Shinki before its wall: ~185,000 note-ons a block; even at 16,384 voices the note-ons
+//! speed (a dense part: 29 ms either way). So "behind" = block time near real time OR the blocks kept
+//! ready running out. Before a wall: ~185,000 note-ons a block; even at 16,384 voices the note-ons
 //! alone fill a block's time, so dropping new notes is what keeps real time.
 
 use crate::Pending;
 
 /// Each channel's volume (CC 7) and expression (CC 11) as the messages pass, so a merged copy counts with its
-/// OWN channel's level (user 2026-10-27: Shinki has layers at volume 0; merged into an audible channel's note
+/// OWN channel's level (user 2026-10-27: a song had layers at volume 0; merged into an audible channel's note
 /// they came out at full volume). GM defaults 100 / 127; Kestrel's curve: gain = (cc / 127)^2 each.
 #[derive(Clone, Copy)]
 pub struct Level {
@@ -179,12 +179,12 @@ const TARGET: f64 = 0.7;
 /// Fewest note-ons a block may take while lowered (128 = one start of every key always fits: tier 1), and
 /// fewest voices.
 const LEAST: f64 = 128.0;
-/// (voices cost little under ~65k: Shinki's dense part 10.7 ms a block at 16k, 11.9 at 65k, 29 at 1M; a cap of
+/// (voices cost little under ~65k: a dense part 10.7 ms a block at 16k, 11.9 at 65k, 29 at 1M; a cap of
 /// ~4,000 stole every ringing note: the held lines in the user's reference render were gone, 2026-10-27; 86k still
-/// left Shinki's loudest keys 6-15 dB quiet against the user's render, 200k much closer)
+/// left the loudest keys 6-15 dB quiet against the user's render, 200k much closer)
 const LEAST_VOICES: f64 = 200_000.0;
 /// Blocks a kept note should get to ring (~0.5 s): new note-ons a block at most voices / RING. Measured timing-free
-/// against the user's render (Shinki's dense part, loudest keys): 20,000 a block with 1 M voices 1.0 dB off, 4,000
+/// against the user's render (a dense part, loudest keys): 20,000 a block with 1 M voices 1.0 dB off, 4,000
 /// with 200k 1.8 dB, but 8,000 with 200k 7.5 dB (more starts than voices: each stolen before it was heard).
 const RING: f64 = 50.0;
 /// Most a block raises the limits by, with all its time to spare.
@@ -192,7 +192,7 @@ const CLIMB: f64 = 0.08;
 /// Weight of the newest block in the running averages.
 const SMOOTH: f64 = 0.25;
 /// Blocks with sound not judged at the start: the first one sounding does the graphics card's one-time setup
-/// and took ~10x a normal block (Shinki: judged, its one cut took 185,000 note-ons a block down to 39).
+/// and took ~10x a normal block (a dense song: judged, its one cut took 185,000 note-ons a block down to 39).
 const WARM: u64 = 1;
 /// (`Budget::peak`: ~1.3 s to halve at 512 frames a block)
 const PEAK_FADE: f64 = 0.994;
@@ -205,7 +205,7 @@ pub struct Budget {
     /// Note-ons the last block asked for.
     wanted: usize,
     /// The most note-ons a block asked for lately (fading by PEAK_FADE a block): the limit goes only once far above
-    /// it (by the last block alone, a few light blocks in Shinki lifted it and the next dense one took 200 ms).
+    /// it (by the last block alone, a few light blocks in a dense song lifted it and the next dense one took 200 ms).
     peak: f64,
     /// Running averages: block time / real time, and how empty the ready blocks were (0 full .. 1 none).
     load: f64,
@@ -226,7 +226,7 @@ pub struct Budget {
     max_voices: u32,
     /// Per channel (0..256) x key: each note-on still waiting for its off, in order, and whether it was dropped.
     /// PAIRED IN ORDER (as a MIDI file is read): counters ("a kept note takes the next off") gave a stack's
-    /// LONG kept note the first short copy's off, cutting it short on the most stacked keys (D#7 in Shinki
+    /// LONG kept note the first short copy's off, cutting it short on the most stacked keys (D#7 in a dense song
     /// -9 dB against every note played, user heard "note cutting everywhere", 2026-10-27).
     held: Vec<Runs>,
     ons: Vec<usize>,
@@ -352,7 +352,7 @@ impl Budget {
     pub fn follow(&mut self, allow: f32, cap: f32) {
         if self.trouble > 0 {
             // (back to them once the learned ones climbed there, or after TROUBLE_BLOCKS: climbing from a deep cut
-            // took the rest of a 6 s play in Shinki, every later block different from the first play)
+            // took the rest of a 6 s play in a dense song, every later block different from the first play)
             self.trouble -= 1;
             if self.allow.map_or(f32::INFINITY, |a| a as f32) < allow && self.trouble > 0 {
                 return;
@@ -373,7 +373,7 @@ impl Budget {
 
     /// Every note's pairing forgotten: a cancel (the offs pushed ahead are gone; Spiderweb ends what sounds itself).
     /// Kept, an old "dropped" ate a later kept note's off and it rang on, every key then an off behind (hunt
-    /// 2026-10-27: Stop + Play in Shinki's busy part, notes piled up).
+    /// 2026-10-27: Stop + Play in a busy part, notes piled up).
     pub fn forget(&mut self) {
         for r in &mut self.held {
             r.0.clear();
@@ -412,7 +412,7 @@ impl Budget {
     /// a note-on); returns how many note-ons were dropped. `ranked` = Some(its note-ons) when the block is
     /// exactly one group ranked at push (rank::Span).
     pub fn filter(&mut self, block: &[Pending], ranked: Option<usize>, lower: bool, mut push: impl FnMut(&Pending, f32)) -> u64 {
-        // one ranked group over the allowance: the lean way (no arrays the size of the block: a Shinki block of
+        // one ranked group over the allowance: the lean way (no arrays the size of the block: a dense block of
         // ~370,000 messages took 1.75 ms the general way, mostly zeroing them)
         if let (Some(allow), Some(n)) = (self.with_carry().filter(|_| lower), ranked) {
             if n > allow as usize {
@@ -472,7 +472,7 @@ impl Budget {
     }
 
     /// `filter` for a block that is one group ranked at push, `n` note-ons over `allow`: kept = rank < allow, in
-    /// ONE pass over the messages (a Shinki block is ~15 MB of them): what stays is listed on the way, each kept
+    /// ONE pass over the messages (a dense block is ~15 MB of them): what stays is listed on the way, each kept
     /// note-on with its channel's level then, and handed out after, once the copies' loudness is all summed.
     fn filter_ranked(&mut self, block: &[Pending], n: usize, allow: usize, push: &mut impl FnMut(&Pending, f32)) -> u64 {
         let amps = vel_amps();
@@ -819,7 +819,7 @@ impl Budget {
         }
         if trouble {
             // (in proportion to how far behind this block was: a block 2.7x too slow cuts to ~30 % at once; a
-            // fixed 0.7 took ~30 slow blocks to come down from Shinki's 185,000 a block = 0.7 s of silence)
+            // fixed 0.7 took ~30 slow blocks to come down from 185,000 a block = 0.7 s of silence)
             let asked = if self.carry_most > 0.0 { self.busy } else { self.wanted } as f64;
             let base = self.allow.map_or(asked, |a| a.min(asked));
             let factor = (HIGH * 0.9 / load.max(1e-6)).min(0.7);
@@ -832,8 +832,8 @@ impl Budget {
             self.raised = false;
             self.allow = Some((base * factor).max(LEAST));
             // and the voices sounding: notes already ringing kept blocks slow after every new note was dropped
-            // (Shinki: ~1 M voices from the first blocks); Kestrel steals the quietest down to the cap. Only once
-            // the ready blocks are being used up: one slow block with them all waiting (Shinki's wall ending,
+            // (a dense song: ~1 M voices from the first blocks); Kestrel steals the quietest down to the cap. Only once
+            // the ready blocks are being used up: one slow block with them all waiting (a dense wall ending,
             // 516,000 note-offs in one block, 19 ms) cut 300,000 ringing notes at once, heard (user 2026-10-28)
             if ready + 1 < ahead.max(2) || self.empty > 0.5 {
                 let sounding = self.cap.map_or(voices as f64, |c| c.min(voices as f64));
@@ -841,7 +841,7 @@ impl Budget {
             }
             // notes already started keep blocks slow for a while (a piano note rings on): let the cut show
             // before judging again (= the blocks kept ready), and judge only blocks made after it (the average
-            // still held the slow blocks: three cuts in a row took Shinki from 185,000 note-ons a block to 36)
+            // still held the slow blocks: three cuts in a row took one song from 185,000 note-ons a block to 36)
             self.cooldown = self.ahead as u32;
             self.fresh = true;
             self.cuts += 1;
@@ -1109,10 +1109,10 @@ mod tests {
         assert_eq!(n, 5);
     }
 
-    /// Measures (ignored): one Shinki-sized ranked block through `filter`, by part.
+    /// Measures (ignored): one very dense ranked block through `filter`, by part.
     #[test]
     #[ignore = "measures"]
-    fn shinki_block_time() {
+    fn dense_block_time() {
         let mut block = Vec::new();
         for i in 0..185_000u32 {
             let mut p = on((i % 3000) as u16, 20 + i % 88, 1 + (i * 7) % 127);
@@ -1141,7 +1141,7 @@ mod tests {
 
     #[test]
     fn many_tracks_quickly() {
-        // a Shinki-sized block: 200,000 note-ons over 5,000 tracks
+        // a very dense block: 200,000 note-ons over 5,000 tracks
         let mut b = Budget::new(1 << 20);
         b.allow = Some(20_000.0);
         let mut block: Vec<Pending> =

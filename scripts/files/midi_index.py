@@ -10,7 +10,7 @@ note-on with velocity 0 is a note-off. A note never let go ends where its track 
 Index (a checkpoint every CP_LEAST bytes or more): where it is in the track, its tick and running status, and for
 every channel + key with notes sounding there: how many, and where the NEWEST of them ends. First on, first off
 means the newest ends last, so a read starting at the checkpoint knows that key sounds until then without a list
-of the notes (Shinki holds 800 million at once).
+of the notes (a dense song can hold 800 million at once).
 
 Overview: per key x bucket (G ticks): how many notes sound there (a diff per key while reading, added up per track
 at its end), the highest track sounding there (drawn on top), and the highest track with a note starting or

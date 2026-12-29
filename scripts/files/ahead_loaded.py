@@ -8,7 +8,7 @@ own shapes (an ahead_pieces.Song) on the same clock (the tempo as heard). A piec
   (files/midi_piece.py piece_track),
 - your shapes' notes + CC lines (Song.tracks), channel 10 melodic only on ports the loaded MIDI doesn't use.
 Measured (dev/scratch/loaded_piece_bytes.py + lp_compare.py): the same sound as Merlin's render of the whole file
-over that stretch (-113..-164 dB), Shinki 4.5 s of music made in ~2 s."""
+over that stretch (-113..-164 dB), 4.5 s of a dense song made in ~2 s."""
 
 import os
 import re

@@ -310,7 +310,7 @@ class LoadWindow(tk.Toplevel):
             row = ttk.Label(self.body, text="", width=60)
             row.pack(anchor="w", pady=(4 if key == "wait" else 1, 0))
             self.steps[key] = row
-            if key == "read":  # (its counts on a line of their own: Shinki's cut the step line off)
+            if key == "read":  # (its counts on a line of their own: a dense song's cut the step line off)
                 self.count = ttk.Label(self.body, text="", foreground=look.HINT)
                 self.count.pack(anchor="w", padx=(18, 0))
         self.bar = ttk.Progressbar(self.body, length=440, maximum=1000)

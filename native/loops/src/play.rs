@@ -573,7 +573,7 @@ pub fn stamp_pre16(ts: &[i32], ms: &[u32], trs: &[u8], cps: &[u16], t0: i64, i0:
 }
 
 /// The two above: a read-ahead part's voice group (channel + port % 16) in 1 byte, its copies in C (2026-11-25,
-/// Shinki's read-ahead 3.0 -> ~2.2 GB in memory); what goes out (tr, cp) the same types and values as before.
+/// a dense song's read-ahead 3.0 -> ~2.2 GB in memory); what goes out (tr, cp) the same types and values as before.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn stamp_pre_of<C: Copy + Into<u32>>(ts: &[i32], ms: &[u32], trs: &[u8], cps: &[C], t0: i64, i0: i64, i1: i64,

@@ -1,6 +1,6 @@
 """Saved indexes of loaded MIDIs (Load MIDI group E step 12; user 2026-10-23: asked first, user/midi-index/).
-Loading reads a whole file once to learn where everything is (Shinki: ~30 s, the disk); the index it leaves
-(checkpoints, meta events, small pictures, the overview: Shinki ~7.5 MB compressed, 121 MB not) can be kept, so opening the same file
+Loading reads a whole file once to learn where everything is (~30 s for 17 GB, the disk); the index it leaves
+(checkpoints, meta events, small pictures, the overview: ~7.5 MB compressed, 121 MB not) can be kept, so opening the same file
 again ("Read it from the MIDI file") takes a moment. Never the notes themselves.
 
 One .npz per MIDI (name from its path + size), its "head" = JSON: the MIDI's path, size, time, the layout of its
