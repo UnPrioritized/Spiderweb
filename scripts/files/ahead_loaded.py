@@ -269,7 +269,7 @@ class LoadedSong:
         offs, n_cp = t.cp_off, len(t.cp_off)
         parts, last, a = [], t_pre, c
         out = mem = None  # room reused slice after slice
-        step = WALK_SLICE if runs.busy_most is None else COUNTED_SLICE
+        step = WALK_SLICE if runs is not None and runs.busy_most is None else COUNTED_SLICE
         opn[:] = -1  # copy not started yet (-1)
         while a < k:
             if cancel is not None and cancel.is_set():  # stopped: the caller drops the piece
@@ -288,16 +288,18 @@ class LoadedSong:
             if out is None or len(out) < len(b) + len(b) * 2 // 3 + 64:
                 out = np.empty(max(len(b), step + (step >> 3)) * 5 // 3 + 64, np.uint8)
             started = opn[0] >= 0
-            evs = runs.room(len(b) // 3 + 1)
+            evs = runs.room(len(b) // 3 + 1) if runs is not None else _NO_EVENTS
             # to the stretch's end, as one walk reads (piece_track stops the same way)
             w, last, _ = loop(b, lo, int(t.cp_tick[a]), int(t.cp_run[a]), t_pre, t_copy, sk,
                               opn.copy() if started else cnt, vel, ontk, mask, nc, int(last), out, t_on, opn, port,
                               floor, *evs)
-            runs.took()
+            if runs is not None:
+                runs.took()
             parts.append(out[:w].tobytes())
             del b
             a = e
-            if runs.last_track and runs.slabs is not None and e < n_cp:  # the notes still to come start here
+            if runs is not None and runs.last_track and runs.slabs is not None and e < n_cp:
+                # the notes still to come start here
                 runs.passed(int(t.cp_tick[e]))
         return b"".join(parts)
 
@@ -521,15 +523,16 @@ class LoadedSong:
     def _past(self, t_to):
         """(codes still mattering, odd-off-pairing port + channel flags, CC 72's top value) before t_to; kept on the
         LoadedMidi from the nearest earlier place."""
-        with _PAST_LOCK:  # two pieces may be prepared at once
+        with _PAST_LOCK:  # held while it reads: pieces started together each read the whole song (~200 MB each)
             kept = getattr(self.lm, "_ahead_past", None)
             if kept is None or kept[0] != self.key:
                 kept = self.lm._ahead_past = (self.key, {})
             at = kept[1]
             got = at.get(t_to)
+            if got is not None:
+                return got
             t0 = max((t for t in at if t <= t_to), default=None)
             old, pedal, top = at[t0] if t0 is not None else (np.zeros(0, np.int64), np.zeros(256, bool), 64)
-        if got is None:
             _, code = self._controls(-1 if t0 is None else t0, t_to)
             pc = ((code >> 24) & 15) * 16 + (code & 15)
             pedal = pedal.copy()
@@ -538,10 +541,9 @@ class LoadedSong:
             top = max(top, int((code[r72] >> 16 & 127).max())) if r72.any() else top
             code = np.concatenate([old, code])
             got = (code[_still_matters(code)], pedal, top)
-            with _PAST_LOCK:
-                while len(at) >= PASTS_KEPT:
-                    del at[next(iter(at))]
-                at[t_to] = got
+            while len(at) >= PASTS_KEPT:
+                del at[next(iter(at))]
+            at[t_to] = got
         return got
 
     def _controls(self, t_from, t_to):
@@ -821,11 +823,12 @@ class LoadedSong:
                 if mask:  # muted channels' notes are not struck
                     cnt[((mask >> _QS_CHANS) & 1) == 1] = 0
                 cnt[_QS_HIGH] = 0
-                if runs is not None and hi - lo > COUNTED_SLICE:  # huge stretch: walked a slice at a time
-                    body = self._walk_sliced(f, j, c, k, t_pre, t_copy, cnt, vel, ontk, t_on, opn, floor, runs, loop,
+                if hi - lo > COUNTED_SLICE:  # huge stretch: walked a slice at a time (memory)
+                    body = self._walk_sliced(f, j, c, k, f_pre, f_copy, cnt, vel, ontk, f_on, opn, floor, runs, loop,
                                              cancel)
                     if cancel is not None and cancel.is_set():
                         return None
+                    body = self._moved(body, f_pre, t_pre, f_copy)
                     w, b, out = len(body), None, None
                 else:
                     b = self._read(f, j, lo, hi)

@@ -590,7 +590,8 @@ class Synth:
 
     def render_file(self, data, skip, frames, voices, start, cancel=None, progress=None, stats=None, nofx=False):
         """A MIDI file in memory made into sound: the first `skip` frames are made and dropped, then `frames` frames, as
-        render. start = song frame the kept part starts at. Ports over 7 fold onto 0-7."""
+        render. start = song frame the kept part starts at. Ports over 7 fold onto 0-7. A bytearray is EMPTIED once
+        opened."""
         if not self.font:
             raise SynthError("synth.no_font")
         bass = self.bass
@@ -600,6 +601,9 @@ class Synth:
         h = self.midi.BASS_MIDI_StreamCreateFile(_FILE_MEM, ctypes.addressof(held), 0, len(data), flags, RATE)
         if not h:
             raise SynthError("synth.failed", err=bass.BASS_ErrorGetCode())
+        del held
+        if isinstance(data, bytearray):  # BASSMIDI has its own copy; a dense piece is 100+ MB
+            data.clear()
         sf = self._take()
         try:
             self.set_stream_fonts(h, sf)
@@ -611,7 +615,6 @@ class Synth:
         finally:
             bass.BASS_StreamFree(h)
             self._give(sf)
-            del held
 
     def close(self):
         """Frees the fonts and BASS. Only after every render has finished."""
