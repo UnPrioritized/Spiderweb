@@ -26,6 +26,8 @@ What's new:
 
 • Fixed: Kestrel (GPU) playback: stopping in a very dense part of a loaded MIDI, while it was falling behind, could leave notes ringing until the next Play.
 
+• Fixed: opening a project with a loaded MIDI brought removed tracks back in the piano roll and in playback, and tracks moved to another channel had their old one, until the next edit.
+
 • Fixed: Kestrel (GPU) playback failed on a loaded MIDI without a tempo. It now plays at 120 BPM.
 
 • Fixed: Kestrel (GPU) playback played your own notes twice for a moment after a tempo change while playing (also with Slow down to keep up).

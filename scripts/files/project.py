@@ -1540,8 +1540,9 @@ class ProjectFiles:
             self.tempo_pane.forget()
             self.tempo_changed()
         self.roll.forget_loaded()
-        from window.load_extract import sync_extract
+        from window.load_extract import sync_channels, sync_extract
         sync_extract(self)  # the project's extracted shapes: their notes hidden again
+        sync_channels(self)  # its removed tracks and Track Properties' channels / ports too
         if str(lm.ppq) != self.pvar["ppq"].get():
             self.pvar["ppq"].set(str(lm.ppq))
         if lm.keys > 128 and self.keys == KEYS[0]:
