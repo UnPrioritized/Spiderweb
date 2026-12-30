@@ -139,7 +139,6 @@ FILE_OK, FILE_WARN = pick("#2a7", "#4fd18f"), pick("#c60", "#ffa040")  # picture
 LINK = pick("#1a5fb4", "#7ab4ff")
 VALUE = pick("#0a50e0", "#7ab4ff")  # value under the mouse on a graph; a setting a graph drives
 TIP_BG = pick("#ffffe8", "#505054")
-SASH = pick("#c8c8c8", "#2a2a2c")  # bar between side panel and piano roll
 SIDE_LINE = pick("#c8c8c8", "#57575b")  # line to drag the side panel's width
 SIDE_LINE_HOT = pick("#7a7a7e", "#9a9aa0")  # ... under the mouse or being dragged
 SIDE_STRIP = pick("#e2e2e4", "#47474a")  # shut side panel's strip

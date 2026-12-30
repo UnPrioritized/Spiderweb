@@ -1,5 +1,6 @@
 """The side panel of the main window and the drawer (ScrollingSide): scrolls when its rows don't fit, and the line
-between it and the piano roll (the drawer's board) drags it wider or narrower (user 2026-11-09; PLAN.md)."""
+between it and the piano roll (the drawer's board) drags it wider or narrower (user 2026-11-09; PLAN.md). PaneGrips:
+the same line between the piano roll and the panes under it."""
 
 import time
 import tkinter as tk
@@ -37,6 +38,105 @@ def is_hint(w):
         return int(float(str(w.cget("wraplength")) or 0)) > 0
     except (tk.TclError, ValueError):
         return False
+
+
+def paint_line(g, hot, scale, across=False):
+    """Draws a divider's line in the middle of its grab strip g (a canvas); across = it lies flat."""
+    g.delete("all")
+    w, h = g.winfo_width(), g.winfo_height()
+    line = max(1, round(LINE * scale))
+    at = ((h if across else w) - line) // 2
+    box = (0, at, w, at + line) if across else (at, 0, at + line, h)
+    g.create_rectangle(*box, width=0, fill=look.SIDE_LINE_HOT if hot else look.SIDE_LINE)
+
+
+class DragLine(tk.Toplevel):
+    """The line that follows the mouse while a divider is held. Its own window: a widget moved over the controls left
+    copies of itself behind until they were painted again (user 2026-12-30)."""
+
+    def __init__(self, owner, cursor):
+        super().__init__(owner, bg=look.SIDE_LINE_HOT, cursor=cursor)
+        self.withdraw()
+        self.overrideredirect(True)
+        self.owner = owner
+
+    def show(self, x, y, w, h):
+        """Put it at x, y inside its owner (px)."""
+        self.geometry(f"{w}x{h}+{self.owner.winfo_rootx() + x}+{self.owner.winfo_rooty() + y}")
+        if self.state() == "withdrawn":
+            self.deiconify()
+            self.lift()
+        self.update_idletasks()  # moves now, not once the mouse rests
+
+
+class PaneGrips:
+    """The side panel's line and drag, laid over each sash of an upright PanedWindow (user 2026-12-30)."""
+
+    def __init__(self, panes, scale, parts):
+        self.panes, self.scale = panes, scale
+        self.line = self.start = None  # start = (mouse y on screen, sash y) while held
+        self.grips = [self.make(i) for i in range(len(parts) - 1)]
+        for p in parts:
+            p.bind("<Configure>", self.follow, add="+")
+
+    def make(self, i):
+        g = tk.Canvas(self.panes, highlightthickness=0, bd=0, bg=self.panes.cget("bg"), cursor="sb_v_double_arrow")
+        g.bind("<Configure>", lambda e: paint_line(g, False, self.scale, True))
+        g.bind("<Enter>", lambda e: paint_line(g, True, self.scale, True))
+        g.bind("<Leave>", lambda e: paint_line(g, self.start is not None, self.scale, True))
+        g.bind("<ButtonPress-1>", lambda e: self.press(e, i))
+        g.bind("<B1-Motion>", lambda e: self.drag(e, i))
+        g.bind("<ButtonRelease-1>", lambda e: self.release(i))
+        return g
+
+    def follow(self, e=None):
+        """Keep each strip on its sash."""
+        shown = len(self.panes.panes()) - 1
+        for i, g in enumerate(self.grips):
+            if i < shown:
+                g.place(x=0, y=self.panes.sash_coord(i)[1], relwidth=1, height=int(self.panes.cget("sashwidth")))
+            else:
+                g.place_forget()
+
+    def limits(self, i):
+        """Lowest and highest y sash i can take with every pane at least its minsize."""
+        least = [int(str(self.panes.panecget(p, "minsize"))) for p in self.panes.panes()]
+        sash = int(self.panes.cget("sashwidth"))
+        return (sum(least[:i + 1]) + i * sash,
+                self.panes.winfo_height() - sum(least[i + 1:]) - (len(least) - 1 - i) * sash)
+
+    def press(self, e, i):
+        self.drop_line()
+        self.start = (e.y_root, self.panes.sash_coord(i)[1])
+        self.to = self.start[1]
+        self.line = DragLine(self.panes, "sb_v_double_arrow")
+        self.show_line()
+
+    def show_line(self):
+        thick = max(1, round(LINE * self.scale))
+        self.line.show(0, self.to + (int(self.panes.cget("sashwidth")) - thick) // 2, self.panes.winfo_width(), thick)
+
+    def drag(self, e, i):
+        if self.start is None:
+            return
+        low, high = self.limits(i)
+        self.to = max(low, min(high, self.start[1] + e.y_root - self.start[0]))
+        self.show_line()
+
+    def release(self, i):
+        if self.start is None:
+            return
+        moved = self.to != self.start[1]
+        self.start = None
+        self.drop_line()
+        paint_line(self.grips[i], False, self.scale, True)
+        if moved:
+            self.panes.sash_place(i, 0, self.to)
+
+    def drop_line(self):
+        if self.line is not None:
+            self.line.destroy()
+            self.line = None
 
 
 class ScrollingSide:
@@ -265,16 +365,14 @@ class ScrollingSide:
             return
         self._strip_from = (x0, True)
         if self._grip_ghost is None or not self._grip_ghost.winfo_exists():
-            self._grip_ghost = tk.Frame(self, width=max(1, round(LINE * self.side_scale)), bg=look.SIDE_LINE_HOT,
-                                        cursor="sb_h_double_arrow")
-            self._grip_ghost.lift()
+            self._grip_ghost = DragLine(self, "sb_h_double_arrow")
         width = self.winfo_rootx() + self.winfo_width() - e.x_root - round(GRIP * self.side_scale) // 2
         most = self.side_most()
         if most is not None:
             width = min(width, most)
         self._grip_to = width if width >= self.shut_at() else None
         x = self.strip_x() if self._grip_to is None else self.winfo_width() - width - round(GRIP * self.side_scale) // 2
-        self._grip_ghost.place(x=x, y=self.side_strip.winfo_y(), height=self.side_strip.winfo_height())
+        self._ghost_show(x, self.side_strip)
 
     def strip_release(self, e):
         if self._strip_from is None:
@@ -441,13 +539,7 @@ class ScrollingSide:
     # ------------------------------------------------------------ the line
 
     def draw_grip(self):
-        g = self.side_grip
-        g.delete("all")
-        w, h = g.winfo_width(), g.winfo_height()
-        line = max(1, round(LINE * self.side_scale))
-        x = (w - line) // 2
-        hot = self._grip_hot or self._grip_from is not None
-        g.create_rectangle(x, 0, x + line, h, width=0, fill=look.SIDE_LINE_HOT if hot else look.SIDE_LINE)
+        paint_line(self.side_grip, self._grip_hot or self._grip_from is not None, self.side_scale)
 
     def grip_hot(self, on):
         self._grip_hot = on
@@ -465,16 +557,18 @@ class ScrollingSide:
         self._grip_from = (e.x_root, shown)
         self._grip_to = shown
         self.draw_grip()
-        line = self._grip_ghost = tk.Frame(self, width=max(1, round(LINE * self.side_scale)),
-                                           bg=look.SIDE_LINE_HOT, cursor="sb_h_double_arrow")
+        self._grip_ghost = DragLine(self, "sb_h_double_arrow")
         self._ghost_at(shown)
-        line.lift()
+
+    def _ghost_show(self, x, beside):
+        """The held line at x, as tall as the widget beside."""
+        self._grip_ghost.show(x, beside.winfo_y(), max(1, round(LINE * self.side_scale)), beside.winfo_height())
 
     def _ghost_at(self, width):
         g = self.side_grip
         shown = self._grip_from[1] if self._grip_from else self.side_shown_width()
         right = g.winfo_rootx() - self.winfo_rootx() + g.winfo_width() // 2 + (shown - width)
-        self._grip_ghost.place(x=right, y=g.winfo_y(), height=g.winfo_height())
+        self._ghost_show(right, g)
 
     def grip_drag(self, e):
         if self._grip_from is None:
@@ -486,8 +580,7 @@ class ScrollingSide:
             width = min(width, most)
         if self.side_shuts and width < self.shut_at():  # letting go here shuts it: the line shows where the strip goes
             self._grip_to = None
-            g = self.side_grip
-            self._grip_ghost.place(x=self.strip_x(), y=g.winfo_y(), height=g.winfo_height())
+            self._ghost_show(self.strip_x(), self.side_grip)
             return
         self._grip_to = max(self.side_least(), width)
         self._ghost_at(self._grip_to)

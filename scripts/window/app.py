@@ -124,7 +124,7 @@ from window.track_pictures import build_onion, build_strip, sync_onion
 from window.load_extract import sync_channels, sync_extract
 from window.velocity import VelocityPane
 from window.velocity_formula import VelocityFormulaBar
-from window.side_panel import ScrollingSide
+from window.side_panel import GRIP, PaneGrips, ScrollingSide
 from window.widgets import (REDO_KEYS, UNDO_KEYS, ListTip, Scrub, StatusLine, Tooltip, bad, click_first,
                             fit_dropdowns, faster_text_drag, lists_close_away, good, grid_shown, mac_buttons, no_focus, pack_shown, set_glide, label_column,
                             read_number,
@@ -888,8 +888,8 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.settings.bind("<Configure>", lambda e: self.after_idle(self.fit_side), add="+")
 
         s = self.scale
-        self.panes = tk.PanedWindow(self, orient="vertical", sashwidth=int(6 * s), sashrelief="raised",
-                                    bd=0, bg=look.SASH, opaqueresize=True)
+        self.panes = tk.PanedWindow(self, orient="vertical", sashwidth=max(4, round(GRIP * s)), sashrelief="flat",
+                                    bd=0, bg=self.side_grip.cget("bg"))
         self.panes.pack(side="left", fill="both", expand=True, padx=(6, 0), pady=(0, 6))
         roll_box = tk.Frame(self.panes)
         self.roll = PianoRoll(roll_box, self, s)
@@ -922,6 +922,7 @@ class App(ProjectFiles, CustomPanel, NestedPanel, TilesPanel, RipplesPanel, Colo
         self.vel.pack(fill="both", expand=True)  # the pane is added when turned on (off at first)
         self.tempo_box = TempoBox(self.panes, self, s)  # under the velocity pane when both are on
         self.tempo_pane = self.tempo_box.pane
+        self.pane_grips = PaneGrips(self.panes, s, (roll_box, self.vel_box, self.tempo_box))
         no_focus(self.vel_box)  # Space plays here too, but never ticks
         no_focus(self.tempo_box)
         # Tab swaps it with the piano roll and its panes, in the same place
