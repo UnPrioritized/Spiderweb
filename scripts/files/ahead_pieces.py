@@ -843,30 +843,74 @@ def _clean_old_pieces():
             pass
 
 
+LOW_MEMORY = 512 << 20  # bytes left on the PC under which pieces stop (Kestrel out of memory ends the program)
+RESUME_MEMORY = 3 << 29  # bytes left (1.5 GB) before making goes on after that ...
+RESUME_MORE = 1 << 30  # ... and this much more than was left then, or LOW_WAIT_S later: a piece may never fit
+LOW_WAIT_S = (10.0, 20.0, 40.0)  # seconds until the 1st, 2nd, later tries with 1.5 GB left but not more than then
+LOW_LOOK_S = 2.0  # seconds between looks whether memory is back
+
+
+class LowMemory(Exception):
+    """A piece stopped because the PC was nearly out of memory."""
+
+
+def _low_memory():
+    from files.system import memory_left
+    left = memory_left()
+    return left is not None and left < LOW_MEMORY
+
+
+def _need_memory():
+    """Before anything goes to the card: low = Merlin's kept memory let go first; still low = LowMemory."""
+    if _low_memory():
+        from files import kestrel
+        kestrel.merlin_let_go_now()
+        if _low_memory():
+            raise LowMemory
+
+
+class _Watched:
+    """A piece's cancel sign that also stops its MIDI being made when memory runs low (low: that was why)."""
+
+    def __init__(self, cancel):
+        self.cancel, self.low = cancel, False
+
+    def is_set(self):
+        if self.cancel.is_set():
+            return True
+        self.low = self.low or _low_memory()
+        return self.low
+
+
 def _card_one(song, engine, opts, fonts, card, f0, f1, cancel, progress, plain=False, built=None):
     """One piece on the card: float32 (frames, 2), maybe shorter (end silence left out), or None when cancelled. plain:
     never counted. built(): called once its MIDI is made."""
     from files import kestrel
+    watch = _Watched(cancel)
     # built() after the MIDI only: a counted try re-cut plain calls it from the last part; an error: _work sets it.
     if not plain and engine == "merlin" and getattr(song, "counts_notes", False) and kestrel.repeat_marks():
         kept = kestrel.kept_for(fonts, card)  # how far back ended notes still sound: the soundfonts' longest release.
         if kept is not None:
             song.release_s = kept.longest_release()
-        data, skip = song.midi(f0, f1, counted=True, cancel=cancel)  # stacks of identical notes sent once.
+        data, skip = song.midi(f0, f1, counted=True, cancel=watch)  # stacks of identical notes sent once.
         if built is not None:
             built()
-        if cancel.is_set():
-            return None
     else:
-        data, skip = song.midi(f0, f1)
+        data, skip = song.midi(f0, f1, cancel=watch) if hasattr(song, "lm") else song.midi(f0, f1)
         if built is not None:
             built()
+    if cancel.is_set():
+        return None
+    if watch.low:
+        raise LowMemory
     if data is None:  # no notes: silence, no piece.
         return np.zeros((f1 - f0, 2), np.float32)
     with CARD_LOCK:
         if cancel.is_set():
             return None
+        _need_memory()
         loaded = kestrel.loaded_for(fonts, card)
+        _need_memory()
         _clean_old_pieces()  # pieces go to the connector as bytes, not files (user 2026-11-03).
         o = {"block": opts["block"], "clock_seed": getattr(data, "clock_seed", 0.0),
              "lfo_phases": data.lfo_phases(opts["block"] if engine == "kestrel" else 0)}
@@ -884,6 +928,9 @@ def _card_one(song, engine, opts, fonts, card, f0, f1, cancel, progress, plain=F
                     return None
                 if state != kestrel.RUNNING:
                     break
+                if _low_memory():
+                    piece.cancel()
+                    raise LowMemory
                 if progress:
                     progress(piece.status()["progress"])
             if state == kestrel.FAILED:
@@ -969,6 +1016,7 @@ class _Job:
         self.end = None  # song frame the sound died away at, if it did in this piece.
         self.took = 0.0
         self.lowered = False
+        self.low = False  # stopped: the PC was nearly out of memory.
         self.refill = False  # whole-RUN refill made while far enough ahead.
         self.finished = False
         self.built = threading.Event()  # its MIDI is made: the next piece may start.
@@ -992,6 +1040,10 @@ class Maker:
         self.ends = {}  # block -> frame the sound died away at.
         self.took = []  # seconds the last pieces took: [(seconds, blocks)].
         self.error = None  # first piece's error text (the caller shows it).
+        self.short = None  # stopped for low memory: bytes that must be left before making goes on.
+        self._looked = 0.0  # when that was last looked at.
+        self._stops = (0, 0.0)  # (stops for low memory since a piece was last made, when the last was).
+        self._last_try = False  # the try at the play line was used (try_once).
         self._lock = threading.Lock()
         self._free = (0.0, None)  # (time free memory was last asked, its answer).
         self.lowered = False  # lowered by itself: new pieces use a lower voice limit.
@@ -1160,7 +1212,7 @@ class Maker:
                     job.cancel.set()
             self.jobs = [j for j in self.jobs if not j.cancel.is_set()]
         self.threads = [t for t in self.threads if t.is_alive()]
-        if self.song is None or self.error:
+        if self.song is None or self.error or self.short and not self._memory_back():
             return changed
         if moving and low and most > 1:
             # BASSMIDI: a refill still running while the stretch runs low means a slow stretch began; remake it side by
@@ -1246,6 +1298,34 @@ class Maker:
         """True while _warm_card is still sending the soundfonts."""
         return bool(self._to_card) and self._to_card.is_alive()
 
+    def _memory_back(self):
+        """After a stop for low memory: whether there is enough again (looked at every LOW_LOOK_S)."""
+        from files.system import memory_left
+        now = time.monotonic()
+        if now - self._looked < LOW_LOOK_S:
+            return False
+        self._looked = now
+        left = memory_left()
+        n, at = self._stops
+        waited = now - at >= LOW_WAIT_S[min(n, len(LOW_WAIT_S)) - 1]
+        if left is not None and left < (RESUME_MEMORY if waited else self.short):
+            return False
+        self.short = None
+        return True
+
+    def try_once(self):
+        """The play line is at a part not made for low memory: True = tried once more now (1.5 GB left)."""
+        from files.system import memory_left
+        left = memory_left()
+        if self._last_try or left is not None and left < RESUME_MEMORY:
+            return False
+        self.try_now()
+        return True
+
+    def try_now(self, last=True):
+        """Ends the wait for memory; last: no try_once after this one fails."""
+        self.short, self._last_try = None, last
+
     def _collect(self):
         changed = False
         with self._lock:
@@ -1253,11 +1333,18 @@ class Maker:
             self.jobs = [j for j in self.jobs if not j.finished]
             for job in done:
                 changed = True
+                if job.low:
+                    from files.system import memory_left
+                    self.short = max(RESUME_MEMORY, (memory_left() or 0) + RESUME_MORE)
+                    self._looked = time.monotonic()
+                    self._stops = (self._stops[0] + 1, self._looked)
+                    continue
                 if job.error:
                     self.error = self.error or job.error
                     continue
                 if job.result is None:
                     continue
+                self._stops, self._last_try = (0, 0.0), False
                 for k in range(job.count):
                     i = job.first + k
                     if job.vers[k] != self.ver.get(i, 0):
@@ -1296,6 +1383,11 @@ class Maker:
                 if not np.isfinite(out).all():  # no loud crack from a broken piece
                     out = np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0)
                 job.result = out
+        except (LowMemory, MemoryError):  # (MemoryError: making its MIDI ran out)
+            job.low = True
+            if self.engine != "bassmidi":
+                from files import kestrel
+                kestrel.merlin_let_go_now()
         except Exception as e:  # the caller shows the message; the traceback goes to the log
             from files.synth import SynthError
             job.error = str(e) if isinstance(e, SynthError) else repr(e)

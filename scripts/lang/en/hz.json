@@ -440,6 +440,7 @@
  "hz.preview_pick_font": "Pick a soundfont for the preview",
  "hz.preview_fonts": "Soundfonts",
  "hz.preview_all": "All files",
+ "hz.preview_no_memory": "Your PC is almost out of memory, so the preview was switched off. Close other programs or pick a smaller soundfont, then switch it on again.",
  "hz.preview_other_font": "Pick another soundfont?",
  "hz.bpm_needed": "The BPM box needs a number (4 to 100000) first: the tone is worked out from it.",
  "hz.preview_loading": "Loading soundfont…",

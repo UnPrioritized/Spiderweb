@@ -1044,7 +1044,7 @@ class LoadedSong:
                     return None, 0
                 if self.bytes_in(f0, f1) > PIECE_MOST:  # sized for counted notes: plain would take GBs
                     raise TooBigPlain()
-                return self.midi(f0, f1)
+                return self.midi(f0, f1, cancel=cancel)
             if carry is not None:
                 runs.carried(carry, floor)
             for e in got:  # held copies too, in track order

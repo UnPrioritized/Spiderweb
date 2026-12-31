@@ -32,6 +32,7 @@ FLOOR_VOICES = {"voices": 1024, "bass_voices": 50}  # the lowest voice limits Lo
 RISE_EVERY = 2.0  # seconds between steps back up
 FOLLOW_S = 0.02  # seconds; the play line snaps to the heard sound beyond this gap
 START_S = 5.0  # seconds made before playing starts (user 2026-11-03: 10 was too long)
+LOWER_REST_S = 10.0  # seconds after a stop for low memory before Lower it by itself may act
 START_LOWER_S = 3.0  # seconds a start waits before Lower it by itself may act
 
 
@@ -215,6 +216,9 @@ class AheadPlay:
         self._why_said = None  # why Kestrel stands in, last said while stopped
         self.idle_anchor = None
         self._failed_at = None
+        self._tried = None  # play line + edits making was last tried at after a stop for low memory
+        self._no_lower_till = 0.0  # Lower it by itself rests: making had stopped for low memory
+        self._keep_short = False  # playing just stopped short of memory: not tried again at once
         self._edo_part = None  # 31-EDO's Loaded MIDI notes as Song columns, made once
         # tick the Songs are made near (huge-tick songs: their clock is exact only near it)
         self.near = 0
@@ -376,6 +380,7 @@ class AheadPlay:
         if err:
             return err
         self.maker.error = None  # each Play tries again (a failed piece's cause may be gone)
+        self.maker.try_now(last=False)
         self.maker.update_song(self.song(rendered, ccs, ports, ppq, bpm, tempo, engine, at=start_beat * ppq))
         song = self.maker.song
         self._say_why(why)
@@ -425,6 +430,10 @@ class AheadPlay:
                 self.play_at = moved(self.play_at)
                 self.audio.remap(moved)
         if self.maker.update_song(song):
+            if self.maker.short:  # stopped for low memory: a change is tried at once, the line waits for it
+                self.maker.try_now()
+                if self.maker.take(self.play_at, 1) is None:
+                    self.started = False
             self.draw_grey()
 
     def playing(self):
@@ -480,6 +489,15 @@ class AheadPlay:
         if not self.started and m.song is not None and self.first_batch():
             self.started = True
             self.gate.set()
+        if m.short and m.song is not None and not m.error:  # what's made plays on; said once the line gets past it
+            if m.take(self.play_at, 1) is not None:
+                self.started = True
+                self.gate.set()
+            elif not m._busy(self.play_at // BLOCK):
+                if not m.try_once():
+                    from files.lang import tr
+                    return tr("ra.no_memory")
+                self.started = False  # the line waits for it, as at Play
         return m.error
 
     # ------------------------------------------------------------ making while stopped (M2)
@@ -528,7 +546,11 @@ class AheadPlay:
         seen = (app.playhead, self._edits)
         if seen != self._seen:
             self._seen, self._rest_since = seen, now
-        if now - self._rest_since < REST_S or self._failed_at == seen:
+        if now - self._rest_since < REST_S:
+            return True
+        if self._failed_at == seen:
+            if self.maker is not None and self.maker.error and self.maker.step(self.idle_anchor or 0, app.ahead_seconds):
+                self.draw_grey()  # a piece made beside the failed one (an error starts no new ones)
             return True
         at = app.playhead * (self.maker.song.ppq if self.maker is not None and self.maker.song is not None else 1)
         if self._dirty or self.maker is None or self.maker.song is None or self.far_off(at):
@@ -559,6 +581,11 @@ class AheadPlay:
                 self._failed_at = self._seen
                 app.status.config(text=err)
                 return True
+        if self._keep_short:
+            self._keep_short, self._tried = False, seen
+        if self._tried != seen:  # a new place or edit: tried at once, as after an error
+            self._tried = seen
+            m.try_now()
         song = m.song
         self.idle_anchor = max(0, song.frame(int(round(app.playhead * song.ppq))))
         m.step(self.idle_anchor, app.ahead_seconds, moving=False)
@@ -597,6 +624,10 @@ class AheadPlay:
         made = m.made_ahead(self.play_at)
         ahead = self.app.ahead_seconds
         now = time.monotonic()
+        if m.short:  # the made stretch shrinks for memory, not a slow card
+            self._no_lower_till = now + LOWER_REST_S
+        if now < self._no_lower_till:
+            return
         if not self.started and (not m.took or now - self.since < START_LOWER_S):
             return  # first batch: never lowered while soundfonts load
         if made < max(LOW_LEAST, LOW_SHARE * ahead):
@@ -677,7 +708,7 @@ class AheadPlay:
             need = min(START_S, ahead, m.room(), rest)
             # one decimal at most: long floats looked bad
             return tr("ra.starting", n=f"{min(made, need):.1f}", m=f"{need:.1f}".rstrip("0").rstrip("."))
-        key = "ra.buffer_end" if rest < ahead and made >= rest - 1e-6 else "ra.buffer"
+        key = "ra.buffer_low" if m.short else "ra.buffer_end" if rest < ahead and made >= rest - 1e-6 else "ra.buffer"
         return tr(key, n=f"{made:.1f}", m=f"{ahead:,}")
 
     def heard_sec(self, tmap=None):
@@ -700,6 +731,7 @@ class AheadPlay:
         if self.audio is not None:
             self.audio.stop()
             self.audio = None
+            self._keep_short = self.maker is not None and self.maker.short is not None
             # a setting changed while playing: what's made is for the old one, made again while stopped
             if self.maker is not None and self.key != self._want_key(self.engine_for()[0]):
                 self._dirty = True

@@ -190,6 +190,25 @@ class _MemoryStatus(ctypes.Structure):
                 ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
 
 
+def memory_left():
+    """Bytes programs may still take before the PC refuses (page file / swap counted), or None."""
+    if WINDOWS:
+        st = _MemoryStatus()
+        st.dwLength = ctypes.sizeof(st)
+        try:
+            return st.ullAvailPageFile if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
+        except (AttributeError, OSError):
+            return None
+    free = free_memory()
+    if free is None or MAC:
+        return free
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            return free + sum(int(line.split()[1]) * 1024 for line in f if line.startswith("SwapFree:"))
+    except (OSError, ValueError, IndexError):
+        return free
+
+
 def free_memory():
     """Free memory in bytes now, or None."""
     if WINDOWS:

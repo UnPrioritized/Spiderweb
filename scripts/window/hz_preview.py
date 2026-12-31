@@ -399,6 +399,7 @@ class Preview:
     # ------------------------------------------------------------ making the sound
 
     def _work(self, job, ev, ppq, card=None):
+        from files.ahead_pieces import LowMemory
         started = time.perf_counter()
         stats = {}
         f0, n = int(job.i * CHUNK * RATE), int(CHUNK * RATE)
@@ -416,6 +417,11 @@ class Preview:
                                                lambda n: setattr(job, "done", n), stats, pre=job.pre)
         except SynthError as e:
             job.error = str(e)
+        except (LowMemory, MemoryError):
+            job.error = tr("hz.preview_no_memory")
+            if card is not None:
+                from files import kestrel
+                kestrel.merlin_let_go_now()
         except Exception as e:  # shown like any piece's error; traceback to the log
             errors.write_log(type(e), e, e.__traceback__, "Hz preview piece")
             job.error = repr(e)
