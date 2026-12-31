@@ -340,14 +340,15 @@ class BehindWindow(tk.Toplevel):
         self.list = tk.Listbox(row, selectmode="multiple", exportselection=False, activestyle="none", height=14,
                                width=26)
         sb = ttk.Scrollbar(row, orient="vertical", command=self.list.yview)
-        self.list.config(yscrollcommand=sb.set)
+        self._drag = None
+        self._drag_y = 0
+        # Scrolled under a still mouse (held past the edge): the rows going by are crossed too.
+        self.list.config(yscrollcommand=lambda *a: (sb.set(*a), self.sweep(self._drag_y)))
         self.list.pack(side="left", fill="both", expand=True)
         sb.pack(side="left", fill="y")
-        self._drag = None
         self.list.bind("<ButtonPress-1>", self.press)
         self.list.bind("<B1-Motion>", self.drag)
-        self.list.bind("<ButtonRelease-1>", lambda e: setattr(self, "_drag", None))  # no "break": Tk's
-        # own let-go stops its scrolling past the edge
+        self.list.bind("<ButtonRelease-1>", self.let_go)
         self.list.bind("<Double-Button-1>", self.press)  # a quick second click toggles again
         btns = ttk.Frame(box)
         btns.pack(fill="x", pady=(8, 0))
@@ -394,26 +395,41 @@ class BehindWindow(tk.Toplevel):
             return "break"
         on = not lb.selection_includes(i)
         (lb.selection_set if on else lb.selection_clear)(i)
-        self._drag = (on, i)
+        self._drag, self._drag_y = (on, i), e.y
         self.picked()
         return "break"
 
     def drag(self, e):
         if self._drag is None:
             return "break"
-        on, last = self._drag
+        self._drag_y = e.y
         lb = self.list
         if e.y < 0:  # past the top / bottom: scroll
             lb.yview_scroll(-1, "units")
         elif e.y > lb.winfo_height():
             lb.yview_scroll(1, "units")
-        i = lb.nearest(e.y)
+        self.sweep(e.y)
+        return "break"
+
+    def sweep(self, y):
+        """While dragging: every row from the last one to the one at height y set like the first."""
+        if self._drag is None:
+            return
+        on, last = self._drag
+        lb = self.list
+        i = lb.nearest(y)
+        if i == last or i < 0:
+            return
         a, b = sorted((last, i))
         for k in range(a, b + 1):
             (lb.selection_set if on else lb.selection_clear)(k)
         self._drag = (on, i)
         self.picked()
-        return "break"
+
+    def let_go(self, e):
+        """No "break": Tk's own let-go stops its scrolling past the edge."""
+        self.sweep(e.y)
+        self._drag = None
 
     def picked(self):
         self.tl.set_behind({self.slots[i] for i in self.list.curselection() if i < len(self.slots)})

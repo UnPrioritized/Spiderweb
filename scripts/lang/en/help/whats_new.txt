@@ -40,7 +40,7 @@ What's new:
 
 • Extract loaded notes: its question has a tick, "Don't ask again until Spiderweb is closed". Extracting more than a million notes has its own tick.
 
-• Fixed: Show multiple tracks, and the shape library in the drawer, kept scrolling after you dragged past the edge of the list and let go.
+• Fixed: Show multiple tracks, and the shape library in the drawer, kept scrolling after you dragged past the edge of the list and let go. In Show multiple tracks, tracks that scroll by while you hold the mouse still are now picked too.
 
 • Settings: the Copying page is now called Copying and Domino.
 
