@@ -25,6 +25,7 @@ from notes.loaded_shown import bind, chain_of, map_key, shown
 from roll.roll_draw import TRACK_FADE
 from roll.roll_loaded import shown_tracks
 from roll.roll_shared import RULER_TOP
+from window import big_ask
 
 
 def notes_sig(rows):
@@ -297,10 +298,15 @@ def finish(app, lm, new, got):
     # The shape's notes are the shown ones (time signature changes applied); hidden keeps the file's own places.
     chain = chain_of(app)
     s, e = shown(chain, s), shown(chain, e)
-    text = trn("extract.ask", n, n=f"{n:,}") + (tr("extract.ask_many") if n > EXTRACT_ASK else "")
-    if not messagebox.askokcancel(tr("app.spiderweb_2"), text, parent=app, icon="warning" if n > EXTRACT_ASK
-                                  else "question"):
-        return
+    action = "extract_big" if n > EXTRACT_ASK else "extract"  # Ticked apart: the slow warning still comes once.
+    if action not in app.big_skip:
+        text = trn("extract.ask", n, n=f"{n:,}") + (tr("extract.ask_many") if n > EXTRACT_ASK else "")
+        go, skip = big_ask.dialog(app, tr("app.spiderweb_2"), text, False, yes=tr("extract.yes"),
+                                  no=tr("tracks.clash_cancel"))
+        if not go:
+            return
+        if skip:
+            app.big_skip.add(action)
     if app.loaded is not lm or any(boxes_meet(a, b) for a in new for b in hidden_boxes(app)):
         # An undo while it read may have brought back an Extract of the same notes.
         if app.loaded is lm:

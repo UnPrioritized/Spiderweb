@@ -6,7 +6,8 @@ MIDI (memory only), "domino" = Copy to Domino (more than BIG notes: the program 
 "dms" = Export to Domino (more than BIG notes, like Copy), "open" = Open project (only when it won't fit at all).
 The same window warns before Copy to Domino fills a 10th track (ask_drums, "drums"), before pasting more than
 1,000 shapes (ask_shapes, "shapes") and before an image with more
-than a million grid cells is made (image_window.big_ok, "image")."""
+than a million grid cells is made (image_window.big_ok, "image").
+Extract loaded notes asks here too (load_extract.finish, "extract" / "extract_big")."""
 
 import tkinter as tk
 from tkinter import ttk

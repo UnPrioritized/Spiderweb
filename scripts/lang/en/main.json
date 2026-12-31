@@ -3504,6 +3504,7 @@
  "extract.ask": "Extract {n} loaded notes into a new shape?\n\nThey leave the loaded MIDI (drawn, heard and exported from the shape now) and come back if you delete the shape or undo.\n\nThey stay in their tracks, on their channels. Left as they are, the export keeps the file exactly as it was. Once you change them, their tracks are written again: their note-off velocity and the order of notes on the same tick may change. Their keys, lengths and velocities stay.",
  "extract.ask_one": "Extract {n} loaded note into a new shape?\n\nIt leaves the loaded MIDI (drawn, heard and exported from the shape now) and comes back if you delete the shape or undo.\n\nIt stays in its track, on its channel. Left as it is, the export keeps the file exactly as it was. Once you change it, its track is written again: its note-off velocity may change. Its key, length and velocity stay.",
  "extract.ask_many": "\n\nThat's a lot of notes: Spiderweb may be slow with them.",
+ "extract.yes": "Extract",
  "extract.no_tracks": "No loaded track is shown here: nothing to extract.",
  "extract.busy": "Still reading the loaded notes: wait a moment.",
  "load.export_reading": "Still reading the loaded notes your shapes took: export when it's done.",

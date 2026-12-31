@@ -38,6 +38,8 @@ What's new:
 
 • Fixed: Rendered ahead: after changing a setting while playing, Stop showed the old sound as ready, and the next Play had to make everything again. It's now made again while stopped.
 
+• Extract loaded notes: its question has a tick, "Don't ask again until Spiderweb is closed". Extracting more than a million notes has its own tick.
+
 • Settings: the Copying page is now called Copying and Domino.
 
 • Draw on Domino snaps to Domino's Quantize box (Custom steps too) instead of Spiderweb's own Snap. If Domino's box can't be read, Spiderweb's Snap is used. See [page:companion|Draw on Domino].

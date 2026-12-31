@@ -64,7 +64,7 @@ Every loaded note whose start is inside the box (time and keys) is taken whole, 
 
 [clip:load-extract]
 
-They stay in the tracks they came from, and keep their channels, keys, lengths, velocities, overlaps and doubled notes. Left as they are, Export MIDI writes the file exactly as it was. Once you change the shape, its tracks are written again: the notes' note-off velocity and the order of notes on the same tick may change. Spiderweb asks first and says so.
+They stay in the tracks they came from, and keep their channels, keys, lengths, velocities, overlaps and doubled notes. Left as they are, Export MIDI writes the file exactly as it was. Once you change the shape, its tracks are written again: the notes' note-off velocity and the order of notes on the same tick may change. Spiderweb asks first and says so (tick "Don't ask again until Spiderweb is closed" to skip the question).
 
 Delete the shape or undo, and the notes are back in the loaded MIDI. A copy of the shape takes nothing out. A box overlapping notes you already extracted (or deleted) is refused: delete or undo that first.
 
