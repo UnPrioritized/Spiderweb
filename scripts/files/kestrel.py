@@ -909,25 +909,55 @@ def let_go():
     _tidy(_let_go_now)
 
 
+_merlin_at = None  # time.monotonic() a Merlin piece last began or ended; None = Merlin keeps nothing.
+_merlin_live = 0  # Merlin pieces not closed yet.
+_merlin_asked = 0.0  # when letting go was last asked (the ask can be skipped or time out: asked again later).
+_merlin_lock = threading.Lock()
+
+
+def _merlin_piece(n):
+    """A Merlin piece began (1) or was closed (-1)."""
+    global _merlin_at, _merlin_live
+    with _merlin_lock:
+        _merlin_live += n
+        _merlin_at = time.monotonic()
+
+
+def merlin_rested(secs):
+    """True when Merlin's kept memory can go: no piece for secs, not asked for just now."""
+    now = time.monotonic()
+    return _merlin_at is not None and not _merlin_live and now - _merlin_at >= secs and \
+        now - _merlin_asked > MERLIN_LET_GO_WAIT_S
+
+
 MERLIN_LET_GO_WAIT_S = 10.0  # Longest wait for the card queue; a stuck piece is left for next time.
 
 
 def merlin_let_go():
     """(user 2026-11-29) Frees the device memory Merlin keeps between pieces; soundfonts stay. Helper thread, after
     pieces still being made: closing a device beside them clashes on the card."""
-    def job():
-        d = _dll
-        fn = getattr(d, "kb_merlin_let_go", None) if d is not None else None
-        if fn is None:
-            return
-        lk = _OPENING.acquire(timeout=MERLIN_LET_GO_WAIT_S)
-        if lk is None:
-            return
-        try:
-            fn()
-        finally:
-            _OPENING.release(lk)
-    _tidy(job)
+    global _merlin_asked
+    _merlin_asked = time.monotonic()
+    _tidy(merlin_let_go_now)
+
+
+def merlin_let_go_now():
+    """merlin_let_go's work, on this thread (never the window's)."""
+    global _merlin_at, _merlin_asked
+    d = _dll
+    fn = getattr(d, "kb_merlin_let_go", None) if d is not None else None
+    if fn is None:
+        return
+    lk = _OPENING.acquire(timeout=MERLIN_LET_GO_WAIT_S)
+    if lk is None:
+        return
+    try:
+        fn()
+        with _merlin_lock:
+            if not _merlin_live:
+                _merlin_at, _merlin_asked = None, 0.0
+    finally:
+        _OPENING.release(lk)
 
 
 def drop_loaded_soon():
@@ -1003,6 +1033,8 @@ class Piece:
                                                ctypes.byref(self._opts), ENGINES[engine], int(skip), int(most))
             if not self.handle:
                 raise SynthError("playback.kestrel_failed", err=_error(d))
+            if engine == "merlin":
+                _merlin_piece(1)
         except BaseException:
             self._let_queue_go()
             raise
@@ -1071,6 +1103,8 @@ class Piece:
             try:
                 self.dll.kb_piece_free(h)
             finally:
+                if self.engine == "merlin":
+                    _merlin_piece(-1)
                 _FREEING.pop(id(self), None)
                 _took["piece"] = max(_took["piece"], time.monotonic() - began)
         if getattr(self, "_queue", None) is not None:  # Card queue let go once the thread has ended.

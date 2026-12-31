@@ -17,6 +17,7 @@ Lower it by itself (R1c, Kestrel + BASSMIDI): sound made ahead under LOW_SHARE o
 LOW_LEAST s) = the next pieces' voice limit x LOWER_STEP; above RISE_SHARE = back up a step every RISE_EVERY s."""
 
 import math
+import sys
 import threading
 import time
 
@@ -217,6 +218,7 @@ class AheadPlay:
         self._edo_part = None  # 31-EDO's Loaded MIDI notes as Song columns, made once
         # tick the Songs are made near (huge-tick songs: their clock is exact only near it)
         self.near = 0
+        errors.every_poll(self._look_at_card)
 
     # ------------------------------------------------------------ settings
 
@@ -565,6 +567,21 @@ class AheadPlay:
             app.status.config(text=m.error)
         self.draw_grey()
         return True
+
+    def _look_at_card(self):
+        """Every errors.POLL_MS: Merlin's kept card memory given back once nothing plays or is made for LET_GO_S, whoever
+        used it (this, an older engine, the Hz preview): 0.2-0.7 GB; the next piece takes ~0.2 s longer (user 2026-12-31)."""
+        kestrel = sys.modules.get("files.kestrel")  # (never loaded = nothing kept)
+        if kestrel is None or self.audio is not None:
+            return
+        from files.render_ahead import LET_GO_S
+        if not kestrel.merlin_rested(LET_GO_S):
+            return
+        preview = getattr(getattr(self.app, "hz_window", None), "preview", None)
+        if preview is not None and preview.playing() or \
+                self.maker is not None and any(t.is_alive() for t in self.maker.threads):
+            return
+        kestrel.merlin_let_go()
 
     def ended(self):
         """True once the sound's end was played."""

@@ -104,6 +104,8 @@ What's new:
 
 • Kestrel (GPU) and Rendered ahead with Merlin or Kestrel use less memory with many SF2 soundfonts: Kestrel kept up to twice the room their samples need (a 342 MB piano: about 310 MB less). The sound is the same.
 
+• Rendered ahead and the Hz bass preview now give back Merlin's memory when it's not needed (about 200 to 700 MB, more with dense songs): 5 seconds after the last part is made, while nothing plays. The next part takes about 0.2 seconds longer.
+
 • Fixed: after closing a heavy project or deleting a heavy shape, the notes of newly drawn shapes disappeared for a moment when you let go.
 
 • Fixed: an error in the Change visual time signature window with notes squeezed to 1 tick, and a rare crash while dragging files onto the window.

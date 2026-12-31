@@ -36,6 +36,7 @@ DEFAULTS = {"voices": 1 << 20,  # (Kestrel's own default: making ahead can affor
             "rts": False, "rts_hz": 60, "rts_tol": 50, "rts_hitch": 0, "rts_seed": 0}
 BOOLS = ("lower", "while_stopped", "dc_blocker", "omni_linked", "rts")  # (ticks: True / False)
 REST_S = 0.5  # seconds the play line / notes rest before making starts while stopped
+LET_GO_S = 5.0  # seconds without playing or a Merlin piece before its card memory is let go (MY PICK 2026-12-31)
 # rows shown for each engine ("card" = the shared one; Merlin reads neither Max voices nor Interpolation, and
 # can't skip quiet notes yet: those pieces would go to Kestrel; "fonts_note" = a line, no setting)
 ROWS = {"merlin": ("fonts_note", "rts", "card", "block", "limiter", "ceiling_db", "omni_linked", "dc_blocker"),
