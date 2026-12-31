@@ -477,6 +477,7 @@ class LibraryList:
         if not d:
             return None
         lb = self.listbox
+        lb.tk.call("tk::CancelRepeat")  # Tk's scrolling past the edge: "break" below skips its own stop.
         if d.get("dead"):
             return "break"
         if not d["on"]:

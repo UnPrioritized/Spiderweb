@@ -346,7 +346,8 @@ class BehindWindow(tk.Toplevel):
         self._drag = None
         self.list.bind("<ButtonPress-1>", self.press)
         self.list.bind("<B1-Motion>", self.drag)
-        self.list.bind("<ButtonRelease-1>", lambda e: (setattr(self, "_drag", None), "break")[1])
+        self.list.bind("<ButtonRelease-1>", lambda e: setattr(self, "_drag", None))  # no "break": Tk's
+        # own let-go stops its scrolling past the edge
         self.list.bind("<Double-Button-1>", self.press)  # a quick second click toggles again
         btns = ttk.Frame(box)
         btns.pack(fill="x", pady=(8, 0))
