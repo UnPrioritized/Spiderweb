@@ -1334,7 +1334,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.13.1; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 04a611f)";
+    static V: &CStr = c"0.13.2; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 886336a)";
     V.as_ptr()
 }
 

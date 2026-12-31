@@ -102,6 +102,8 @@ What's new:
 
 • New, Open and Load MIDI now free the memory of the project you had open: after a heavy project, hundreds of MB could stay in use.
 
+• Kestrel (GPU) and Rendered ahead with Merlin or Kestrel use less memory with many SF2 soundfonts: Kestrel kept up to twice the room their samples need (a 342 MB piano: about 310 MB less). The sound is the same.
+
 • Fixed: after closing a heavy project or deleting a heavy shape, the notes of newly drawn shapes disappeared for a moment when you let go.
 
 • Fixed: an error in the Change visual time signature window with notes squeezed to 1 tick, and a rare crash while dragging files onto the window.
