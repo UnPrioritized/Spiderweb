@@ -271,6 +271,9 @@ Merlin or Kestrel on the graphics card, or BASSMIDI), OmniMIDI (KDMAPI) when
 OmniMIDI is installed, or Maestro (API) when Maestro is installed.
 The Hz bass window's Preview needs no MIDI device: it plays with BASSMIDI,
 or Merlin / Kestrel on the graphics card.
+With Kestrel (or Rendered ahead's Kestrel engine), a Realtime simulation
+tick makes the song sound as if a realtime player played it, frame by frame;
+the notes stay the same.
 
 Building the Windows version yourself: install Rust (rustup.rs) and Visual
 Studio's C++ build tools once, then double-click build.bat. The result is in
