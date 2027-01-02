@@ -106,7 +106,7 @@ What's new:
 
 • Rendered ahead and the Hz bass preview now give back Merlin's memory when it's not needed (about 200 to 700 MB, more with dense songs): 5 seconds after the last part is made, while nothing plays. The next part takes about 0.2 seconds longer.
 
-• Fixed: when the PC ran out of memory, Rendered ahead and the Hz bass preview with Merlin or Kestrel could close Spiderweb without a word. Rendered ahead now stops making sound in time, plays what's already made, and goes on once there is memory again ("low memory" shows beside the audio buffer). The Hz bass preview switches off and says why.
+• Fixed: when the PC ran out of memory, Rendered ahead and the Hz bass preview with Merlin or Kestrel could close Spiderweb without a word. Rendered ahead now stops making sound in time, plays what's already made, and goes on once there is memory again ("low memory" shows beside the audio buffer). The Hz bass preview switches off and says why. Loading big soundfonts is covered too: before they load, Spiderweb checks that there's enough memory, and Kestrel (GPU) asks first when there may not be.
 
 • Fixed: after closing a heavy project or deleting a heavy shape, the notes of newly drawn shapes disappeared for a moment when you let go.
 

@@ -909,7 +909,12 @@ def _card_one(song, engine, opts, fonts, card, f0, f1, cancel, progress, plain=F
         if cancel.is_set():
             return None
         _need_memory()
-        loaded = kestrel.loaded_for(fonts, card)
+        try:
+            loaded = kestrel.loaded_for(fonts, card)
+        except Exception as e:
+            if getattr(e, "low_memory", False):
+                raise LowMemory from None
+            raise
         _need_memory()
         _clean_old_pieces()  # pieces go to the connector as bytes, not files (user 2026-11-03).
         o = {"block": opts["block"], "clock_seed": getattr(data, "clock_seed", 0.0),

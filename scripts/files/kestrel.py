@@ -782,6 +782,89 @@ def loaded_for(fonts, card="", filter=True):
         return _loaded_for(era, fonts, card, filter)
 
 
+CARD_ROOM = 300 << 20  # bytes a load takes besides the samples (driver, card start; measured ~230 MB)
+POOL_MOST = 2 << 30  # Kestrel's own limit: bigger soundfonts are read at half the sample rate (sample_pool_budget)
+_anyway = set()  # Soundfont lists the user picked "Load anyway" for; this run only.
+
+
+def _sf2_bytes(path):
+    """Bytes an SF2's samples take once read at RATE (from its sample list, unused ones too); 0 if it can't be told."""
+    with open(path, "rb") as f:
+        end = os.fstat(f.fileno()).st_size
+        at, last = 12, end
+        while at + 12 <= last:
+            f.seek(at)
+            name, size, kind = struct.unpack("<4sI4s", f.read(12))
+            if name == b"LIST" and kind == b"pdta":
+                at, last = at + 12, min(end, at + 8 + size)
+            elif name == b"shdr":
+                f.seek(at + 8)
+                raw = f.read(min(size, last - at - 8))
+                row = np.dtype([("name", "S20"), ("start", "<u4"), ("end", "<u4"), ("loop", "<u4", 2), ("rate", "<u4"),
+                                ("rest", "S6")])
+                got = np.frombuffer(raw, row, len(raw) // row.itemsize)[:-1]  # The last is the list's end mark.
+                long = np.maximum(got["end"].astype(np.int64) - got["start"], 0)
+                need = int((long * (2.0 * RATE) / np.maximum(got["rate"], 1)).sum())
+                while need > POOL_MOST:
+                    need //= 2
+                return need
+            else:
+                at += 8 + size + (size & 1)
+    return 0
+
+
+def _font_bytes(path):
+    """About how many bytes a soundfont's samples take once read; 0 if it can't be told (never refused for it)."""
+    try:
+        if not path.lower().endswith(".sfz"):
+            return _sf2_bytes(path)
+        from files import sfz
+        return sum(os.path.getsize(f) for f in sfz.read(path)[0] if os.path.isfile(f))
+    except (OSError, ValueError, struct.error):
+        return 0
+
+
+def room_needed(fonts, filter=True):
+    """About how many bytes of the PC's memory loading these soundfonts takes at its highest, over what's in use now."""
+    sizes = {f: _font_bytes(f) for f in fonts}
+    read = {f for f, (stamp, _) in list(_banks.items()) if f in sizes and _unchanged(f, stamp, filter)}
+    # shortcut: an SFZ counts its files twice (its list doubles as it grows): up to ~2x too much for 24-bit samples;
+    # read their bit depth if "Load anyway" is asked too often.
+    need = sum(n * (2 if f.lower().endswith(".sfz") else 1) for f, n in sizes.items() if f not in read)
+    # One soundfont: its copy for the card. More: also stacked into one on the way (measured 2.3x).
+    return int(need + sum(sizes[f] for f in fonts) * (1.1 if len(fonts) < 2 else 2.4)) + CARD_ROOM
+
+
+def _unchanged(path, stamp, filter):
+    try:
+        return _stamp(path, filter) == stamp
+    except OSError:
+        return False
+
+
+def _check_room(fonts, filter):
+    """SynthError (.low_memory) when the PC hasn't the memory to load these: running out inside Kestrel ends the
+    program, nothing can catch it."""
+    from files.system import memory_left
+    if tuple(fonts) in _anyway:
+        return
+    left = memory_left()
+    if left is None or left >= (need := room_needed(fonts, filter)):
+        return
+    merlin_let_go_now()
+    left = memory_left()
+    if left is None or left >= need:
+        return
+    err = SynthError("ks.why_pc_memory", need=f"{need / 2**30:.1f}", left=f"{left / 2**30:.1f}")
+    err.low_memory = True
+    raise err
+
+
+def load_anyway(fonts):
+    """The user wants these soundfonts loaded whatever the memory check says."""
+    _anyway.add(tuple(fonts))
+
+
 def _loaded_for(era, fonts, card, filter):
     """loaded_for's work; holds _STARTING."""
     global _kept
@@ -793,6 +876,7 @@ def _loaded_for(era, fonts, card, filter):
         return kept
     drop_loaded()
     forget(keep=fonts)
+    _check_room(fonts, filter)
     try:
         new = Loaded(fonts, era, card, filter)
     except SynthError as e:

@@ -274,7 +274,7 @@ class KestrelSetup:
     def kestrel_failed(self, err, play=False, keep=False, during=False):
         """Kestrel failed or stopped: plain reason and the ways on (user 2026-10-28: old graphics cards and drivers are
         common, never fail silently)."""
-        from files.kestrel import drop_loaded_soon, plain_reason
+        from files.kestrel import drop_loaded_soon, load_anyway, plain_reason
         from window.load_midi import ask_choice
         # card part made again at the next try; soundfonts stay read. Never waits.
         drop_loaded_soon()
@@ -287,6 +287,18 @@ class KestrelSetup:
             text = tr("ks.why_font") + "\n" + os.path.basename(path) + "\n\n" + tr("synth.pick_other")
             if messagebox.askyesno(tr("ks.fail_title"), text, parent=self) and self.pick_soundfont(path) and play:
                 self.start_play(keep)
+            return
+        if getattr(err, "low_memory", False):  # (user 2027-01-02: asked, the need is only a guess)
+            answer = ask_choice(self, tr("ks.fail_title"), str(err),
+                                [("builtin", tr("ks.use_builtin")), ("anyway", tr("ks.load_anyway")),
+                                 ("cancel", tr("ks.cancel"))], icon="warning")
+            if answer == "builtin":
+                self.midi_device.set(BUILTIN)
+                if play:
+                    self.start_play(keep)
+            elif answer == "anyway":
+                load_anyway(font_list(self.hz_preview))
+                self.kestrel_first(keep, play=play)
             return
         head = tr("ks.fail_during" if during else "ks.fail_start")
         reason = tr(why) if why.startswith("ks.") else str(err)
