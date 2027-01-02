@@ -851,7 +851,22 @@ LOW_LOOK_S = 2.0  # seconds between looks whether memory is back
 
 
 class LowMemory(Exception):
-    """A piece stopped because the PC was nearly out of memory."""
+    """A piece stopped because the PC was nearly out of memory. no_room: kestrel's SynthError when its soundfonts don't
+    fit."""
+
+    no_room = None
+
+
+def _room_for(call, *args):
+    """call(*args); kestrel's "soundfonts don't fit" comes out as LowMemory."""
+    try:
+        return call(*args)
+    except Exception as e:
+        if not getattr(e, "low_memory", False):
+            raise
+        low = LowMemory()
+        low.no_room = e
+        raise low from None
 
 
 def _low_memory():
@@ -886,6 +901,7 @@ def _card_one(song, engine, opts, fonts, card, f0, f1, cancel, progress, plain=F
     """One piece on the card: float32 (frames, 2), maybe shorter (end silence left out), or None when cancelled. plain:
     never counted. built(): called once its MIDI is made."""
     from files import kestrel
+    _room_for(kestrel.check_room_first, fonts, card)  # before its MIDI is made for nothing at every try
     watch = _Watched(cancel)
     # built() after the MIDI only: a counted try re-cut plain calls it from the last part; an error: _work sets it.
     if not plain and engine == "merlin" and getattr(song, "counts_notes", False) and kestrel.repeat_marks():
@@ -909,12 +925,7 @@ def _card_one(song, engine, opts, fonts, card, f0, f1, cancel, progress, plain=F
         if cancel.is_set():
             return None
         _need_memory()
-        try:
-            loaded = kestrel.loaded_for(fonts, card)
-        except Exception as e:
-            if getattr(e, "low_memory", False):
-                raise LowMemory from None
-            raise
+        loaded = _room_for(kestrel.loaded_for, fonts, card)
         _need_memory()
         _clean_old_pieces()  # pieces go to the connector as bytes, not files (user 2026-11-03).
         o = {"block": opts["block"], "clock_seed": getattr(data, "clock_seed", 0.0),
@@ -1021,7 +1032,8 @@ class _Job:
         self.end = None  # song frame the sound died away at, if it did in this piece.
         self.took = 0.0
         self.lowered = False
-        self.low = False  # stopped: the PC was nearly out of memory.
+        self.low = False  # stopped: the PC was nearly out of memory ...
+        self.no_room = None  # ... its soundfonts don't fit (kestrel's SynthError).
         self.refill = False  # whole-RUN refill made while far enough ahead.
         self.finished = False
         self.built = threading.Event()  # its MIDI is made: the next piece may start.
@@ -1046,6 +1058,7 @@ class Maker:
         self.took = []  # seconds the last pieces took: [(seconds, blocks)].
         self.error = None  # first piece's error text (the caller shows it).
         self.short = None  # stopped for low memory: bytes that must be left before making goes on.
+        self.no_room = None  # why, when it's the soundfonts that don't fit (kestrel's SynthError).
         self._looked = 0.0  # when that was last looked at.
         self._stops = (0, 0.0)  # (stops for low memory since a piece was last made, when the last was).
         self._last_try = False  # the try at the play line was used (try_once).
@@ -1340,6 +1353,7 @@ class Maker:
                 changed = True
                 if job.low:
                     from files.system import memory_left
+                    self.no_room = job.no_room
                     self.short = max(RESUME_MEMORY, (memory_left() or 0) + RESUME_MORE)
                     self._looked = time.monotonic()
                     self._stops = (self._stops[0] + 1, self._looked)
@@ -1388,8 +1402,8 @@ class Maker:
                 if not np.isfinite(out).all():  # no loud crack from a broken piece
                     out = np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0)
                 job.result = out
-        except (LowMemory, MemoryError):  # (MemoryError: making its MIDI ran out)
-            job.low = True
+        except (LowMemory, MemoryError) as e:  # (MemoryError: making its MIDI ran out)
+            job.low, job.no_room = True, getattr(e, "no_room", None)
             if self.engine != "bassmidi":
                 from files import kestrel
                 kestrel.merlin_let_go_now()

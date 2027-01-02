@@ -116,6 +116,8 @@ class HzSound:
         self.app.hz_preview["on"] = False
         self.preview.stop()
         self.live.stop()
+        if getattr(err, "low_memory", False):  # its soundfonts may not fit: asked, as live Kestrel
+            return self.app.ask_room(self, tr("hz.window_title"), err, self.preview_builtin, self.preview_back)
         if not font:
             return messagebox.showerror(tr("hz.window_title"), err, parent=self)
         if messagebox.askyesno(tr("hz.window_title"), err + "\n\n" + tr("hz.preview_other_font"), icon="error",
@@ -123,6 +125,20 @@ class HzSound:
                 self.ask_font(font if isinstance(font, str) else None):
             self.preview_on.set(True)
             self.on_preview()
+
+    def preview_back(self):
+        if self.winfo_exists():
+            self.preview_on.set(True)
+            self.on_preview()
+
+    def preview_builtin(self):
+        """The preview on again with its BASSMIDI engine."""
+        self.app.hz_preview["engine"] = "bassmidi"
+        box = self.settings_window
+        if box and box.winfo_exists():
+            box.engine_box.current(box.engine_ids.index("bassmidi"))
+            box.show_engine()
+        self.preview_back()
 
     def on_space(self, e):
         """Space: the preview plays / stops (preview off: nothing; the main piano roll only plays from its own

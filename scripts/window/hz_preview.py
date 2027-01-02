@@ -417,8 +417,8 @@ class Preview:
                                                lambda n: setattr(job, "done", n), stats, pre=job.pre)
         except SynthError as e:
             job.error = str(e)
-        except (LowMemory, MemoryError):
-            job.error = tr("hz.preview_no_memory")
+        except (LowMemory, MemoryError) as e:
+            job.error = getattr(e, "no_room", None) or tr("hz.preview_no_memory")
             if card is not None:
                 from files import kestrel
                 kestrel.merlin_let_go_now()

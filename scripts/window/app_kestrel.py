@@ -209,8 +209,9 @@ class KestrelSetup:
                     job["slow"] = True
                     slow.pack(fill="x")
                 if waited > STUCK_START_S and not job.get("waiting"):  # backstop: nobody answered, given up
+                    play_was = job["play"]
                     closed()
-                    self.kestrel_failed(SynthError("playback.kestrel_failed", err="timed out"), play=False)
+                    self.kestrel_failed(SynthError("playback.kestrel_failed", err="timed out"), quiet=not play_was)
                     self.after(500, done)  # its synth closed when it comes
                     return
                 self.after(30, done)
@@ -252,7 +253,7 @@ class KestrelSetup:
                     self.kestrel_first(keep)
                 return
             if job["err"] is not None:  # said in plain words, with a way on
-                self.kestrel_failed(job["err"], play=job["play"], keep=keep)
+                self.kestrel_failed(job["err"], play=job["play"], keep=keep, quiet=not job["play"])
                 return
             self.kestrel_ok = True  # it works here: read-ahead may start
             self.read_ahead()
@@ -271,10 +272,29 @@ class KestrelSetup:
         else:
             self.status.config(text=tr("ks.blocked_status"))
 
-    def kestrel_failed(self, err, play=False, keep=False, during=False):
+    def ask_room(self, parent, title, err, builtin, again):
+        """Soundfonts that may not fit in the PC's memory (user 2027-01-02: asked, the need is only a guess): builtin()
+        or, after Load anyway, again()."""
+        from files.kestrel import load_anyway
+        from window.load_midi import ask_choice
+        answer = ask_choice(parent, title, str(err),
+                            [("builtin", tr("ks.use_builtin")), ("anyway", tr("ks.load_anyway")),
+                             ("cancel", tr("ks.cancel"))], icon="warning")
+        if answer == "builtin":
+            builtin()
+        elif answer == "anyway":
+            load_anyway(err.fonts)
+            again()
+
+    def play_builtin(self, keep=False):
+        self.midi_device.set(BUILTIN)
+        self.start_play(keep)
+
+    def kestrel_failed(self, err, play=False, keep=False, during=False, quiet=False):
         """Kestrel failed or stopped: plain reason and the ways on (user 2026-10-28: old graphics cards and drivers are
-        common, never fail silently)."""
-        from files.kestrel import drop_loaded_soon, load_anyway, plain_reason
+        common, never fail silently). quiet: opened for an Hz note, not a Play: only the status line (user 2027-01-02:
+        a box at every note touched dropped the drag)."""
+        from files.kestrel import drop_loaded_soon, plain_reason
         from window.load_midi import ask_choice
         # card part made again at the next try; soundfonts stay read. Never waits.
         drop_loaded_soon()
@@ -282,23 +302,17 @@ class KestrelSetup:
         errors.note("Kestrel (GPU)", f"{'stopped' if during else 'failed'}: {err}")
         self.kestrel_ok = False  # nothing read ahead for a Kestrel that doesn't play, until it opens again
         self.drop_read_ahead()
+        if quiet:
+            self.status.config(text=tr("ks.silent_status"))
+            return
         path = getattr(err, "path", None)
         if why == "ks.why_font" and path and not during:
             text = tr("ks.why_font") + "\n" + os.path.basename(path) + "\n\n" + tr("synth.pick_other")
             if messagebox.askyesno(tr("ks.fail_title"), text, parent=self) and self.pick_soundfont(path) and play:
                 self.start_play(keep)
             return
-        if getattr(err, "low_memory", False):  # (user 2027-01-02: asked, the need is only a guess)
-            answer = ask_choice(self, tr("ks.fail_title"), str(err),
-                                [("builtin", tr("ks.use_builtin")), ("anyway", tr("ks.load_anyway")),
-                                 ("cancel", tr("ks.cancel"))], icon="warning")
-            if answer == "builtin":
-                self.midi_device.set(BUILTIN)
-                if play:
-                    self.start_play(keep)
-            elif answer == "anyway":
-                load_anyway(font_list(self.hz_preview))
-                self.kestrel_first(keep, play=play)
+        if getattr(err, "low_memory", False):
+            self.ask_room(self, tr("ks.fail_title"), err, lambda: self.play_builtin(keep), lambda: self.kestrel_first(keep))
             return
         head = tr("ks.fail_during" if during else "ks.fail_start")
         reason = tr(why) if why.startswith("ks.") else str(err)

@@ -472,7 +472,7 @@ class AheadPlay:
 
     def tick(self):
         """Window thread, every play tick: looks after pieces, lowers / raises the voice limit. Returns an error text
-        when making failed, else None."""
+        when making failed (kestrel's SynthError when the soundfonts don't fit in memory), else None."""
         m = self.maker
         if m is None:
             err, self._switch_err = getattr(self, "_switch_err", None), None
@@ -496,7 +496,7 @@ class AheadPlay:
             elif not m._busy(self.play_at // BLOCK):
                 if not m.try_once():
                     from files.lang import tr
-                    return tr("ra.no_memory")
+                    return m.no_room or tr("ra.no_memory")
                 self.started = False  # the line waits for it, as at Play
         return m.error
 

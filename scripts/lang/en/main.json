@@ -1290,6 +1290,7 @@
  "ks.load_anyway": "Load anyway",
  "ks.pick_out": "Pick another MIDI out…",
  "ks.slow_start": "This is taking longer than usual.",
+ "ks.silent_status": "Kestrel (GPU, Experimental) couldn't start, so notes you touch are silent. Press Play in the main window to see why.",
  "ks.still_starting": "Kestrel (GPU, Experimental) is still starting…",
  "ks.keep_waiting": "Keep waiting",
  "ks.cancel": "Cancel",

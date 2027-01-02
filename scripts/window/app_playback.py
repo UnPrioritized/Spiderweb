@@ -729,6 +729,9 @@ class Playback:
             err = self.ahead_play.tick()
             if err:  # a piece could not be made: stopped and said.
                 self.stop_play()
+                if getattr(err, "low_memory", False):
+                    self.ask_room(self, tr("app.spiderweb_2"), err, self.play_builtin, self.start_play)
+                    return
                 messagebox.showerror(tr("app.spiderweb_2"), err, parent=self)
                 return
             if self.ahead_play.ended():  # the ring died away: stops there (user 2026-11-03).

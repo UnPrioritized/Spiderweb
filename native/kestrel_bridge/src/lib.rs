@@ -1328,7 +1328,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.13.3; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 62a7885)";
+    static V: &CStr = c"0.13.4; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 62a7885)";
     V.as_ptr()
 }
 
@@ -1395,6 +1395,31 @@ pub unsafe extern "C" fn kb_font_load_with(path: *const c_char, sample_rate: u32
             Err(_) => {
                 set_error("a soundfont path isn't UTF-8");
                 std::ptr::null_mut()
+            }
+        }
+    })
+}
+
+/// The sample files an .sfz names, found as `kb_font_load` finds them (none of them read), one a line. Null on failure
+/// (kb_error). Valid until the next kb_sfz_files call (0.13.4 on).
+#[no_mangle]
+pub unsafe extern "C" fn kb_sfz_files(path: *const c_char) -> *const c_char {
+    static FILES: Mutex<Option<CString>> = Mutex::new(None);
+    guard(std::ptr::null(), || {
+        let Some(path) = (!path.is_null()).then(|| CStr::from_ptr(path).to_str().ok()).flatten() else {
+            set_error("no soundfont path given, or it isn't UTF-8");
+            return std::ptr::null();
+        };
+        match kestrel::sfz::sample_files(path) {
+            Ok(files) => {
+                let lines: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
+                let mut keep = FILES.lock().unwrap_or_else(|e| e.into_inner());
+                *keep = CString::new(lines.join("\n")).ok();
+                keep.as_ref().map_or(std::ptr::null(), |c| c.as_ptr())
+            }
+            Err(e) => {
+                set_error(&format!("{e:#}"));
+                std::ptr::null()
             }
         }
     })

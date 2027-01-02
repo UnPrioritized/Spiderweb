@@ -10,6 +10,7 @@ a message for a frame already made sounds at the start of the next block.
 
 import contextlib
 import ctypes
+import math
 import os
 import struct
 import sys
@@ -457,7 +458,8 @@ def load():
                             ("kb_tune", [p, u32, u32, ctypes.c_int32], None),
                             # Merlin's kept card devices let go, connector 0.10.2+.
                             ("kb_rts", [p, ctypes.c_int64, u32], None),
-                            ("kb_merlin_let_go", [], ctypes.c_int32)):
+                            ("kb_merlin_let_go", [], ctypes.c_int32),
+                            ("kb_sfz_files", [ctypes.c_char_p], ctypes.c_char_p)):
         fn = getattr(d, name, None)
         if fn is not None:
             fn.argtypes, fn.restype = args, res
@@ -784,13 +786,17 @@ def loaded_for(fonts, card="", filter=True):
 
 CARD_ROOM = 300 << 20  # bytes a load takes besides the samples (driver, card start; measured ~230 MB)
 POOL_MOST = 2 << 30  # Kestrel's own limit: bigger soundfonts are read at half the sample rate (sample_pool_budget)
-_anyway = set()  # Soundfont lists the user picked "Load anyway" for; this run only.
+_anyway = []  # Sets of soundfonts the user picked "Load anyway" for; this run only.
+_sizes = {}  # Soundfont path -> (stamp, _font_bytes' answer).
 
 
 def _sf2_bytes(path):
     """Bytes an SF2's samples take once read at RATE (from its sample list, unused ones too); 0 if it can't be told."""
     with open(path, "rb") as f:
         end = os.fstat(f.fileno()).st_size
+        start = f.read(12)
+        if start[:4] != b"RIFF" or start[8:] != b"sfbk":
+            return 0
         at, last = 12, end
         while at + 12 <= last:
             f.seek(at)
@@ -803,24 +809,68 @@ def _sf2_bytes(path):
                 row = np.dtype([("name", "S20"), ("start", "<u4"), ("end", "<u4"), ("loop", "<u4", 2), ("rate", "<u4"),
                                 ("rest", "S6")])
                 got = np.frombuffer(raw, row, len(raw) // row.itemsize)[:-1]  # The last is the list's end mark.
+                got = got[got["rate"] > 0]  # A broken one would count as hours of sound.
                 long = np.maximum(got["end"].astype(np.int64) - got["start"], 0)
-                need = int((long * (2.0 * RATE) / np.maximum(got["rate"], 1)).sum())
+                need = int((long * (2.0 * RATE) / got["rate"]).sum())
                 while need > POOL_MOST:
                     need //= 2
                 return need
+            elif name == bytes(4):  # An unfinished download: zeros to its end.
+                return 0
             else:
                 at += 8 + size + (size & 1)
     return 0
 
 
+def _sample_bytes(path):
+    """Bytes an SFZ's WAV / FLAC file takes unpacked at RATE, two sides at most; 0 if it can't be told."""
+    with open(path, "rb") as f:
+        end = os.fstat(f.fileno()).st_size
+        rate = sides = frames = 0
+        start = f.read(26)
+        if start[:4] == b"fLaC":
+            about = int.from_bytes(start[18:26], "big")  # 20 bits rate, 3 sides - 1, 5 depth - 1, 36 length
+            rate, sides, frames = about >> 44, (about >> 41 & 7) + 1, about & (1 << 36) - 1
+            frames = frames or end // sides  # Length left out: packed to about half.
+        elif start[:4] == b"RIFF":
+            at, frame = 12, 0
+            while at + 8 <= end and not frames:
+                f.seek(at)
+                name, size = struct.unpack("<4sI", f.read(8))
+                if name == b"fmt ":
+                    _, sides, rate, _, frame = struct.unpack("<HHIIH", f.read(14))
+                elif name == b"data":
+                    frames = min(size, end - at - 8) // max(1, frame)
+                at += 8 + size + (size & 1)
+    return frames * min(sides, 2) * 2 * RATE // rate if rate else 0
+
+
+def _sfz_files(path):
+    """The sample files an SFZ names, as Kestrel finds them (connector 0.13.4+; else as BASSMIDI does)."""
+    fn = getattr(load(), "kb_sfz_files", None)
+    if fn is None:
+        from files import sfz
+        return sfz.read(path)[0]
+    got = fn(os.fsdecode(path).encode("utf-8"))
+    return got.decode("utf-8", "replace").split("\n") if got else []
+
+
 def _font_bytes(path):
     """About how many bytes a soundfont's samples take once read; 0 if it can't be told (never refused for it)."""
     try:
-        if not path.lower().endswith(".sfz"):
-            return _sf2_bytes(path)
-        from files import sfz
-        return sum(os.path.getsize(f) for f in sfz.read(path)[0] if os.path.isfile(f))
-    except (OSError, ValueError, struct.error):
+        stamp = _stamp(path)
+        if _sizes.get(path, (None,))[0] != stamp:
+            sfz = path.lower().endswith(".sfz")
+            _sizes[path] = stamp, sum(map(_part_bytes, _sfz_files(path))) if sfz else _sf2_bytes(path)
+        return _sizes[path][1]
+    except (OSError, ValueError, struct.error, SynthError):
+        return 0
+
+
+def _part_bytes(path):
+    try:
+        return _sample_bytes(path)
+    except (OSError, struct.error):  # Gone or cut short: the others still count.
         return 0
 
 
@@ -828,8 +878,7 @@ def room_needed(fonts, filter=True):
     """About how many bytes of the PC's memory loading these soundfonts takes at its highest, over what's in use now."""
     sizes = {f: _font_bytes(f) for f in fonts}
     read = {f for f, (stamp, _) in list(_banks.items()) if f in sizes and _unchanged(f, stamp, filter)}
-    # shortcut: an SFZ counts its files twice (its list doubles as it grows): up to ~2x too much for 24-bit samples;
-    # read their bit depth if "Load anyway" is asked too often.
+    # An SFZ's samples are gathered in a list that doubles as it grows: up to twice their size.
     need = sum(n * (2 if f.lower().endswith(".sfz") else 1) for f, n in sizes.items() if f not in read)
     return int(need + 1.1 * sum(sizes[f] for f in fonts)) + CARD_ROOM  # + their copy for the card
 
@@ -842,10 +891,10 @@ def _unchanged(path, stamp, filter):
 
 
 def _check_room(fonts, filter):
-    """SynthError (.low_memory) when the PC hasn't the memory to load these: running out inside Kestrel ends the
-    program, nothing can catch it."""
+    """SynthError (.low_memory, .fonts) when the PC hasn't the memory to load these: running out inside Kestrel ends
+    the program, nothing can catch it."""
     from files.system import memory_left
-    if tuple(fonts) in _anyway:
+    if any(set(fonts) <= ok for ok in _anyway):
         return
     left = memory_left()
     if left is None or left >= (need := room_needed(fonts, filter)):
@@ -854,14 +903,28 @@ def _check_room(fonts, filter):
     left = memory_left()
     if left is None or left >= need:
         return
-    err = SynthError("ks.why_pc_memory", need=f"{need / 2**30:.1f}", left=f"{left / 2**30:.1f}")
-    err.low_memory = True
+    # Rounded apart: a near miss never reads as if it fits.
+    err = SynthError("ks.why_pc_memory", need=f"{math.ceil(need / 2**30 * 10) / 10:.1f}",
+                     left=f"{math.floor(left / 2**30 * 10) / 10:.1f}")
+    err.low_memory, err.fonts = True, list(fonts)
     raise err
 
 
+def check_room_first(fonts, card=""):
+    """_check_room ahead of work that needs the soundfonts; skipped (the load itself checks) while another start runs or
+    other soundfonts are still held."""
+    if kept_for(fonts, card) is not None or not _STARTING.acquire(blocking=False):
+        return
+    try:
+        if _kept is None and all(f in fonts for f in list(_banks)):
+            _check_room(fonts, True)
+    finally:
+        _STARTING.release()
+
+
 def load_anyway(fonts):
-    """The user wants these soundfonts loaded whatever the memory check says."""
-    _anyway.add(tuple(fonts))
+    """The user wants these soundfonts loaded, all or some of them, whatever the memory check says."""
+    _anyway.append(set(fonts))
 
 
 def _loaded_for(era, fonts, card, filter):
