@@ -149,6 +149,8 @@ def _call_sorted(self, *args):
     try:
         if self.subst:
             args = self.subst(*args)
+            if not args:  # a closed widget's leftover timer whose command name a new binding got: no event to handle
+                return
         func, app = self.func, _app
         if app is None or threading.current_thread() is not _main:
             return func(*args)

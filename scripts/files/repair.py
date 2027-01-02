@@ -15,7 +15,7 @@ import subprocess
 import sys
 import zipimport
 
-from files import folder_zip, signing
+from files import folder_zip, signing, web
 from files.about import BUNDLE, FROZEN, HERE, VERSION, WEBSITE
 
 REPAIR = "--spiderweb-repair"  # boot.py: run() instead of Spiderweb
@@ -188,6 +188,7 @@ def _fetch(url, most, progress=None, cancel=None):
     """url's bytes; NoConnection on network trouble or a cut-short download; Refused("cancelled" / "too_big")"""
     import http.client
     import urllib.request
+    web.ready()
     req = urllib.request.Request(url, headers={"User-Agent": "Spiderweb-repair/" + VERSION})
     got = bytearray()
     try:

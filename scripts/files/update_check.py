@@ -7,6 +7,7 @@ import json
 import re
 import urllib.request
 
+from files import web
 from files.about import VERSION
 
 RELEASES = "https://api.github.com/repos/UnPrioritized/Spiderweb/releases"
@@ -28,6 +29,7 @@ def newer_releases():
     GitHub can't be reached or answers oddly."""
     req = urllib.request.Request(RELEASES + "?per_page=30", headers={
         "User-Agent": "Spiderweb/" + VERSION, "Accept": "application/vnd.github+json"})
+    web.ready()
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
         data = json.loads(r.read().decode("utf-8"))
     if not isinstance(data, list):

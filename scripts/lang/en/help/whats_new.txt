@@ -64,9 +64,17 @@ What's new:
 
 • Files from outside: a shape file, library shape, preset or translation file with impossible numbers or damage is now skipped with "can't be read", instead of breaking the whole list, later drops or Spiderweb's start. Very long formulas say "can't read" too, and Paste colours no longer freezes on long runs of spaces.
 
+• Fixed: on some Windows PCs the update check said "Couldn't reach GitHub" although the internet worked, so Spiderweb never heard of new versions. An old, expired security certificate that Windows keeps got in the way; it's skipped now, and every safety check stays on. The same goes for the repair's download.
+
+• Fixed: a rare error message after a tool window was closed and another one opened.
+
 • Update and restart and Repair: a file held by another program never leaves the folder without Spiderweb.exe, a stuck Kestrel no longer stops them, a download cut off midway no longer blames the disk, the installer no longer writes over a README or LICENSE of your own, and the restart says so when the old version takes over a minute to close. If the new version or the repair can't be started once Spiderweb has closed (an antivirus blocking it), a message now says so.
 
 • Piano roll: Esc while holding a shape, point or handle puts it back where it was. A right-click while still drawing no longer throws the shape away. Circle, Polygon and strokes into a Live shape now ask before making lots of notes, like Custom shape. Big Live shapes no longer slow down with every stroke, clicks with thousands of shapes no longer lag, and zooming or scrolling while panning with the middle button no longer jumps. A project opened after one with a different number of keys now opens scrolled where it was saved. Snap lines no longer go missing in time signatures with long beats (like 4/2), and the first bar number no longer hides with Even tick columns on. The play line no longer hides under the keyboard after Home.
+
+• Rendered ahead with BASSMIDI: fixed long notes going silent for a moment when the volume dipped just before a dense part, and it uses less memory on dense loaded MIDIs.
+
+• The lines between the side panel, the piano roll and the panes under it now look and drag the same, and no longer leave copies of themselves or smear while you drag them.
 
 • Fixed: Kestrel (GPU) now asks whether to keep a loaded MIDI's read-ahead once it's done. Before, the question only came with Save Index.
 

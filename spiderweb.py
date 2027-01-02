@@ -358,6 +358,7 @@ Files (the scripts live in scripts/, one subfolder per group):
     domino_shapes.py Draw on Domino: which of Domino's notes came from which shape, found again from its notes
     self_update.py   Update and restart: a release's files used only when its signed list checks out
     signing.py       signed updates: a release list's signature checked with the public key
+    web.py           secure downloads that skip Windows' expired certificates
     folder_zip.py    the folder version's zip unpacked safely, version folders deleted the way they came
     repair.py        repairing the folder version's damaged program files
 """

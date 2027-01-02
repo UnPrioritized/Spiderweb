@@ -7,12 +7,15 @@ import re
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+from files import web
+
 DAYS = 14
 TIMEOUT = 15  # s for each PyPI question
 DEPS = {"numba": ("llvmlite", "numpy")}  # (packages pip brings along: the same rule for them)
 
 
 def _fetch(name):
+    web.ready()
     with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/json", timeout=TIMEOUT) as r:
         return json.load(r)
 

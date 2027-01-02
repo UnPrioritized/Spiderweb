@@ -26,7 +26,7 @@ import threading
 import time
 import urllib.request
 
-from files import folder_zip, signing, system
+from files import folder_zip, signing, system, web
 from files.about import BUNDLE, HERE, VERSION
 from files.folder_zip import EXE, Refused, listed, remove, remove_listed  # noqa: F401 (tests + updates.py use them here)
 from files.update_check import TIMEOUT, version_tuple
@@ -94,6 +94,7 @@ def possible(release):
 def _fetch(url, most, path=None, progress=None, cancel=None):
     """Downloads url: bytes, or into path (returns its SHA-256). Raises Refused (too big, cancelled, disk) or OSError
     (network)."""
+    web.ready()
     req = urllib.request.Request(url, headers={"User-Agent": "Spiderweb/" + VERSION})
     h = hashlib.sha256()
     got = bytearray()

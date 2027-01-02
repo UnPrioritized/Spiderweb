@@ -28,7 +28,7 @@ def called_by_windows(*fns):
 
 
 def _in_windows_call():
-    f = sys._getframe(2) if _outside else None
+    f = sys._getframe() if _outside else None
     while f is not None:
         if f.f_code in _outside:
             return True
