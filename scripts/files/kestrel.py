@@ -787,7 +787,6 @@ def loaded_for(fonts, card="", filter=True):
 CARD_ROOM = 300 << 20  # bytes a load takes besides the samples (driver, card start; measured ~230 MB)
 POOL_MOST = 2 << 30  # Kestrel's own limit: bigger soundfonts are read at half the sample rate (sample_pool_budget)
 _anyway = []  # Sets of soundfonts the user picked "Load anyway" for; this run only.
-_sizes = {}  # Soundfont path -> (stamp, _font_bytes' answer).
 
 
 def _sf2_bytes(path):
@@ -856,13 +855,12 @@ def _sfz_files(path):
 
 
 def _font_bytes(path):
-    """About how many bytes a soundfont's samples take once read; 0 if it can't be told (never refused for it)."""
+    """About how many bytes a soundfont's samples take once read; 0 if it can't be told (never refused for it). Never
+    remembered: an SFZ's samples can change without the SFZ."""
     try:
-        stamp = _stamp(path)
-        if _sizes.get(path, (None,))[0] != stamp:
-            sfz = path.lower().endswith(".sfz")
-            _sizes[path] = stamp, sum(map(_part_bytes, _sfz_files(path))) if sfz else _sf2_bytes(path)
-        return _sizes[path][1]
+        if path.lower().endswith(".sfz"):
+            return sum(map(_part_bytes, _sfz_files(path)))
+        return _sf2_bytes(path)
     except (OSError, ValueError, struct.error, SynthError):
         return 0
 

@@ -1343,6 +1343,8 @@ class Maker:
     def try_now(self, last=True):
         """Ends the wait for memory; last: no try_once after this one fails."""
         self.short, self._last_try = None, last
+        if self.no_room:  # its soundfonts never got to the card: sent (and said) again
+            self._to_card = None
 
     def _collect(self):
         changed = False

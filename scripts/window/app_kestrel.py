@@ -115,8 +115,11 @@ class KestrelSetup:
         from files import kestrel
         from files.kestrel import KestrelOut
         job = self._kestrel_job
-        if job is not None:  # Play again while it starts = its X: no play, start given up
-            job["close"]()
+        if job is not None:
+            if play and not job["play"]:  # started for an Hz note: this Play takes it over
+                job["play"] = True
+            else:  # Play again while it starts = its X: no play, start given up
+                job["close"]()
             return
         if kestrel.start_blocked():  # stuck in the drivers: waiting can't help (user 2026-11-29)
             self.kestrel_blocked(play, keep)
