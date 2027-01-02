@@ -1,6 +1,7 @@
 What changed in each version, newest first. This page opens by itself the first time a new version starts.
 
 ## Version 1.8.4
+^^ 2027/01/02 18:17:49 UTC+07:00 · fc12667d
 
 What's new:
 
