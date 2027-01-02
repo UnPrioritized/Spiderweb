@@ -10,6 +10,8 @@ Edit while playing (draw, move, delete, change velocities) and only the changed 
 
 Playing stops once the sound has died away, not a beat after the last note.
 
+When your PC is almost out of memory, no more sound is made for the moment and the status line adds "(low memory)" to the audio buffer. What's already made plays on, and making goes on once there's memory again. If the play line gets to a part that still can't be made, playing stops and a message says why: close other programs or pick a smaller soundfont. Before big soundfonts are loaded for Merlin or Kestrel, Spiderweb asks first when they may not fit in your PC's memory (see [page:kestrel#Before the soundfonts load|Kestrel (GPU) playback]).
+
 While stopped, the sound is made from the play line too (Make ahead while stopped, on at first): once the play line rests half a second, making starts there, up to Render ahead seconds, with the faint grey over what's not made yet. So a heavy song can be waited out: when the grey is gone, Play starts at once. Moving the play line makes from the new place; what was already made elsewhere is kept for a while, so going back plays at once too.
 
 A loaded MIDI plays too, with your own shapes on top (muted tracks are left out). Changing it while playing (muting a track, Track Properties, Remove track, Extract, the [page:conductor|Conductor pane]) makes everything again from the play line; playing goes on. If the MIDI file itself changes on disk, playing stops and says so (load it again). Starting or jumping into the ring right after a heavy wall takes longer the first time (up to a minute): the notes still ringing there are worked out from the wall before it, so they sound as they should. Once made, going back there plays at once.
@@ -22,11 +24,13 @@ The Engine row picks what makes the sound:
 
 • Merlin (graphics card): the fastest, and every note is played, nothing is left out. The first Play takes a few seconds while your soundfont is sent to the graphics card.
 
-• Kestrel (graphics card): the same synth as Kestrel (GPU) playback, with its own settings here. Exact, but much slower than Merlin.
+• Kestrel (graphics card): the same synth as Kestrel (GPU) playback, with its own settings here. Much slower than Merlin, and Max voices limits how many notes ring at once.
 
 Merlin can't use more than one soundfont yet: with several in the list, Kestrel always makes the sound, and a line under Engine says so.
 
 • BASSMIDI (processor): works on any PC. Slower to make in busy parts.
+
+Merlin and Kestrel need 64-bit Windows or Linux and a fairly recent graphics card (Vulkan or DirectX 12) with an up-to-date driver (see [page:kestrel|Kestrel (GPU) playback]).
 
 ## Realtime simulation
 
@@ -39,8 +43,6 @@ The tick under Engine (Kestrel only, off at first) makes the song sound as if a 
 • Freezes (0 to start): how often a minute the player freezes for a moment. The notes it held back then come all at once.
 
 • Random pattern: another number = other uneven frames and freezes at other places. The same number always sounds the same.
-
-Merlin and Kestrel need 64-bit Windows or Linux and a fairly recent graphics card with an up-to-date driver (see [page:kestrel|Kestrel (GPU) playback]).
 
 ## Settings
 

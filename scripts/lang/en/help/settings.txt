@@ -22,7 +22,7 @@ Look:
 
 • Size, Font and Text size: how big everything is, the font, and the text a little smaller or larger. The Preview beside them shows a pick at once; the rest of Spiderweb changes after a restart.
 
-• Buttons: how buttons and boxes are drawn (System's own, Plain, Raised, Outlined, Flat), and Edges how thick their edges are. Reset to default puts size, font, text size, buttons and shape lines back.
+• Buttons: how buttons and boxes are drawn (System's own, Plain, Raised, Outlined, Flat), and Edges how thick their edges are. Reset to default puts size, font, text size, buttons, edges and shape lines back.
 
 • Shape lines: how thick shapes' lines are on the piano roll. This one shows at once.
 
@@ -40,7 +40,7 @@ Sound: the MIDI out used for playback, and When playback stops (where the play l
 
 For 31-EDO projects: "31-EDO tuning" (C pinned, or A = a Hz you type) and "31-EDO: play channel 10 as piano" (see [page:edo31|31-EDO]).
 
-With Kestrel (GPU, Experimental) picked: the same soundfonts list, Max voices, Lower it by itself, Slow down to keep up, Block size, Limiter, DC blocker, Graphics card, Interpolation and Velocity threshold (see [page:kestrel|Kestrel (GPU) playback]).
+With Kestrel (GPU, Experimental) picked: the same soundfonts list, Max voices, Lower it by itself, Slow down to keep up, Realtime simulation, Block size, Limiter with its Ceiling, DC blocker, Graphics card, Interpolation and Velocity threshold (see [page:kestrel|Kestrel (GPU) playback]).
 
 With Rendered ahead picked: its engine and settings (see [page:ahead|Rendered ahead playback]). With Maestro (API) picked: a button that opens Maestro's own settings for Spiderweb (see [page:playback#Maestro (API) shows|Playing and listening]).
 

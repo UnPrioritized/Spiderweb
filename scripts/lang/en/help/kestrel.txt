@@ -1,6 +1,10 @@
 Kestrel (GPU, Experimental) is a MIDI out that makes the sound on your graphics card instead of the processor. It can keep hundreds of thousands of notes ringing at once, so very dense MIDIs sound much fuller than they do through Built-in BASSMIDI. Pick it in [page:settings#Sound: the MIDI out|Settings] (File menu) → Sound → MIDI out. It plays your soundfonts: the same stacked list as Built-in BASSMIDI (see [page:playback|Playback]).
 
-It needs 64-bit Windows or Linux and a fairly recent graphics card with an up-to-date driver. The first Play starts Kestrel, which takes a few seconds while it reads your soundfonts (a small "Starting Kestrel…" window). After that the soundfonts stay loaded while Kestrel is your MIDI out: changing its settings is quick, and changing the soundfont list reads only the soundfonts you added. Picking another MIDI out lets them go. If Kestrel can't start, or stops while playing, a window says why and offers Built-in BASSMIDI instead.
+It needs 64-bit Windows or Linux and a fairly recent graphics card (Vulkan or DirectX 12; cards that only have OpenGL don't work) with an up-to-date driver. The first Play starts Kestrel, which takes a few seconds while it reads your soundfonts (a small "Starting Kestrel…" window). After that the soundfonts stay loaded while Kestrel is your MIDI out: changing its settings is quick, and changing the soundfont list reads only the soundfonts you added. Picking another MIDI out lets them go. If Kestrel can't start, or stops while playing, a window says why and offers Built-in BASSMIDI instead.
+
+Before the soundfonts load, Spiderweb checks that your PC has enough free memory for them. When there may not be enough, it asks: use Built-in BASSMIDI, Load anyway (if the memory does run out, Spiderweb closes, so save first) or Cancel. Closing other programs, or fewer or smaller soundfonts, helps.
+
+When the sound device stops taking sound, Kestrel waits for it ("Waiting for the sound device…") and stops with a message after 10 seconds.
 
 Rarely, Kestrel gets stuck inside the graphics driver. Spiderweb keeps working (switching to another MIDI out and closing don't wait for it), but Play says Kestrel is stuck: restart Spiderweb to use Kestrel again.
 

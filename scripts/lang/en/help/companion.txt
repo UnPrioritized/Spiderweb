@@ -14,6 +14,8 @@ It works on Windows only. On Linux and macOS, and when Spiderweb or Domino runs 
 
 • The tool button (Line, Curve, Funnel, Custom shape...): draw on Domino's piano roll with that tool, exactly like in Spiderweb. The tool you used last is picked again next time.
 
+• Undo / Redo: steps of what you drew here.
+
 • Take / Send: see below. ↔ and ↕ flip the shapes selected on Domino's piano roll; with none selected there, they flip the notes selected in Domino, in one click. [page:stir|Stir…] and [page:sustain|Sustain…] open those windows for the selected shapes.
 
 • Settings: shows or hides the shape settings in a small window of their own (see below).
@@ -32,7 +34,7 @@ The bar's Settings button opens the same shape settings as Spiderweb's side pane
 
 ## Drawing
 
-The mouse wheel scrolls and zooms Domino as if you turned it over Domino itself (Shift and Ctrl too), and dragging with the middle button moves Domino's view as in Domino, even while a drawing tool is picked. What you draw follows Domino's scroll and zoom. Spiderweb takes Domino's PPQ while this is on, and gives yours back when you go back to Spiderweb.
+The mouse wheel scrolls and zooms Domino as if you turned it over Domino itself (Shift and Ctrl too), and dragging with the middle button moves Domino's view as in Domino, even while a drawing tool is picked. What you draw follows Domino's scroll and zoom, and snaps to the step picked in Domino's own Quantize box (Custom steps too). If Spiderweb can't read that box, its own Snap is used. Spiderweb takes Domino's PPQ while this is on, and gives yours back when you go back to Spiderweb.
 
 A shape you draw stays on Spiderweb's layer until you're done with it, so you can still change it. It goes into Domino's current track, at the spot where you drew it, when you draw the next shape, go back to Domino's mouse, press Enter or Send, or press one of Domino's keys. Then it leaves Spiderweb's layer.
 

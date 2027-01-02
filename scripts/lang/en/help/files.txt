@@ -22,6 +22,8 @@ Shapes are stored in beats, so changing PPQ doesn't move them.
 
 Export MIDI (Ctrl+E) writes the file set under Output file, with the PPQ from Project and the tempo and signatures from the Conductor pane (Keep timing parts and Fit bar lines change what the file gets: see [page:conductor#Fit bar lines|Conductor]). PPQ 32767 or higher: many MIDI programs can't open the file (the box turns red). When the file is already there, Spiderweb asks before replacing it, unless it's exactly the file Spiderweb wrote there last (since it was opened): then it's replaced without asking and the status line says so. Warnings about the file still pop up. Export to Domino works the same way.
 
+A loaded RIFF MIDI (.rmi) can only be exported unchanged: your own shapes can't go into it (Spiderweb asks whether to export without them), and with its tracks or tempo changed it isn't exported at all. Save it as a plain .mid in another program first, then load that.
+
 While Output file still says spiderweb.mid (or is empty), saving or opening a project names it after the project: saving "Toumei.spwb" makes the export "Toumei.mid" in the same folder. Save as under another name follows along ("Toumei.mid" becomes "Other.mid"). A name you typed yourself is never changed. If that name would be the loaded MIDI's own file, the export gets " (Spiderweb)" added, so the MIDI you loaded is never replaced.
 
 Keys (under Project) set to 256: the piano roll goes up to key 255 instead of 127, and the MIDI file keeps those keys. That's for players that support 256 keys (handy for tunings like 31-EDO, which need more keys per octave). Many MIDI programs can't read keys above 127, and playback here skips them (unless 31-EDO Audio is on).
@@ -31,3 +33,5 @@ Back at 128, notes above 127 are left out; the shapes stay as they are.
 With 256 keys, two ticks show next to Keys: 31-EDO and Audio, to see and hear the piano roll in 31 notes an octave (see [page:edo31|31-EDO]).
 
 If something goes wrong, the details go to spiderweb-error.log next to Spiderweb. If Spiderweb closes by itself, spiderweb-crash.log there says where it happened (written the next time Spiderweb starts, which also tells you it happened). If the window stops answering for 10 seconds, the same log records where Spiderweb was stuck and when it answered again, without saying anything (handy to send along if Spiderweb ever freezes). A crash while Spiderweb is starting is told at once, with a choice to repair it or start without your last session (see [page:about#Program files|About]).
+
+If one of Spiderweb's fast parts fails, a message says so: work is slower until you start Spiderweb again, and your notes aren't affected.

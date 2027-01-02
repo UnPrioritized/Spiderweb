@@ -265,10 +265,10 @@ versions, these are known to work:
 Playback goes to the MIDI out picked in Settings → Sound: Windows' MIDI
 output, Built-in BASSMIDI (Spiderweb's own synth, with a soundfont you pick;
 the default on Linux), Kestrel (GPU, Experimental: the same soundfonts
-played on the graphics card, 64-bit Windows and Linux), Rendered ahead (the
-sound made ahead of the play line with Merlin or Kestrel on the graphics
-card, or BASSMIDI), OmniMIDI (KDMAPI) when OmniMIDI is installed, or Maestro
-(API) when Maestro is installed.
+played on the graphics card, 64-bit Windows and Linux, a card with Vulkan or
+DirectX 12), Rendered ahead (the sound made ahead of the play line with
+Merlin or Kestrel on the graphics card, or BASSMIDI), OmniMIDI (KDMAPI) when
+OmniMIDI is installed, or Maestro (API) when Maestro is installed.
 The Hz bass window's Preview needs no MIDI device: it plays with BASSMIDI,
 or Merlin / Kestrel on the graphics card.
 
