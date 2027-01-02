@@ -102,7 +102,7 @@ What's new:
 
 • New, Open and Load MIDI now free the memory of the project you had open: after a heavy project, hundreds of MB could stay in use.
 
-• Kestrel (GPU) and Rendered ahead with Merlin or Kestrel use less memory with many SF2 soundfonts: Kestrel kept up to twice the room their samples need (a 342 MB piano: about 310 MB less). The sound is the same.
+• Kestrel (GPU) and Rendered ahead with Merlin or Kestrel use less memory with many SF2 soundfonts: Kestrel kept up to twice the room their samples need (a 342 MB piano: about 310 MB less). The sound is the same. Several soundfonts together need far less while they load: three big pianos took 4.5 GB at most, now 2.9 GB.
 
 • Rendered ahead and the Hz bass preview now give back Merlin's memory when it's not needed (about 200 to 700 MB, more with dense songs): 5 seconds after the last part is made, while nothing plays. The next part takes about 0.2 seconds longer.
 

@@ -831,8 +831,7 @@ def room_needed(fonts, filter=True):
     # shortcut: an SFZ counts its files twice (its list doubles as it grows): up to ~2x too much for 24-bit samples;
     # read their bit depth if "Load anyway" is asked too often.
     need = sum(n * (2 if f.lower().endswith(".sfz") else 1) for f, n in sizes.items() if f not in read)
-    # One soundfont: its copy for the card. More: also stacked into one on the way (measured 2.3x).
-    return int(need + sum(sizes[f] for f in fonts) * (1.1 if len(fonts) < 2 else 2.4)) + CARD_ROOM
+    return int(need + 1.1 * sum(sizes[f] for f in fonts)) + CARD_ROOM  # + their copy for the card
 
 
 def _unchanged(path, stamp, filter):

@@ -497,26 +497,20 @@ impl Loaded {
             bail!("the soundfonts were read with and without their filters");
         }
         let cfg = Config { gpu_backend: backend.clone(), gpu_adapter: card.clone(), ..bank_config(sample_rate, filter) };
-        // one soundfont = its own bank (no copy); more = copies stacked (the files' banks stay as they were)
+        // one soundfont = its own bank; more = stacked without their samples, which go to the card one after another
+        // from the files' banks (a joined copy took ~1.3x their size more while loading, 2027-01-02)
         let bank = if rest.is_empty() {
             first.bank.clone()
         } else {
-            let copies = rest.iter().map(|f| Ok(Bank::clone(&f.bank)));
-            Arc::new(kestrel::session::stack(Bank::clone(&first.bank), rest.len(), copies, None, &cfg)?)
+            let all: Vec<&Bank> = fonts.iter().map(|f| &*f.bank).collect();
+            Arc::new(kestrel::session::stack_apart(&all, &cfg)?)
         };
+        let pools: Vec<&[i16]> = fonts.iter().map(|f| &f.bank.pool[..]).collect();
         let phase = kestrel::phase::PhaseBank::prepare(&bank, &cfg.phase)?;
         // (the device + the samples only: each synth's own buffers come with its Max voices, as Kestrel's stems)
         let probe = Config { max_voices: 1, ..cfg };
-        let gpu = GpuShared::new(&probe, &bank, &phase).context("the graphics card couldn't start Kestrel")?;
-        drop(phase);
-        let mut bank = bank;
-        if !rest.is_empty() {
-            // the stacked copy's samples live on the graphics card now: the PC copy freed (only the upload and
-            // Kestrel's CPU renderer read them), so 2+ soundfonts take ~1x memory, not 2x (hunt 2026-10-29)
-            if let Some(b) = Arc::get_mut(&mut bank) {
-                b.pool = Vec::new();
-            }
-        }
+        let gpu =
+            GpuShared::new_from(&probe, &bank, &pools, &phase).context("the graphics card couldn't start Kestrel")?;
         Ok(Loaded { bank, gpu, sample_rate, filter, backend, card })
     }
 
@@ -1334,7 +1328,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// "bridge version; Kestrel version + where it came from".
 #[no_mangle]
 pub extern "C" fn kb_version() -> *const c_char {
-    static V: &CStr = c"0.13.2; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 886336a)";
+    static V: &CStr = c"0.13.3; Kestrel 1.5.0 (mbms0/kestrel-midi 844b002 moved onto 1.5.0 + Spiderweb's changes UnPrioritized/kestrel-midi 62a7885)";
     V.as_ptr()
 }
 
